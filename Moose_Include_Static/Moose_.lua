@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-11-21T17:52:50+01:00-0dd868892a19b866ae9bd9b28ad3b77d2b492111 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-11-28T14:17:45+01:00-25e00e88bc9ec8f7cec03f7bbeef6fcaab414df2 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -32995,7 +32995,9 @@ AIRBASE.Kola={
 ["Bodo"]="Bodo",
 ["Enontekio"]="Enontekio",
 ["Evenes"]="Evenes",
+["Hasvik"]="Hasvik",
 ["Hemavan"]="Hemavan",
+["Honningsvag"]="Honningsvag",
 ["Hosio"]="Hosio",
 ["Ivalo"]="Ivalo",
 ["Jokkmokk"]="Jokkmokk",
@@ -33018,6 +33020,7 @@ AIRBASE.Kola={
 ["Severomorsk_1"]="Severomorsk-1",
 ["Severomorsk_3"]="Severomorsk-3",
 ["Sodankyla"]="Sodankyla",
+["Vardo"]="Vardo",
 ["Vidsel"]="Vidsel",
 ["Vuojarvi"]="Vuojarvi",
 }
@@ -33074,12 +33077,16 @@ AIRBASE.Iraq={
 }
 AIRBASE.GermanyCW={
 ["Adelsheim"]="Adelsheim",
+["Ahlhorn"]="Ahlhorn",
+["Ahlhorn_Highway_Strip"]="Ahlhorn Highway Strip",
 ["Airracing_Frankfurt"]="Airracing Frankfurt",
 ["Airracing_Koblenz"]="Airracing Koblenz",
 ["Airracing_Luebeck"]="Airracing Lubeck",
 ["Allstedt"]="Allstedt",
 ["Altes_Lager"]="Altes Lager",
+["Avno"]="Avno",
 ["Bad_Duerkheim"]="Bad Durkheim",
+["Baden_Soellingen"]="Baden-Soellingen",
 ["Barth"]="Barth",
 ["Bienenfarm"]="Bienenfarm",
 ["Bindersleben"]="Bindersleben",
@@ -33089,7 +33096,9 @@ AIRBASE.GermanyCW={
 ["Brandis"]="Brandis",
 ["Braunschweig"]="Braunschweig",
 ["Bremen"]="Bremen",
+["Bremerhaven"]="Bremerhaven",
 ["Briest"]="Briest",
+["Bruchsal"]="Bruchsal",
 ["Buechel"]="Buchel",
 ["Bueckeburg"]="Buckeburg",
 ["Celle"]="Celle",
@@ -33103,6 +33112,7 @@ AIRBASE.GermanyCW={
 ["Falkenberg"]="Falkenberg",
 ["Fassberg"]="Fassberg",
 ["Finow"]="Finow",
+["Finsterwalde"]="Finsterwalde",
 ["Frankfurt"]="Frankfurt",
 ["Fritzlar"]="Fritzlar",
 ["Fulda"]="Fulda",
@@ -33237,16 +33247,21 @@ AIRBASE.GermanyCW={
 ["Kammermark"]="Kammermark",
 ["Kastrup"]="Kastrup",
 ["Kiel"]="Kiel",
+["Kluczewo"]="Kluczewo",
 ["Koethen"]="Kothen",
+["Kolobrzeg_Bagicz"]="Kolobrzeg-Bagicz",
 ["Laage"]="Laage",
+["Lahr"]="Lahr",
 ["Landstuhl"]="Landstuhl",
 ["Langenselbold"]="Langenselbold",
 ["Laerz"]="Larz",
 ["Leipzig_Mockau"]="Leipzig Mockau",
+["Lolland_Falster"]="Lolland-Falster",
 ["Luebeck"]="Lubeck",
 ["Lueneburg"]="Luneburg",
 ["Mahlwinkel"]="Mahlwinkel",
 ["Mainz_Finthen"]="Mainz Finthen",
+["Makowice"]="Makowice",
 ["Marxwalde"]="Marxwalde",
 ["Mendig"]="Mendig",
 ["Merseburg"]="Merseburg",
@@ -33257,11 +33272,14 @@ AIRBASE.GermanyCW={
 ["Noervenich"]="Norvenich",
 ["Ober_Moerlen"]="Ober-Morlen",
 ["Obermehler_Schlotheim"]="Obermehler Schlotheim",
+["Oldenburg"]="Oldenburg",
 ["Oranienburg"]="Oranienburg",
 ["Parchim"]="Parchim",
+["Pattonville"]="Pattonville",
 ["Peenemuende"]="Peenemunde",
 ["Perwenitz"]="Perwenitz",
 ["Pferdsfeld"]="Pferdsfeld",
+["Phalsbourg"]="Phalsbourg",
 ["Pinnow"]="Pinnow",
 ["Pottschutthoehe"]="Pottschutthohe",
 ["Ramstein"]="Ramstein",
@@ -33272,11 +33290,15 @@ AIRBASE.GermanyCW={
 ["Schweinfurt"]="Schweinfurt",
 ["Sembach"]="Sembach",
 ["Sittensen"]="Sittensen",
+["Sjobo"]="Sjobo",
+["Sniatowo"]="Sniatowo",
 ["Spangdahlem"]="Spangdahlem",
 ["Sperenberg"]="Sperenberg",
 ["Sprendlingen"]="Sprendlingen",
 ["Stendal"]="Stendal",
+["Strasbourg_Entzeim"]="Strasbourg Entzeim",
 ["Sturup"]="Sturup",
+["Stuttgart"]="Stuttgart",
 ["Szczecin_Goleniow"]="Szczecin-Goleniow",
 ["Tagra"]="Tagra",
 ["Tegel"]="Tegel",
@@ -33287,6 +33309,7 @@ AIRBASE.GermanyCW={
 ["Uelzen"]="Uelzen",
 ["Uetersen"]="Uetersen",
 ["Ummern"]="Ummern",
+["Vaerlose"]="Vaerlose",
 ["Verden_Scharnhorst"]="Verden-Scharnhorst",
 ["Walldorf"]="Walldorf",
 ["Waren_Vielist"]="Waren Vielist",
@@ -38245,13 +38268,20 @@ end
 SEAD={
 ClassName="SEAD",
 TargetSkill={
-Average={Evade=30,DelayOn={40,60}},
-Good={Evade=20,DelayOn={30,50}},
-High={Evade=15,DelayOn={20,40}},
-Excellent={Evade=10,DelayOn={10,30}}
+Average={Evade=30,DelayOn={40,60},Margin=3},
+Good={Evade=20,DelayOn={30,50},Margin=6},
+High={Evade=15,DelayOn={20,40},Margin=10},
+Excellent={Evade=10,DelayOn={10,30},Margin=15}
 },
 SEADGroupPrefixes={},
 SuppressedGroups={},
+SuppressionState={},
+WeaponTracks={},
+TrackInterval=0.5,
+StayActive=90,
+FarShot=600,
+GlideRatio=10,
+StaticTargetRadius=3000,
 EngagementRange=75,
 Padding=15,
 CallBack=nil,
@@ -38316,7 +38346,7 @@ self:HandleEvent(EVENTS.Shot,self.HandleEventShot)
 self:SetStartState("Running")
 self:AddTransition("*","ManageEvasion","*")
 self:AddTransition("*","CalculateHitZone","*")
-self:I("*** SEAD - Started Version 0.4.11")
+self:I("*** SEAD - Started Version 0.5.0")
 return self
 end
 function SEAD:UpdateSet(SEADGroupPrefixes)
@@ -38402,13 +38432,22 @@ wph=wph+2*math.pi
 end
 wph=math.deg(wph)
 local wpndata=SEAD.HarmData["AGM_88"]
-if string.find(SEADWeaponName,"154",1)then
+local isglide=false
+if string.find(SEADWeaponName,"154",1,true)then
 wpndata=SEAD.HarmData["AGM_154"]
+isglide=true
+end
+if string.find(SEADWeaponName,"45",1,true)then
+wpndata=SEAD.HarmData["AGM_45"]
 end
 local mveloc=math.floor(wpndata[2]*340.29)
+local Ropt
+if isglide then
+Ropt=math.min(mheight*self.GlideRatio,wpndata[1]*1000)
+else
 local c1=(2*mheight*9.81)/(mveloc^2)
 local c2=(mveloc^2)/9.81
-local Ropt=c2*math.sqrt(c1+1)
+Ropt=c2*math.sqrt(c1+1)
 if height<=5000 then
 Ropt=Ropt*0.72
 elseif height<=7500 then
@@ -38418,12 +38457,13 @@ Ropt=Ropt*0.87
 elseif height<=12500 then
 Ropt=Ropt*0.98
 end
+end
 local WeaponWrapper=WEAPON:New(SEADWeapon)
 for n=1,3 do
 local dist=Ropt-((n-1)*20000)
-local predpos=pos0:Translate(dist,wph)
+local predpos=(dist>0)and pos0:Translate(dist,wph)or nil
 if predpos then
-local targetzone=ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000)
+local targetzone=ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000,true)
 if self.debug then
 predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%ddeg | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
 targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
@@ -38438,66 +38478,36 @@ _targetgroup=tgtgrp
 _targetgroupname=tgtgrp:GetName()
 _targetskill=tgtgrp:GetUnit(1):GetSkill()
 self:T("*** Found Target = ".._targetgroupname)
-self:ManageEvasion(_targetskill,_targetgroup,pos0,"AGM_88",SEADGroup,20,WeaponWrapper)
+self:ManageEvasion(_targetskill,_targetgroup,pos0,SEADWeaponName,SEADGroup,20,WeaponWrapper)
 end
 end
 end
 end
 return self
 end
-function SEAD:onafterManageEvasion(From,Event,To,_targetskill,_targetgroup,SEADPlanePos,SEADWeaponName,SEADGroup,timeoffset,Weapon)
-local timeoffset=timeoffset or 0
-if _targetskill=="Random"then
-local Skills={"Average","Good","High","Excellent"}
-_targetskill=Skills[math.random(1,4)]
-end
-if self.TargetSkill[_targetskill]then
-local _evade=math.random(1,100)
-if(_evade>self.TargetSkill[_targetskill].Evade)then
-self:T("*** SEAD - Evading")
-local _targetpos=_targetgroup:GetCoordinate()
-local _distance=self:_GetDistance(SEADPlanePos,_targetpos)
-local hit,data=self:_CheckHarms(SEADWeaponName)
-local wpnspeed=666
-local reach=10
-if hit then
-local wpndata=SEAD.HarmData[data]
-reach=wpndata[1]*1.1
-local mach=wpndata[2]
-wpnspeed=math.floor(mach*340.29)
-if Weapon and Weapon:GetSpeed()>0 then
-wpnspeed=Weapon:GetSpeed()
-self:T(string.format("*** SEAD - Weapon Speed from WEAPON: %f m/s",wpnspeed))
-end
-end
-local _tti=math.floor(_distance/wpnspeed)-timeoffset
-if _distance>0 then
-_distance=math.floor(_distance/1000)
-else
-_distance=0
-end
-self:T(string.format("*** SEAD - target skill %s, distance %dkm, reach %dkm, tti %dsec",_targetskill,_distance,reach,_tti))
-if reach>=_distance then
-self:T("*** SEAD - Shot in Reach")
-local function SuppressionStart(args)
-self:T(string.format("*** SEAD - %s Radar Off & Relocating",args[2]))
-local grp=args[1]
-local name=args[2]
-local attacker=args[3]
+function SEAD:_SuppressionStart(Rec)
+if Rec.started or Rec.stopped then return end
+Rec.started=true
+local grp=Rec.group
+self:T(string.format("*** SEAD - %s Radar Off & Relocating",Rec.name))
+if grp and grp:IsAlive()then
 if self.UseEmissionsOnOff then
 grp:EnableEmission(false)
 end
 grp:OptionAlarmStateGreen()
 grp:RelocateGroundRandomInRadius(20,300,false,false,"Diamond",true)
+end
 if self.UseCallBack then
-local object=self.CallBack
-object:SeadSuppressionStart(grp,name,attacker)
+self.CallBack:SeadSuppressionStart(grp,Rec.name,Rec.attacker)
 end
 end
-local function SuppressionStop(args)
-self:T(string.format("*** SEAD - %s Radar On",args[2]))
-local grp=args[1]
-local name=args[2]
+function SEAD:_SuppressionStop(Rec)
+if Rec.stopped then return end
+Rec.stopped=true
+local grp=Rec.group
+local name=Rec.name
+if Rec.started and grp and grp:IsAlive()then
+self:T(string.format("*** SEAD - %s Radar On",name))
 local ammo=grp:GetProperty("MANTIS_AMMO")
 if not(ammo and ammo.trLost)then
 if self.UseEmissionsOnOff then
@@ -38506,20 +38516,143 @@ end
 grp:OptionAlarmStateRed()
 end
 grp:OptionEngageRange(self.EngagementRange)
+elseif not Rec.started then
+self:T(string.format("*** SEAD - %s Weapon(s) down before the crew reacted",name))
+end
+for _weapon,_ in pairs(Rec.weapons)do
+local track=self.WeaponTracks[_weapon]
+if track then track.groups[name]=nil end
+end
+self.SuppressionState[name]=nil
 self.SuppressedGroups[name]=false
 if self.UseCallBack then
-local object=self.CallBack
-object:SeadSuppressionEnd(grp,name)
+self.CallBack:SeadSuppressionEnd(grp,name)
 end
 end
-local delay=math.random(self.TargetSkill[_targetskill].DelayOn[1],self.TargetSkill[_targetskill].DelayOn[2])
-if delay>_tti then delay=delay/2 end
-if _tti>600 then delay=_tti-90 end
-local SuppressionStartTime=timer.getTime()+delay
-local SuppressionEndTime=timer.getTime()+delay+_tti+self.Padding+delay
+function SEAD:_Watchdog(Rec)
+if self.SuppressionState[Rec.name]~=Rec then return end
+local now=timer.getTime()
+if Rec.startAt and not Rec.started and now>=Rec.startAt then
+self:_SuppressionStart(Rec)
+end
+if now>=Rec.endAt then
+self:T(string.format("*** SEAD - %s Watchdog ends suppression",Rec.name))
+self:_SuppressionStop(Rec)
+return
+end
+local nextcheck=Rec.endAt
+if Rec.startAt and not Rec.started then nextcheck=math.min(nextcheck,Rec.startAt)end
+timer.scheduleFunction(function()self:_Watchdog(Rec)end,nil,math.max(nextcheck,now+1))
+end
+function SEAD:_AddWeapon(Rec,Weapon,Info)
+Rec.weapons[Weapon]=Info
+local track=self.WeaponTracks[Weapon]
+if not track then
+track={groups={}}
+self.WeaponTracks[Weapon]=track
+Weapon:SetTimeStepTrack(self.TrackInterval)
+Weapon:SetFuncTrack(function(wpn)self:_OnWeaponTrack(wpn)end)
+Weapon:SetFuncImpact(function(wpn)self:_OnWeaponImpact(wpn)end)
+Weapon:StartTrack()
+end
+track.groups[Rec.name]=true
+end
+function SEAD:_OnWeaponTrack(Weapon)
+local track=self.WeaponTracks[Weapon]
+if not track then return end
+local now=timer.getTime()
+local wpos=Weapon:GetVec3()
+local speed=Weapon:GetSpeed()or 0
+for name,_ in pairs(track.groups)do
+local rec=self.SuppressionState[name]
+local info=rec and rec.weapons[Weapon]
+if info and not rec.started then
+local tgo=math.huge
+local gpos=rec.group:GetVec3()
+if wpos and gpos then
+tgo=UTILS.VecDist3D(wpos,gpos)/math.max(speed,info.minspeed)
+end
+local reacted=(now-info.t0>=info.delay)and((not info.far)or tgo<=self.StayActive)
+if reacted or tgo<=info.margin then
+self:T(string.format("*** SEAD - %s switch-off, weapon %.0fs out (%s)",name,tgo,reacted and"reaction"or"last moment"))
+self:_SuppressionStart(rec)
+end
+end
+end
+end
+function SEAD:_OnWeaponImpact(Weapon)
+local track=self.WeaponTracks[Weapon]
+self.WeaponTracks[Weapon]=nil
+if not track then return end
+for name,_ in pairs(track.groups)do
+local rec=self.SuppressionState[name]
+if rec then
+rec.weapons[Weapon]=nil
+if next(rec.weapons)==nil then
+self:T(string.format("*** SEAD - %s last weapon down, radar on in %ds",name,self.Padding))
+timer.scheduleFunction(
+function()
+if self.SuppressionState[name]==rec and next(rec.weapons)==nil then
+self:_SuppressionStop(rec)
+end
+end,nil,timer.getTime()+self.Padding)
+end
+end
+end
+end
+function SEAD:onafterManageEvasion(From,Event,To,_targetskill,_targetgroup,SEADPlanePos,SEADWeaponName,SEADGroup,timeoffset,Weapon)
+local timeoffset=timeoffset or 0
+if not(_targetgroup and _targetgroup:IsAlive())then return self end
+if _targetskill=="Random"then
+local Skills={"Average","Good","High","Excellent"}
+_targetskill=Skills[math.random(1,4)]
+end
+local skill=self.TargetSkill[_targetskill]
+if not skill then return self end
+local _evade=math.random(1,100)
+if _evade<=skill.Evade then
+self:T("*** SEAD - No evasion (skill roll)")
+return self
+end
+self:T("*** SEAD - Evading")
+local _targetpos=_targetgroup:GetCoordinate()
+local _distance=self:_GetDistance(SEADPlanePos,_targetpos)
+if _distance<0 then return self end
+local hit,data=self:_CheckHarms(SEADWeaponName)
+local wpnspeed=666
+local reach=10
+if hit then
+local wpndata=SEAD.HarmData[data]
+reach=wpndata[1]*1.1
+wpnspeed=math.floor(wpndata[2]*340.29)
+end
+local tracked=(Weapon~=nil)and(Weapon:IsExist()==true)
+if tracked and timeoffset>0 then
+local vnow=Weapon:GetSpeed()or 0
+if vnow>0.5*wpnspeed then
+wpnspeed=vnow
+self:T(string.format("*** SEAD - Weapon Speed from WEAPON: %f m/s",wpnspeed))
+end
+end
+local _tti=math.max(math.floor(_distance/wpnspeed)-timeoffset,0)
+local distkm=math.floor(_distance/1000)
+self:T(string.format("*** SEAD - target skill %s, distance %dkm, reach %dkm, tti %dsec, tracked %s",_targetskill,distkm,reach,_tti,tostring(tracked)))
+if reach<distkm then return self end
+self:T("*** SEAD - Shot in Reach")
 local _targetgroupname=_targetgroup:GetName()
-local shoradactive=_targetgroup:GetProperty("SHORAD_ACTIVE")
-if not self.SuppressedGroups[_targetgroupname]and shoradactive~=true then
+if _targetgroup:GetProperty("SHORAD_ACTIVE")==true then return self end
+local now=timer.getTime()
+local delay=math.random(skill.DelayOn[1],skill.DelayOn[2])
+local farshot=_tti>self.FarShot
+local info={t0=now,delay=delay,far=farshot,margin=skill.Margin or 0,minspeed=0.5*wpnspeed}
+local endAt=tracked and(now+2*_tti+delay+self.Padding)or(now+2*delay+_tti+self.Padding)
+local rec=self.SuppressionState[_targetgroupname]
+if rec then
+if tracked then self:_AddWeapon(rec,Weapon,info)end
+rec.endAt=math.max(rec.endAt,endAt)
+self:T(string.format("*** SEAD - %s | additional weapon, suppression extended",_targetgroupname))
+return self
+end
 local allow=true
 if self.UseCallBack and self.CallBack and self.CallBack.SeadAllowSuppression then
 allow=self.CallBack:SeadAllowSuppression(_targetgroup,_targetgroupname,SEADGroup,SEADWeaponName,Weapon,_tti,delay)
@@ -38528,17 +38661,33 @@ if not allow then
 self:T(string.format("*** SEAD - %s | Suppression vetoed by callback",_targetgroupname))
 return self
 end
-self:T(string.format("*** SEAD - %s | Parameters TTI %ds | Switch-Off in %ds",_targetgroupname,_tti,delay))
-timer.scheduleFunction(SuppressionStart,{_targetgroup,_targetgroupname,SEADGroup},SuppressionStartTime)
-timer.scheduleFunction(SuppressionStop,{_targetgroup,_targetgroupname},SuppressionEndTime)
+local startAt
+if farshot then
+startAt=(not tracked)and(now+_tti-self.StayActive)or nil
+elseif tracked then
+startAt=now+delay
+else
+startAt=now+math.min(delay,math.floor(_tti/2))
+end
+rec={
+group=_targetgroup,
+name=_targetgroupname,
+attacker=SEADGroup,
+started=false,
+stopped=false,
+weapons={},
+startAt=startAt,
+endAt=endAt,
+}
+self.SuppressionState[_targetgroupname]=rec
 self.SuppressedGroups[_targetgroupname]=true
+if tracked then self:_AddWeapon(rec,Weapon,info)end
+self:_Watchdog(rec)
+local SuppressionStartTime=startAt or(now+_tti-self.StayActive)
+local SuppressionEndTime=now+_tti+self.Padding
+self:T(string.format("*** SEAD - %s | Parameters TTI %ds | Reaction %ds | far %s | tracked %s",_targetgroupname,_tti,delay,tostring(farshot),tostring(tracked)))
 if self.UseCallBack then
-local object=self.CallBack
-object:SeadSuppressionPlanned(_targetgroup,_targetgroupname,SuppressionStartTime,SuppressionEndTime,SEADGroup)
-end
-end
-end
-end
+self.CallBack:SeadSuppressionPlanned(_targetgroup,_targetgroupname,SuppressionStartTime,SuppressionEndTime,SEADGroup)
 end
 return self
 end
@@ -38557,17 +38706,18 @@ local WeaponWrapper=WEAPON:New(EventData.Weapon)
 self:T("*** SEAD - Missile Launched = "..SEADWeaponName)
 self:T('*** SEAD - Weapon Match')
 if self.WeaponTrack==true then
-WeaponWrapper:SetFuncTrack(function(weapon)env.info(string.format("*** Weapon Speed: %d m/s",weapon:GetSpeed()or-1))end)
-WeaponWrapper:StartTrack(0.1)
-WeaponWrapper:StopTrack(30)
+local DebugWrapper=WEAPON:New(EventData.Weapon)
+DebugWrapper:SetFuncTrack(function(weapon)env.info(string.format("*** Weapon Speed: %d m/s",weapon:GetSpeed()or-1))end)
+DebugWrapper:StartTrack(0.1)
+DebugWrapper:StopTrack(30)
 end
 local _targetskill="Random"
 local _targetgroupname="none"
 local _target=EventData.Weapon:getTarget()
 if not _target or self.debug then
 self:E("***** SEAD - No target data for "..(SEADWeaponName or"None"))
-if string.find(SEADWeaponName,"AGM_88",1,true)or string.find(SEADWeaponName,"AGM_154",1,true)then
-self:T("**** Tracking AGM-88/154 with no target data.")
+if string.find(SEADWeaponName,"AGM_88",1,true)or string.find(SEADWeaponName,"AGM_154",1,true)or string.find(SEADWeaponName,"AGM_45",1,true)then
+self:T("**** Tracking AGM-45/88/154 with no target data.")
 local pos0=SEADPlane:GetCoordinate()
 local fheight=SEADPlane:GetHeight()
 self:__CalculateHitZone(20,SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
@@ -38590,9 +38740,10 @@ _targetskill=_targetUnit:GetSkill()
 end
 elseif targetcat==Object.Category.STATIC then
 self:T("*** Target Category STATIC")
-local seadset=SET_GROUP:New():FilterPrefixes(self.SEADGroupPrefixes):FilterOnce()
 local targetpoint=_target:getPoint()or{x=0,y=0,z=0}
 local tgtcoord=COORDINATE:NewFromVec3(targetpoint)
+local tgtzone=ZONE_RADIUS:New("SEAD Static Target",tgtcoord:GetVec2(),self.StaticTargetRadius,true)
+local seadset=SET_GROUP:New():FilterPrefixes(self.SEADGroupPrefixes):FilterZones({tgtzone}):FilterOnce()
 local tgtgrp=seadset:FindNearestGroupFromPointVec2(tgtcoord)
 if tgtgrp and tgtgrp:IsAlive()then
 _targetgroup=tgtgrp
