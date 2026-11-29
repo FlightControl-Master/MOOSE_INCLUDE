@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-11-28T14:16:21+01:00-b31e2a93b3328ea0c14b3cca1f6669e8cc895982 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-11-29T11:46:15+01:00-d5603f458913ccee6396cf915c0fc659e549d818 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -20778,7 +20778,7 @@ end
 function SPAWN:NewFromTemplate(SpawnTemplate,SpawnTemplatePrefix,SpawnAliasPrefix,NoMooseNamingPostfix)
 local self=BASE:Inherit(self,BASE:New())
 if SpawnTemplatePrefix==nil or SpawnTemplatePrefix==""then
-BASE:I("ERROR: in function NewFromTemplate, required parameter SpawnTemplatePrefix is not set")
+BASE:E("ERROR: in function NewFromTemplate, required parameter SpawnTemplatePrefix is not set")
 return nil
 end
 if SpawnTemplate then
@@ -20900,8 +20900,8 @@ if num==nil or num<1 then
 self:E("WARNING - STN "..tostring(Octal).." is not valid!")
 return self
 end
-if _DATABASE.STNS[num]~=nil then
-self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for ".._DATABASE.STNS[Octal])
+if _DATABASE.STNS[tonumber(Octal)]~=nil then
+self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.STNS[tonumber(Octal)]))
 end
 return self
 end
@@ -20912,8 +20912,8 @@ if num==nil or num<1 then
 self:E("WARNING - SADL "..tostring(Octal).." is not valid!")
 return self
 end
-if _DATABASE.SADL[num]~=nil then
-self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for ".._DATABASE.SADL[Octal])
+if _DATABASE.SADL[tonumber(Octal)]~=nil then
+self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.SADL[tonumber(Octal)]))
 end
 return self
 end
@@ -21059,12 +21059,32 @@ self.SpawnInitCallSignID=ID or 1
 self.SpawnInitCallSignMinor=Minor or 1
 self.SpawnInitCallSignMajor=Major or 1
 self.SpawnInitCallSignName=string.lower(Name):gsub("^%l",string.upper)
+for _,SpawnGroup in pairs(self.SpawnGroups or{})do
+if SpawnGroup.SpawnTemplate and not SpawnGroup.Spawned then
+self:_ApplyInitCallSign(SpawnGroup.SpawnTemplate)
+end
+end
 return self
+end
+function SPAWN:_ApplyInitCallSign(SpawnTemplate)
+for UnitID=1,#SpawnTemplate.units do
+local Callsign=SpawnTemplate.units[UnitID].callsign
+if Callsign and type(Callsign)~="number"then
+local name=string.format("%s%d%d",self.SpawnInitCallSignName,self.SpawnInitCallSignMajor,self.SpawnInitCallSignMinor)
+Callsign[1]=self.SpawnInitCallSignID
+Callsign[2]=self.SpawnInitCallSignMajor
+Callsign[3]=self.SpawnInitCallSignMinor
+Callsign["name"]=name
+Callsign[4]=name
+self:T({"InitCallSign applied",SpawnTemplate.name,Callsign})
+end
+end
 end
 function SPAWN:InitCallSignRed(ID)
 self.SpawnInitCallSign=true
 self.SpawnInitCallSignID=ID or 100
 self.SpawnInitCallSignRED=true
+return self
 end
 function SPAWN:InitPositionCoordinate(Coordinate)
 self:InitPositionVec2(Coordinate:GetVec2())
@@ -22156,13 +22176,13 @@ SpawnTemplate=UTILS.DeepCopy(_DATABASE.Templates.Groups[SpawnTemplatePrefix].Tem
 if SpawnTemplate==nil then
 error('No Template returned for SpawnTemplatePrefix = '..SpawnTemplatePrefix)
 end
-self:T3({SpawnTemplate})
+self:T({SpawnTemplate})
 return SpawnTemplate
 end
 function SPAWN:_Prepare(SpawnTemplatePrefix,SpawnIndex)
 local SpawnTemplate
 if self.TweakedTemplate~=nil and self.TweakedTemplate==true then
-BASE:I("WARNING: You are using a tweaked template.")
+self:T("WARNING: You are using a tweaked template.")
 SpawnTemplate=self.SpawnTemplate
 if self.MooseNameing==true then
 SpawnTemplate.name=self:SpawnGroupName(SpawnIndex)
@@ -22252,9 +22272,9 @@ end
 end
 for UnitID=1,#SpawnTemplate.units do
 SpawnTemplate.units[UnitID].callsign[1]=callsignnr
-SpawnTemplate.units[UnitID].callsign[2]=UnitID
-SpawnTemplate.units[UnitID].callsign[3]="1"
-SpawnTemplate.units[UnitID].callsign["name"]=tostring(callsignname)..tostring(UnitID).."1"
+SpawnTemplate.units[UnitID].callsign[2]=1
+SpawnTemplate.units[UnitID].callsign[3]=UnitID
+SpawnTemplate.units[UnitID].callsign["name"]=tostring(callsignname).."1"..tostring(UnitID)
 end
 else
 for UnitID=1,#SpawnTemplate.units do
@@ -22262,34 +22282,26 @@ SpawnTemplate.units[UnitID].callsign=math.random(1,999)
 end
 end
 end
-if self.SpawnInitCallSign then
+if self.SpawnInitCallSign==true then
 if self.SpawnInitCallSignRED==true then
 for UnitID=1,#SpawnTemplate.units do
 SpawnTemplate.units[UnitID].callsign=self.SpawnInitCallSignID
 self.SpawnInitCallSignID=self.SpawnInitCallSignID+1
 end
 else
-for UnitID=1,#SpawnTemplate.units do
-local Callsign=SpawnTemplate.units[UnitID].callsign
-if Callsign and type(Callsign)~="number"then
-SpawnTemplate.units[UnitID].callsign[1]=self.SpawnInitCallSignID
-SpawnTemplate.units[UnitID].callsign[2]=self.SpawnInitCallSignMinor
-SpawnTemplate.units[UnitID].callsign[3]=self.SpawnInitCallSignMajor
-SpawnTemplate.units[UnitID].callsign["name"]=string.format("%s%d%d",self.SpawnInitCallSignName,self.SpawnInitCallSignMinor,self.SpawnInitCallSignMajor)
-end
-end
+self:_ApplyInitCallSign(SpawnTemplate)
 end
 end
 for UnitID=1,#SpawnTemplate.units do
 local Callsign=SpawnTemplate.units[UnitID].callsign
 if Callsign then
-if type(Callsign)~="number"and not self.SpawnInitCallSign then
-Callsign[2]=((SpawnIndex-1)%10)+1
-local CallsignName=SpawnTemplate.units[UnitID].callsign["name"]
-CallsignName=string.match(CallsignName,"^(%a+)")
-local CallsignLen=CallsignName:len()
-SpawnTemplate.units[UnitID].callsign[2]=UnitID
-SpawnTemplate.units[UnitID].callsign["name"]=CallsignName:sub(1,CallsignLen)..SpawnTemplate.units[UnitID].callsign[2]..SpawnTemplate.units[UnitID].callsign[3]
+if type(Callsign)~="number"and self.SpawnInitCallSign~=true then
+local CallsignName=string.match(Callsign["name"]or"","^(%a+)")
+Callsign[2]=Callsign[2]or 1
+Callsign[3]=UnitID
+if CallsignName then
+Callsign["name"]=CallsignName..Callsign[2]..Callsign[3]
+end
 elseif type(Callsign)=="number"and self.SpawnInitCallSignRED~=true then
 SpawnTemplate.units[UnitID].callsign=Callsign+SpawnIndex
 end
@@ -22309,8 +22321,7 @@ SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16=string.format("%05d",octal)
 else
 if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16)~=nil then
 local octal=SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16
-local num=UTILS.OctalToDecimal(octal)
-if _DATABASE.STNS[num]~=nil or UnitID>1 then
+if _DATABASE.STNS[tonumber(octal)]~=nil or UnitID>1 then
 octal=_DATABASE:GetNextSTN(octal,SpawnTemplate.units[UnitID].name)
 end
 SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16=string.format("%05d",octal)
@@ -22330,9 +22341,8 @@ SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN=string.format("%04d",octal)
 else
 if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN)~=nil then
 local octal=SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
-local num=UTILS.OctalToDecimal(octal)
-self.SpawnInitSADL=num
-if _DATABASE.SADL[num]~=nil or UnitID>1 then
+self.SpawnInitSADL=tonumber(octal)
+if _DATABASE.SADL[tonumber(octal)]~=nil or UnitID>1 then
 octal=_DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
 end
 SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN=string.format("%04d",octal)
