@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-01T13:53:46+01:00-9df793d093328c42e37176c6d06c12c24eb720cd ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-01T14:55:34+01:00-345ca4ef5fdf2065d46b84ec6f9c0a5515b3ec96 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -2621,6 +2621,10 @@ end
 function UTILS.LLDMSstringToDD(DMS)
 local sign,degrees,minutes,seconds,hemisphere=DMS:match(
 [[^%s*([+-]?)(%d+)%s*°%s*(%d+)%s*'%s*(%d+%.?%d*)%s*"%s*([NSEWnsew]?)%s*$]])
+if not degrees then
+sign,degrees,minutes,seconds,hemisphere=DMS:match(
+[[^%s*([+-]?)(%d+):(%d+):(%d+%.?%d*)%s*([NSEWnsew]?)%s*$]])
+end
 assert(degrees and(sign==""or hemisphere==""),string.format("UTILS.LLDMSstringToDD: Expected a DMS coordinate with an optional sign or hemisphere suffix, got %s.",tostring(DMS)))
 local angle=tonumber(degrees)+tonumber(minutes)/60+tonumber(seconds)/3600
 hemisphere=hemisphere:upper()
@@ -18057,7 +18061,7 @@ function COORDINATE:NewFromLLDD(latitude,longitude,altitude)
 local vec3=coord.LLtoLO(latitude,longitude)
 local _coord=self:NewFromVec3(vec3)
 if altitude==nil then
-_coord.y=self:GetLandHeight()
+_coord.y=_coord:GetLandHeight()
 else
 _coord.y=altitude
 end
@@ -18555,14 +18559,14 @@ self.z=z
 return self
 end
 function COORDINATE:GetAlt()
-return self.y~=0 or land.getHeight({x=self.x,y=self.z})
+return self.y
 end
 function COORDINATE:SetAlt(Altitude)
 self.y=Altitude or land.getHeight({x=self.x,y=self.z})
 return self
 end
 function COORDINATE:AddAlt(Altitude)
-self.y=land.getHeight({x=self.x,y=self.z})+Altitude or 0
+self.y=land.getHeight({x=self.x,y=self.z})+(Altitude or 0)
 return self
 end
 function COORDINATE:GetRandomPointVec2InRadius(OuterRadius,InnerRadius)
@@ -50141,13 +50145,12 @@ local _flat="%d+:%d+:%d+%s*[N,S]"
 local _flon="%d+:%d+:%d+%s*[W,E]"
 local _lat=keyphrase:match(_flat)
 local _lon=keyphrase:match(_flon)
-self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS",_lat,_lon))
+self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS",tostring(_lat),tostring(_lon)))
 if _lat and _lon then
-local _latitude,_longitude=self:_LLDMS2DD(_lat,_lon)
+local _latitude=UTILS.LLDMSstringToDD(_lat)
+local _longitude=UTILS.LLDMSstringToDD(_lon)
 self:T2(self.lid..string.format("Key LLDMS: lat=%.3f, long=%.3f  format=DD",_latitude,_longitude))
-if _latitude and _longitude then
 assignment.coord=COORDINATE:NewFromLLDD(_latitude,_longitude)
-end
 end
 end
 end
@@ -50605,40 +50608,6 @@ function ARTY:_MoveInfo(move)
 self:F3(move)
 local _clock=self:_SecondsToClock(move.time)
 return string.format("%s: time=%s, speed=%d, onroad=%s, cancel=%s",move.name,_clock,move.speed,tostring(move.onroad),tostring(move.cancel))
-end
-function ARTY:_LLDMS2DD(l1,l2)
-self:F2(l1,l2)
-local _latlong={l1,l2}
-local _latitude=nil
-local _longitude=nil
-for _,ll in pairs(_latlong)do
-local _format="%d+:%d+:%d+"
-local _ldms=ll:match(_format)
-if _ldms then
-local _dms=self:_split(_ldms,":")
-local _deg=tonumber(_dms[1])
-local _min=tonumber(_dms[2])
-local _sec=tonumber(_dms[3])
-local function DMS2DD(d,m,s)
-return d+m/60+s/3600
-end
-if ll:match("N")then
-_latitude=DMS2DD(_deg,_min,_sec)
-elseif ll:match("S")then
-_latitude=-DMS2DD(_deg,_min,_sec)
-elseif ll:match("W")then
-_longitude=-DMS2DD(_deg,_min,_sec)
-elseif ll:match("E")then
-_longitude=DMS2DD(_deg,_min,_sec)
-end
-local text=string.format("DMS %02d Deg %02d min %02d sec",_deg,_min,_sec)
-self:T2(self.lid..text)
-end
-end
-local text=string.format("\nLatitude  %s",tostring(_latitude))
-text=text..string.format("\nLongitude %s",tostring(_longitude))
-self:T2(self.lid..text)
-return _latitude,_longitude
 end
 function ARTY:_SecondsToClock(seconds)
 self:F3({seconds=seconds})
@@ -112921,17 +112890,17 @@ end
 function OPSGROUP:RemoveWaypoint(wpindex)
 if self.waypoints then
 local wp=self:GetWaypoint(wpindex)
+if not wp then
+self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%s as it does not exist! N=%d waypoints",tostring(wpindex),#self.waypoints))
+return self
+end
 local istemp=wp.temp or wp.detour or wp.astar or wp.missionUID
 local N=#self.waypoints
 if N==1 then
 self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%d! It is the only waypoint and a group needs at least ONE waypoint",wpindex))
 return self
 end
-if wpindex>N then
-self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%d as there are only N=%d waypoints!",wpindex,N))
-return self
-end
-if wp and wp.marker then
+if wp.marker then
 wp.marker:Remove()
 end
 table.remove(self.waypoints,wpindex)

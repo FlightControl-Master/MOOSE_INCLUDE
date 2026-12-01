@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-01T13:53:46+01:00-9df793d093328c42e37176c6d06c12c24eb720cd ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-01T14:55:34+01:00-345ca4ef5fdf2065d46b84ec6f9c0a5515b3ec96 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -3139,6 +3139,7 @@ end
 
 --- Convert a latitude or longitude in degrees, minutes, and seconds (DMS) to decimal degrees (DD).
 -- The expected format is `[sign]D°M'S"[hemisphere]`, for example `42° 24' 14.3"N`, `-043°15'00"` or the output of @{#UTILS.tostringLL}.
+-- The colon format `[sign]D:M:S[hemisphere]`, for example `41:51:00N` or `041:47:58 E`, is accepted as well.
 -- Spaces between the parts are optional and seconds may have decimals. Use either a leading sign or a trailing hemisphere letter (N, S, E, W, also lowercase), not both.
 -- @param #string DMS The coordinate in DMS.
 -- @return #number The coordinate in decimal degrees. South and West are negative.
@@ -3147,6 +3148,12 @@ function UTILS.LLDMSstringToDD(DMS)
   -- Captures: sign, degrees, minutes, seconds, hemisphere.
   local sign, degrees, minutes, seconds, hemisphere=DMS:match(
     [[^%s*([+-]?)(%d+)%s*°%s*(%d+)%s*'%s*(%d+%.?%d*)%s*"%s*([NSEWnsew]?)%s*$]])
+
+  -- Colon format.
+  if not degrees then
+    sign, degrees, minutes, seconds, hemisphere=DMS:match(
+      [[^%s*([+-]?)(%d+):(%d+):(%d+%.?%d*)%s*([NSEWnsew]?)%s*$]])
+  end
   assert(degrees and (sign=="" or hemisphere==""), string.format("UTILS.LLDMSstringToDD: Expected a DMS coordinate with an optional sign or hemisphere suffix, got %s.", tostring(DMS)))
 
   local angle=tonumber(degrees)+tonumber(minutes)/60+tonumber(seconds)/3600
@@ -33850,7 +33857,7 @@ do -- COORDINATE
 
     -- Adjust height
     if altitude==nil then
-      _coord.y=self:GetLandHeight()
+      _coord.y=_coord:GetLandHeight()
     else
       _coord.y=altitude
     end
@@ -34797,11 +34804,12 @@ do -- COORDINATE
     return self
   end
 
-  --- Return the altitude (height) of the land at the COORDINATE.
+  --- Return the stored altitude of the COORDINATE above sea level.
+  -- Use @{#COORDINATE.GetLandHeight}() for the terrain elevation.
   -- @param #COORDINATE self
-  -- @return #number The land altitude.
+  -- @return #number Stored altitude in meters, including zero or negative values.
   function COORDINATE:GetAlt()
-    return self.y ~= 0 or land.getHeight( { x = self.x, y = self.z } )
+    return self.y
   end
 
   --- Set the altitude of the COORDINATE.
@@ -34813,12 +34821,12 @@ do -- COORDINATE
     return self
   end
 
-  --- Add to the current land height an altitude.
+  --- Set the altitude to the terrain elevation plus an offset.
   -- @param #COORDINATE self
-  -- @param #number Altitude The Altitude to add. If nothing (nil) is given, then the current land altitude is set.
+  -- @param #number Altitude (Optional) Offset above ground in meters. Default 0, which sets the land height.
   -- @return #COORDINATE
   function COORDINATE:AddAlt( Altitude )
-    self.y = land.getHeight( { x = self.x, y = self.z } ) + Altitude or 0
+    self.y = land.getHeight( { x = self.x, y = self.z } ) + ( Altitude or 0 )
     return self
   end
 
@@ -100213,18 +100221,17 @@ function ARTY:_Markertext(text)
       local _flon = "%d+:%d+:%d+%s*[W,E]"
       local _lat=keyphrase:match(_flat)
       local _lon=keyphrase:match(_flon)
-      self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS", _lat,_lon))
+      self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS", tostring(_lat), tostring(_lon)))
 
       if _lat and _lon then
 
         -- Convert DMS string to DD numbers format.
-        local _latitude, _longitude=self:_LLDMS2DD(_lat, _lon)
+        local _latitude=UTILS.LLDMSstringToDD(_lat)
+        local _longitude=UTILS.LLDMSstringToDD(_lon)
         self:T2(self.lid..string.format("Key LLDMS: lat=%.3f, long=%.3f  format=DD", _latitude,_longitude))
 
         -- Convert LL to coordinate object.
-        if _latitude and _longitude then
-          assignment.coord=COORDINATE:NewFromLLDD(_latitude,_longitude)
-        end
+        assignment.coord=COORDINATE:NewFromLLDD(_latitude,_longitude)
 
       end
     end
@@ -101037,66 +101044,6 @@ function ARTY:_MoveInfo(move)
   self:F3(move)
   local _clock=self:_SecondsToClock(move.time)
   return string.format("%s: time=%s, speed=%d, onroad=%s, cancel=%s", move.name, _clock, move.speed, tostring(move.onroad), tostring(move.cancel))
-end
-
---- Convert Latitude and Lontigude from DMS to DD.
--- @param #ARTY self
--- @param #string l1 Latitude or longitude as string in the format DD:MM:SS N/S/W/E
--- @param #string l2 Latitude or longitude as string in the format DD:MM:SS N/S/W/E
--- @return #number Latitude in decimal degree format.
--- @return #number Longitude in decimal degree format.
-function ARTY:_LLDMS2DD(l1,l2)
-  self:F2(l1,l2)
-
-  -- Make an array of lat and long.
-  local _latlong={l1,l2}
-
-  local _latitude=nil
-  local _longitude=nil
-
-  for _,ll in pairs(_latlong) do
-
-    -- Format is expected as "DD:MM:SS" or "D:M:S".
-    local _format = "%d+:%d+:%d+"
-    local _ldms=ll:match(_format)
-
-    if _ldms then
-
-      -- Split DMS to degrees, minutes and seconds.
-      local _dms=self:_split(_ldms, ":")
-      local _deg=tonumber(_dms[1])
-      local _min=tonumber(_dms[2])
-      local _sec=tonumber(_dms[3])
-
-      -- Convert DMS to DD.
-      local function DMS2DD(d,m,s)
-       return d+m/60+s/3600
-      end
-
-      -- Detect with hemisphere is meant.
-      if ll:match("N") then
-        _latitude=DMS2DD(_deg,_min,_sec)
-      elseif ll:match("S") then
-        _latitude=-DMS2DD(_deg,_min,_sec)
-      elseif ll:match("W") then
-        _longitude=-DMS2DD(_deg,_min,_sec)
-      elseif ll:match("E") then
-        _longitude=DMS2DD(_deg,_min,_sec)
-      end
-
-      -- Debug text.
-      local text=string.format("DMS %02d Deg %02d min %02d sec",_deg,_min,_sec)
-      self:T2(self.lid..text)
-
-    end
-  end
-
-  -- Debug text.
-  local text=string.format("\nLatitude  %s", tostring(_latitude))
-  text=text..string.format("\nLongitude %s", tostring(_longitude))
-  self:T2(self.lid..text)
-
-  return _latitude,_longitude
 end
 
 --- Convert time in seconds to hours, minutes and seconds.
@@ -225034,7 +224981,7 @@ function OPSGROUP:RemoveWaypointByID(uid)
   return self
 end
 
---- Remove a waypoint.
+--- Remove a waypoint. A missing waypoint or the only remaining waypoint leaves the route unchanged.
 -- @param #OPSGROUP self
 -- @param #number wpindex Waypoint number.
 -- @return #OPSGROUP self
@@ -225042,8 +224989,12 @@ function OPSGROUP:RemoveWaypoint(wpindex)
 
   if self.waypoints then
 
-    -- The waypoitn to be removed.
+    -- The waypoint to be removed.
     local wp=self:GetWaypoint(wpindex)
+    if not wp then
+      self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%s as it does not exist! N=%d waypoints", tostring(wpindex), #self.waypoints))
+      return self
+    end
 
     -- Is this a temporary waypoint.
     local istemp=wp.temp or wp.detour or wp.astar or wp.missionUID
@@ -225057,14 +225008,8 @@ function OPSGROUP:RemoveWaypoint(wpindex)
       return self
     end
 
-    -- Check that wpindex is not larger than the number of waypoints in the table.
-    if wpindex>N then
-      self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%d as there are only N=%d waypoints!", wpindex, N))
-      return self
-    end
-
     -- Remove waypoint marker.
-    if wp and wp.marker then
+    if wp.marker then
       wp.marker:Remove()
     end
 
