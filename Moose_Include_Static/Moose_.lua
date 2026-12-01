@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-01T14:55:34+01:00-345ca4ef5fdf2065d46b84ec6f9c0a5515b3ec96 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-01T18:46:19+01:00-94d6c3126bd56a2fa584b2889cf78bbd378b2951 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -22984,11 +22984,14 @@ ClassName="TIMER",
 lid=nil,
 }
 _TIMERID=0
-TIMER.version="0.2.0"
+TIMER.version="0.3.0"
 function TIMER:New(Function,...)
 local self=BASE:Inherit(self,BASE:New())
 self.func=Function
-self.para=arg or{}
+self.para={n=select("#",...),...}
+self.call=function()
+return self.func(unpack(self.para,1,self.para.n))
+end
 self.ncalls=0
 self.isrunning=false
 _TIMERID=_TIMERID+1
@@ -22997,14 +23000,18 @@ self.lid=string.format("TIMER UID=%d | ",self.uid)
 return self
 end
 function TIMER:Start(Tstart,dT,Duration)
+if self.tid then
+self:Stop()
+end
+self.ncalls=0
+self.generation=(self.generation or 0)+1
 local Tnow=timer.getTime()
 self.Tstart=Tstart and Tnow+math.max(Tstart,0.001)or Tnow+0.001
-self.dT=dT
-if Duration then
-self.Tstop=self.Tstart+Duration
-end
-self.tid=timer.scheduleFunction(self._Function,self,self.Tstart)
-self.lid=string.format("TIMER UID=%d/%d | ",self.uid,self.tid)
+self:SetTimeInterval(dT)
+self.Tstop=Duration and self.Tstart+Duration or nil
+self.Tnext=self.Tstart
+self.stopPending=false
+self:_Schedule(self.Tstart)
 self.isrunning=true
 self:T(self.lid..string.format("Starting Timer in %.3f sec, dT=%s, Tstop=%s",self.Tstart-Tnow,tostring(self.dT),tostring(self.Tstop)))
 return self
@@ -23018,6 +23025,17 @@ end
 function TIMER:Stop(Delay)
 if Delay and Delay>0 then
 self.Tstop=timer.getTime()+Delay
+if self.isrunning and self.tid then
+if self:_IsAfterStop(self.Tnext)then
+self:T(self.lid..string.format("Delayed stop at %.3f before next call at %.3f",self.Tstop,self.Tnext))
+self.stopPending=true
+self:_Reschedule(self.Tstop)
+elseif self.stopPending then
+self:T(self.lid..string.format("Delayed stop moved to %.3f after next call at %.3f",self.Tstop,self.Tnext))
+self.stopPending=false
+self:_Reschedule(self.Tnext)
+end
+end
 else
 if self.tid then
 self:T(self.lid..string.format("Stopping timer by removing timer function after %d calls!",self.ncalls))
@@ -23031,6 +23049,7 @@ self:T2(self.lid..string.format("Stopped timer!"))
 else
 self:E(self.lid..string.format("WARNING: Could not remove timer function! isrunning=%s",tostring(self.isrunning)))
 end
+self.tid=nil
 self.isrunning=false
 end
 end
@@ -23041,31 +23060,86 @@ self.ncallsMax=Nmax
 return self
 end
 function TIMER:SetTimeInterval(dT)
-self.dT=dT
+self.dT=dT and math.max(dT,0.001)or nil
 return self
 end
 function TIMER:IsRunning()
 return self.isrunning
 end
+function TIMER._ErrorHandler(message)
+if BASE.Debug and BASE.Debug.traceback then
+return BASE.Debug.traceback(tostring(message),2)
+end
+return tostring(message)
+end
+function TIMER:_Schedule(time)
+local token=(self.nativeToken or 0)+1
+self.nativeToken=token
+local function run(owner,t)
+if owner.nativeToken~=token or not owner.isrunning then
+return nil
+end
+return owner:_Function(t)
+end
+self.tid=timer.scheduleFunction(run,self,time)
+self.lid=string.format("TIMER UID=%d/%d | ",self.uid,self.tid)
+end
+function TIMER:_Reschedule(time)
+pcall(timer.removeFunction,self.tid)
+self:_Schedule(time)
+end
+function TIMER:_IsAfterStop(time)
+return self.Tstop~=nil and time>self.Tstop+0.00001
+end
 function TIMER:_Function(time)
-self.func(unpack(self.para))
+if self.stopPending then
+self:T(self.lid..string.format("Stop time %.3f reached ==> Stopping timer after %d function calls",self.Tstop or time,self.ncalls))
+self:Stop()
+return nil
+end
+if self:_IsAfterStop(time)then
+self:T(self.lid..string.format("Stop time %.3f before call at %.3f ==> Stopping timer after %d function calls",self.Tstop,time,self.ncalls))
+self:Stop()
+return nil
+end
+local generation=self.generation
+local lid=self.lid
+local ncalls=self.ncalls
+local ok,message=xpcall(self.call,TIMER._ErrorHandler)
+if not ok then
+env.error(lid..string.format("ERROR in timer function after %d completed calls: %s",ncalls,tostring(message)))
+if self.generation==generation and self.isrunning then
+self:Stop()
+end
+return nil
+end
+if self.generation~=generation or not self.isrunning then
+return nil
+end
 self.ncalls=self.ncalls+1
 local Tnext=self.dT and time+self.dT or nil
 local stopme=false
 if Tnext==nil then
 self:T(self.lid..string.format("No next time as dT=nil ==> Stopping timer after %d function calls",self.ncalls))
 stopme=true
-elseif self.Tstop and Tnext>self.Tstop then
-self:T(self.lid..string.format("Stop time passed %.3f > %.3f ==> Stopping timer after %d function calls",Tnext,self.Tstop,self.ncalls))
-stopme=true
 elseif self.ncallsMax and self.ncalls>=self.ncallsMax then
 self:T(self.lid..string.format("Max function calls Nmax=%d reached ==> Stopping timer after %d function calls",self.ncallsMax,self.ncalls))
+stopme=true
+elseif self:_IsAfterStop(Tnext)then
+if self.Tstop>time+0.00001 then
+self:T(self.lid..string.format("Next call %.3f after stop time %.3f ==> Stopping timer at the stop time after %d function calls",Tnext,self.Tstop,self.ncalls))
+self.stopPending=true
+self.Tnext=Tnext
+return self.Tstop
+end
+self:T(self.lid..string.format("Stop time passed %.3f > %.3f ==> Stopping timer after %d function calls",Tnext,self.Tstop,self.ncalls))
 stopme=true
 end
 if stopme then
 self:Stop()
 return nil
 else
+self.Tnext=Tnext
 return Tnext
 end
 end
