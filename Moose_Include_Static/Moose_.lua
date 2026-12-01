@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-11-29T11:46:15+01:00-d5603f458913ccee6396cf915c0fc659e549d818 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-01T13:53:46+01:00-9df793d093328c42e37176c6d06c12c24eb720cd ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -2617,6 +2617,17 @@ return hPa*0.7500615613030
 end
 UTILS.kg2lbs=function(kg)
 return kg*2.20462
+end
+function UTILS.LLDMSstringToDD(DMS)
+local sign,degrees,minutes,seconds,hemisphere=DMS:match(
+[[^%s*([+-]?)(%d+)%s*°%s*(%d+)%s*'%s*(%d+%.?%d*)%s*"%s*([NSEWnsew]?)%s*$]])
+assert(degrees and(sign==""or hemisphere==""),string.format("UTILS.LLDMSstringToDD: Expected a DMS coordinate with an optional sign or hemisphere suffix, got %s.",tostring(DMS)))
+local angle=tonumber(degrees)+tonumber(minutes)/60+tonumber(seconds)/3600
+hemisphere=hemisphere:upper()
+if sign=="-"or hemisphere=="S"or hemisphere=="W"then
+angle=-angle
+end
+return angle
 end
 UTILS.tostringLL=function(lat,lon,acc,DMS)
 local latHemi,lonHemi
@@ -24146,56 +24157,36 @@ local vector=VECTOR:New(Vec.x,Vec.y,Vec.z)
 return vector
 end
 function VECTOR:NewFromPolar(r,phi)
-local Phi=math.rad(phi)
-local x=r*math.cos(phi)
-local y=r*math.sin(phi)
-local v=VECTOR:New(x,y)
-return self
+local heading=math.rad(phi)
+local x=r*math.cos(heading)
+local z=r*math.sin(heading)
+return VECTOR:New(x,0,z)
 end
 function VECTOR:NewFromSpherical(r,theta,phi)
-local sinPhi=math.sin(math.rad(phi))
-local cosPhi=math.cos(math.rad(phi))
-local sinTheta=math.sin(math.rad(theta))
-local cosTheta=math.cos(math.rad(theta))
-local x=r*sinTheta*cosPhi
-local y=r*sinTheta*sinPhi
-local z=r*cosTheta
-local v=VECTOR:New(x,y,z)
-return self
+local polarAngle=math.rad(theta)
+local heading=math.rad(phi)
+local horizontalDistance=r*math.sin(polarAngle)
+local x=horizontalDistance*math.cos(heading)
+local y=r*math.cos(polarAngle)
+local z=horizontalDistance*math.sin(heading)
+return VECTOR:New(x,y,z)
 end
 function VECTOR:NewDirectionalVector(a,b)
 local x=b.x-a.x
-local y
-local z
 if a.z and b.z then
-y=b.y-a.y
-z=b.z-a.z
-elseif b.z then
-y=b.y-0
-z=b.z-a.y
-elseif a.z then
-y=0-a.y
-z=b.y-a.z
-else
-y=b.y-a.y
-z=nil
+return VECTOR:New(x,b.y-a.y,b.z-a.z)
 end
-local c=VECTOR:New(x,y,z)
-return c
+return VECTOR:New(x,(b.z or b.y)-(a.z or a.y))
 end
 function VECTOR:NewFromLLDD(Latitude,Longitude,Altitude)
 local vec3=coord.LLtoLO(Latitude,Longitude)
-self=VECTOR:NewFromVec(vec3)
-if Altitude then
-self.y=Altitude
-end
-return self
+local vector=VECTOR:NewFromVec(vec3)
+return vector:SetY(Altitude)
 end
 function VECTOR:NewFromLLDMS(Latitude,Longitude,Altitude)
-local lat=UTILS.LLDMSstringToDD(Latitude)
-local lon=UTILS.LLDMSstringToDD(Longitude)
-self=VECTOR:NewFromLLDD(lat,lon,Altitude)
-return self
+local latitude=UTILS.LLDMSstringToDD(Latitude)
+local longitude=UTILS.LLDMSstringToDD(Longitude)
+return VECTOR:NewFromLLDD(latitude,longitude,Altitude)
 end
 function VECTOR:GetVec2()
 local vec={x=self.x,y=self.z}
@@ -24262,14 +24253,9 @@ local l=math.sqrt(self.x*self.x+self.y*self.y+self.z*self.z)
 return l
 end
 function VECTOR:GetHeading(To360)
-local heading=math.atan2(self.z,self.x)
-heading=math.deg(heading)
+local heading=math.deg(math.atan2(self.z,self.x))
 if To360==nil or To360==true then
 heading=UTILS.AdjustHeading360(heading)
-else
-if heading==360.0 then
-heading=0.0
-end
 end
 return heading
 end
@@ -24296,18 +24282,15 @@ local mgrs=coord.LLtoMGRS(lat,long)
 return mgrs
 end
 function VECTOR:GetHeadingDelta(Vector)
-local h1=self:GetHeading(false)
-local h2=Vector:GetHeading(false)
-local delta=h2-h1
-return delta
+local fromHeading=self:GetHeading(false)
+local toHeading=Vector:GetHeading(false)
+local delta=toHeading-fromHeading
+return(delta+180)%360-180
 end
 function VECTOR:GetIntermediateVector(Vector,Fraction)
-local f=Fraction or 0.5
-local vec=self:GetDirectionalVectorTo(Vector)
-local length=vec:GetLength()
-vec:SetLength(f*length)
-vec=self+vec
-return vec
+local fraction=Fraction or 0.5
+local offset=self:GetDirectionalVectorTo(Vector)*fraction
+return self+offset
 end
 function VECTOR:SetLength(Length)
 self:Normalize()
@@ -24360,13 +24343,14 @@ end
 return dot
 end
 function VECTOR:Rot(Vec)
-local dot=self.x*Vec.x
-if Vec.z then
-dot=dot+self.y*Vec.y+self.z*Vec.z
-else
-dot=dot+self.z*Vec.y
+local vx,vy,vz=Vec.x,Vec.y,Vec.z
+if vz==nil then
+vy,vz=0,vy
 end
-return dot
+local x=self.y*vz-self.z*vy
+local y=self.z*vx-self.x*vz
+local z=self.x*vy-self.y*vx
+return VECTOR:New(x,y,z)
 end
 function VECTOR:Copy()
 local c=VECTOR:New(self.x,self.y,self.z)
@@ -24419,9 +24403,7 @@ end
 end
 function VECTOR:ToStringMGRS(Settings)
 local MGRS_Accuracy=Settings and Settings.MGRS_Accuracy or _SETTINGS.MGRS_Accuracy
-local lat,lon=coord.LOtoLL(self:GetVec3())
-local MGRS=coord.LLtoMGRS(lat,lon)
-local text="MGRS "..UTILS.tostringMGRS(MGRS,MGRS_Accuracy)
+local text="MGRS "..UTILS.tostringMGRS(self:GetMGRS(),MGRS_Accuracy)
 return text
 end
 function VECTOR:GetSurfaceType()
@@ -24432,7 +24414,7 @@ end
 function VECTOR:GetSurfaceTypeName()
 local vec2=self:GetVec2()
 local s=land.getSurfaceType(vec2)
-for name,id in land.SurfaceType()do
+for name,id in pairs(land.SurfaceType)do
 if id==s then
 return name
 end
@@ -24440,10 +24422,12 @@ end
 return"unknown"
 end
 function VECTOR:IsVisible(Vec)
-local vec1=self:GetVec3()
-local vec2={x=Vec.x,Vec.y,Vec.z}
-local los=land.isVisible(vec1,vec2)
-return los
+local origin=self:GetVec3()
+local target={x=Vec.x,y=Vec.y,z=Vec.z}
+if Vec.z==nil then
+target={x=Vec.x,y=land.getHeight(Vec),z=Vec.y}
+end
+return land.isVisible(origin,target)
 end
 function VECTOR:GetClosestRoad()
 local vec2=self:GetVec2()
@@ -24465,26 +24449,38 @@ return road
 end
 function VECTOR:GetPathOnRoad(Vec)
 local vec1=self:GetVec2()
-local vec2=Vec:GetVec2()
-local vec2points=land.findPathOnRoads("roads",vec1.x,vec1.y,vec2.x,vec2.y)
+local destination
+if Vec.GetVec2 then
+destination=Vec:GetVec2()
+else
+destination={x=Vec.x,y=Vec.z or Vec.y}
+end
+if destination==nil then
+return nil
+end
+local vec2points=land.findPathOnRoads("roads",vec1.x,vec1.y,destination.x,destination.y)
 local path=nil
 if vec2points then
 path=PATHLINE:NewFromVec2Array("Road",vec2points)
 end
 return path
 end
-function VECTOR:GetProfile(Vec3)
-local vec3=self:GetVec3()
-local vec3s=land.profile(vec3,Vec3)
-local profile=nil
-if vec3s then
-profile=PATHLINE:NewFromVec3Array("Profile",vec3s)
+function VECTOR:GetProfile(Destination)
+local origin=self:GetVec3()
+local target=Destination
+if Destination.z==nil then
+target={x=Destination.x,y=land.getHeight(Destination),z=Destination.y}
 end
-return profile
+local points=land.profile(origin,target)
+if points then
+return PATHLINE:NewFromVec3Array("Profile",points)
+end
+return nil
 end
 function VECTOR:GetInterceptPoint(DirectionVector,Distance)
 local vec3=self:GetVec3()
-local ip3=land.getIP(vec3,DirectionVector,Distance or 1000)
+local direction=VECTOR:NewFromVec(DirectionVector):Normalize():GetVec3()
+local ip3=land.getIP(vec3,direction,Distance or 1000)
 local ipvector=nil
 if ip3 then
 ipvector=VECTOR:New(ip3.x,ip3.y,ip3.z)
@@ -24509,18 +24505,26 @@ wind=atmosphere.getWindWithTurbulence(vec3)
 else
 wind=atmosphere.getWind(vec3)
 end
-local vector=VECTOR:New(wind)
+local vector=VECTOR:NewFromVec(wind)
 return vector
 end
-function VECTOR:GetTemperaturAndPressure()
+function VECTOR:GetTemperatureAndPressure()
 local vec3=self:GetVec3()
 local t,p=atmosphere.getTemperatureAndPressure(vec3)
 return t,p
 end
+function VECTOR:GetTemperaturAndPressure()
+return self:GetTemperatureAndPressure()
+end
+local smokeEffectId=0
+local function nextSmokeEffectName(effect,vectorId)
+smokeEffectId=smokeEffectId+1
+return string.format("Vector-%s-%d-%d",effect,vectorId,smokeEffectId)
+end
 function VECTOR:Smoke(Color,Duration)
 local vec3=self:GetVec3()
 Color=Color or 0
-local name=string.format("Vector-Smoke-%d",self.uid)
+local name=nextSmokeEffectName("Smoke",self.uid)
 trigger.action.smoke(vec3,Color,name)
 if Duration and Duration>0 then
 self:StopSmoke(name,Duration)
@@ -24531,7 +24535,7 @@ function VECTOR:SmokeAndFire(Preset,Density,Duration)
 Preset=Preset or BIGSMOKEPRESET.LargeSmokeAndFire
 Density=Density or 0.5
 local vec3=self:GetVec3()
-local name=string.format("Vector-Fire-%d",self.uid)
+local name=nextSmokeEffectName("Fire",self.uid)
 trigger.action.effectSmokeBig(vec3,Preset,Density,name)
 if Duration and Duration>0 then
 self:StopSmoke(name,Duration)
@@ -24583,15 +24587,16 @@ end
 function VECTOR:Mark(MarkText,Recipient,ReadOnly)
 Recipient=Recipient or-1
 if type(Recipient)=="number"then
+local sides={[0]=coalition.side.NEUTRAL,[1]=coalition.side.RED,[2]=coalition.side.BLUE}
+if Recipient~=-1 and sides[Recipient]==nil then
+env.error(string.format("VECTOR.Mark: Unknown recipient %s. Expected -1, 0, 1, 2 or a GROUP.",tostring(Recipient)))
+return nil
+end
 local MarkID=UTILS.GetMarkID()
 if Recipient==-1 then
 trigger.action.markToAll(MarkID,MarkText,self:GetVec3(),ReadOnly,"")
-elseif Recipient==0 then
-trigger.action.markToCoalition(MarkID,MarkText,self:GetVec3(),coalition.side.NEUTRAL,ReadOnly,"")
-elseif Recipient==1 then
-trigger.action.markToCoalition(MarkID,MarkText,self:GetVec3(),coalition.side.RED,ReadOnly,"")
-elseif Recipient==2 then
-trigger.action.markToCoalition(MarkID,MarkText,self:GetVec3(),coalition.side.BLUE,ReadOnly,"")
+else
+trigger.action.markToCoalition(MarkID,MarkText,self:GetVec3(),sides[Recipient],ReadOnly,"")
 end
 return MarkID
 elseif type(Recipient)=="table"then
