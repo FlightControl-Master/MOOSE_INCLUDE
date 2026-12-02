@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T15:33:41+01:00-f2799b48f0a28a5651da61e08de483d796412a41 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T17:38:07+01:00-0722ed58e0112bf6ced553efd14a0edb20f2056e ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -7450,6 +7450,7 @@ self:F(Positionable)
 if Positionable:GetPointVec2()then
 self.Positionable=Positionable
 self.name=Positionable:GetName()
+self.StopTokens={}
 self:I(string.format("New BEACON %s",tostring(self.name)))
 return self
 end
@@ -7476,11 +7477,9 @@ System=BEACON.System.TACAN_TANKER_Y
 end
 end
 local UnitID=self.Positionable:GetID()
-self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!",tostring(self.name),Channel,Mode,Message,tostring(Bearing),tostring(Duration))})
+self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!",tostring(self.name),Channel,Mode,tostring(Message),tostring(Bearing),tostring(Duration))})
 self.Positionable:CommandActivateBeacon(Type,System,Frequency,UnitID,Channel,Mode,AA,Message,Bearing)
-if Duration then
-self.Positionable:DeactivateBeacon(Duration)
-end
+self:_ScheduleStop("TACAN",Duration,function()self.Positionable:CommandDeactivateBeacon()end)
 return self
 end
 function BEACON:ActivateICLS(Channel,Callsign,Duration)
@@ -7488,9 +7487,7 @@ self:F({Channel=Channel,Callsign=Callsign,Duration=Duration})
 local UnitID=self.Positionable:GetID()
 self:T2({"ICLS BEACON started!"})
 self.Positionable:CommandActivateICLS(Channel,UnitID,Callsign)
-if Duration then
-self.Positionable:DeactivateBeacon(Duration)
-end
+self:_ScheduleStop("ICLS",Duration,function()self.Positionable:CommandDeactivateICLS()end)
 return self
 end
 function BEACON:ActivateLink4(Frequency,Morse,Duration)
@@ -7498,9 +7495,7 @@ self:F({Frequency=Frequency,Morse=Morse,Duration=Duration})
 local UnitID=self.Positionable:GetID()
 self:T2({"LINK4 BEACON started!"})
 self.Positionable:CommandActivateLink4(Frequency,UnitID,Morse)
-if Duration then
-self.Positionable:CommandDeactivateLink4(Duration)
-end
+self:_ScheduleStop("Link4",Duration,function()self.Positionable:CommandDeactivateLink4()end)
 return self
 end
 function BEACON:AATACAN(TACANChannel,Message,Bearing,BeaconDuration)
@@ -7536,34 +7531,26 @@ bearing=Bearing,
 modeChannel="Y",
 }
 })
-if BeaconDuration then
-SCHEDULER:New(nil,
-function()
-self:StopAATACAN()
-end,{},BeaconDuration)
-end
+self:_ScheduleStop("TACAN",BeaconDuration,function()self:StopAATACAN()end)
 end
 return self
 end
 function BEACON:StopAATACAN()
 self:F()
-if not self.Positionable then
-self:E({"Start the beacon first before stoping it !"})
-else
 self.Positionable:SetCommand({
 id='DeactivateBeacon',
-params={
-}
+params={}
 })
-end
+return self
 end
 function BEACON:RadioBeacon(FileName,Frequency,Modulation,Power,BeaconDuration)
 self:F({FileName,Frequency,Modulation,Power,BeaconDuration})
 local IsValid=false
 Modulation=Modulation or radio.modulation.AM
 if type(FileName)=="string"then
-if FileName:find(".ogg")or FileName:find(".wav")then
-if not FileName:find("l10n/DEFAULT/")then
+local Name=FileName:lower()
+if Name:find("%.ogg$")or Name:find("%.wav$")then
+if not FileName:find("l10n/DEFAULT/",1,true)then
 FileName="l10n/DEFAULT/"..FileName
 end
 IsValid=true
@@ -7576,7 +7563,6 @@ if type(Frequency)~="number"and IsValid then
 self:E({"Frequency invalid. ",Frequency})
 IsValid=false
 end
-Frequency=Frequency*1000000
 if Modulation~=radio.modulation.AM and Modulation~=radio.modulation.FM and IsValid then
 self:E({"Modulation is invalid. Use DCS's enum radio.modulation.",Modulation})
 IsValid=false
@@ -7585,16 +7571,30 @@ if type(Power)~="number"and IsValid then
 self:E({"Power is invalid. ",Power})
 IsValid=false
 end
-Power=math.floor(math.abs(Power))
+local Vec3=IsValid and self.Positionable:GetPositionVec3()or nil
+if IsValid and not Vec3 then
+self:E({"Position of the beacon unit unavailable, the BEACON is not emitting",self.name})
+IsValid=false
+end
 if IsValid then
+Frequency=Frequency*1000000
+Power=math.floor(math.abs(Power))
 self:T2({"Activating Beacon on ",Frequency,Modulation})
+if self.BeaconName then
+self:StopRadioBeacon()
+end
 BEACON.UniqueName=BEACON.UniqueName+1
-self.BeaconName="MooseBeacon"..tostring(BEACON.UniqueName)
-trigger.action.radioTransmission(FileName,self.Positionable:GetPositionVec3(),Modulation,true,Frequency,Power,self.BeaconName)
-if BeaconDuration then
+local BeaconName="MooseBeacon"..tostring(BEACON.UniqueName)
+self.BeaconName=BeaconName
+trigger.action.radioTransmission(FileName,Vec3,Modulation,true,Frequency,Power,BeaconName)
+if BeaconDuration and BeaconDuration<=0 then
+self:StopRadioBeacon()
+elseif BeaconDuration then
 SCHEDULER:New(nil,
 function()
+if self.BeaconName==BeaconName then
 self:StopRadioBeacon()
+end
 end,{},BeaconDuration)
 end
 end
@@ -7602,32 +7602,33 @@ return self
 end
 function BEACON:StopRadioBeacon()
 self:F()
-trigger.action.stopRadioTransmission(self.BeaconName)
+if not self.BeaconName then
+self:T({"No radio beacon running, nothing to stop",self.name})
 return self
+end
+trigger.action.stopRadioTransmission(self.BeaconName)
+self.BeaconName=nil
+return self
+end
+function BEACON:_ScheduleStop(System,Duration,StopFunction)
+local Token=(self.StopTokens[System]or 0)+1
+self.StopTokens[System]=Token
+if Duration and Duration<=0 then
+StopFunction()
+return
+end
+if Duration then
+SCHEDULER:New(nil,
+function()
+if self.StopTokens[System]==Token then
+StopFunction()
+end
+end,{},Duration)
+end
 end
 function BEACON:_TACANToFrequency(TACANChannel,TACANMode)
 self:F3({TACANChannel,TACANMode})
-if type(TACANChannel)~="number"then
-if TACANMode~="X"and TACANMode~="Y"then
-return nil
-end
-end
-local A=1151
-local B=64
-if TACANChannel<64 then
-B=1
-end
-if TACANMode=='Y'then
-A=1025
-if TACANChannel<64 then
-A=1088
-end
-else
-if TACANChannel<64 then
-A=962
-end
-end
-return(A+TACANChannel-B)*1000000
+return UTILS.TACANToFrequency(TACANChannel,TACANMode)
 end
 CONDITION={
 ClassName="CONDITION",
