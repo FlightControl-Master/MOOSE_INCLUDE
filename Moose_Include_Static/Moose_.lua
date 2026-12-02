@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T17:38:07+01:00-0722ed58e0112bf6ced553efd14a0edb20f2056e ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T17:59:16+01:00-ef6dbd65647675f63e15249c50c27053199f1541 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -7830,24 +7830,84 @@ UserFlagName=nil,
 function USERFLAG:New(UserFlagName)
 local self=BASE:Inherit(self,BASE:New())
 self.UserFlagName=UserFlagName
+self.DelayedCalls={}
+self.DelayedCounter=0
 return self
 end
 function USERFLAG:GetName()
 return self.UserFlagName
 end
 function USERFLAG:Set(Number,Delay)
-if Delay and Delay>0 then
-self:ScheduleOnce(Delay,USERFLAG.Set,self,Number)
-else
-trigger.action.setUserFlag(self.UserFlagName,Number)
+local Value=self:_CheckValue(Number,true,"Set")
+if Value==nil then
+return self
 end
+if Delay and Delay>0 then
+self:_ScheduleDelayed(Delay,USERFLAG.Set,Value)
+else
+trigger.action.setUserFlag(self.UserFlagName,Value)
+end
+return self
+end
+function USERFLAG:Add(Delta,Delay)
+local Value=self:_CheckValue(Delta,false,"Add")
+if Value==nil then
+return self
+end
+if Delay and Delay>0 then
+self:_ScheduleDelayed(Delay,USERFLAG.Add,Value)
+else
+trigger.action.setUserFlag(self.UserFlagName,self:Get()+Value)
+end
+return self
+end
+function USERFLAG:CancelDelayed()
+if self.Scheduler and self.DelayedCalls then
+for Key,ScheduleID in pairs(self.DelayedCalls)do
+self.Scheduler:Remove(ScheduleID)
+end
+end
+self.DelayedCalls={}
 return self
 end
 function USERFLAG:Get()
 return trigger.misc.getUserFlag(self.UserFlagName)
 end
 function USERFLAG:Is(Number)
-return trigger.misc.getUserFlag(self.UserFlagName)==Number
+local Value=self:Get()
+if type(Number)=="boolean"then
+return(Value~=0)==Number
+end
+return Value==Number
+end
+function USERFLAG:IsTrue()
+return self:Is(true)
+end
+function USERFLAG:IsFalse()
+return self:Is(false)
+end
+function USERFLAG:_CheckValue(Value,AllowBoolean,Method)
+if type(Value)=="number"then
+return Value
+elseif type(Value)=="boolean"and AllowBoolean then
+return Value
+elseif type(Value)=="string"and tonumber(Value)then
+return tonumber(Value)
+end
+self:E(string.format("USERFLAG %s: %s() needs a %s, got %s (%s). The flag is not changed.",tostring(self.UserFlagName),Method,AllowBoolean and"number or boolean"or"number",tostring(Value),type(Value)))
+return nil
+end
+function USERFLAG:_ScheduleDelayed(Delay,Func,Value)
+self.DelayedCalls=self.DelayedCalls or{}
+self.DelayedCounter=(self.DelayedCounter or 0)+1
+local Key=self.DelayedCounter
+self.DelayedCalls[Key]=self:ScheduleOnce(Delay,USERFLAG._RunDelayed,self,Key,Func,Value)
+end
+function USERFLAG:_RunDelayed(Key,Func,Value)
+if self.DelayedCalls then
+self.DelayedCalls[Key]=nil
+end
+Func(self,Value)
 end
 end
 REPORT={
