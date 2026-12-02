@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-01T18:46:19+01:00-94d6c3126bd56a2fa584b2889cf78bbd378b2951 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T10:27:24+01:00-fbce79163372e0e7976bec2006df1156fefd0cf3 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -5979,6 +5979,18 @@ PROFILER._flog(f,"**************************************************************
 f:close()
 PROFILER.printCSV(t,runTimeGame)
 end
+local function _CallConditionFunction(Function,FunctionArguments,Object)
+local Arguments={}
+local n=0
+if FunctionArguments then
+n=FunctionArguments.n or#FunctionArguments
+for i=1,n do
+Arguments[i]=FunctionArguments[i]
+end
+end
+Arguments[n+1]=Object
+return Function(unpack(Arguments,1,n+1))
+end
 do
 FIFO={
 ClassName="FIFO",
@@ -6171,7 +6183,7 @@ for ObjectID,ObjectData in pairs(Set)do
 local Object=ObjectData.data
 self:T({Object})
 if Function then
-if Function(unpack(FunctionArguments or{}),Object)==true then
+if _CallConditionFunction(Function,FunctionArguments,Object)==true then
 IteratorFunction(Object,unpack(Arg))
 end
 else
@@ -6418,7 +6430,7 @@ for ObjectID,ObjectData in pairs(Set)do
 local Object=ObjectData.data
 self:T({Object})
 if Function then
-if Function(unpack(FunctionArguments or{}),Object)==true then
+if _CallConditionFunction(Function,FunctionArguments,Object)==true then
 IteratorFunction(Object,unpack(Arg))
 end
 else
@@ -10647,60 +10659,59 @@ function ZONE_BASE:SetPartlyInside(state)
 self.PartlyInside=state or not(state==false)
 return self
 end
+function ZONE_BASE:_IsTriggerObjectInZone(obj)
+if self.PartlyInside and obj.ClassName=="GROUP"then
+return obj:IsAnyInZone(self)and true or false
+end
+return self:IsCoordinateInZone(obj:GetCoordinate())and true or false
+end
 function ZONE_BASE:_TriggerCheck(fromstart)
 local objectset=self.objectset or{}
+if fromstart or not self.TriggerStates then
+self.TriggerStates={}
+end
 if fromstart then
 for _,_object in pairs(objectset)do
 local obj=_object
-if not obj.TriggerInZone then
-obj.TriggerInZone={}
-obj.TriggerZoneDeadNotification=false
-end
-if obj and obj:IsAlive()and self:IsCoordinateInZone(obj:GetCoordinate())then
-obj.TriggerInZone[self.ZoneName]=true
+local state={InZone=false,DeadNotification=false}
+self.TriggerStates[obj:GetName()]=state
+if obj:IsAlive()and self:_IsTriggerObjectInZone(obj)then
+state.InZone=true
 self.ObjectsInZone=true
-else
-obj.TriggerInZone[self.ZoneName]=false
 end
 end
 else
 local objcount=0
 for _,_object in pairs(objectset)do
 local obj=_object
-if obj and obj:IsAlive()then
-if not obj.TriggerInZone then
-obj.TriggerInZone={}
+local ObjectName=obj:GetName()
+if not self.TriggerStates[ObjectName]then
+self.TriggerStates[ObjectName]={InZone=false,DeadNotification=false}
 end
-if not obj.TriggerInZone[self.ZoneName]then
-obj.TriggerInZone[self.ZoneName]=false
-end
-local inzone
-if self.PartlyInside and obj.ClassName=="GROUP"then
-inzone=obj:IsAnyInZone(self)
-else
-inzone=self:IsCoordinateInZone(obj:GetCoordinate())
-end
-if inzone and obj.TriggerInZone[self.ZoneName]then
+local state=self.TriggerStates[ObjectName]
+if obj:IsAlive()then
+local inzone=self:_IsTriggerObjectInZone(obj)
+if inzone and state.InZone then
 objcount=objcount+1
 self.ObjectsInZone=true
-obj.TriggerZoneDeadNotification=false
+state.DeadNotification=false
 end
-if inzone and not obj.TriggerInZone[self.ZoneName]then
+if inzone and not state.InZone then
 self:__EnteredZone(0.5,obj)
-obj.TriggerInZone[self.ZoneName]=true
+state.InZone=true
 objcount=objcount+1
 self.ObjectsInZone=true
-obj.TriggerZoneDeadNotification=false
-elseif(not inzone)and obj.TriggerInZone[self.ZoneName]then
+state.DeadNotification=false
+elseif(not inzone)and state.InZone then
 self:__LeftZone(0.5,obj)
-obj.TriggerInZone[self.ZoneName]=false
+state.InZone=false
 else
 end
 else
-if not obj.TriggerZoneDeadNotification==true then
-obj.TriggerInZone=nil
+if not state.DeadNotification then
+state.InZone=false
 self:__ObjectDead(0.5,obj)
-obj.TriggerZoneDeadNotification=true
+state.DeadNotification=true
 end
 end
 end
@@ -12565,6 +12576,8 @@ self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.Hit,self.AccountHits)
 self:HandleEvent(EVENTS.NewZone)
 self:HandleEvent(EVENTS.DeleteZone)
+self:HandleEvent(EVENTS.NewZoneGoal)
+self:HandleEvent(EVENTS.DeleteZoneGoal)
 self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventOnPlayerLeaveUnit)
 self:HandleEvent(EVENTS.DynamicCargoRemoved,self._EventOnDynamicCargoRemoved)
 self:_RegisterTemplates()
@@ -13509,8 +13522,33 @@ end
 end
 function DATABASE:OnEventDeleteZone(EventData)
 self:F2({EventData})
-if EventData.Zone then
+if EventData.Zone and not EventData.Zone.NoDestroy then
 self:DeleteZone(EventData.Zone.ZoneName)
+end
+end
+function DATABASE:OnEventNewZoneGoal(EventData)
+self:F2({EventData})
+local ZoneGoal=EventData.ZoneGoal
+if ZoneGoal then
+if ZoneGoal.ClassName=="OPSZONE"then
+self:AddOpsZone(ZoneGoal)
+elseif ZoneGoal.ZoneName then
+self:AddZoneGoal(ZoneGoal.ZoneName,ZoneGoal)
+end
+end
+end
+function DATABASE:OnEventDeleteZoneGoal(EventData)
+self:F2({EventData})
+local ZoneGoal=EventData.ZoneGoal
+if ZoneGoal and not ZoneGoal.NoDestroy then
+if ZoneGoal.ClassName=="OPSZONE"then
+local ZoneName=ZoneGoal:GetName()
+if self.OPSZONES[ZoneName]==ZoneGoal then
+self:DeleteOpsZone(ZoneName)
+end
+elseif ZoneGoal.ZoneName and self.ZONES_GOAL[ZoneGoal.ZoneName]==ZoneGoal then
+self:DeleteZoneGoal(ZoneGoal.ZoneName)
+end
 end
 end
 function DATABASE:GetPlayerSettings(PlayerName)
@@ -13739,7 +13777,7 @@ end
 function SET_BASE:_EvalFilterFunctions(Object)
 for _,_condition in pairs(self.Filter.Functions or{})do
 local condition=_condition
-if condition.func(Object,unpack(condition.arg))==false then
+if not condition.func(Object,unpack(condition.arg))then
 return false
 end
 end
@@ -13770,8 +13808,8 @@ local ObjectFound=self.Set[ObjectName]
 return ObjectFound
 end
 function SET_BASE:_SearchPattern(Name,Pattern,NoRegex,ReplaceDash)
-NoRegex=NoRegex or self.filterNoRegex
-ReplaceDash=ReplaceDash or self.filterReplaceDash
+if NoRegex==nil then NoRegex=self.filterNoRegex end
+if ReplaceDash==nil then ReplaceDash=self.filterReplaceDash end
 if ReplaceDash==true and NoRegex~=true then
 Pattern=Pattern:gsub("-","%%-")
 end
@@ -13780,7 +13818,8 @@ return contain
 end
 function SET_BASE:FilterSetRegex(NoRegex,ReplaceDash)
 if NoRegex~=nil then self.filterNoRegex=NoRegex end
-self.filterReplaceDash=ReplaceDash or true
+if ReplaceDash==nil then ReplaceDash=true end
+self.filterReplaceDash=ReplaceDash
 return self
 end
 function SET_BASE:GetSet()
@@ -13827,6 +13866,10 @@ self:E("SET_BASE:Add - Invalid ObjectName handed")
 self:E({ObjectName=ObjectName,Object=Object})
 return self
 end
+if Object==nil then
+self:E("SET_BASE:Add - No object found for name "..tostring(ObjectName))
+return self
+end
 if self.Set[ObjectName]then
 self:Remove(ObjectName,true)
 end
@@ -13836,53 +13879,60 @@ self:Added(ObjectName,Object)
 return self
 end
 function SET_BASE:AddObject(Object)
-self:Add(Object.ObjectName,Object)
+return self:Add(Object.ObjectName,Object)
 end
 function SET_BASE:SortByName()
 local function sort(a,b)
 return a<b
 end
 table.sort(self.Index)
+return self
 end
 function SET_BASE:AddSet(SetToAdd)
 if not SetToAdd then return self end
-for _,ObjectB in pairs(SetToAdd.Set)do
-self:AddObject(ObjectB)
+for ObjectName,ObjectB in pairs(SetToAdd.Set)do
+self:Add(ObjectName,ObjectB)
 end
 return self
 end
+function SET_BASE:_NewSetOfSameClass(OtherSet)
+if OtherSet and OtherSet.ClassName~=self.ClassName then
+return SET_BASE:New()
+end
+local SetClass=_G[self.ClassName]
+if type(SetClass)=="table"and type(SetClass.New)=="function"then
+return SetClass:New()
+end
+return SET_BASE:New()
+end
 function SET_BASE:GetSetUnion(SetB)
-local union=SET_BASE:New()
-for _,ObjectA in pairs(self.Set)do
-union:AddObject(ObjectA)
-end
-for _,ObjectB in pairs(SetB.Set)do
-union:AddObject(ObjectB)
-end
+local union=self:_NewSetOfSameClass(SetB)
+union:AddSet(self)
+union:AddSet(SetB)
 return union
 end
 function SET_BASE:GetSetIntersection(SetB)
-local intersection=SET_BASE:New()
-local union=self:GetSetUnion(SetB)
-for _,Object in pairs(union.Set)do
-if self:IsIncludeObject(Object)and SetB:IsIncludeObject(Object)then
-intersection:AddObject(Object)
+local intersection=self:_NewSetOfSameClass()
+for ObjectName,Object in pairs(self.Set)do
+if SetB.Set[ObjectName]then
+intersection:Add(ObjectName,Object)
 end
 end
 return intersection
 end
 function SET_BASE:GetSetComplement(SetB)
-local complement=self:GetSetUnion(SetB)
-local intersection=self:GetSetIntersection(SetB)
-for _,Object in pairs(intersection.Set)do
-complement:Remove(Object.ObjectName,true)
+local complement=SetB:_NewSetOfSameClass()
+for ObjectName,Object in pairs(SetB.Set)do
+if not self.Set[ObjectName]then
+complement:Add(ObjectName,Object)
+end
 end
 return complement
 end
 function SET_BASE:CompareSets(SetA,SetB)
-for _,ObjectB in pairs(SetB.Set)do
+for ObjectName,ObjectB in pairs(SetB.Set)do
 if SetA:IsIncludeObject(ObjectB)then
-SetA:Add(ObjectB)
+SetA:Add(ObjectName,ObjectB)
 end
 end
 return SetA
@@ -13907,6 +13957,9 @@ local tablemax=0
 for _,_ind in pairs(self.Index)do
 tablemax=tablemax+1
 end
+if tablemax==0 then
+return nil
+end
 local RandomItem=self.Set[self.Index[math.random(1,tablemax)]]
 return RandomItem
 end
@@ -13916,6 +13969,9 @@ local sorted={}
 for _,_obj in pairs(self.Set)do
 tablemax=tablemax+1
 sorted[tablemax]=_obj
+end
+if tablemax==0 then
+return nil
 end
 local RandomItem=sorted[math.random(1,tablemax)]
 return RandomItem
@@ -13959,7 +14015,10 @@ return self
 end
 function SET_BASE:FilterClear()
 for key,value in pairs(self.Filter)do
-self.Filter[key]={}
+self.Filter[key]=nil
+end
+if self.ZoneTimer and self.ZoneTimer:IsRunning()then
+self.ZoneTimer:Stop()
 end
 return self
 end
@@ -14018,6 +14077,18 @@ self:Remove(ObjectName)
 end
 end
 end
+local function _CallConditionFunction(Function,FunctionArguments,Object)
+local Arguments={}
+local n=0
+if FunctionArguments then
+n=FunctionArguments.n or#FunctionArguments
+for i=1,n do
+Arguments[i]=FunctionArguments[i]
+end
+end
+Arguments[n+1]=Object
+return Function(unpack(Arguments,1,n+1))
+end
 function SET_BASE:ForEach(IteratorFunction,arg,Set,Function,FunctionArguments)
 Set=Set or self:GetSet()
 arg=arg or{}
@@ -14026,7 +14097,7 @@ local Count=0
 for ObjectID,ObjectData in pairs(Set)do
 local Object=ObjectData
 if Function then
-if Function(unpack(FunctionArguments or{}),Object)==true then
+if _CallConditionFunction(Function,FunctionArguments,Object)==true then
 IteratorFunction(Object,unpack(arg))
 end
 else
@@ -14059,7 +14130,7 @@ local Count=0
 for ObjectID,ObjectData in pairs(Set)do
 local Object=ObjectData
 if Function then
-if Function(unpack(FunctionArguments),Object)==true then
+if _CallConditionFunction(Function,FunctionArguments,Object)==true then
 IteratorFunction(Object,unpack(arg))
 end
 else
@@ -14116,13 +14187,35 @@ function SET_BASE:IsInZone(Zone,Any)
 for ObjectName,Object in pairs(self.Set)do
 local object=Object
 local inzone=object:IsInZone(Zone)
-if inzone and Any then
+if Any and inzone then
 return true
-elseif not inzone then
+elseif not Any and not inzone then
 return false
 end
 end
-return true
+return not Any
+end
+function SET_BASE:_GetBoundingBoxCenterVec3(AliveOnly)
+local min,max=nil,nil
+for ObjectName,Object in pairs(self.Set)do
+local vec3=nil
+if not AliveOnly or Object:IsAlive()then
+vec3=Object:GetVec3()
+end
+if vec3 then
+if min then
+min={x=math.min(min.x,vec3.x),y=math.min(min.y,vec3.y),z=math.min(min.z,vec3.z)}
+max={x=math.max(max.x,vec3.x),y=math.max(max.y,vec3.y),z=math.max(max.z,vec3.z)}
+else
+min={x=vec3.x,y=vec3.y,z=vec3.z}
+max={x=vec3.x,y=vec3.y,z=vec3.z}
+end
+end
+end
+if min then
+return{x=(min.x+max.x)/2,y=(min.y+max.y)/2,z=(min.z+max.z)/2}
+end
+return nil
 end
 function SET_BASE:Flush(MasterObject)
 local ObjectNames=""
@@ -14307,8 +14400,8 @@ function SET_GROUP:FilterCategoryStructure()
 self:FilterCategories("structure")
 return self
 end
-function SET_GROUP:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_GROUP:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -14319,8 +14412,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_GROUP:FilterPrefixes(Prefixes)
-if not self.Filter.GroupPrefixes then
+function SET_GROUP:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.GroupPrefixes then
 self.Filter.GroupPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -14334,9 +14427,11 @@ end
 function SET_GROUP:_ContinousZoneFilter()
 local Database=_DATABASE.GROUPS
 for ObjectName,Object in pairs(Database)do
-if self:IsIncludeObject(Object)and self:IsNotInSet(Object)then
+local IsInclude=self:IsIncludeObject(Object)
+local IsInSet=self.Set[ObjectName]~=nil
+if IsInclude and not IsInSet then
 self:Add(ObjectName,Object)
-elseif(not self:IsIncludeObject(Object))and self:IsInSet(Object)then
+elseif(not IsInclude)and IsInSet then
 self:Remove(ObjectName)
 end
 end
@@ -14361,7 +14456,7 @@ self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventOnDeadOrCrash)
 if self.Filter.Zones then
-self.ZoneTimer=TIMER:New(self._ContinousZoneFilter,self)
+self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
 self.ZoneTimer:Start(timing,timing)
 end
@@ -14379,7 +14474,8 @@ self:UnHandleEvent(EVENTS.Dead)
 self:UnHandleEvent(EVENTS.Crash)
 self:UnHandleEvent(EVENTS.RemoveUnit)
 self:UnHandleEvent(EVENTS.UnitLost)
-if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning()then
+self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
+if self.ZoneTimer and self.ZoneTimer:IsRunning()then
 self.ZoneTimer:Stop()
 end
 end
@@ -14729,8 +14825,8 @@ function SET_UNIT:FindUnit(UnitName)
 local UnitFound=self.Set[UnitName]
 return UnitFound
 end
-function SET_UNIT:FilterCategories(Categories)
-if not self.Filter.Categories then
+function SET_UNIT:FilterCategories(Categories,Clear)
+if Clear or not self.Filter.Categories then
 self.Filter.Categories={}
 end
 if type(Categories)~="table"then
@@ -14741,8 +14837,8 @@ self.Filter.Categories[Category]=Category
 end
 return self
 end
-function SET_UNIT:FilterTypes(Types)
-if not self.Filter.Types then
+function SET_UNIT:FilterTypes(Types,Clear)
+if Clear or not self.Filter.Types then
 self.Filter.Types={}
 end
 if type(Types)~="table"then
@@ -14753,8 +14849,8 @@ self.Filter.Types[Type]=Type
 end
 return self
 end
-function SET_UNIT:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_UNIT:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -14765,8 +14861,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_UNIT:FilterPrefixes(Prefixes)
-if not self.Filter.UnitPrefixes then
+function SET_UNIT:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.UnitPrefixes then
 self.Filter.UnitPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -14777,8 +14873,8 @@ self.Filter.UnitPrefixes[Prefix]=Prefix
 end
 return self
 end
-function SET_UNIT:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_UNIT:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -14824,7 +14920,7 @@ if unit then
 local grp=unit:GetGroup()
 local gname=grp~=nil and grp:GetName()or"none"
 for _,_fix in pairs(prefixes or{})do
-if string.find(gname,_fix)then
+if self:_SearchPattern(gname,_fix)then
 outcome=true
 break
 end
@@ -14837,8 +14933,10 @@ end,Prefixes
 )
 return self
 end
-function SET_UNIT:FilterHasRadar(RadarTypes)
-self.Filter.RadarTypes=self.Filter.RadarTypes or{}
+function SET_UNIT:FilterHasRadar(RadarTypes,Clear)
+if Clear or not self.Filter.RadarTypes then
+self.Filter.RadarTypes={}
+end
 if type(RadarTypes)~="table"then
 RadarTypes={RadarTypes}
 end
@@ -14863,9 +14961,9 @@ return CountU
 end
 function SET_UNIT:GetAliveSet()
 local AliveSet=SET_UNIT:New()
-for GroupName,GroupObject in pairs(self.Set)do
-if GroupObject and GroupObject:IsAlive()then
-AliveSet[GroupName]=GroupObject
+for UnitName,UnitObject in pairs(self.Set)do
+if UnitObject and UnitObject:IsAlive()then
+AliveSet:Add(UnitName,UnitObject)
 end
 end
 return AliveSet.Set or{},AliveSet
@@ -14873,9 +14971,11 @@ end
 function SET_UNIT:_ContinousZoneFilter()
 local Database=_DATABASE.UNITS
 for ObjectName,Object in pairs(Database)do
-if self:IsIncludeObject(Object)and self:IsNotInSet(Object)then
+local IsInclude=self:IsIncludeObject(Object)
+local IsInSet=self.Set[ObjectName]~=nil
+if IsInclude and not IsInSet then
 self:Add(ObjectName,Object)
-elseif(not self:IsIncludeObject(Object))and self:IsInSet(Object)then
+elseif(not IsInclude)and IsInSet then
 self:Remove(ObjectName)
 end
 end
@@ -14891,7 +14991,8 @@ self:UnHandleEvent(EVENTS.Birth)
 self:UnHandleEvent(EVENTS.Dead)
 self:UnHandleEvent(EVENTS.Crash)
 self:UnHandleEvent(EVENTS.RemoveUnit)
-if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning()then
+self:UnHandleEvent(EVENTS.UnitLost)
+if self.ZoneTimer and self.ZoneTimer:IsRunning()then
 self.ZoneTimer:Stop()
 end
 end
@@ -14906,7 +15007,7 @@ self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
 if self.Filter.Zones then
-self.ZoneTimer=TIMER:New(self._ContinousZoneFilter,self)
+self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
 self.ZoneTimer:Start(timing,timing)
 end
@@ -14978,6 +15079,7 @@ end
 end
 return OrderedPerThreatLevelSet
 end
+return{}
 end
 function SET_UNIT:ForEachUnitPerThreatLevel(FromThreatLevel,ToThreatLevel,IteratorFunction,...)
 local ThreatLevelSet={}
@@ -15114,27 +15216,22 @@ end
 return Coordinate
 end
 function SET_UNIT:GetVelocity()
-local Coordinate=self:GetFirst():GetCoordinate()
 local MaxVelocity=0
 for UnitName,UnitData in pairs(self:GetSet())do
 local Unit=UnitData
-local Coordinate=Unit:GetCoordinate()
-local Velocity=Coordinate:GetVelocity()
-if Velocity~=0 then
-MaxVelocity=(MaxVelocity<Velocity)and Velocity or MaxVelocity
+if Unit:IsAlive()then
+local Velocity=Unit:GetVelocityMPS()
+MaxVelocity=math.max(MaxVelocity,Velocity)
 end
 end
 return MaxVelocity
 end
 function SET_UNIT:GetHeading()
 local HeadingSet=nil
-local MovingCount=0
 for UnitName,UnitData in pairs(self:GetSet())do
 local Unit=UnitData
-local Coordinate=Unit:GetCoordinate()
-local Velocity=Coordinate:GetVelocity()
-if Velocity~=0 then
-local Heading=Coordinate:GetHeading()
+if Unit:IsAlive()and Unit:GetVelocityMPS()~=0 then
+local Heading=Unit:GetHeading()
 if HeadingSet==nil then
 HeadingSet=Heading
 else
@@ -15341,7 +15438,7 @@ neutral=coalition.side.NEUTRAL,
 Categories={
 plane=Unit.Category.AIRPLANE,
 helicopter=Unit.Category.HELICOPTER,
-ground=Unit.Category.GROUND_STATIC,
+ground=Unit.Category.GROUND_UNIT,
 ship=Unit.Category.SHIP,
 structure=Unit.Category.STRUCTURE,
 },
@@ -15373,8 +15470,8 @@ function SET_STATIC:FindStatic(StaticName)
 local StaticFound=self.Set[StaticName]
 return StaticFound
 end
-function SET_STATIC:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_STATIC:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -15392,8 +15489,8 @@ self.Filter.Zones[zonename]=Zone
 end
 return self
 end
-function SET_STATIC:FilterCategories(Categories)
-if not self.Filter.Categories then
+function SET_STATIC:FilterCategories(Categories,Clear)
+if Clear or not self.Filter.Categories then
 self.Filter.Categories={}
 end
 if type(Categories)~="table"then
@@ -15404,8 +15501,8 @@ self.Filter.Categories[Category]=Category
 end
 return self
 end
-function SET_STATIC:FilterTypes(Types)
-if not self.Filter.Types then
+function SET_STATIC:FilterTypes(Types,Clear)
+if Clear or not self.Filter.Types then
 self.Filter.Types={}
 end
 if type(Types)~="table"then
@@ -15416,8 +15513,8 @@ self.Filter.Types[Type]=Type
 end
 return self
 end
-function SET_STATIC:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_STATIC:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -15428,8 +15525,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_STATIC:FilterPrefixes(Prefixes)
-if not self.Filter.StaticPrefixes then
+function SET_STATIC:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.StaticPrefixes then
 self.Filter.StaticPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -15446,6 +15543,14 @@ self:_FilterStart()
 self:HandleEvent(EVENTS.Birth,self._EventOnBirth)
 self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
+end
+return self
+end
+function SET_STATIC:FilterStop()
+if _DATABASE then
+self:UnHandleEvent(EVENTS.Birth)
+self:UnHandleEvent(EVENTS.Dead)
+self:UnHandleEvent(EVENTS.UnitLost)
 end
 return self
 end
@@ -15472,32 +15577,35 @@ return Event.IniDCSUnitName,self.Set[Event.IniDCSUnitName]
 end
 do
 function SET_STATIC:IsPartiallyInZone(Zone)
-local IsPartiallyInZone=false
-local function EvaluateZone(ZoneStatic)
-local ZoneStaticName=ZoneStatic:GetName()
-if self:FindStatic(ZoneStaticName)then
-IsPartiallyInZone=true
-return false
-end
+for StaticName,Static in pairs(self.Set)do
+if Static:IsInZone(Zone)then
 return true
 end
-return IsPartiallyInZone
+end
+return false
 end
 function SET_STATIC:IsNotInZone(Zone)
-local IsNotInZone=true
-local function EvaluateZone(ZoneStatic)
-local ZoneStaticName=ZoneStatic:GetName()
-if self:FindStatic(ZoneStaticName)then
-IsNotInZone=false
+return not self:IsPartiallyInZone(Zone)
+end
+function SET_STATIC:ForEachStaticInZone(ZoneObject,IteratorFunction,...)
+if type(ZoneObject)=="function"then
+self:E("SET_STATIC:ForEachStaticInZone - No zone given, iterating over all statics. Use ForEachStaticInZone(ZoneObject, IteratorFunction, ...).")
+local n=arg and arg.n or 0
+local Arguments={IteratorFunction}
+for i=1,n do
+Arguments[i+1]=arg[i]
+end
+self:ForEach(ZoneObject,Arguments,self:GetSet())
+return self
+end
+self:ForEach(IteratorFunction,arg,self:GetSet(),
+function(ZoneObject,StaticObject)
+if StaticObject:IsInZone(ZoneObject)then
+return true
+else
 return false
 end
-return true
-end
-Zone:Search(EvaluateZone)
-return IsNotInZone
-end
-function SET_STATIC:ForEachStaticInZone(IteratorFunction,...)
-self:ForEach(IteratorFunction,arg,self:GetSet())
+end,{ZoneObject})
 return self
 end
 end
@@ -15555,40 +15663,13 @@ end
 return table.concat(MT,", ")
 end
 function SET_STATIC:GetCoordinate()
-local Coordinate=self:GetFirst():GetCoordinate()
-local x1=Coordinate.x
-local x2=Coordinate.x
-local y1=Coordinate.y
-local y2=Coordinate.y
-local z1=Coordinate.z
-local z2=Coordinate.z
-local MaxVelocity=0
-local AvgHeading=nil
-local MovingCount=0
-for StaticName,StaticData in pairs(self:GetSet())do
-local Static=StaticData
-local Coordinate=Static:GetCoordinate()
-x1=(Coordinate.x<x1)and Coordinate.x or x1
-x2=(Coordinate.x>x2)and Coordinate.x or x2
-y1=(Coordinate.y<y1)and Coordinate.y or y1
-y2=(Coordinate.y>y2)and Coordinate.y or y2
-z1=(Coordinate.y<z1)and Coordinate.z or z1
-z2=(Coordinate.y>z2)and Coordinate.z or z2
-local Velocity=Coordinate:GetVelocity()
-if Velocity~=0 then
-MaxVelocity=(MaxVelocity<Velocity)and Velocity or MaxVelocity
-local Heading=Coordinate:GetHeading()
-AvgHeading=AvgHeading and(AvgHeading+Heading)or Heading
-MovingCount=MovingCount+1
-end
-end
-AvgHeading=AvgHeading and(AvgHeading/MovingCount)
-Coordinate.x=(x2-x1)/2+x1
-Coordinate.y=(y2-y1)/2+y1
-Coordinate.z=(z2-z1)/2+z1
-Coordinate:SetHeading(AvgHeading)
-Coordinate:SetVelocity(MaxVelocity)
+local Vec3=self:_GetBoundingBoxCenterVec3(true)
+if Vec3 then
+local Coordinate=COORDINATE:NewFromVec3(Vec3)
+Coordinate:SetVelocity(0)
 return Coordinate
+end
+return nil
 end
 function SET_STATIC:GetVelocity()
 return 0
@@ -15642,8 +15723,10 @@ MStaticInclude=MStaticInclude and MStaticCoalition
 end
 if self.Filter.Categories then
 local MStaticCategory=false
+local MStaticDesc=MStatic:GetDesc()
+local MStaticDescCategory=MStaticDesc and MStaticDesc.category
 for CategoryID,CategoryName in pairs(self.Filter.Categories)do
-if self.FilterMeta.Categories[CategoryName]and self.FilterMeta.Categories[CategoryName]==MStatic:GetDesc().category then
+if MStaticDescCategory~=nil and self.FilterMeta.Categories[CategoryName]==MStaticDescCategory then
 MStaticCategory=true
 end
 end
@@ -15765,9 +15848,18 @@ end
 return self
 end
 function SET_CLIENT:RemoveClientsByName(RemoveClientNames)
-local RemoveClientNamesArray=(type(RemoveClientNames)=="table")and RemoveClientNames or{RemoveClientNames}
-for RemoveClientID,RemoveClientName in pairs(RemoveClientNamesArray)do
-self:Remove(RemoveClientName.ClientName)
+local RemoveClientNamesArray=RemoveClientNames
+if type(RemoveClientNames)~="table"or RemoveClientNames.ClassName then
+RemoveClientNamesArray={RemoveClientNames}
+end
+for RemoveClientID,RemoveClient in pairs(RemoveClientNamesArray)do
+local RemoveClientName=RemoveClient
+if type(RemoveClient)=="table"then
+RemoveClientName=RemoveClient.ClientName
+end
+if RemoveClientName then
+self:Remove(RemoveClientName)
+end
 end
 return self
 end
@@ -15775,8 +15867,8 @@ function SET_CLIENT:FindClient(ClientName)
 local ClientFound=self.Set[ClientName]
 return ClientFound
 end
-function SET_CLIENT:FilterCallsigns(Callsigns)
-if not self.Filter.Callsigns then
+function SET_CLIENT:FilterCallsigns(Callsigns,Clear)
+if Clear or not self.Filter.Callsigns then
 self.Filter.Callsigns={}
 end
 if type(Callsigns)~="table"then
@@ -15787,8 +15879,8 @@ self.Filter.Callsigns[callsign]=callsign
 end
 return self
 end
-function SET_CLIENT:FilterPlayernames(Playernames)
-if not self.Filter.Playernames then
+function SET_CLIENT:FilterPlayernames(Playernames,Clear)
+if Clear or not self.Filter.Playernames then
 self.Filter.Playernames={}
 end
 if type(Playernames)~="table"then
@@ -15799,8 +15891,8 @@ self.Filter.Playernames[playername]=playername
 end
 return self
 end
-function SET_CLIENT:FilterCategories(Categories)
-if not self.Filter.Categories then
+function SET_CLIENT:FilterCategories(Categories,Clear)
+if Clear or not self.Filter.Categories then
 self.Filter.Categories={}
 end
 if type(Categories)~="table"then
@@ -15811,8 +15903,8 @@ self.Filter.Categories[Category]=Category
 end
 return self
 end
-function SET_CLIENT:FilterTypes(Types)
-if not self.Filter.Types then
+function SET_CLIENT:FilterTypes(Types,Clear)
+if Clear or not self.Filter.Types then
 self.Filter.Types={}
 end
 if type(Types)~="table"then
@@ -15823,8 +15915,8 @@ self.Filter.Types[Type]=Type
 end
 return self
 end
-function SET_CLIENT:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_CLIENT:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -15835,8 +15927,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_CLIENT:FilterPrefixes(Prefixes)
-if not self.Filter.ClientPrefixes then
+function SET_CLIENT:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.ClientPrefixes then
 self.Filter.ClientPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -15858,7 +15950,7 @@ if unit then
 local grp=unit:GetGroup()
 local gname=grp~=nil and grp:GetName()or"none"
 for _,_fix in pairs(prefixes or{})do
-if string.find(gname,_fix)then
+if self:_SearchPattern(gname,_fix)then
 outcome=true
 break
 end
@@ -15888,8 +15980,8 @@ end
 )
 return self
 end
-function SET_CLIENT:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_CLIENT:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -15910,9 +16002,11 @@ end
 function SET_CLIENT:_ContinousZoneFilter()
 local Database=_DATABASE.CLIENTS
 for ObjectName,Object in pairs(Database)do
-if self:IsIncludeObject(Object)and self:IsNotInSet(Object)then
+local IsInclude=self:IsIncludeObject(Object)
+local IsInSet=self.Set[ObjectName]~=nil
+if IsInclude and not IsInSet then
 self:Add(ObjectName,Object)
-elseif(not self:IsIncludeObject(Object))and self:IsInSet(Object)then
+elseif(not IsInclude)and IsInSet then
 self:Remove(ObjectName)
 end
 end
@@ -15927,8 +16021,9 @@ if _DATABASE then
 self:UnHandleEvent(EVENTS.Birth)
 self:UnHandleEvent(EVENTS.Dead)
 self:UnHandleEvent(EVENTS.Crash)
+self:UnHandleEvent(EVENTS.PlayerEnterUnit)
 self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
-if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning()then
+if self.ZoneTimer and self.ZoneTimer:IsRunning()then
 self.ZoneTimer:Stop()
 end
 end
@@ -15940,8 +16035,11 @@ self:HandleEvent(EVENTS.Birth,self._EventOnBirth)
 self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventPlayerLeaveUnit)
+if self.HandleCASlotsEnabled then
+self:HandleEvent(EVENTS.PlayerEnterUnit,self._EventPlayerEnterUnit)
+end
 if self.Filter.Zones then
-self.ZoneTimer=TIMER:New(self._ContinousZoneFilter,self)
+self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
 self.ZoneTimer:Start(timing,timing)
 end
@@ -15972,6 +16070,7 @@ end
 return self
 end
 function SET_CLIENT:HandleCASlots()
+self.HandleCASlotsEnabled=true
 self:HandleEvent(EVENTS.PlayerEnterUnit,self._EventPlayerEnterUnit)
 self:FilterFunction(function(client)if client and client:IsAlive()and client:IsGround()then return true else return false end end)
 return self
@@ -16440,8 +16539,8 @@ function SET_AIRBASE:GetRandomAirbase()
 local RandomAirbase=self:GetRandom()
 return RandomAirbase
 end
-function SET_AIRBASE:FilterCategories(Categories)
-if not self.Filter.Categories then
+function SET_AIRBASE:FilterCategories(Categories,Clear)
+if Clear or not self.Filter.Categories then
 self.Filter.Categories={}
 end
 if type(Categories)~="table"then
@@ -16452,8 +16551,8 @@ self.Filter.Categories[Category]=Category
 end
 return self
 end
-function SET_AIRBASE:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_AIRBASE:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -16482,6 +16581,13 @@ else
 self:RemoveAirbasesByName(ObjectName)
 end
 end
+end
+return self
+end
+function SET_AIRBASE:FilterStop()
+if _DATABASE then
+self:UnHandleEvent(EVENTS.BaseCaptured)
+self:UnHandleEvent(EVENTS.Dead)
 end
 return self
 end
@@ -16599,7 +16705,7 @@ if self:Count()~=0 then
 local Index=self.Index
 local ZoneFound=nil
 local counter=0
-while(not ZoneFound)or(counter<margin)do
+while(not ZoneFound)and(counter<margin)do
 local ZoneRandom=math.random(1,#Index)
 ZoneFound=self.Set[Index[ZoneRandom]]:GetZoneMaybe()
 counter=counter+1
@@ -16612,8 +16718,8 @@ function SET_ZONE:SetZoneProbability(ZoneName,ZoneProbability)
 local Zone=self:FindZone(ZoneName)
 Zone:SetZoneProbability(ZoneProbability)
 end
-function SET_ZONE:FilterPrefixes(Prefixes)
-if not self.Filter.Prefixes then
+function SET_ZONE:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.Prefixes then
 self.Filter.Prefixes={}
 end
 if type(Prefixes)~="table"then
@@ -16707,14 +16813,9 @@ end
 end
 end
 function SET_ZONE:OnEventDeleteZone(EventData)
-if EventData.Zone then
-local Zone=_DATABASE:FindZone(EventData.Zone.ZoneName)
-if Zone and Zone.ZoneName then
-if Zone.NoDestroy then
-else
+local Zone=EventData.Zone
+if Zone and Zone.ZoneName and not Zone.NoDestroy then
 self:Remove(Zone.ZoneName)
-end
-end
 end
 end
 function SET_ZONE:IsCoordinateInZone(Coordinate)
@@ -16768,18 +16869,24 @@ end
 end
 return self
 end
+function SET_ZONE:_IsTriggerObjectInZone(obj,zone)
+if zone.PartlyInside and obj.ClassName=="GROUP"then
+return obj:IsAnyInZone(zone)and true or false
+end
+return zone:IsCoordinateInZone(obj:GetCoordinate())and true or false
+end
 function SET_ZONE:_TriggerCheck(fromstart)
+if fromstart or not self.TriggerInZone then
+self.TriggerInZone={}
+end
 if fromstart then
 for _,_object in pairs(self.objectset)do
 local obj=_object
 if obj and obj:IsAlive()then
+local TriggerInZone={}
+self.TriggerInZone[obj:GetName()]=TriggerInZone
 for _,_zone in pairs(self.Set)do
-if not obj.TriggerInZone then obj.TriggerInZone={}end
-if _zone:IsCoordinateInZone(obj:GetCoordinate())then
-obj.TriggerInZone[_zone.ZoneName]=true
-else
-obj.TriggerInZone[_zone.ZoneName]=false
-end
+TriggerInZone[_zone.ZoneName]=self:_IsTriggerObjectInZone(obj,_zone)
 end
 end
 end
@@ -16787,25 +16894,22 @@ else
 for _,_object in pairs(self.objectset)do
 local obj=_object
 if obj and obj:IsAlive()then
+local ObjectName=obj:GetName()
+if not self.TriggerInZone[ObjectName]then
+self.TriggerInZone[ObjectName]={}
+end
+local TriggerInZone=self.TriggerInZone[ObjectName]
 for _,_zone in pairs(self.Set)do
-if not obj.TriggerInZone then
-obj.TriggerInZone={}
+if not TriggerInZone[_zone.ZoneName]then
+TriggerInZone[_zone.ZoneName]=false
 end
-if not obj.TriggerInZone[_zone.ZoneName]then
-obj.TriggerInZone[_zone.ZoneName]=false
-end
-local inzone
-if _zone.PartlyInside and obj.ClassName=="GROUP"then
-inzone=obj:IsAnyInZone(_zone)
-else
-inzone=_zone:IsCoordinateInZone(obj:GetCoordinate())
-end
-if inzone and not obj.TriggerInZone[_zone.ZoneName]then
+local inzone=self:_IsTriggerObjectInZone(obj,_zone)
+if inzone and not TriggerInZone[_zone.ZoneName]then
 self:__EnteredZone(0.5,obj,_zone)
-obj.TriggerInZone[_zone.ZoneName]=true
-elseif(not inzone)and obj.TriggerInZone[_zone.ZoneName]then
+TriggerInZone[_zone.ZoneName]=true
+elseif(not inzone)and TriggerInZone[_zone.ZoneName]then
 self:__LeftZone(0.5,obj,_zone)
-obj.TriggerInZone[_zone.ZoneName]=false
+TriggerInZone[_zone.ZoneName]=false
 else
 end
 end
@@ -16851,13 +16955,16 @@ function SET_ZONE_GOAL:FindZone(ZoneName)
 local ZoneFound=self.Set[ZoneName]
 return ZoneFound
 end
-function SET_ZONE_GOAL:GetRandomZone()
+function SET_ZONE_GOAL:GetRandomZone(margin)
+local margin=margin or 100
 if self:Count()~=0 then
 local Index=self.Index
 local ZoneFound=nil
-while not ZoneFound do
+local counter=0
+while(not ZoneFound)and(counter<margin)do
 local ZoneRandom=math.random(1,#Index)
 ZoneFound=self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+counter=counter+1
 end
 return ZoneFound
 end
@@ -16867,8 +16974,8 @@ function SET_ZONE_GOAL:SetZoneProbability(ZoneName,ZoneProbability)
 local Zone=self:FindZone(ZoneName)
 Zone:SetZoneProbability(ZoneProbability)
 end
-function SET_ZONE_GOAL:FilterPrefixes(Prefixes)
-if not self.Filter.Prefixes then
+function SET_ZONE_GOAL:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.Prefixes then
 self.Filter.Prefixes={}
 end
 if type(Prefixes)~="table"then
@@ -16929,21 +17036,18 @@ end
 return MZoneInclude
 end
 function SET_ZONE_GOAL:OnEventNewZoneGoal(EventData)
-if EventData.ZoneGoal then
-if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal)then
-self:Add(EventData.ZoneGoal.ZoneName,EventData.ZoneGoal)
+local ZoneGoal=EventData.ZoneGoal
+if ZoneGoal and ZoneGoal.ZoneName then
+ZoneGoal=self.Database[ZoneGoal.ZoneName]or ZoneGoal
+if self:IsIncludeObject(ZoneGoal)then
+self:Add(ZoneGoal.ZoneName,ZoneGoal)
 end
 end
 end
 function SET_ZONE_GOAL:OnEventDeleteZoneGoal(EventData)
-if EventData.ZoneGoal then
-local Zone=_DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-if Zone and Zone.ZoneName then
-if Zone.NoDestroy then
-else
+local Zone=EventData.ZoneGoal
+if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName]==Zone then
 self:Remove(Zone.ZoneName)
-end
-end
 end
 end
 function SET_ZONE_GOAL:IsCoordinateInZone(Coordinate)
@@ -16991,25 +17095,31 @@ function SET_OPSZONE:FindZone(ZoneName)
 local ZoneFound=self.Set[ZoneName]
 return ZoneFound
 end
-function SET_OPSZONE:GetRandomZone()
+function SET_OPSZONE:GetRandomZone(margin)
+local margin=margin or 100
 if self:Count()~=0 then
 local Index=self.Index
 local ZoneFound=nil
-while not ZoneFound do
+local counter=0
+while(not ZoneFound)and(counter<margin)do
 local ZoneRandom=math.random(1,#Index)
-ZoneFound=self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+local OpsZone=self.Set[Index[ZoneRandom]]
+if OpsZone:GetZone():GetZoneMaybe()then
+ZoneFound=OpsZone
+end
+counter=counter+1
 end
 return ZoneFound
 end
 return nil
 end
 function SET_OPSZONE:SetZoneProbability(ZoneName,Probability)
-local Zone=self:FindZone(ZoneName)
-Zone:SetZoneProbability(Probability)
+local OpsZone=self:FindZone(ZoneName)
+OpsZone:GetZone():SetZoneProbability(Probability)
 return self
 end
-function SET_OPSZONE:FilterPrefixes(Prefixes)
-if not self.Filter.Prefixes then
+function SET_OPSZONE:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.Prefixes then
 self.Filter.Prefixes={}
 end
 Prefixes=UTILS.EnsureTable(Prefixes,false)
@@ -17028,8 +17138,7 @@ end
 return self
 end
 function SET_OPSZONE:FilterClear()
-local parent=self:GetParent(self,SET_OPSZONE)
-parent:FilterClear()
+SET_BASE.FilterClear(self)
 return self
 end
 function SET_OPSZONE:FilterStart()
@@ -17094,20 +17203,21 @@ end
 return MZoneInclude
 end
 function SET_OPSZONE:OnEventNewZoneGoal(EventData)
-if EventData.ZoneGoal then
-if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal)then
-self:Add(EventData.ZoneGoal.ZoneName,EventData.ZoneGoal)
+local OpsZone=EventData.ZoneGoal
+if OpsZone and OpsZone.ClassName=="OPSZONE"then
+local ZoneName=OpsZone:GetName()
+OpsZone=self.Database[ZoneName]or OpsZone
+if self:IsIncludeObject(OpsZone)then
+self:Add(ZoneName,OpsZone)
 end
 end
 end
 function SET_OPSZONE:OnEventDeleteZoneGoal(EventData)
-if EventData.ZoneGoal then
-local Zone=_DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-if Zone and Zone.ZoneName then
-if Zone.NoDestroy then
-else
-self:Remove(Zone.ZoneName)
-end
+local OpsZone=EventData.ZoneGoal
+if OpsZone and OpsZone.ClassName=="OPSZONE"and not OpsZone.NoDestroy then
+local ZoneName=OpsZone:GetName()
+if self.Set[ZoneName]==OpsZone then
+self:Remove(ZoneName)
 end
 end
 end
@@ -17186,6 +17296,10 @@ end
 return AliveSet.Set or{}
 end
 function SET_OPSGROUP:Add(ObjectName,Object)
+if Object==nil then
+self:E("SET_OPSGROUP:Add - No object found for name "..tostring(ObjectName))
+return self
+end
 if self.Set[ObjectName]then
 self:Remove(ObjectName,true)
 end
@@ -17208,9 +17322,13 @@ object=Object
 else
 env.error("ERROR: Object must be a GROUP or OPSGROUP!")
 end
+if object==nil then
+return self
+end
 self.Set[ObjectName]=object
 table.insert(self.Index,ObjectName)
 self:Added(ObjectName,object)
+return self
 end
 function SET_OPSGROUP:AddObject(Object)
 self:Add(Object.groupname,Object)
@@ -17331,6 +17449,16 @@ self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
+end
+return self
+end
+function SET_OPSGROUP:FilterStop()
+if _DATABASE then
+self:UnHandleEvent(EVENTS.Birth)
+self:UnHandleEvent(EVENTS.Dead)
+self:UnHandleEvent(EVENTS.Crash)
+self:UnHandleEvent(EVENTS.RemoveUnit)
+self:UnHandleEvent(EVENTS.UnitLost)
 end
 return self
 end
@@ -17492,8 +17620,8 @@ function SET_SCENERY:FindScenery(SceneryName)
 local SceneryFound=self.Set[SceneryName]
 return SceneryFound
 end
-function SET_SCENERY:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_SCENERY:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -17511,8 +17639,8 @@ self.Filter.Zones[zonename]=Zone
 end
 return self
 end
-function SET_SCENERY:FilterPrefixes(Prefixes)
-if not self.Filter.SceneryPrefixes then
+function SET_SCENERY:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.SceneryPrefixes then
 self.Filter.SceneryPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -17523,8 +17651,8 @@ self.Filter.SceneryPrefixes[Prefix]=Prefix
 end
 return self
 end
-function SET_SCENERY:FilterRoles(Role)
-if not self.Filter.SceneryRoles then
+function SET_SCENERY:FilterRoles(Role,Clear)
+if Clear or not self.Filter.SceneryRoles then
 self.Filter.SceneryRoles={}
 end
 if type(Role)~="table"then
@@ -17562,35 +17690,19 @@ self:ForEach(IteratorFunction,arg,self:GetSet())
 return self
 end
 function SET_SCENERY:GetCoordinate()
-local Coordinate=self:GetFirst():GetCoordinate()
-local x1=Coordinate.x
-local x2=Coordinate.x
-local y1=Coordinate.y
-local y2=Coordinate.y
-local z1=Coordinate.z
-local z2=Coordinate.z
-for SceneryName,SceneryData in pairs(self:GetSet())do
-local Scenery=SceneryData
-local Coordinate=Scenery:GetCoordinate()
-x1=(Coordinate.x<x1)and Coordinate.x or x1
-x2=(Coordinate.x>x2)and Coordinate.x or x2
-y1=(Coordinate.y<y1)and Coordinate.y or y1
-y2=(Coordinate.y>y2)and Coordinate.y or y2
-z1=(Coordinate.y<z1)and Coordinate.z or z1
-z2=(Coordinate.y>z2)and Coordinate.z or z2
+local Vec3=self:_GetBoundingBoxCenterVec3(false)
+if Vec3 then
+return COORDINATE:NewFromVec3(Vec3)
 end
-Coordinate.x=(x2-x1)/2+x1
-Coordinate.y=(y2-y1)/2+y1
-Coordinate.z=(z2-z1)/2+z1
-return Coordinate
+return nil
 end
 function SET_SCENERY:IsIncludeObject(MScenery)
 local MSceneryInclude=true
 if MScenery then
 local MSceneryName=MScenery:GetName()
-if self.Filter.Prefixes then
+if self.Filter.SceneryPrefixes then
 local MSceneryPrefix=false
-for ZonePrefixId,ZonePrefix in pairs(self.Filter.Prefixes)do
+for ZonePrefixId,ZonePrefix in pairs(self.Filter.SceneryPrefixes)do
 if self:_SearchPattern(MSceneryName,ZonePrefix,self.filterNoRegex,self.filterReplaceDash)then
 MSceneryPrefix=true
 end
@@ -17625,12 +17737,14 @@ end
 return MSceneryInclude
 end
 function SET_SCENERY:FilterOnce()
+local RemoveNames={}
 for ObjectName,Object in pairs(self:GetSet())do
-if self:IsIncludeObject(Object)then
-self:Add(ObjectName,Object)
-else
-self:Remove(ObjectName,true)
+if not self:IsIncludeObject(Object)then
+table.insert(RemoveNames,ObjectName)
 end
+end
+for _,ObjectName in ipairs(RemoveNames)do
+self:Remove(ObjectName,true)
 end
 return self
 end
@@ -17657,6 +17771,9 @@ end
 function SET_SCENERY:GetRelativeLife()
 local life=self:GetLife()
 local life0=self:GetLife0()
+if life0<=0 then
+return 0
+end
 local rlife=math.floor((life/life0)*100)
 return rlife
 end
@@ -17743,8 +17860,8 @@ DCargoInclude=DCargoInclude and MClientFunc
 end
 return DCargoInclude
 end
-function SET_DYNAMICCARGO:FilterTypes(Types)
-if not self.Filter.Types then
+function SET_DYNAMICCARGO:FilterTypes(Types,Clear)
+if Clear or not self.Filter.Types then
 self.Filter.Types={}
 end
 if type(Types)~="table"then
@@ -17755,8 +17872,8 @@ self.Filter.Types[Type]=Type
 end
 return self
 end
-function SET_DYNAMICCARGO:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_DYNAMICCARGO:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -17767,8 +17884,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_DYNAMICCARGO:FilterPrefixes(Prefixes)
-if not self.Filter.StaticPrefixes then
+function SET_DYNAMICCARGO:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.StaticPrefixes then
 self.Filter.StaticPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -17779,8 +17896,8 @@ self.Filter.StaticPrefixes[Prefix]=Prefix
 end
 return self
 end
-function SET_DYNAMICCARGO:FilterNamePattern(Patterns)
-return self:FilterPrefixes(Patterns)
+function SET_DYNAMICCARGO:FilterNamePattern(Patterns,Clear)
+return self:FilterPrefixes(Patterns,Clear)
 end
 function SET_DYNAMICCARGO:FilterIsLoaded()
 self:FilterFunction(
@@ -17830,8 +17947,8 @@ end
 )
 return self
 end
-function SET_DYNAMICCARGO:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_DYNAMICCARGO:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -17854,7 +17971,7 @@ if _DATABASE then
 self:HandleEvent(EVENTS.NewDynamicCargo,self._EventHandlerDCAdd)
 self:HandleEvent(EVENTS.DynamicCargoRemoved,self._EventHandlerDCRemove)
 if self.Filter.Zones then
-self.ZoneTimer=TIMER:New(self._ContinousZoneFilter,self)
+self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
 self.ZoneTimer:Start(timing,timing)
 end
@@ -17875,9 +17992,11 @@ end
 function SET_DYNAMICCARGO:_ContinousZoneFilter()
 local Database=_DATABASE.DYNAMICCARGO
 for ObjectName,Object in pairs(Database)do
-if self:IsIncludeObject(Object)and self:IsNotInSet(Object)then
+local IsInclude=self:IsIncludeObject(Object)
+local IsInSet=self.Set[ObjectName]~=nil
+if IsInclude and not IsInSet then
 self:Add(ObjectName,Object)
-elseif(not self:IsIncludeObject(Object))and self:IsInSet(Object)then
+elseif(not IsInclude)and IsInSet then
 self:Remove(ObjectName)
 end
 end
@@ -17896,16 +18015,13 @@ end
 return self
 end
 function SET_DYNAMICCARGO:_EventHandlerDCRemove(Event)
-if Event.IniDCSUnitName then
-local ObjectName,Object=self:FindInDatabase(Event)
-if ObjectName then
-self:Remove(ObjectName)
-end
+if Event.IniDynamicCargoName then
+self:Remove(Event.IniDynamicCargoName)
 end
 return self
 end
 function SET_DYNAMICCARGO:FindInDatabase(Event)
-return Event.IniDCSUnitName,self.Set[Event.IniDCSUnitName]
+return Event.IniDynamicCargoName,self.Database[Event.IniDynamicCargoName]
 end
 function SET_DYNAMICCARGO:FilterZoneTimer(Seconds)
 self.ZoneTimerInterval=Seconds or 30
@@ -17922,7 +18038,7 @@ local owners={}
 self:ForEach(
 function(cargo)
 if cargo and cargo.Owner then
-table.insert(owners,cargo.Owner,cargo.Owner)
+owners[cargo.Owner]=cargo.Owner
 end
 end
 )
@@ -17933,7 +18049,7 @@ local owners={}
 self:ForEach(
 function(cargo)
 if cargo and cargo.warehouse then
-table.insert(owners,cargo.StaticName,cargo.warehouse)
+owners[cargo.StaticName]=cargo.warehouse
 end
 end
 )
@@ -17946,7 +18062,7 @@ function(cargo)
 if cargo and cargo.Owner then
 local client=CLIENT:FindByPlayerName(cargo.Owner)
 if client then
-table.insert(owners,cargo.Owner,client)
+owners[cargo.Owner]=client
 end
 end
 end
