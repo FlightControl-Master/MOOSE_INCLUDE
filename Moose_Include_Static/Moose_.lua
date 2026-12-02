@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T17:44:06+01:00-dd1f3bae90ea2c30fc4eff0f3f7dabdc0fac2537 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T20:25:43+01:00-df02857483757c9c4aaa5b0d7cc6600d5eda0d8a ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -7639,7 +7639,7 @@ functionsAll={},
 functionCounter=0,
 defaultPersist=false,
 }
-CONDITION.version="0.3.0"
+CONDITION.version="0.3.1"
 function CONDITION:New(Name)
 local self=BASE:Inherit(self,BASE:New())
 self.name=Name or"Condition X"
@@ -7695,7 +7695,7 @@ end
 if data then
 for i=#data,1,-1 do
 local cf=data[i]
-if cf.uid==ConditionFunction.uid then
+if cf==ConditionFunction then
 self:T(self.lid..string.format("Removed ConditionFunction UID=%d",cf.uid))
 table.remove(data,i)
 return self
@@ -7727,55 +7727,67 @@ end
 return self
 end
 function CONDITION:Evaluate(AnyTrue)
-if#self.functionsAll+#self.functionsAny+#self.functionsAll==0 then
+if#self.functionsGen+#self.functionsAny+#self.functionsAll==0 then
 return self.noneResult
 end
 local evalAny=self.isAny
 if AnyTrue~=nil then
 evalAny=AnyTrue
 end
-local isGen=nil
+local isGen,errGen
 if evalAny then
-isGen=self:_EvalConditionsAny(self.functionsGen)
+isGen,errGen=self:_EvalConditionsAny(self.functionsGen)
 else
-isGen=self:_EvalConditionsAll(self.functionsGen)
+isGen,errGen=self:_EvalConditionsAll(self.functionsGen)
 end
-local isAny=self:_EvalConditionsAny(self.functionsAny)
-local isAll=self:_EvalConditionsAll(self.functionsAll)
+local isAny,errAny=self:_EvalConditionsAny(self.functionsAny)
+local isAll,errAll=self:_EvalConditionsAll(self.functionsAll)
+local isError=errGen or errAny or errAll
 local result=isGen and isAny and isAll
 if self.negateResult then
 result=not result
 end
-self:T(self.lid..string.format("Evaluate: isGen=%s, isAny=%s, isAll=%s (negate=%s) ==> result=%s",tostring(isGen),tostring(isAny),tostring(isAll),tostring(self.negateResult),tostring(result)))
+if isError then
+result=false
+end
+self:T(self.lid..string.format("Evaluate: isGen=%s, isAny=%s, isAll=%s (negate=%s, error=%s) ==> result=%s",tostring(isGen),tostring(isAny),tostring(isAll),tostring(self.negateResult),tostring(isError),tostring(result)))
 return result
 end
 function CONDITION:_EvalConditionsAll(functions)
-local gotone=false
-for _,_condition in pairs(functions or{})do
+for _,_condition in ipairs(functions or{})do
 local condition=_condition
-gotone=true
-local istrue=condition.func(unpack(condition.arg))
+local istrue,iserror=self:_CallCondition(condition)
 if not istrue then
-return false
+return false,iserror
 end
 end
-return true
+return true,false
 end
 function CONDITION:_EvalConditionsAny(functions)
 local gotone=false
-for _,_condition in pairs(functions or{})do
+local gotError=false
+for _,_condition in ipairs(functions or{})do
 local condition=_condition
 gotone=true
-local istrue=condition.func(unpack(condition.arg))
+local istrue,iserror=self:_CallCondition(condition)
+gotError=gotError or iserror
 if istrue then
-return true
+return true,gotError
 end
 end
 if gotone then
-return false
+return false,gotError
 else
-return true
+return true,false
 end
+end
+function CONDITION:_CallCondition(condition)
+local ok,result=pcall(condition.func,unpack(condition.arg,1,condition.narg or#condition.arg))
+if not ok then
+self:E(self.lid..string.format("ERROR in condition function UID=%s: %s",tostring(condition.uid),tostring(result)))
+return false,true
+end
+return result,false
 end
 function CONDITION:_CreateCondition(Ftype,Function,...)
 self.functionCounter=self.functionCounter+1
@@ -7784,10 +7796,8 @@ condition.uid=self.functionCounter
 condition.type=Ftype or 0
 condition.persistence=self.defaultPersist
 condition.func=Function
-condition.arg={}
-if arg then
-condition.arg=arg
-end
+condition.arg={...}
+condition.narg=select("#",...)
 return condition
 end
 function CONDITION.IsTimeGreater(Time,Absolute)
@@ -7802,7 +7812,6 @@ return true
 else
 return false
 end
-return nil
 end
 function CONDITION.IsRandomSuccess(Probability)
 Probability=Probability or 50
@@ -7830,24 +7839,84 @@ UserFlagName=nil,
 function USERFLAG:New(UserFlagName)
 local self=BASE:Inherit(self,BASE:New())
 self.UserFlagName=UserFlagName
+self.DelayedCalls={}
+self.DelayedCounter=0
 return self
 end
 function USERFLAG:GetName()
 return self.UserFlagName
 end
 function USERFLAG:Set(Number,Delay)
-if Delay and Delay>0 then
-self:ScheduleOnce(Delay,USERFLAG.Set,self,Number)
-else
-trigger.action.setUserFlag(self.UserFlagName,Number)
+local Value=self:_CheckValue(Number,true,"Set")
+if Value==nil then
+return self
 end
+if Delay and Delay>0 then
+self:_ScheduleDelayed(Delay,USERFLAG.Set,Value)
+else
+trigger.action.setUserFlag(self.UserFlagName,Value)
+end
+return self
+end
+function USERFLAG:Add(Delta,Delay)
+local Value=self:_CheckValue(Delta,false,"Add")
+if Value==nil then
+return self
+end
+if Delay and Delay>0 then
+self:_ScheduleDelayed(Delay,USERFLAG.Add,Value)
+else
+trigger.action.setUserFlag(self.UserFlagName,self:Get()+Value)
+end
+return self
+end
+function USERFLAG:CancelDelayed()
+if self.Scheduler and self.DelayedCalls then
+for Key,ScheduleID in pairs(self.DelayedCalls)do
+self.Scheduler:Remove(ScheduleID)
+end
+end
+self.DelayedCalls={}
 return self
 end
 function USERFLAG:Get()
 return trigger.misc.getUserFlag(self.UserFlagName)
 end
 function USERFLAG:Is(Number)
-return trigger.misc.getUserFlag(self.UserFlagName)==Number
+local Value=self:Get()
+if type(Number)=="boolean"then
+return(Value~=0)==Number
+end
+return Value==Number
+end
+function USERFLAG:IsTrue()
+return self:Is(true)
+end
+function USERFLAG:IsFalse()
+return self:Is(false)
+end
+function USERFLAG:_CheckValue(Value,AllowBoolean,Method)
+if type(Value)=="number"then
+return Value
+elseif type(Value)=="boolean"and AllowBoolean then
+return Value
+elseif type(Value)=="string"and tonumber(Value)then
+return tonumber(Value)
+end
+self:E(string.format("USERFLAG %s: %s() needs a %s, got %s (%s). The flag is not changed.",tostring(self.UserFlagName),Method,AllowBoolean and"number or boolean"or"number",tostring(Value),type(Value)))
+return nil
+end
+function USERFLAG:_ScheduleDelayed(Delay,Func,Value)
+self.DelayedCalls=self.DelayedCalls or{}
+self.DelayedCounter=(self.DelayedCounter or 0)+1
+local Key=self.DelayedCounter
+self.DelayedCalls[Key]=self:ScheduleOnce(Delay,USERFLAG._RunDelayed,self,Key,Func,Value)
+end
+function USERFLAG:_RunDelayed(Key,Func,Value)
+if self.DelayedCalls then
+self.DelayedCalls[Key]=nil
+end
+Func(self,Value)
 end
 end
 REPORT={
@@ -111021,7 +111090,7 @@ PLANNED="Planned",
 ACTIVE="Active",
 OVER="Over",
 }
-OPERATION.version="0.2.0"
+OPERATION.version="0.2.1"
 function OPERATION:New(Name)
 local self=BASE:Inherit(self,FSM:New())
 _OPERATIONID=_OPERATIONID+1
@@ -111030,10 +111099,10 @@ self.name=Name or string.format("Operation-%02d",_OPERATIONID)
 self.lid=string.format("%s | ",self.name)
 self:SetStartState("Planned")
 self.branchMaster=self:AddBranch("Master")
-self.conditionStart=CONDITION:New("Operation %s start",self.name)
+self.conditionStart=CONDITION:New(string.format("Operation %s start",self.name))
 self.conditionStart:SetNoneResult(false)
 self.conditionStart:SetDefaultPersistence(false)
-self.conditionOver=CONDITION:New("Operation %s over",self.name)
+self.conditionOver=CONDITION:New(string.format("Operation %s over",self.name))
 self.conditionOver:SetNoneResult(false)
 self.conditionOver:SetDefaultPersistence(false)
 self.branchActive=self.branchMaster
@@ -111079,7 +111148,10 @@ function OPERATION:AddConditonOverAll(Function,...)
 local cf=self.conditionOver:AddFunctionAll(Function,...)
 return cf
 end
-function OPERATION:AddConditonOverAny(Phase,Function,...)
+function OPERATION:AddConditonOverAny(Function,...)
+if type(Function)~="function"and select("#",...)>0 and type((select(1,...)))=="function"then
+return self.conditionOver:AddFunctionAny(select(1,...))
+end
 local cf=self.conditionOver:AddFunctionAny(Function,...)
 return cf
 end
@@ -111489,6 +111561,11 @@ isOver=true
 end
 if isOver then
 self:SetPhaseStatus(phase,OPERATION.PhaseStatus.OVER)
+if phase.conditionRepeat and phase.conditionRepeat:Evaluate()then
+self:T(self.lid..string.format("Repeating phase %s",tostring(phase.name)))
+self:PhaseChange(phase)
+return
+end
 end
 end
 if phase==nil or phase.status==OPERATION.PhaseStatus.OVER then
@@ -111517,8 +111594,10 @@ self.counterPhase=self.counterPhase+1
 local phase={}
 phase.uid=self.counterPhase
 phase.name=Name or string.format("Phase-%02d",self.counterPhase)
-phase.conditionOver=CONDITION:New(Name.." Over")
+phase.conditionOver=CONDITION:New(phase.name.." Over")
 phase.conditionOver:SetDefaultPersistence(false)
+phase.conditionRepeat=CONDITION:New(phase.name.." Repeat")
+phase.conditionRepeat:SetNoneResult(false)
 phase.status=OPERATION.PhaseStatus.PLANNED
 phase.nActive=0
 return phase
