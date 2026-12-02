@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-02T19:30:04+01:00-131f298a4e1234749b8e8e024faf4d155696959b ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-02T21:34:16+01:00-24d1813ce663731dd16d89df22073b394609f685 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -23162,6 +23162,15 @@ do -- Zones and Pathlines
             for i,_point in pairs(points) do
               local point=_point --DCS#Vec2
               points[i]=UTILS.Vec2Add(point, vec2)
+            end
+
+            -- Include the closing segment if a closed drawing does not already end at its first point.
+            if objectData.closed==true then
+              local first=points[1]
+              local last=points[#points]
+              if first.x~=last.x or first.y~=last.y then
+                table.insert(points, {x=first.x, y=first.y})
+              end
             end
 
             -- Debug output
@@ -46662,9 +46671,8 @@ end
 --
 -- **Main Features:**
 --
---    * Path from A to B
---    * Arbitrary number of points
---    * Automatically from lines drawtool
+--    * Build a path from an ordered list of points or a Mission Editor line drawing.
+--    * Measure the path and display its segments and points on the F10 map.
 --
 -- ===
 --
@@ -46680,7 +46688,7 @@ end
 -- @field #string ClassName Name of the class.
 -- @field #string lid Class id string for output to DCS log file.
 -- @field #string name Name of the path line.
--- @field #table points List of 3D points defining the path.
+-- @field #table points Ordered list of @{#PATHLINE.Point} records defining the path.
 -- @extends Core.Base#BASE
 
 --- *The shortest distance between two points is a straight line.* -- Archimedes
@@ -46689,30 +46697,23 @@ end
 --
 -- # The PATHLINE Concept
 -- 
--- List of points defining a path from A to B. The pathline can consist of multiple points. Each point holds the information of its position, the surface type, the land height
--- and the water depth (if over sea).
--- 
--- Line drawings created in the mission editor are automatically registered as pathlines and stored in the MOOSE database.
--- They can be accessed with the @{#PATHLINE.FindByName) function.
--- 
+-- A pathline is a sequence of points connected by straight segments. Each point stores its 2D and 3D positions, surface type, surface height, and water depth.
+--
 -- # Constructor
--- 
--- The @{PATHLINE.New) function creates a new PATHLINE object. This does not hold any points. Points can be added with the @{#PATHLINE.AddPointFromVec2} and @{#PATHLINE.AddPointFromVec3}
--- 
--- For a given table of 2D or 3D positions, a new PATHLINE object can be created with the @{#PATHLINE.NewFromVec2Array} or @{#PATHLINE.NewFromVec3Array}, respectively.
--- 
+--
+-- Use @{#PATHLINE.New}() for an empty path and @{#PATHLINE.AddPointFromVec2}() or @{#PATHLINE.AddPointFromVec3}() to append points.
+-- Use @{#PATHLINE.NewFromVec2Array}() or @{#PATHLINE.NewFromVec3Array}() to create a path from an existing array of positions.
+--
 -- # Line Drawings
--- 
--- The most convenient way to create a pathline is the draw panel feature in the DCS mission editor. You can select "Line" and then "Segments", "Segment" or "Free" to draw your lines.
--- These line drawings are then automatically added to the MOOSE database as PATHLINE objects and can be retrieved with the @{#PATHLINE.FindByName) function, where the name is the one
--- you specify in the draw panel.
--- 
--- # Mark on F10 map
--- 
--- The points of the PATHLINE can be marked on the F10 map with the @{#PATHLINE.MarkPoints}(`true`) function. The mark points contain information of the surface type, land height and 
--- water depth.
--- 
--- To remove the marks, use @{#PATHLINE.MarkPoints}(`false`).
+--
+-- In the Mission Editor Draw panel, select **Line** and choose **Segments**, **Segment**, or **Free**.
+-- MOOSE registers drawings with at least two points. Use @{#PATHLINE.FindByName}() with the name assigned in the Draw panel.
+-- For a closed drawing, MOOSE repeats the first point at the end if needed, so drawing and measuring the path include the closing segment.
+--
+-- # F10 Map
+--
+-- Use @{#PATHLINE.DrawLine}() to draw or replace the path's line segments and @{#PATHLINE.UnDrawLine}() to remove them.
+-- Use @{#PATHLINE.MarkPoints}() to label points with their surface type, surface height, and water depth. Pass `false` to remove those labels.
 --
 -- @field #PATHLINE
 PATHLINE = {
@@ -46721,12 +46722,12 @@ PATHLINE = {
   points         =    {},
 }
 
---- Point of line.
+--- Point on the pathline.
 -- @type PATHLINE.Point
 -- @field DCS#Vec3 vec3 3D position.
 -- @field DCS#Vec2 vec2 2D position.
 -- @field #number surfaceType Surface type.
--- @field #number landHeight Land height in meters.
+-- @field #number landHeight Surface height in meters.
 -- @field #number depth Water depth in meters.
 -- @field #number markerID Marker ID.
 -- @field #number lineID Line marker ID.
@@ -46746,26 +46747,29 @@ PATHLINE.version="0.2.0"
 -- Constructor
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Create a new PATHLINE object. Points need to be added later.
+--- Create an empty pathline.
 -- @param #PATHLINE self
--- @param #string Name Name of the path.
+-- @param #string Name (Optional) Path name. Defaults to `"Unknown Path"`.
 -- @return #PATHLINE self
 function PATHLINE:New(Name)
 
-  -- Inherit everything from INTEL class.
+  -- Inherit everything from BASE class.
   local self=BASE:Inherit(self, BASE:New()) --#PATHLINE
   
   self.name=Name or "Unknown Path"
 
-  self.lid=string.format("PATHLINE %s | ", Name)
+  self.lid=string.format("PATHLINE %s | ", self.name)
+
+  -- Start without points, also if New is called on an existing pathline.
+  self.points={}
 
   return self
 end
 
---- Create a new PATHLINE object from a given list of 2D points.
+--- Create a pathline from a list of 2D points. The altitude of each point is taken from the terrain.
 -- @param #PATHLINE self
--- @param #string Name Name of the pathline.
--- @param #table Vec2Array List of DCS#Vec2 points.
+-- @param #string Name (Optional) Path name. Pass `nil` to use `"Unknown Path"`.
+-- @param #table Vec2Array Ordered array of DCS#Vec2 positions.
 -- @return #PATHLINE self
 function PATHLINE:NewFromVec2Array(Name, Vec2Array)
 
@@ -46778,10 +46782,10 @@ function PATHLINE:NewFromVec2Array(Name, Vec2Array)
   return self
 end
 
---- Create a new PATHLINE object from a given list of 3D points.
+--- Create a pathline from a list of 3D points, preserving their altitudes.
 -- @param #PATHLINE self
--- @param #string Name Name of the pathline.
--- @param #table Vec3Array List of DCS#Vec3 points.
+-- @param #string Name (Optional) Path name. Pass `nil` to use `"Unknown Path"`.
+-- @param #table Vec3Array Ordered array of DCS#Vec3 positions.
 -- @return #PATHLINE self
 function PATHLINE:NewFromVec3Array(Name, Vec3Array)
 
@@ -46798,10 +46802,10 @@ end
 -- User functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Find a pathline in the database.
+--- Look up a registered pathline by name.
 -- @param #PATHLINE self
 -- @param #string Name The name of the pathline.
--- @return #PATHLINE self
+-- @return #PATHLINE The registered pathline, or `nil` if the name was not found.
 function PATHLINE:FindByName(Name)
   local pathline = _DATABASE:FindPathline(Name)
   return pathline
@@ -46828,7 +46832,7 @@ end
 
 --- Add a point to the path from a given 3D position.
 -- @param #PATHLINE self
--- @param DCS#Vec3 Vec3 The 3D vector (x,y) to add.
+-- @param DCS#Vec3 Vec3 The 3D vector (x,y,z) to add.
 -- @return #PATHLINE self
 function PATHLINE:AddPointFromVec3(Vec3)
 
@@ -46858,21 +46862,21 @@ function PATHLINE:GetNumberOfPoints()
   return N
 end
 
---- Get points of pathline. Not that points are tables, that contain more information as just the 2D or 3D position but also the surface type etc.
+--- Return the path's stored point records, including positions and surface data.
 -- @param #PATHLINE self
--- @return #list <#PATHLINE.Point> List of points.
+-- @return #list<#PATHLINE.Point> Point records in path order.
 function PATHLINE:GetPoints()  
   return self.points
 end
 
---- Get 3D points of pathline.
+--- Get the 3D positions in path order.
 -- @param #PATHLINE self
--- @return <DCS#Vec3> List of DCS#Vec3 points.
+-- @return #list<DCS#Vec3> List of stored 3D positions.
 function PATHLINE:GetPoints3D()
 
   local vecs={}
   
-  for _,_point in pairs(self.points) do
+  for _,_point in ipairs(self.points) do
     local point=_point --#PATHLINE.Point
     table.insert(vecs, point.vec3)
   end
@@ -46880,14 +46884,14 @@ function PATHLINE:GetPoints3D()
   return vecs
 end
 
---- Get 2D points of pathline.
+--- Get the 2D positions in path order.
 -- @param #PATHLINE self
--- @return <DCS#Vec2> List of DCS#Vec2 points.
+-- @return #list<DCS#Vec2> List of stored 2D positions.
 function PATHLINE:GetPoints2D()
 
   local vecs={}
   
-  for _,_point in pairs(self.points) do
+  for _,_point in ipairs(self.points) do
     local point=_point --#PATHLINE.Point
     table.insert(vecs, point.vec2)
   end
@@ -46895,14 +46899,14 @@ function PATHLINE:GetPoints2D()
   return vecs
 end
 
---- Get COORDINATES of pathline. Note that COORDINATE objects are created when calling this function. That does involve deep copy calls and can have an impact on performance if done too often.
+--- Create a COORDINATE for each point in path order.
 -- @param #PATHLINE self
--- @return <Core.Point#COORDINATE> List of COORDINATES points.
+-- @return #list<Core.Point#COORDINATE> List of newly created coordinates.
 function PATHLINE:GetCoordinates()
 
   local vecs={}
   
-  for _,_point in pairs(self.points) do
+  for _,_point in ipairs(self.points) do
     local point=_point --#PATHLINE.Point
     local coord=COORDINATE:NewFromVec3(point.vec3)
     table.insert(vecs,coord)
@@ -46913,8 +46917,8 @@ end
 
 --- Get the n-th point of the pathline.
 -- @param #PATHLINE self
--- @param #number n (optional) The index of the point. Default is the first point.
--- @return #PATHLINE.Point Point.
+-- @param #number n (Optional) One-based point index. Defaults to `1`.
+-- @return #PATHLINE.Point The point record, or `nil` if no point exists at that index.
 function PATHLINE:GetPointFromIndex(n)
 
   local N=self:GetNumberOfPoints()
@@ -46934,8 +46938,8 @@ end
 
 --- Get the 3D position of the n-th point.
 -- @param #PATHLINE self
--- @param #number n The n-th point.
--- @return DCS#Vec3 Position in 3D.
+-- @param #number n (Optional) One-based point index. Defaults to `1`.
+-- @return DCS#Vec3 The 3D position, or `nil` if no point exists at that index.
 function PATHLINE:GetPoint3DFromIndex(n)
 
   local point=self:GetPointFromIndex(n)
@@ -46949,8 +46953,8 @@ end
 
 --- Get the 2D position of the n-th point.
 -- @param #PATHLINE self
--- @param #number n The n-th point.
--- @return DCS#Vec2 Position in 3D.
+-- @param #number n (Optional) One-based point index. Defaults to `1`.
+-- @return DCS#Vec2 The 2D position, or `nil` if no point exists at that index.
 function PATHLINE:GetPoint2DFromIndex(n)
 
   local point=self:GetPointFromIndex(n)
@@ -46962,10 +46966,10 @@ function PATHLINE:GetPoint2DFromIndex(n)
   return nil
 end
 
---- Calculate the length of the line.
+--- Calculate the sum of the distances between consecutive points.
 -- @param #PATHLINE self
--- @param #boolean Project2D Calculate 2D distance between points.
--- @return #number Length in meters.
+-- @param #boolean Project2D (Optional) If `true`, use horizontal distances. Defaults to 3D distances.
+-- @return #number Path length in meters, or `0` for a path with fewer than two points.
 function PATHLINE:GetLength(Project2D)
   local l=0
 
@@ -46987,17 +46991,18 @@ function PATHLINE:GetLength(Project2D)
 end
 
 
---- Mark points on F10 map.
+--- Draw, replace, or remove this path's point markers on the F10 map.
 -- @param #PATHLINE self
--- @param #boolean Switch If `true` or nil, set marks. If `false`, remove marks.
+-- @param #boolean Switch (Optional) Draw or replace point markers when `true`. Remove them when `false`. Defaults to `true`.
 -- @return #PATHLINE self
 function PATHLINE:MarkPoints(Switch)
-  for i,_point in pairs(self.points) do
+  for i,_point in ipairs(self.points) do
     local point=_point --#PATHLINE.Point
     if Switch==false then
       
       if point.markerID then
         UTILS.RemoveMark(point.markerID)
+        point.markerID=nil
       end
       
     else
@@ -47010,18 +47015,20 @@ function PATHLINE:MarkPoints(Switch)
       
       local text=string.format("Pathline %s: Point #%d\nSurface Type=%d\nHeight=%.1f m\nDepth=%.1f m", self.name, i, point.surfaceType, point.landHeight, point.depth)
       
-      trigger.action.markToAll(point.markerID, text, point.vec3, "")
+      trigger.action.markToAll(point.markerID, text, point.vec3, false, "")
     
     end
   end
   return self
 end
 
---- Draw line on F10 map.
+--- Draw this path on the F10 map and replace its existing line segments.
+-- Segments already scheduled for removal by @{#PATHLINE.UnDrawLine}() remain visible until their delay expires.
+-- Point markers are managed separately by @{#PATHLINE.MarkPoints}().
 -- @param #PATHLINE self
--- @param #number Recipient Recipent of the line: -1=All.
--- @param #table Color (optional) Color as RGB table plus alpha value. Default {1, 0, 0, 1.0}.
--- @param #number LineType (optional) Line type: 1=Solid (default).
+-- @param #number Recipient (Optional) Coalition that can see the lines. Defaults to `-1` for all coalitions.
+-- @param #table Color (Optional) RGB color with an alpha value. Defaults to `{1, 0, 0, 1.0}`.
+-- @param #number LineType (Optional) Line style. Defaults to `1` for a solid line.
 -- @return #PATHLINE self
 function PATHLINE:DrawLine(Recipient, Color, LineType)
   
@@ -47030,7 +47037,9 @@ function PATHLINE:DrawLine(Recipient, Color, LineType)
   Color= Color or {1,0,0, 1.0}
   LineType=LineType or 1
   local ReadOnly=false
-  
+
+  -- Remove lines drawn earlier, so they do not remain on the map without a reference.
+  self:UnDrawLine()
 
   local np=#self.points
 
@@ -47047,19 +47056,18 @@ function PATHLINE:DrawLine(Recipient, Color, LineType)
   return self
 end
 
---- Remove line on F10 map.
+--- Remove this path's line segments from the F10 map.
+-- Delayed removal applies to the segments tracked at the time of this call. Redrawing creates new segments with their own IDs.
 -- @param #PATHLINE self
--- @param #number Delay Delay in seconds before line is removed.
+-- @param #number Delay (Optional) Seconds to wait before removing these segments. Defaults to immediate removal.
 -- @return #PATHLINE self
 function PATHLINE:UnDrawLine(Delay)
-  
 
-  local np=#self.points
-
-  for _,_point in pairs(self.points) do
+  for _,_point in ipairs(self.points) do
     local p=_point   --#PATHLINE.Point
     if p.lineID then
       UTILS.RemoveMark(p.lineID, Delay)
+      p.lineID=nil
     end    
   end
 
@@ -47071,7 +47079,7 @@ end
 -- Private functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Get 3D points of pathline.
+--- Create a point of the pathline.
 -- @param #PATHLINE self
 -- @param DCS#Vec3 Vec Position vector. Can also be a DCS#Vec2 in which case the altitude at landheight is taken.
 -- @return #PATHLINE.Point
