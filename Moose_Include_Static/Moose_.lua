@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T10:27:24+01:00-fbce79163372e0e7976bec2006df1156fefd0cf3 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T15:33:41+01:00-f2799b48f0a28a5651da61e08de483d796412a41 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -10427,7 +10427,7 @@ ClassName="ZONE_BASE",
 ZoneName="",
 ZoneProbability=1,
 DrawID=nil,
-Color={},
+Color=nil,
 ZoneID=nil,
 Properties={},
 Surface=nil,
@@ -10476,7 +10476,7 @@ end
 function ZONE_BASE:GetVec3(Height)
 Height=Height or 0
 local Vec2=self:GetVec2()
-local Vec3={x=Vec2.x,y=Height and Height or land.getHeight(self:GetVec2()),z=Vec2.y}
+local Vec3={x=Vec2.x,y=land.getHeight(Vec2)+Height,z=Vec2.y}
 return Vec3
 end
 function ZONE_BASE:GetPointVec3(Height)
@@ -11089,8 +11089,8 @@ return UTILS.GetRandomClearZoneCoordinate(self,PosRadius,NumPositions)
 end
 function ZONE_RADIUS:GetRandomVec2(inner,outer,surfacetypes)
 local Vec2=self:GetVec2()
-local _inner=inner or 0
 local _outer=outer or self:GetRadius()
+local _inner=math.min(inner or 0,_outer)
 math.random()
 math.random()
 math.random()
@@ -11098,11 +11098,9 @@ if surfacetypes and type(surfacetypes)~="table"then
 surfacetypes={surfacetypes}
 end
 local function _getpoint()
-local point={}
 local angle=math.random()*math.pi*2
-point.x=Vec2.x+math.cos(angle)*math.random(_inner,_outer)
-point.y=Vec2.y+math.sin(angle)*math.random(_inner,_outer)
-return point
+local distance=math.sqrt(_inner*_inner+math.random()*(_outer*_outer-_inner*_inner))
+return{x=Vec2.x+math.cos(angle)*distance,y=Vec2.y+math.sin(angle)*distance}
 end
 local function _checkSurface(point)
 local stype=land.getSurfaceType(point)
@@ -11133,7 +11131,7 @@ return PointVec2
 end
 function ZONE_RADIUS:GetRandomVec3(inner,outer)
 local Vec2=self:GetRandomVec2(inner,outer)
-return{x=Vec2.x,y=self.y,z=Vec2.y}
+return{x=Vec2.x,y=land.getHeight(Vec2),z=Vec2.y}
 end
 function ZONE_RADIUS:GetRandomPointVec3(inner,outer)
 local PointVec3=COORDINATE:NewFromVec2(self:GetRandomVec2(inner,outer))
@@ -11171,7 +11169,7 @@ MARKER:New(scenery:GetCoordinate(),"Building"):ToAll()
 end
 buildings[#buildings+1]=scenery:GetCoordinate()
 local bradius=scenery:GetBoundingRadius()or dist
-local bzone=ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,false)
+local bzone=ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,true)
 buildingzones[#buildingzones+1]=bzone
 end
 end
@@ -11188,7 +11186,9 @@ rcoord=self:GetRandomCoordinate(inner,outer)
 found=true
 for _,_coord in pairs(buildingzones)do
 local zone=_coord
-if zone:IsPointVec2InZone(rcoord)then
+local zvec2=zone:GetVec2()
+local dx,dy=rcoord.x-zvec2.x,rcoord.z-zvec2.y
+if math.sqrt(dx*dx+dy*dy)<math.max(zone:GetRadius(),dist)then
 found=false
 break
 end
@@ -11201,16 +11201,13 @@ break
 end
 end
 if not found then
-local rcoord=nil
-local found=true
-local iterations=0
 for i=1,1000 do
 iterations=iterations+1
 rcoord=self:GetRandomCoordinate(inner,outer)
 found=true
 for _,_coord in pairs(buildings)do
 local coord=_coord
-if coord:Get3DDistance(rcoord)<dist then
+if coord:Get2DDistance(rcoord)<dist then
 found=false
 end
 end
@@ -11303,17 +11300,6 @@ return self.LastVec2
 end
 return nil
 end
-function ZONE_UNIT:GetRandomVec2()
-local RandomVec2={}
-local Vec2=self:GetVec2()
-if not Vec2 then
-Vec2=self.LastVec2
-end
-local angle=math.random()*math.pi*2;
-RandomVec2.x=Vec2.x+math.cos(angle)*math.random()*self:GetRadius();
-RandomVec2.y=Vec2.y+math.sin(angle)*math.random()*self:GetRadius();
-return RandomVec2
-end
 function ZONE_UNIT:GetVec3(Height)
 Height=Height or 0
 local Vec2=self:GetVec2()
@@ -11350,18 +11336,6 @@ self.Vec2=ZoneVec2
 self._.ZoneVec2Cache=ZoneVec2
 end
 return self
-end
-function ZONE_GROUP:GetRandomVec2()
-local Point={}
-local Vec2=self._.ZoneGROUP:GetVec2()
-local angle=math.random()*math.pi*2;
-Point.x=Vec2.x+math.cos(angle)*math.random()*self:GetRadius();
-Point.y=Vec2.y+math.sin(angle)*math.random()*self:GetRadius();
-return Point
-end
-function ZONE_GROUP:GetRandomPointVec2(inner,outer)
-local PointVec2=COORDINATE:NewFromVec2(self:GetRandomVec2())
-return PointVec2
 end
 _ZONE_TRIANGLE={
 ClassName="ZONE_TRIANGLE",
@@ -11425,11 +11399,7 @@ return self.DrawID
 end
 function _ZONE_TRIANGLE:Fill(Coalition,FillColor,FillAlpha,ReadOnly)
 Coalition=Coalition or-1
-FillColor=FillColor
-FillAlpha=FillAlpha
-local newID=self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
-self.DrawID[#self.DrawID+1]=newID
-return self.DrawID
+return self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
 end
 ZONE_POLYGON_BASE={
 ClassName="ZONE_POLYGON_BASE",
@@ -11442,14 +11412,35 @@ Borderlines={},
 function ZONE_POLYGON_BASE:New(ZoneName,PointsArray)
 local self=BASE:Inherit(self,ZONE_BASE:New(ZoneName))
 if PointsArray then
-self._.Polygon={}
-for i=1,#PointsArray do
-self._.Polygon[i]={}
-self._.Polygon[i].x=PointsArray[i].x
-self._.Polygon[i].y=PointsArray[i].y
+self:_SetPolygon(PointsArray)
 end
+return self
+end
+function ZONE_POLYGON_BASE:_SetPolygon(Points,IsVec3)
+local polygon={}
+for i=1,#Points do
+local x=Points[i].x
+local y=IsVec3 and Points[i].z or Points[i].y
+local last=polygon[#polygon]
+if not(last and last.x==x and last.y==y)then
+polygon[#polygon+1]={x=x,y=y}
+end
+end
+local first,last=polygon[1],polygon[#polygon]
+if#polygon>1 and first.x==last.x and first.y==last.y then
+polygon[#polygon]=nil
+end
+self._.Polygon=polygon
 self._Triangles=self:_Triangulate()
 self.SurfaceArea=self:_CalculateSurfaceArea()
+local area=0
+for i=1,#polygon do
+local j=i%#polygon+1
+area=area+polygon[i].x*polygon[j].y-polygon[j].x*polygon[i].y
+end
+area=math.abs(area)/2
+if math.abs(self.SurfaceArea-area)>1e-6*area then
+self:E(string.format("ZONE_POLYGON %s: triangulation covers %.1f of %.1f m2. Check the polygon for crossing edges.",tostring(self.ZoneName),self.SurfaceArea,area))
 end
 return self
 end
@@ -11527,26 +11518,10 @@ divide_recursively(points)
 return triangles
 end
 function ZONE_POLYGON_BASE:UpdateFromVec2(Vec2Array)
-self._.Polygon={}
-for i=1,#Vec2Array do
-self._.Polygon[i]={}
-self._.Polygon[i].x=Vec2Array[i].x
-self._.Polygon[i].y=Vec2Array[i].y
-end
-self._Triangles=self:_Triangulate()
-self.SurfaceArea=self:_CalculateSurfaceArea()
-return self
+return self:_SetPolygon(Vec2Array)
 end
 function ZONE_POLYGON_BASE:UpdateFromVec3(Vec3Array)
-self._.Polygon={}
-for i=1,#Vec3Array do
-self._.Polygon[i]={}
-self._.Polygon[i].x=Vec3Array[i].x
-self._.Polygon[i].y=Vec3Array[i].z
-end
-self._Triangles=self:_Triangulate()
-self.SurfaceArea=self:_CalculateSurfaceArea()
-return self
+return self:_SetPolygon(Vec3Array,true)
 end
 function ZONE_POLYGON_BASE:_CalculateSurfaceArea()
 local area=0
@@ -11670,19 +11645,16 @@ local color=Color or self:GetFillColorRGB()or{1,0,0}
 local alpha=Alpha or self:GetFillColorAlpha()or 1
 local coalition=self:GetDrawCoalition()or-1
 if#self.FillTriangles>0 then
-for _,triangle in pairs(self._Triangles)do
-triangle:UndrawZone()
-end
 for _,_value in pairs(self.FillTriangles)do
+UTILS.RemoveMark(_value)
 table.remove_by_value(self.DrawID,_value)
 end
-self.FillTriangles=nil
 self.FillTriangles={}
 end
 for _,triangle in pairs(self._Triangles)do
-local draw_ids=triangle:Fill(coalition,color,alpha,nil)
-self.FillTriangles=draw_ids
-table.combine(self.DrawID,draw_ids)
+local newID=triangle:Fill(coalition,color,alpha,nil)
+self.FillTriangles[#self.FillTriangles+1]=newID
+self.DrawID[#self.DrawID+1]=newID
 end
 return self
 end
@@ -11729,26 +11701,39 @@ end
 function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName,DoNotRegisterZone)
 local center=self:GetVec2()
 local radius=self:GetRadius()
-local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName,center,radius,DoNotRegisterZone)
+local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName,center,radius,DoNotRegisterZone or ZoneName==nil)
 return zone
 end
 function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName,DoNotRegisterZone)
 local vec1,vec3=self:GetBoundingVec2()
 local vec2={x=vec1.x,y=vec3.y}
 local vec4={x=vec3.x,y=vec1.y}
-local zone=ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName,{vec1,vec2,vec3,vec4})
+local points={vec1,vec2,vec3,vec4}
+local zone=nil
+if ZoneName and not DoNotRegisterZone then
+zone=ZONE_POLYGON:NewFromPointsArray(ZoneName,points)
+else
+zone=BASE:Inherit(ZONE_POLYGON,ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName,points))
+end
 return zone
 end
 function ZONE_POLYGON_BASE:RemoveJunk(Height)
 Height=Height or 1000
 local vec2SW,vec2NE=self:GetBoundingVec2()
-local vec3SW={x=vec2SW.x,y=-Height,z=vec2SW.y}
-local vec3NE={x=vec2NE.x,y=Height,z=vec2NE.y}
+local hmin=land.getHeight(self:GetVec2())
+local hmax=hmin
+for _,vec2 in pairs(self._.Polygon)do
+local h=land.getHeight(vec2)
+hmin=math.min(hmin,h)
+hmax=math.max(hmax,h)
+end
+local vec3SW={x=vec2SW.x,y=hmin-Height,z=vec2SW.y}
+local vec3NE={x=vec2NE.x,y=hmax+Height,z=vec2NE.y}
 local volume={
 id=world.VolumeType.BOX,
 params={
 min=vec3SW,
-max=vec3SW
+max=vec3NE
 }
 }
 local n=world.removeJunk(volume)
@@ -11816,18 +11801,16 @@ function ZONE_POLYGON_BASE:GetRandomVec2()
 math.random()
 math.random()
 math.random()
-local weights={}
-for _,triangle in pairs(self._Triangles)do
-weights[triangle]=triangle.SurfaceArea/self.SurfaceArea
-end
-local random_weight=math.random()
-local accumulated_weight=0
-for triangle,weight in pairs(weights)do
-accumulated_weight=accumulated_weight+weight
-if accumulated_weight>=random_weight then
+local random_area=math.random()*self.SurfaceArea
+local accumulated_area=0
+for _,triangle in ipairs(self._Triangles)do
+accumulated_area=accumulated_area+triangle.SurfaceArea
+if accumulated_area>=random_area then
 return triangle:GetRandomVec2()
 end
 end
+local triangle=self._Triangles[#self._Triangles]
+return triangle and triangle:GetRandomVec2()or nil
 end
 function ZONE_POLYGON_BASE:GetRandomPointVec2()
 local PointVec2=COORDINATE:NewFromVec2(self:GetRandomVec2())
@@ -11922,8 +11905,8 @@ return self
 end
 function ZONE_POLYGON:NewFromDrawing(DrawingName)
 local points={}
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
+for _,layer in pairs(env.mission.drawings and env.mission.drawings.layers or{})do
+for _,object in pairs(layer["objects"]or{})do
 if object["name"]==DrawingName then
 if(object["primitiveType"]=="Line"and object["closed"]==true)or(object["polygonMode"]=="free")then
 for _,point in UTILS.spairs(object["points"])do
@@ -11953,6 +11936,10 @@ else
 end
 end
 end
+end
+if#points<3 then
+BASE:E(string.format("ZONE_POLYGON: No closed line or polygon drawing with the name %s and at least 3 points found in the mission.",tostring(DrawingName)))
+return nil
 end
 local self=BASE:Inherit(self,ZONE_POLYGON_BASE:New(DrawingName,points))
 _EVENTDISPATCHER:CreateEventNewZone(self)
@@ -12226,7 +12213,10 @@ if#pl==0 then
 return{}
 end
 table.sort(pl,function(left,right)
+if left.x~=right.x then
 return left.x<right.x
+end
+return left.y<right.y
 end)
 local h={}
 local function ccw(a,b,c)
@@ -12252,7 +12242,6 @@ end
 end
 ZONE_OVAL={
 ClassName="OVAL",
-ZoneName="",
 MajorAxis=nil,
 MinorAxis=nil,
 Angle=0,
@@ -12265,24 +12254,28 @@ self.CenterVec2=vec2
 self.MajorAxis=major_axis
 self.MinorAxis=minor_axis
 self.Angle=angle or 0
-_DATABASE:AddZone(name,self)
+_EVENTDISPATCHER:CreateEventNewZone(self)
 return self
 end
 function ZONE_OVAL:NewFromDrawing(DrawingName)
+local oval=nil
+for _,layer in pairs(env.mission.drawings and env.mission.drawings.layers or{})do
+for _,object in pairs(layer["objects"]or{})do
+if object["name"]==DrawingName and object["polygonMode"]=="oval"then
+oval=object
+end
+end
+end
+if not oval then
+BASE:E(string.format("ZONE_OVAL: No oval drawing with the name %s found in the mission.",tostring(DrawingName)))
+return nil
+end
 self=BASE:Inherit(self,ZONE_BASE:New(DrawingName))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
-if string.find(object["name"],DrawingName,1,true)then
-if object["polygonMode"]=="oval"then
-self.CenterVec2={x=object["mapX"],y=object["mapY"]}
-self.MajorAxis=object["r1"]
-self.MinorAxis=object["r2"]
-self.Angle=object["angle"]
-end
-end
-end
-end
-_DATABASE:AddZone(DrawingName,self)
+self.CenterVec2={x=oval["mapX"],y=oval["mapY"]}
+self.MajorAxis=oval["r1"]
+self.MinorAxis=oval["r2"]
+self.Angle=oval["angle"]or 0
+_EVENTDISPATCHER:CreateEventNewZone(self)
 return self
 end
 function ZONE_OVAL:GetMajorAxis()
@@ -12298,30 +12291,36 @@ function ZONE_OVAL:GetVec2()
 return self.CenterVec2
 end
 function ZONE_OVAL:IsVec2InZone(vec2)
-local cos,sin=math.cos,math.sin
+if not vec2 then return false end
+local angle=math.rad(self.Angle)
+local cos,sin=math.cos(angle),math.sin(angle)
 local dx=vec2.x-self.CenterVec2.x
 local dy=vec2.y-self.CenterVec2.y
-local rx=dx*cos(self.Angle)+dy*sin(self.Angle)
-local ry=-dx*sin(self.Angle)+dy*cos(self.Angle)
+local rx=dx*cos+dy*sin
+local ry=-dx*sin+dy*cos
 return rx*rx/(self.MajorAxis*self.MajorAxis)+ry*ry/(self.MinorAxis*self.MinorAxis)<=1
 end
 function ZONE_OVAL:GetBoundingSquare()
-local min_x=self.CenterVec2.x-self.MajorAxis
-local min_y=self.CenterVec2.y-self.MinorAxis
-local max_x=self.CenterVec2.x+self.MajorAxis
-local max_y=self.CenterVec2.y+self.MinorAxis
+local angle=math.rad(self.Angle)
+local a,b=self.MajorAxis,self.MinorAxis
+local half_x=math.sqrt((a*math.cos(angle))^2+(b*math.sin(angle))^2)
+local half_y=math.sqrt((a*math.sin(angle))^2+(b*math.cos(angle))^2)
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+x1=self.CenterVec2.x-half_x,
+y1=self.CenterVec2.y-half_y,
+x2=self.CenterVec2.x+half_x,
+y2=self.CenterVec2.y+half_y,
 }
 end
 function ZONE_OVAL:PointsOnEdge(num_points)
 num_points=num_points or 40
 local points={}
 local dtheta=2*math.pi/num_points
+local angle=math.rad(self.Angle)
 for i=0,num_points-1 do
 local theta=i*dtheta
-local x=self.CenterVec2.x+self.MajorAxis*math.cos(theta)*math.cos(self.Angle)-self.MinorAxis*math.sin(theta)*math.sin(self.Angle)
-local y=self.CenterVec2.y+self.MajorAxis*math.cos(theta)*math.sin(self.Angle)+self.MinorAxis*math.sin(theta)*math.cos(self.Angle)
+local x=self.CenterVec2.x+self.MajorAxis*math.cos(theta)*math.cos(angle)-self.MinorAxis*math.sin(theta)*math.sin(angle)
+local y=self.CenterVec2.y+self.MajorAxis*math.cos(theta)*math.sin(angle)+self.MinorAxis*math.sin(theta)*math.cos(angle)
 table.insert(points,{x=x,y=y})
 end
 return points
@@ -12342,7 +12341,7 @@ function ZONE_OVAL:GetRandomPointVec2()
 return COORDINATE:NewFromVec2(self:GetRandomVec2())
 end
 function ZONE_OVAL:GetRandomPointVec3()
-return COORDINATE:NewFromVec3(self:GetRandomVec2())
+return COORDINATE:NewFromVec2(self:GetRandomVec2())
 end
 function ZONE_OVAL:DrawZone(Coalition,Color,Alpha,FillColor,FillAlpha,LineType)
 Coalition=Coalition or self:GetDrawCoalition()
@@ -12360,8 +12359,10 @@ FillAlpha=0.15
 end
 LineType=LineType or 1
 self:SetFillColor(FillColor,FillAlpha)
-self.DrawPoly=ZONE_POLYGON:NewFromPointsArray(self.ZoneName,self:PointsOnEdge(80))
+self:UndrawZone()
+self.DrawPoly=ZONE_POLYGON_BASE:New(self.ZoneName,self:PointsOnEdge(80))
 self.DrawPoly:DrawZone(Coalition,Color,Alpha,FillColor,FillAlpha,LineType)
+return self
 end
 function ZONE_OVAL:UndrawZone()
 if self.DrawPoly then
@@ -12406,10 +12407,6 @@ else
 ZoneVec2=self._.ZoneVec2Cache
 end
 return ZoneVec2
-end
-function ZONE_AIRBASE:GetRandomPointVec2(inner,outer)
-local PointVec2=COORDINATE:NewFromVec2(self:GetRandomVec2())
-return PointVec2
 end
 end
 ZONE_DETECTION={
@@ -13522,8 +13519,9 @@ end
 end
 function DATABASE:OnEventDeleteZone(EventData)
 self:F2({EventData})
-if EventData.Zone and not EventData.Zone.NoDestroy then
-self:DeleteZone(EventData.Zone.ZoneName)
+local Zone=EventData.Zone
+if Zone and Zone.ZoneName and not Zone.NoDestroy and self.ZONES[Zone.ZoneName]==Zone then
+self:DeleteZone(Zone.ZoneName)
 end
 end
 function DATABASE:OnEventNewZoneGoal(EventData)
@@ -16806,15 +16804,17 @@ end
 return MZoneInclude
 end
 function SET_ZONE:OnEventNewZone(EventData)
-if EventData.Zone then
-if EventData.Zone and self:IsIncludeObject(EventData.Zone)then
-self:Add(EventData.Zone.ZoneName,EventData.Zone)
+local Zone=EventData.Zone
+if Zone and Zone.ZoneName then
+Zone=self.Database[Zone.ZoneName]or Zone
+if self:IsIncludeObject(Zone)then
+self:Add(Zone.ZoneName,Zone)
 end
 end
 end
 function SET_ZONE:OnEventDeleteZone(EventData)
 local Zone=EventData.Zone
-if Zone and Zone.ZoneName and not Zone.NoDestroy then
+if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName]==Zone then
 self:Remove(Zone.ZoneName)
 end
 end
