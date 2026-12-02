@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-02T13:23:51+01:00-c709cec198b6fee890ed548ad6dfdd8ff97f832c ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-02T17:44:06+01:00-dd1f3bae90ea2c30fc4eff0f3f7dabdc0fac2537 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -11972,26 +11972,33 @@ end
 
 --- *In order for the light to shine so brightly, the darkness must be present.* -- Francis Bacon
 -- 
--- After attaching a @{#BEACON} to your @{Wrapper.Positionable#POSITIONABLE}, you need to select the right function to activate the kind of beacon you want. 
--- There are two types of BEACONs available : the (aircraft) TACAN Beacon and the general purpose Radio Beacon.
--- Note that in both case, you can set an optional parameter : the `BeaconDuration`. This can be very useful to simulate the battery time if your BEACON is
--- attach to a cargo crate, for example. 
--- 
--- ## Aircraft TACAN Beacon usage
--- 
--- This beacon only works with airborne @{Wrapper.Unit#UNIT} or a @{Wrapper.Group#GROUP}. Use @{#BEACON.ActivateTACAN}() to set the beacon parameters and start the beacon.
--- Use @{#BEACON.StopRadioBeacon}() to stop it.
--- 
--- ## General Purpose Radio Beacon usage
--- 
--- This beacon will work with any @{Wrapper.Positionable#POSITIONABLE}, but **it won't follow the @{Wrapper.Positionable#POSITIONABLE}** ! This means that you should only use it with
--- @{Wrapper.Positionable#POSITIONABLE} that don't move, or move very slowly. Use @{#BEACON.RadioBeacon}() to set the beacon parameters and start the beacon.
--- Use @{#BEACON.StopRadioBeacon}() to stop it.
+-- Obtain a BEACON with @{Wrapper.Positionable#POSITIONABLE.GetBeacon}(). Keep the returned object for later calls because `GetBeacon()` creates a new instance each time.
+--
+-- ## Controller beacons
+--
+-- TACAN, ICLS and Link4 use the controller of a @{Wrapper.Controllable#CONTROLLABLE} that supports the selected system.
+--
+-- * @{#BEACON.ActivateTACAN}() selects the TACAN system for an aircraft or other supported controllable. Stop it with @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateBeacon}() on the controllable.
+-- * @{#BEACON.ActivateICLS}() starts ICLS on a supported aircraft carrier. Stop it with @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateICLS}() on the controllable.
+-- * @{#BEACON.ActivateLink4}() starts Link4 on a supported aircraft carrier. Stop it with @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateLink4}() on the controllable.
+--
+-- A positive duration schedules a stop in seconds. A duration of `0` or less stops the beacon immediately after activation. Omit the duration to leave the beacon running until stopped.
+-- Reactivating the same system on the same BEACON instance makes the earlier scheduled stop ineffective, even when the new call omits the duration.
+-- The legacy @{#BEACON.AATACAN}() counts as TACAN and shares the scheduled stop with @{#BEACON.ActivateTACAN}().
+--
+-- ## General-purpose radio beacons
+--
+-- @{#BEACON.RadioBeacon}() broadcasts a looped mission audio file from the position of a @{Wrapper.Positionable#POSITIONABLE} at activation.
+-- The transmission stays at that location. A successful start replaces the current transmission of this BEACON.
+-- Use @{#BEACON.StopRadioBeacon}() to stop the transmission manually.
 -- 
 -- @type BEACON
 -- @field #string ClassName Name of the class "BEACON".
--- @field Wrapper.Controllable#CONTROLLABLE Positionable The @{Wrapper.Controllable#CONTROLLABLE} that will receive radio capabilities.
--- @field #number UniqueName Counter to make the unique naming work.
+-- @field Wrapper.Positionable#POSITIONABLE Positionable The source of the beacon. Controller beacons require a supported CONTROLLABLE.
+-- @field #string name Name of the positionable.
+-- @field #string BeaconName Name of the current radio transmission, or `nil` if none is running.
+-- @field #number UniqueName Shared counter used to name radio transmissions.
+-- @field #table StopTokens Token of the latest scheduled stop for each beacon system ("TACAN", "ICLS", "Link4").
 -- @extends Core.Base#BASE
 BEACON = {
   ClassName    = "BEACON",
@@ -12057,8 +12064,8 @@ BEACON.Type={
 -- @field #number VOR Very High Frequency Omni-Directional Range
 -- @field #number ILS_LOCALIZER ILS localizer
 -- @field #number ILS_GLIDESLOPE ILS glide slope.
--- @field #number PRGM_LOCALIZER PRGM localizer.
--- @field #number PRGM_GLIDESLOPE PRGM glide slope.
+-- @field #number PRMG_LOCALIZER PRMG localizer.
+-- @field #number PRMG_GLIDESLOPE PRMG glide slope.
 -- @field #number BROADCAST_STATION Broadcast station.
 -- @field #number VORTAC Radio-based navigational aid for aircraft pilots consisting of a co-located VHF omni-directional range (VOR) beacon and a tactical air navigation system (TACAN) beacon.
 -- @field #number TACAN_AA_MODE_X TACtical Air Navigation for aircraft on X band.
@@ -12086,11 +12093,11 @@ BEACON.System={
   ICLS_GLIDESLOPE   = 17,
 }
 
---- Create a new BEACON Object. This doesn't activate the beacon, though, use @{#BEACON.ActivateTACAN} etc.
--- If you want to create a BEACON, you probably should use @{Wrapper.Positionable#POSITIONABLE.GetBeacon}() instead.
+--- Creates an inactive BEACON for the given positionable.
+-- @{Wrapper.Positionable#POSITIONABLE.GetBeacon}() also creates a new instance.
 -- @param #BEACON self
--- @param Wrapper.Positionable#POSITIONABLE Positionable The @{Wrapper.Positionable} that will receive radio capabilities.
--- @return #BEACON Beacon object or #nil if the positionable is invalid.
+-- @param Wrapper.Positionable#POSITIONABLE Positionable Source object for the beacon.
+-- @return #BEACON The new beacon, or `nil` if the provided object has no position.
 function BEACON:New(Positionable)
 
   -- Inherit BASE.
@@ -12103,6 +12110,7 @@ function BEACON:New(Positionable)
   if Positionable:GetPointVec2() then -- It's stupid, but the only way I found to make sure positionable is valid
     self.Positionable = Positionable
     self.name=Positionable:GetName()
+    self.StopTokens={}
     self:I(string.format("New BEACON %s", tostring(self.name)))
     return self
   end
@@ -12111,13 +12119,13 @@ function BEACON:New(Positionable)
   return nil
 end
 
---- Activates a TACAN BEACON.
+--- Activates TACAN on a supported controllable.
 -- @param #BEACON self
--- @param #number Channel TACAN channel, i.e. the "10" part in "10Y".
--- @param #string Mode TACAN mode, i.e. the "Y" part in "10Y".
--- @param #string Message The Message that is going to be coded in Morse and broadcasted by the beacon.
--- @param #boolean Bearing If true, beacon provides bearing information. If false (or nil), only distance information is available.
--- @param #number Duration How long will the beacon last in seconds. Omit for forever.
+-- @param #number Channel TACAN channel number, such as `10` for `10Y`.
+-- @param #string Mode (Optional) TACAN mode `X` or `Y`. Defaults to `Y`.
+-- @param #string Message (Optional) Beacon identification callsign.
+-- @param #boolean Bearing (Optional) Pass `true` to request bearing information on supported controllables.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 -- @usage
 -- -- Let's create a TACAN Beacon for a tanker
@@ -12164,24 +12172,22 @@ function BEACON:ActivateTACAN(Channel, Mode, Message, Bearing, Duration)
   local UnitID=self.Positionable:GetID()
 
   -- Debug.
-  self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!", tostring(self.name), Channel, Mode, Message, tostring(Bearing), tostring(Duration))})
+  self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!", tostring(self.name), Channel, Mode, tostring(Message), tostring(Bearing), tostring(Duration))})
 
   -- Start beacon.
   self.Positionable:CommandActivateBeacon(Type, System, Frequency, UnitID, Channel, Mode, AA, Message, Bearing)
 
-  -- Stop scheduler.
-  if Duration then
-    self.Positionable:DeactivateBeacon(Duration)
-  end
+  -- Schedule the stop of the beacon, replacing an earlier one.
+  self:_ScheduleStop("TACAN", Duration, function() self.Positionable:CommandDeactivateBeacon() end)
 
   return self
 end
 
---- Activates an ICLS BEACON. The unit the BEACON is attached to should be an aircraft carrier supporting this system.
+--- Activates ICLS on a supported aircraft carrier.
 -- @param #BEACON self
 -- @param #number Channel ICLS channel.
--- @param #string Callsign The Message that is going to be coded in Morse and broadcasted by the beacon.
--- @param #number Duration How long will the beacon last in seconds. Omit for forever.
+-- @param #string Callsign Beacon identification passed to the controller.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 function BEACON:ActivateICLS(Channel, Callsign, Duration)
   self:F({Channel=Channel, Callsign=Callsign, Duration=Duration})
@@ -12195,19 +12201,17 @@ function BEACON:ActivateICLS(Channel, Callsign, Duration)
   -- Start beacon.
   self.Positionable:CommandActivateICLS(Channel, UnitID, Callsign)
 
-  -- Stop scheduler
-  if Duration then -- Schedule the stop of the BEACON if asked by the MD
-    self.Positionable:DeactivateBeacon(Duration)
-  end
+  -- Schedule the stop of the beacon, replacing an earlier one.
+  self:_ScheduleStop("ICLS", Duration, function() self.Positionable:CommandDeactivateICLS() end)
 
   return self
 end
 
---- Activates a LINK4 BEACON. The unit the BEACON is attached to should be an aircraft carrier supporting this system.
+--- Activates Link4 on a supported aircraft carrier.
 -- @param #BEACON self
--- @param #number Frequency LINK4 FRequency in MHz, eg 336.
--- @param #string Morse The ID that is going to be coded in Morse and broadcasted by the beacon.
--- @param #number Duration How long will the beacon last in seconds. Omit for forever.
+-- @param #number Frequency (Optional) Link4 frequency in MHz. Defaults to `336`.
+-- @param #string Morse (Optional) Beacon identification. Defaults to `"LNK"`.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 function BEACON:ActivateLink4(Frequency, Morse, Duration)
   self:F({Frequency=Frequency, Morse=Morse, Duration=Duration})
@@ -12221,10 +12225,8 @@ function BEACON:ActivateLink4(Frequency, Morse, Duration)
   -- Start beacon.
   self.Positionable:CommandActivateLink4(Frequency,UnitID,Morse)
 
-  -- Stop sheduler
-  if Duration then -- Schedule the stop of the BEACON if asked by the MD
-    self.Positionable:CommandDeactivateLink4(Duration)
-  end
+  -- Schedule the stop of the beacon, replacing an earlier one.
+  self:_ScheduleStop("Link4", Duration, function() self.Positionable:CommandDeactivateLink4() end)
 
   return self
 end
@@ -12232,10 +12234,10 @@ end
 --- DEPRECATED: Please use @{#BEACON.ActivateTACAN}() instead.
 -- Activates a TACAN BEACON on an Aircraft.
 -- @param #BEACON self
--- @param #number TACANChannel (the "10" part in "10Y"). Note that AA TACAN are only available on Y Channels
+-- @param #number TACANChannel TACAN channel number. This legacy method uses `Y` mode.
 -- @param #string Message The Message that is going to be coded in Morse and broadcasted by the beacon
--- @param #boolean Bearing Can the BEACON be homed on ?
--- @param #number BeaconDuration How long will the beacon last in seconds. Omit for forever.
+-- @param #boolean Bearing (Optional) Pass `true` to request bearing information on supported aircraft.
+-- @param #number BeaconDuration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 -- @usage
 -- -- Let's create a TACAN Beacon for a tanker
@@ -12283,59 +12285,50 @@ function BEACON:AATACAN(TACANChannel, Message, Bearing, BeaconDuration)
         }
       })
 
-    if BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
-      SCHEDULER:New(nil, 
-      function()
-        self:StopAATACAN()
-      end, {}, BeaconDuration)
-    end
+    -- Schedule the stop of the beacon, replacing an earlier one.
+    self:_ScheduleStop("TACAN", BeaconDuration, function() self:StopAATACAN() end)
   end
 
   return self
 end
 
---- Stops the AA TACAN BEACON
+--- Stops the active TACAN beacon of the controllable. Counterpart of the legacy @{#BEACON.AATACAN}() method.
+-- This also stops a beacon started with @{#BEACON.ActivateTACAN}(), because DCS deactivates any active beacon of the controllable.
 -- @param #BEACON self
 -- @return #BEACON self
 function BEACON:StopAATACAN()
   self:F()
-  if not self.Positionable then
-    self:E({"Start the beacon first before stoping it !"})
-  else
-    self.Positionable:SetCommand({
-      id = 'DeactivateBeacon', 
-        params = { 
-      } 
-    })
-  end
+  self.Positionable:SetCommand({
+    id = 'DeactivateBeacon',
+    params = {}
+  })
+  return self
 end
 
---- Activates a general purpose Radio Beacon
--- This uses the very generic singleton function "trigger.action.radioTransmission()" provided by DCS to broadcast a sound file on a specific frequency.
--- Although any frequency could be used, only a few DCS Modules can home on radio beacons at the time of writing, i.e. the Mi-8, Huey, Gazelle etc.
--- The following e.g. can home in on these specific frequencies : 
--- * **Mi8**
--- * R-828 -> 20-60MHz
--- * ARKUD -> 100-150MHz (canal 1 : 114166, canal 2 : 114333, canal 3 : 114583, canal 4 : 121500, canal 5 : 123100, canal 6 : 124100) AM
--- * ARK9 -> 150-1300KHz
+--- Starts a looped radio transmission at the positionable's current location using `trigger.action.radioTransmission()`.
+-- Receiver support depends on the DCS module and its radio equipment.
+--
+-- * **Mi-8**
+--   * R-828, 20–60 MHz
+--   * ARK-UD, 100–150 MHz AM
+--     Presets 1 through 6 in kHz are 114166, 114333, 114583, 121500, 123100 and 124100.
+--   * ARK-9, 150–1300 kHz
 -- * **Huey**
--- * AN/ARC-131 -> 30-76 Mhz FM
+--   * AN/ARC-131, 30–76 MHz FM
+--
+-- A successful start replaces any active radio transmission on this BEACON. Invalid parameters or an unavailable position leave the current transmission running.
 -- @param #BEACON self
--- @param #string FileName The name of the audio file
--- @param #number Frequency in MHz
--- @param #number Modulation either radio.modulation.AM or radio.modulation.FM
--- @param #number Power in W
--- @param #number BeaconDuration How long will the beacon last in seconds. Omit for forever.
+-- @param #string FileName Mission audio file ending in `.ogg` or `.wav`. The extension is checked without regard to case. A name without `l10n/DEFAULT/` is prefixed with it.
+-- @param #number Frequency Frequency in MHz, e.g. `0.4` for 400 kHz.
+-- @param #number Modulation (Optional) `radio.modulation.AM` or `radio.modulation.FM`. Defaults to AM.
+-- @param #number Power Transmitter power in watts.
+-- @param #number BeaconDuration (Optional) Seconds until the scheduled stop. A value of `0` or less stops immediately. Omit to keep transmitting until the beacon is stopped or replaced.
 -- @return #BEACON self
 -- @usage
--- -- Let's create a beacon for a unit in distress.
--- -- Frequency will be 40MHz FM (home-able by a Huey's AN/ARC-131)
--- -- The beacon they use is battery-powered, and only lasts for 5 min
+-- -- Broadcast a mission sound file for five minutes from Unit1's current location.
 -- local UnitInDistress = UNIT:FindByName("Unit1")
 -- local UnitBeacon = UnitInDistress:GetBeacon()
--- 
--- -- Set the beacon and start it
--- UnitBeacon:RadioBeacon("MySoundFileSOS.ogg", 40, radio.modulation.FM, 20, 5*60)
+-- UnitBeacon:RadioBeacon("MySoundFileSOS.ogg", 40, radio.modulation.FM, 20, 300)
 function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDuration)
   self:F({FileName, Frequency, Modulation, Power, BeaconDuration})
   local IsValid = false
@@ -12344,8 +12337,10 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
   
   -- Check the filename
   if type(FileName) == "string" then
-    if FileName:find(".ogg") or FileName:find(".wav") then
-      if not FileName:find("l10n/DEFAULT/") then
+    -- The file must end with .ogg or .wav, in any letter case.
+    local Name = FileName:lower()
+    if Name:find("%.ogg$") or Name:find("%.wav$") then
+      if not FileName:find("l10n/DEFAULT/", 1, true) then
         FileName = "l10n/DEFAULT/" .. FileName
       end
       IsValid = true
@@ -12360,7 +12355,6 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     self:E({"Frequency invalid. ", Frequency})
     IsValid = false
   end
-  Frequency = Frequency * 1000000 -- Conversion to Hz
 
   -- Check the modulation
   if Modulation ~= radio.modulation.AM and Modulation ~= radio.modulation.FM and IsValid then --TODO Maybe make this future proof if ED decides to add an other modulation ?
@@ -12373,71 +12367,106 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     self:E({"Power is invalid. ", Power})
     IsValid = false
   end
-  Power = math.floor(math.abs(Power)) --TODO Find what is the maximum power allowed by DCS and limit power to that
+
+  -- Check the position. It is nil if the DCS object no longer exists.
+  local Vec3 = IsValid and self.Positionable:GetPositionVec3() or nil
+  if IsValid and not Vec3 then
+    self:E({"Position of the beacon unit unavailable, the BEACON is not emitting", self.name})
+    IsValid = false
+  end
 
   if IsValid then
+    -- Convert the validated parameters.
+    Frequency = Frequency * 1000000 -- Conversion to Hz
+    Power = math.floor(math.abs(Power)) --TODO Find what is the maximum power allowed by DCS and limit power to that
+
     self:T2({"Activating Beacon on ", Frequency, Modulation})
+
+    -- A BEACON runs one radio transmission. Stop the previous one, so it does not keep running without a name to stop it.
+    if self.BeaconName then
+      self:StopRadioBeacon()
+    end
+
     -- Note that this is looped. I have to give this transmission a unique name, I use the class ID
     BEACON.UniqueName = BEACON.UniqueName + 1
-    self.BeaconName = "MooseBeacon"..tostring(BEACON.UniqueName)
-    trigger.action.radioTransmission(FileName, self.Positionable:GetPositionVec3(), Modulation, true, Frequency, Power, self.BeaconName)
+    local BeaconName = "MooseBeacon"..tostring(BEACON.UniqueName)
+    self.BeaconName = BeaconName
+    trigger.action.radioTransmission(FileName, Vec3, Modulation, true, Frequency, Power, BeaconName)
 
-     if BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
-       SCHEDULER:New( nil, 
-         function()
-           self:StopRadioBeacon()
-         end, {}, BeaconDuration)
-     end
+    -- Without delay, stop at once like the controller beacons.
+    if BeaconDuration and BeaconDuration <= 0 then
+      self:StopRadioBeacon()
+    elseif BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
+      SCHEDULER:New( nil,
+        function()
+          -- Only stop the transmission started here, not a later one of this BEACON.
+          if self.BeaconName == BeaconName then
+            self:StopRadioBeacon()
+          end
+        end, {}, BeaconDuration)
+    end
   end
   return self 
 end
 
---- Stops the Radio Beacon
+--- Stops this BEACON's current @{#BEACON.RadioBeacon}() transmission.
+-- Without a running transmission, nothing is sent to DCS.
 -- @param #BEACON self
 -- @return #BEACON self
 function BEACON:StopRadioBeacon()
   self:F()
+
+  -- Nothing to stop without a running transmission.
+  if not self.BeaconName then
+    self:T({"No radio beacon running, nothing to stop", self.name})
+    return self
+  end
+
   -- The unique name of the transmission is the class ID
   trigger.action.stopRadioTransmission(self.BeaconName)
+  self.BeaconName = nil
+
   return self
 end
 
---- Converts a TACAN Channel/Mode couple into a frequency in Hz
+--- [Internal] Applies the new duration for one controller beacon system. Earlier stop callbacks for that system become ineffective.
 -- @param #BEACON self
--- @param #number TACANChannel
--- @param #string TACANMode
--- @return #number Frequecy
--- @return #nil if parameters are invalid
+-- @param #string System Beacon system key, i.e. "TACAN", "ICLS" or "Link4".
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. An omitted duration makes earlier stops ineffective.
+-- @param #function StopFunction Function that stops the beacon.
+function BEACON:_ScheduleStop(System, Duration, StopFunction)
+
+  -- A new token invalidates the stop scheduled earlier for this system.
+  local Token=(self.StopTokens[System] or 0)+1
+  self.StopTokens[System]=Token
+
+  -- Without delay, stop at once like CONTROLLABLE does.
+  if Duration and Duration<=0 then
+    StopFunction()
+    return
+  end
+
+  -- Stop only if no later activation of this system replaced the token.
+  if Duration then
+    SCHEDULER:New(nil,
+      function()
+        if self.StopTokens[System]==Token then
+          StopFunction()
+        end
+      end, {}, Duration)
+  end
+end
+
+--- [Internal] Converts a TACAN channel and mode into a frequency. Use @{Utilities.Utils#UTILS.TACANToFrequency}() instead.
+-- @param #BEACON self
+-- @param #number TACANChannel TACAN channel number, such as `10` for `10Y`.
+-- @param #string TACANMode TACAN mode `X` or `Y`.
+-- @return #number Frequency in Hz, or `nil` if the parameters are invalid.
 function BEACON:_TACANToFrequency(TACANChannel, TACANMode)
   self:F3({TACANChannel, TACANMode})
 
-  if type(TACANChannel) ~= "number" then
-    if TACANMode ~= "X" and TACANMode ~= "Y" then
-      return nil -- error in arguments
-    end
-  end
-
--- This code is largely based on ED's code, in DCS World\Scripts\World\Radio\BeaconTypes.lua, line 137.
--- I have no idea what it does but it seems to work
-  local A = 1151 -- 'X', channel >= 64
-  local B = 64   -- channel >= 64
-
-  if TACANChannel < 64 then
-    B = 1
-  end
-
-  if TACANMode == 'Y' then
-    A = 1025
-    if TACANChannel < 64 then
-      A = 1088
-    end
-  else -- 'X'
-    if TACANChannel < 64 then
-      A = 962
-    end
-  end
-
-  return (A + TACANChannel - B) * 1000000
+  -- Use the shared conversion, which also validates the channel and mode.
+  return UTILS.TACANToFrequency(TACANChannel, TACANMode)
 end
 --- **Core** - Define any or all conditions to be evaluated.
 --
@@ -17994,7 +18023,7 @@ ZONE_BASE = {
   ZoneName = "",
   ZoneProbability = 1,
   DrawID=nil,
-  Color={},
+  Color=nil,
   ZoneID=nil,
   Properties={},
   Surface=nil,
@@ -18115,8 +18144,8 @@ end
 
 --- Returns the @{DCS#Vec3} of the zone.
 -- @param #ZONE_BASE self
--- @param DCS#Distance Height The height to add to the land height where the center of the zone is located.
--- @return DCS#Vec3 The Vec3 of the zone.
+-- @param DCS#Distance Height (Optional) The height in meters to add to the land height where the center of the zone is located. Default 0.
+-- @return DCS#Vec3 The Vec3 of the zone at land height plus the given height.
 function ZONE_BASE:GetVec3( Height )
   --self:F2( self.ZoneName )
 
@@ -18124,7 +18153,7 @@ function ZONE_BASE:GetVec3( Height )
 
   local Vec2 = self:GetVec2()
 
-  local Vec3 = { x = Vec2.x, y = Height and Height or land.getHeight( self:GetVec2() ), z = Vec2.y }
+  local Vec3 = { x = Vec2.x, y = land.getHeight( Vec2 ) + Height, z = Vec2.y }
 
   --self:T2( { Vec3 } )
 
@@ -19466,17 +19495,18 @@ function ZONE_RADIUS:GetRandomClearZoneCoordinate(PosRadius, NumPositions)
 end
 
 --- Returns a random Vec2 location within the zone.
+-- The points are distributed uniformly over the area of the ring between the inner and outer distance from the center.
 -- @param #ZONE_RADIUS self
--- @param #number inner (Optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (Optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0. Values larger than `outer` are limited to `outer`.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
 -- @param #table surfacetypes (Optional) Table of surface types. Can also be a single surface type. We will try max 100 times to find the right type!
 -- @return DCS#Vec2 The random location within the zone.
 function ZONE_RADIUS:GetRandomVec2(inner, outer, surfacetypes)
 
   local Vec2 = self:GetVec2()
-  local _inner = inner or 0
   local _outer = outer or self:GetRadius()
-  
+  local _inner = math.min(inner or 0, _outer)
+
   math.random()
   math.random()
   math.random()
@@ -19485,12 +19515,11 @@ function ZONE_RADIUS:GetRandomVec2(inner, outer, surfacetypes)
     surfacetypes={surfacetypes}
   end
 
+  -- Draw the squared distance uniformly, so that the points are uniform over the area and not clustered at the center.
   local function _getpoint()
-    local point = {}
     local angle = math.random() * math.pi * 2
-    point.x = Vec2.x + math.cos(angle) * math.random(_inner, _outer)
-    point.y = Vec2.y + math.sin(angle) * math.random(_inner, _outer)
-    return point
+    local distance = math.sqrt(_inner * _inner + math.random() * (_outer * _outer - _inner * _inner))
+    return { x = Vec2.x + math.cos(angle) * distance, y = Vec2.y + math.sin(angle) * distance }
   end
 
   local function _checkSurface(point)
@@ -19524,7 +19553,7 @@ end
 --- Returns a @{Core.Point#COORDINATE} object reflecting a random 2D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number outer (optional) Maximal distance from the center of the zone. Default is the radius of the zone.
 -- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
 function ZONE_RADIUS:GetRandomPointVec2( inner, outer )
   --self:F( self.ZoneName, inner, outer )
@@ -19536,26 +19565,23 @@ function ZONE_RADIUS:GetRandomPointVec2( inner, outer )
   return PointVec2
 end
 
---- Returns Returns a random Vec3 location within the zone.
+--- Returns a random Vec3 location at land height within the zone.
 -- @param #ZONE_RADIUS self
--- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
 -- @return DCS#Vec3 The random location within the zone.
 function ZONE_RADIUS:GetRandomVec3( inner, outer )
-  --self:F( self.ZoneName, inner, outer )
 
   local Vec2 = self:GetRandomVec2( inner, outer )
 
-  --self:T3( { x = Vec2.x, y = self.y, z = Vec2.y } )
-
-  return { x = Vec2.x, y = self.y, z = Vec2.y }
+  return { x = Vec2.x, y = land.getHeight( Vec2 ), z = Vec2.y }
 end
 
 
 --- Returns a @{Core.Point#COORDINATE} object reflecting a random 3D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec3 table.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number outer (optional) Maximal distance from the center of the zone. Default is the radius of the zone.
 -- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
 function ZONE_RADIUS:GetRandomPointVec3( inner, outer )
   --self:F( self.ZoneName, inner, outer )
@@ -19571,7 +19597,7 @@ end
 --- Returns a @{Core.Point#COORDINATE} object reflecting a random 3D location within the zone.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0 m.
--- @param #number outer (Optional) Maximal distance from the outer edge of the zone in meters. Default is the radius of the zone.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
 -- @param #table surfacetypes (Optional) Table of surface types. Can also be a single surface type. We will try max 100 times to find the right type!
 -- @return Core.Point#COORDINATE The random coordinate.
 function ZONE_RADIUS:GetRandomCoordinate(inner, outer, surfacetypes)
@@ -19587,8 +19613,8 @@ end
 -- Does not find statics you might have placed there. **Note** This might be quite CPU intensive, use with care.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0m.
--- @param #number outer (Optional) Maximal distance from the outer edge of the zone in meters. Default is the radius of the zone.
--- @param #number distance (Optional) Minimum distance from any building coordinate. Defaults to 100m.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
+-- @param #number distance (Optional) Minimum 2D distance in meters from any building coordinate. Defaults to 100m. The first search also keeps outside the bounding radius of each building. If that fails, a second search uses only the minimum distance.
 -- @param #boolean markbuildings (Optional) Place markers on found buildings (if any).
 -- @param #boolean markfinal (Optional) Place marker on the final coordinate (if any).
 -- @return Core.Point#COORDINATE The random coordinate or `nil` if cannot be found in 1000 iterations.
@@ -19626,7 +19652,8 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
           end
           buildings[#buildings+1] = scenery:GetCoordinate()
           local bradius = scenery:GetBoundingRadius() or dist
-          local bzone = ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,false)
+          -- Helper zone only, it is not registered in the database.
+          local bzone = ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,true)
           buildingzones[#buildingzones+1] = bzone
           --bzone:DrawZone(-1,{1,0,0},Alpha,FillColor,FillAlpha,1,ReadOnly)
          end
@@ -19647,8 +19674,10 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
     found = true
     for _,_coord in pairs (buildingzones) do
       local zone = _coord -- Core.Zone#ZONE_RADIUS
-      -- keep >50m dist from buildings
-      if zone:IsPointVec2InZone(rcoord) then
+      -- Keep outside the bounding radius of the building and at least the minimum distance from it.
+      local zvec2 = zone:GetVec2()
+      local dx, dy = rcoord.x - zvec2.x, rcoord.z - zvec2.y
+      if math.sqrt(dx * dx + dy * dy) < math.max(zone:GetRadius(), dist) then
         found = false
         break
       end
@@ -19663,19 +19692,15 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
   end
 
   if not found then
-    -- max 1000 tries
-    local rcoord = nil
-    local found = true
-    local iterations = 0
-
+    -- Fallback: keep a minimum distance to the building coordinates. max 1000 tries
     for i=1,1000 do
       iterations = iterations + 1
       rcoord = self:GetRandomCoordinate(inner,outer)
       found = true
       for _,_coord in pairs (buildings) do
         local coord = _coord -- Core.Point#COORDINATE
-        -- keep >50m dist from buildings
-        if coord:Get3DDistance(rcoord) < dist then
+        -- Keep at least the minimum distance from the building.
+        if coord:Get2DDistance(rcoord) < dist then
           found = false
         end
       end
@@ -19899,29 +19924,6 @@ function ZONE_UNIT:GetVec2()
   return nil
 end
 
---- Returns a random location within the zone.
--- @param #ZONE_UNIT self
--- @return DCS#Vec2 The random location within the zone.
-function ZONE_UNIT:GetRandomVec2()
-  --self:F( self.ZoneName )
-
-  local RandomVec2 = {}
-  --local Vec2 = self.ZoneUNIT:GetVec2()  -- FF: This does not take care of the new offset feature!
-  local Vec2 = self:GetVec2()
-
-  if not Vec2 then
-    Vec2 = self.LastVec2
-  end
-
-  local angle = math.random() * math.pi*2;
-  RandomVec2.x = Vec2.x + math.cos( angle ) * math.random() * self:GetRadius();
-  RandomVec2.y = Vec2.y + math.sin( angle ) * math.random() * self:GetRadius();
-
-  --self:T( { RandomVec2 } )
-
-  return RandomVec2
-end
-
 --- Returns the @{DCS#Vec3} of the ZONE_UNIT.
 -- @param #ZONE_UNIT self
 -- @param DCS#Distance Height The height to add to the land height where the center of the zone is located.
@@ -20009,38 +20011,6 @@ function ZONE_GROUP:UpdateFromGroup(Group)
   return self
 end
 
---- Returns a random location within the zone of the @{Wrapper.Group}.
--- @param #ZONE_GROUP self
--- @return DCS#Vec2 The random location of the zone based on the @{Wrapper.Group} location.
-function ZONE_GROUP:GetRandomVec2()
-  --self:F( self.ZoneName )
-
-  local Point = {}
-  local Vec2 = self._.ZoneGROUP:GetVec2()
-
-  local angle = math.random() * math.pi*2;
-  Point.x = Vec2.x + math.cos( angle ) * math.random() * self:GetRadius();
-  Point.y = Vec2.y + math.sin( angle ) * math.random() * self:GetRadius();
-
-  --self:T( { Point } )
-
-  return Point
-end
-
---- Returns a @{Core.Point#COORDINATE} object reflecting a random 2D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
--- @param #ZONE_GROUP self
--- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
--- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
-function ZONE_GROUP:GetRandomPointVec2( inner, outer )
-  --self:F( self.ZoneName, inner, outer )
-
-  local PointVec2 = COORDINATE:NewFromVec2( self:GetRandomVec2() )
-
-  --self:T3( { PointVec2 } )
-
-  return PointVec2
-end
 
 
 --- Ported from https://github.com/nielsvaes/CCMOOSE/blob/master/Moose%20Development/Moose/Shapes/Triangle.lua
@@ -20150,16 +20120,17 @@ function _ZONE_TRIANGLE:Draw(Coalition, Color, Alpha, FillColor, FillAlpha, Line
     return self.DrawID
 end
 
---- Draw the triangle
+--- Fill the triangle on the F10 map.
+-- The triangle does not keep the mark ID. The caller manages it, e.g. ZONE_POLYGON_BASE:ReFill().
 -- @param #_ZONE_TRIANGLE self
--- @return #table of draw IDs
+-- @param #number Coalition (Optional) Coalition: All=-1, Neutral=0, Red=1, Blue=2. Default -1=All.
+-- @param #table FillColor RGB fill color table {r, g, b}.
+-- @param #number FillAlpha Fill transparency [0,1].
+-- @param #boolean ReadOnly (Optional) Not used.
+-- @return #number Mark ID of the fill.
 function _ZONE_TRIANGLE:Fill(Coalition, FillColor, FillAlpha, ReadOnly)
     Coalition=Coalition or -1
-    FillColor = FillColor
-    FillAlpha = FillAlpha
-    local newID = self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
-    self.DrawID[#self.DrawID+1] = newID
-    return self.DrawID
+    return self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
 end
 
 
@@ -20223,20 +20194,52 @@ function ZONE_POLYGON_BASE:New( ZoneName, PointsArray )
   --self:F( { ZoneName, PointsArray } )
 
   if PointsArray then
+    self:_SetPolygon(PointsArray)
+  end
 
-    self._.Polygon = {}
+  return self
+end
 
-    for i = 1, #PointsArray do
-      self._.Polygon[i] = {}
-      self._.Polygon[i].x = PointsArray[i].x
-      self._.Polygon[i].y = PointsArray[i].y
+--- (Internal) Set the vertices of the polygon and update its triangles and surface area.
+-- Consecutive duplicate points, including a last point equal to the first one, are removed, because they break the triangulation.
+-- @param #ZONE_POLYGON_BASE self
+-- @param #table Points List of the points. Each point is a DCS#Vec2, or a DCS#Vec3 if `IsVec3` is true.
+-- @param #boolean IsVec3 (Optional) If true, the points are DCS#Vec3 and their z coordinate is used.
+-- @return #ZONE_POLYGON_BASE self
+function ZONE_POLYGON_BASE:_SetPolygon(Points, IsVec3)
+
+  local polygon = {}
+
+  for i = 1, #Points do
+    local x = Points[i].x
+    local y = IsVec3 and Points[i].z or Points[i].y
+    local last = polygon[#polygon]
+    if not (last and last.x == x and last.y == y) then
+      polygon[#polygon + 1] = { x = x, y = y }
     end
+  end
 
-    -- triangulate the polygon so we can work with it
-    self._Triangles = self:_Triangulate()
-    -- set the polygon's surface area
-    self.SurfaceArea = self:_CalculateSurfaceArea()
+  -- A closed point list repeats the first point at the end.
+  local first, last = polygon[1], polygon[#polygon]
+  if #polygon > 1 and first.x == last.x and first.y == last.y then
+    polygon[#polygon] = nil
+  end
 
+  self._.Polygon = polygon
+
+  -- Triangulate the polygon so we can work with it and set its surface area.
+  self._Triangles = self:_Triangulate()
+  self.SurfaceArea = self:_CalculateSurfaceArea()
+
+  -- The triangles do not cover the polygon if it is self-intersecting or the triangulation found no ear.
+  local area = 0
+  for i = 1, #polygon do
+    local j = i % #polygon + 1
+    area = area + polygon[i].x * polygon[j].y - polygon[j].x * polygon[i].y
+  end
+  area = math.abs(area) / 2
+  if math.abs(self.SurfaceArea - area) > 1e-6 * area then
+    self:E(string.format("ZONE_POLYGON %s: triangulation covers %.1f of %.1f m2. Check the polygon for crossing edges.", tostring(self.ZoneName), self.SurfaceArea, area))
   end
 
   return self
@@ -20335,20 +20338,7 @@ end
 -- @param #ZONE_POLYGON_BASE.ListVec2 Vec2Array An array of @{DCS#Vec2}, forming a polygon.
 -- @return #ZONE_POLYGON_BASE self
 function ZONE_POLYGON_BASE:UpdateFromVec2(Vec2Array)
-
-  self._.Polygon = {}
-
-  for i=1,#Vec2Array do
-    self._.Polygon[i] = {}
-    self._.Polygon[i].x=Vec2Array[i].x
-    self._.Polygon[i].y=Vec2Array[i].y
-  end
-
-  -- triangulate the polygon so we can work with it
-  self._Triangles = self:_Triangulate()
-  -- set the polygon's surface area
-  self.SurfaceArea = self:_CalculateSurfaceArea()
-  return self
+  return self:_SetPolygon(Vec2Array)
 end
 
 --- Update polygon points with an array of @{DCS#Vec3}.
@@ -20356,20 +20346,7 @@ end
 -- @param #ZONE_POLYGON_BASE.ListVec3 Vec2Array An array of @{DCS#Vec3}, forming a polygon.
 -- @return #ZONE_POLYGON_BASE self
 function ZONE_POLYGON_BASE:UpdateFromVec3(Vec3Array)
-
-  self._.Polygon = {}
-
-  for i=1,#Vec3Array do
-    self._.Polygon[i] = {}
-    self._.Polygon[i].x=Vec3Array[i].x
-    self._.Polygon[i].y=Vec3Array[i].z
-  end
-
-  -- triangulate the polygon so we can work with it
-  self._Triangles = self:_Triangulate()
-  -- set the polygon's surface area
-  self.SurfaceArea = self:_CalculateSurfaceArea()
-  return self
+  return self:_SetPolygon(Vec3Array, true)
 end
 
 --- Calculates the surface area of the polygon. The surface area is the sum of the areas of the triangles that make up the polygon.
@@ -20609,21 +20586,18 @@ function ZONE_POLYGON_BASE:ReFill(Color,Alpha)
   local coalition = self:GetDrawCoalition() or -1
   -- undraw if already filled
   if #self.FillTriangles > 0 then
-    for _, triangle in pairs(self._Triangles) do
-      triangle:UndrawZone()
-    end
-    -- remove mark IDs
+    -- remove the fill marks and their IDs
     for _,_value in pairs(self.FillTriangles) do
+      UTILS.RemoveMark(_value)
       table.remove_by_value(self.DrawID, _value)
     end
-    self.FillTriangles = nil
     self.FillTriangles = {}
   end
-  -- refill
+  -- refill, keeping the fill mark ID of each triangle
   for _,triangle in pairs(self._Triangles) do
-      local draw_ids = triangle:Fill(coalition,color,alpha,nil)
-      self.FillTriangles = draw_ids
-      table.combine(self.DrawID, draw_ids)
+      local newID = triangle:Fill(coalition,color,alpha,nil)
+      self.FillTriangles[#self.FillTriangles+1] = newID
+      self.DrawID[#self.DrawID+1] = newID
   end
   return self
 end
@@ -20696,9 +20670,11 @@ function ZONE_POLYGON_BASE:GetRadius()
 end
 
 --- Get the smallest circular zone encompassing all points of the polygon zone.
+-- Without a name, the circle is an unregistered helper zone with the name of the polygon zone.
+-- It is not registered, because it would replace the polygon zone in running SET_ZONE objects, while the database keeps the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone.
--- @param #boolean DoNotRegisterZone (Optional) If `true`, zone is not registered.
+-- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone. Only a zone with its own name is registered.
+-- @param #boolean DoNotRegisterZone (Optional) If `true`, a zone with its own name is not registered either.
 -- @return #ZONE_RADIUS The circular zone.
 function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName, DoNotRegisterZone)
 
@@ -20706,16 +20682,18 @@ function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName, DoNotRegisterZone)
 
   local radius=self:GetRadius()
 
-  local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName, center, radius, DoNotRegisterZone)
+  local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName, center, radius, DoNotRegisterZone or ZoneName==nil)
 
   return zone
 end
 
 
 --- Get the smallest rectangular zone encompassing all points points of the polygon zone.
+-- Without a name, the rectangle is an unregistered helper zone with the name of the polygon zone.
+-- It is not registered, because it would replace the polygon zone in running SET_ZONE objects, while the database keeps the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone.
--- @param #boolean DoNotRegisterZone (Optional) If `true`, zone is not registered.
+-- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone. Only a zone with its own name is registered.
+-- @param #boolean DoNotRegisterZone (Optional) If `true`, a zone with its own name is not registered either.
 -- @return #ZONE_POLYGON The rectangular zone.
 function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName, DoNotRegisterZone)
 
@@ -20724,14 +20702,23 @@ function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName, DoNotRegisterZone)
   local vec2={x=vec1.x, y=vec3.y}
   local vec4={x=vec3.x, y=vec1.y}
 
-  local zone=ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, {vec1, vec2, vec3, vec4})
+  local points={vec1, vec2, vec3, vec4}
+
+  local zone=nil --#ZONE_POLYGON
+  if ZoneName and not DoNotRegisterZone then
+    zone=ZONE_POLYGON:NewFromPointsArray(ZoneName, points)
+  else
+    zone=BASE:Inherit(ZONE_POLYGON, ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, points))
+  end
 
   return zone
 end
 
 --- Remove junk inside the zone. Due to DCS limitations, this works only for rectangular zones. So we get the smallest rectangular zone encompassing all points points of the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #number Height (Optional) Height of the box in meters. Default 1000.
+-- The box reaches from `Height` below the lowest to `Height` above the highest land height at the vertices and the center of the zone.
+-- @param #ZONE_POLYGON_BASE self
+-- @param #number Height (Optional) Vertical margin in meters below and above the land height. Default 1000.
 -- @return #number Number of removed objects.
 function ZONE_POLYGON_BASE:RemoveJunk(Height)
 
@@ -20739,17 +20726,23 @@ function ZONE_POLYGON_BASE:RemoveJunk(Height)
 
   local vec2SW, vec2NE=self:GetBoundingVec2()
 
-  local vec3SW={x=vec2SW.x, y=-Height, z=vec2SW.y} --DCS#Vec3
-  local vec3NE={x=vec2NE.x, y= Height, z=vec2NE.y} --DCS#Vec3
+  -- Align the box with the terrain, so that it also covers zones on high ground.
+  local hmin=land.getHeight(self:GetVec2())
+  local hmax=hmin
+  for _,vec2 in pairs(self._.Polygon) do
+    local h=land.getHeight(vec2)
+    hmin=math.min(hmin, h)
+    hmax=math.max(hmax, h)
+  end
 
-  --local coord1=COORDINATE:NewFromVec3(vec3SW):MarkToAll("SW")
-  --local coord1=COORDINATE:NewFromVec3(vec3NE):MarkToAll("NE")
+  local vec3SW={x=vec2SW.x, y=hmin-Height, z=vec2SW.y} --DCS#Vec3
+  local vec3NE={x=vec2NE.x, y=hmax+Height, z=vec2NE.y} --DCS#Vec3
 
   local volume = {
     id = world.VolumeType.BOX,
     params = {
       min=vec3SW,
-      max=vec3SW
+      max=vec3NE
     }
   }
 
@@ -20876,24 +20869,23 @@ end
 function ZONE_POLYGON_BASE:GetRandomVec2()
     -- make sure we assign weights to the triangles based on their surface area, otherwise
     -- we'll be more likely to generate random points in smaller triangles
-    
-    math.random()
-    math.random()
-    math.random()
-    
-    local weights = {}
-    for _, triangle in pairs(self._Triangles) do
-        weights[triangle] = triangle.SurfaceArea / self.SurfaceArea
-    end
 
-    local random_weight = math.random()
-    local accumulated_weight = 0
-    for triangle, weight in pairs(weights) do
-        accumulated_weight = accumulated_weight + weight
-        if accumulated_weight >= random_weight then
+    math.random()
+    math.random()
+    math.random()
+
+    local random_area = math.random() * self.SurfaceArea
+    local accumulated_area = 0
+    for _, triangle in ipairs(self._Triangles) do
+        accumulated_area = accumulated_area + triangle.SurfaceArea
+        if accumulated_area >= random_area then
             return triangle:GetRandomVec2()
         end
     end
+
+    -- Rounding can leave the accumulated area slightly below the random area.
+    local triangle = self._Triangles[#self._Triangles]
+    return triangle and triangle:GetRandomVec2() or nil
 end
 
 --- Return a @{Core.Point#COORDINATE} object representing a random 2D point at landheight within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
@@ -21128,11 +21120,11 @@ end
 --- Constructor to create a ZONE_POLYGON instance, taking the name of a drawing made with the draw tool in the Mission Editor.
 -- @param #ZONE_POLYGON self
 -- @param #string DrawingName The name of the drawing in the Mission Editor
--- @return #ZONE_POLYGON self
+-- @return #ZONE_POLYGON self, or `nil` if the mission has no closed line or polygon drawing with this name.
 function ZONE_POLYGON:NewFromDrawing(DrawingName)
     local points = {}
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    for _, layer in pairs(env.mission.drawings and env.mission.drawings.layers or {}) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == DrawingName then
                 if (object["primitiveType"] == "Line" and object["closed"] == true) or (object["polygonMode"] == "free") then
                     -- points for the drawings are saved in local space, so add the object's map x and y coordinates to get
@@ -21180,6 +21172,12 @@ function ZONE_POLYGON:NewFromDrawing(DrawingName)
             end
         end
     end
+    -- Do not create a zone without geometry, e.g. for a missing drawing or an unsupported drawing type.
+    if #points < 3 then
+        BASE:E(string.format("ZONE_POLYGON: No closed line or polygon drawing with the name %s and at least 3 points found in the mission.", tostring(DrawingName)))
+        return nil
+    end
+
     local self = BASE:Inherit(self, ZONE_POLYGON_BASE:New(DrawingName, points))
     _EVENTDISPATCHER:CreateEventNewZone(self)
     return self
@@ -21739,8 +21737,12 @@ do -- ZONE_ELASTIC
       return {}
     end
 
+    -- The monotone chain needs the points sorted by x and then by y.
     table.sort(pl, function(left,right)
-      return left.x < right.x
+      if left.x ~= right.x then
+        return left.x < right.x
+      end
+      return left.y < right.y
     end)
 
     local h = {}
@@ -21790,7 +21792,6 @@ end
 -- @field #ZONE_OVAL
 ZONE_OVAL = {
     ClassName = "OVAL",
-    ZoneName="",
     MajorAxis = nil,
     MinorAxis = nil,
     Angle = 0,
@@ -21802,9 +21803,9 @@ ZONE_OVAL = {
 -- @param #ZONE_OVAL self
 -- @param #string name Name of the zone.
 -- @param #table vec2 The center point of the oval
--- @param #number major_axis The major axis of the oval
--- @param #number minor_axis The minor axis of the oval
--- @param #number angle The angle of the oval
+-- @param #number major_axis The major semi-axis of the oval in meters. At angle 0 it points north.
+-- @param #number minor_axis The minor semi-axis of the oval in meters.
+-- @param #number angle (Optional) Rotation of the oval in degrees, clockwise from north. Default 0.
 -- @return #ZONE_OVAL The new oval
 function ZONE_OVAL:New(name, vec2, major_axis, minor_axis, angle)
 
@@ -21816,7 +21817,8 @@ function ZONE_OVAL:New(name, vec2, major_axis, minor_axis, angle)
     self.MinorAxis = minor_axis
     self.Angle = angle or 0
 
-    _DATABASE:AddZone(name, self)
+    -- Zone objects are added to the _DATABASE and running SET_ZONE objects.
+    _EVENTDISPATCHER:CreateEventNewZone(self)
 
     return self
 end
@@ -21825,24 +21827,32 @@ end
 --- ported from https://github.com/nielsvaes/CCMOOSE/blob/master/Moose%20Development/Moose/Shapes/Oval.lua
 -- @param #ZONE_OVAL self
 -- @param #string DrawingName The name of the drawing in the Mission Editor
--- @return #ZONE_OVAL self
+-- @return #ZONE_OVAL self, or `nil` if the mission has no oval drawing with this name.
 function ZONE_OVAL:NewFromDrawing(DrawingName)
-    self = BASE:Inherit(self, ZONE_BASE:New(DrawingName))
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if string.find(object["name"], DrawingName, 1, true) then
-                if object["polygonMode"] == "oval" then
-                    self.CenterVec2 = { x = object["mapX"], y = object["mapY"] }
-                    self.MajorAxis = object["r1"]
-                    self.MinorAxis = object["r2"]
-                    self.Angle = object["angle"]
 
-                end
+    -- Find the oval drawing first, so that no zone without geometry is created.
+    local oval = nil
+    for _, layer in pairs(env.mission.drawings and env.mission.drawings.layers or {}) do
+        for _, object in pairs(layer["objects"] or {}) do
+            if object["name"] == DrawingName and object["polygonMode"] == "oval" then
+                oval = object
             end
         end
     end
 
-    _DATABASE:AddZone(DrawingName, self)
+    if not oval then
+        BASE:E(string.format("ZONE_OVAL: No oval drawing with the name %s found in the mission.", tostring(DrawingName)))
+        return nil
+    end
+
+    self = BASE:Inherit(self, ZONE_BASE:New(DrawingName))
+    self.CenterVec2 = { x = oval["mapX"], y = oval["mapY"] }
+    self.MajorAxis = oval["r1"]
+    self.MinorAxis = oval["r2"]
+    self.Angle = oval["angle"] or 0
+
+    -- Zone objects are added to the _DATABASE and running SET_ZONE objects.
+    _EVENTDISPATCHER:CreateEventNewZone(self)
 
     return self
 end
@@ -21863,7 +21873,7 @@ end
 
 --- Gets the angle of the oval.
 -- @param #ZONE_OVAL self
--- @return #number The angle of the oval
+-- @return #number The rotation of the oval in degrees, clockwise from north.
 function ZONE_OVAL:GetAngle()
     return self.Angle
 end
@@ -21877,28 +21887,33 @@ end
 
 --- Checks if a point is contained within the oval.
 -- @param #ZONE_OVAL self
--- @param #table point The point to check
--- @return #boolean True if the point is contained, false otherwise
+-- @param DCS#Vec2 vec2 The point to check.
+-- @return #boolean True if the point is contained, false otherwise.
 function ZONE_OVAL:IsVec2InZone(vec2)
-    local cos, sin = math.cos, math.sin
+    if not vec2 then return false end
+    local angle = math.rad(self.Angle)
+    local cos, sin = math.cos(angle), math.sin(angle)
     local dx = vec2.x - self.CenterVec2.x
     local dy = vec2.y - self.CenterVec2.y
-    local rx = dx * cos(self.Angle) + dy * sin(self.Angle)
-    local ry = -dx * sin(self.Angle) + dy * cos(self.Angle)
+    local rx = dx * cos + dy * sin
+    local ry = -dx * sin + dy * cos
     return rx * rx / (self.MajorAxis * self.MajorAxis) + ry * ry / (self.MinorAxis * self.MinorAxis) <= 1
 end
 
---- Calculates the bounding box of the oval. The bounding box is the smallest rectangle that contains the oval.
+--- Calculates the bounding box of the oval. The bounding box is the smallest axis-aligned rectangle that contains the rotated oval.
 -- @param #ZONE_OVAL self
--- @return #table The bounding box of the oval
+-- @return #ZONE_BASE.BoundingSquare The bounding box of the oval.
 function ZONE_OVAL:GetBoundingSquare()
-    local min_x = self.CenterVec2.x - self.MajorAxis
-    local min_y = self.CenterVec2.y - self.MinorAxis
-    local max_x = self.CenterVec2.x + self.MajorAxis
-    local max_y = self.CenterVec2.y + self.MinorAxis
+    local angle = math.rad(self.Angle)
+    local a, b = self.MajorAxis, self.MinorAxis
+    local half_x = math.sqrt((a * math.cos(angle)) ^ 2 + (b * math.sin(angle)) ^ 2)
+    local half_y = math.sqrt((a * math.sin(angle)) ^ 2 + (b * math.cos(angle)) ^ 2)
 
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        x1 = self.CenterVec2.x - half_x,
+        y1 = self.CenterVec2.y - half_y,
+        x2 = self.CenterVec2.x + half_x,
+        y2 = self.CenterVec2.y + half_y,
     }
 end
 
@@ -21910,11 +21925,12 @@ function ZONE_OVAL:PointsOnEdge(num_points)
     num_points = num_points or 40
     local points = {}
     local dtheta = 2 * math.pi / num_points
+    local angle = math.rad(self.Angle)
 
     for i = 0, num_points - 1 do
         local theta = i * dtheta
-        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(self.Angle) - self.MinorAxis * math.sin(theta) * math.sin(self.Angle)
-        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(self.Angle) + self.MinorAxis * math.sin(theta) * math.cos(self.Angle)
+        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(angle) - self.MinorAxis * math.sin(theta) * math.sin(angle)
+        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(angle) + self.MinorAxis * math.sin(theta) * math.cos(angle)
         table.insert(points, {x = x, y = y})
     end
 
@@ -21951,7 +21967,7 @@ end
 -- @param #ZONE_OVAL self
 -- @return Core.Point#COORDINATE The COORDINATE coordinates.
 function ZONE_OVAL:GetRandomPointVec3()
-    return COORDINATE:NewFromVec3(self:GetRandomVec2())
+    return COORDINATE:NewFromVec2(self:GetRandomVec2())
 end
 
 --- Draw the zone on the F10 map.
@@ -21996,8 +22012,14 @@ function ZONE_OVAL:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, LineT
     -- doesn't seem to fill in the shape for an n-sided polygon
     self:SetFillColor(FillColor, FillAlpha)
 
-    self.DrawPoly = ZONE_POLYGON:NewFromPointsArray(self.ZoneName, self:PointsOnEdge(80))
+    -- Remove a previous drawing, because the drawing polygon is replaced.
+    self:UndrawZone()
+
+    -- The polygon is only used for drawing, so it is not registered as a zone.
+    self.DrawPoly = ZONE_POLYGON_BASE:New(self.ZoneName, self:PointsOnEdge(80))
     self.DrawPoly:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, LineType)
+
+    return self
 end
 
 --- Remove drawing from F10 map
@@ -22089,21 +22111,6 @@ do -- ZONE_AIRBASE
     --self:T( { ZoneVec2 } )
 
     return ZoneVec2
-  end
-
-  --- Returns a @{Core.Point#COORDINATE} object reflecting a random 2D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
-  -- @param #ZONE_AIRBASE self
-  -- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
-  -- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
-  -- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
-  function ZONE_AIRBASE:GetRandomPointVec2( inner, outer )
-    --self:F( self.ZoneName, inner, outer )
-
-    local PointVec2 = COORDINATE:NewFromVec2( self:GetRandomVec2() )
-
-    --self:T3( { PointVec2 } )
-
-    return PointVec2
   end
 
 end
@@ -24307,14 +24314,16 @@ end
 
 
 --- Handles the OnEventDeleteZone.
+-- Only the entry of the deleted zone is removed, not an entry of another zone with the same name.
 -- A zone with NoDestroy set is kept, like in SET_ZONE.
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA EventData
 function DATABASE:OnEventDeleteZone( EventData )
   self:F2( { EventData } )
 
-  if EventData.Zone and not EventData.Zone.NoDestroy then
-    self:DeleteZone( EventData.Zone.ZoneName )
+  local Zone = EventData.Zone
+  if Zone and Zone.ZoneName and not Zone.NoDestroy and self.ZONES[Zone.ZoneName] == Zone then
+    self:DeleteZone( Zone.ZoneName )
   end
 end
 
@@ -30963,28 +30972,33 @@ do -- SET_ZONE
   end
 
   --- Handles the OnEventNewZone event for the Set.
+  -- If the DATABASE already holds a zone with the same name, the set uses that zone, like the DATABASE, which keeps the first zone of a name.
   -- @param #SET_ZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE:OnEventNewZone(EventData) -- R2.1
 
     --self:F({ "New Zone", EventData })
 
-    if EventData.Zone then
-      if EventData.Zone and self:IsIncludeObject(EventData.Zone) then
-        self:Add(EventData.Zone.ZoneName, EventData.Zone)
+    local Zone = EventData.Zone
+    if Zone and Zone.ZoneName then
+      -- Use the zone of the DATABASE if the name is already taken, so that the set and the DATABASE hold the same zone.
+      Zone = self.Database[Zone.ZoneName] or Zone
+      if self:IsIncludeObject(Zone) then
+        self:Add(Zone.ZoneName, Zone)
       end
     end
   end
 
   --- Handles the DeleteZone event and removes the deleted zone from the set, unless the zone has NoDestroy set.
   -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
+  -- Only the zone of the set is removed, not another instance with the same name.
   -- @param #SET_ZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE:OnEventDeleteZone(EventData) -- R2.1
     --self:F3({ EventData })
 
     local Zone = EventData.Zone
-    if Zone and Zone.ZoneName and not Zone.NoDestroy then
+    if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName] == Zone then
       self:Remove(Zone.ZoneName)
     end
   end
