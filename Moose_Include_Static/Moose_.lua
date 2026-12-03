@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T21:34:16+01:00-24d1813ce663731dd16d89df22073b394609f685 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-03T10:26:49+01:00-0c684b46198a7f7dd0159a0522453098dd6010ac ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -22922,23 +22922,24 @@ self.TemplateStaticUnit.resourcePayload={
 }
 end
 self:InitCargo(true)
-self:InitCargoMass(CombinedWeight or 1)
+self:InitCargoMass(CombinedWeight or self.InitStaticCargoMass or 1)
 return self
 end
 function SPAWNSTATIC:AddCargoResource(Type,Name,Amount,CombinedWeight)
 if not self.TemplateStaticUnit.resourcePayload then
 self:_InitResourceTable(CombinedWeight)
 end
+local payload=self.TemplateStaticUnit.resourcePayload
 if Type==STORAGE.Type.LIQUIDS and type(Name)=="string"then
-self.TemplateStaticUnit.resourcePayload[Name]=Amount
+payload[Name]=Amount
 else
-self.TemplateStaticUnit.resourcePayload[Type]={
-[Name]={
-["amount"]=Amount,
-}
-}
+payload[Type]=payload[Type]or{}
+payload[Type][Name]={["amount"]=Amount}
 end
-UTILS.PrintTableToLog(self.TemplateStaticUnit)
+if CombinedWeight then
+self:InitCargoMass(CombinedWeight)
+end
+self:T2({resourcePayload=payload})
 return self
 end
 function SPAWNSTATIC:ResetCargoResources()
@@ -22984,7 +22985,7 @@ self.InitStaticCargo=IsCargo
 return self
 end
 function SPAWNSTATIC:InitHiddenOnMap(OnOff)
-self.SpawnHiddenOnMap=OnOff==false and false or true
+self.SpawnHiddenOnMap=OnOff~=false
 return self
 end
 function SPAWNSTATIC:InitHiddenOnMFD()
@@ -23032,14 +23033,10 @@ function SPAWNSTATIC:Spawn(Heading,NewName)
 if Heading then
 self.InitStaticHeading=Heading
 end
-if NewName then
-self.InitStaticName=NewName
-end
-return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID)
+return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID,NewName)
 end
 function SPAWNSTATIC:SpawnFromPointVec2(PointVec2,Heading,NewName)
-local vec2={x=PointVec2:GetX(),y=PointVec2:GetY()}
-local Coordinate=COORDINATE:NewFromVec2(vec2)
+local Coordinate=COORDINATE:NewFromVec2(PointVec2:GetVec2())
 return self:SpawnFromCoordinate(Coordinate,Heading,NewName)
 end
 function SPAWNSTATIC:SpawnFromCoordinate(Coordinate,Heading,NewName)
@@ -23047,16 +23044,13 @@ self.InitStaticCoordinate=Coordinate
 if Heading then
 self.InitStaticHeading=Heading
 end
-if NewName then
-self.InitStaticName=NewName
-end
-return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID)
+return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID,NewName)
 end
 function SPAWNSTATIC:SpawnFromZone(Zone,Heading,NewName)
 local Static=self:SpawnFromCoordinate(Zone:GetCoordinate(),Heading,NewName)
 return Static
 end
-function SPAWNSTATIC:_SpawnStatic(Template,CountryID)
+function SPAWNSTATIC:_SpawnStatic(Template,CountryID,NewName)
 Template=Template or{}
 local CountryID=CountryID or self.CountryID
 if self.InitStaticType then
@@ -23094,7 +23088,7 @@ end
 if self.SpawnHiddenOnMFD then
 Template.hiddenOnMFD=true
 end
-if self.SpawnHiddenOnMap then
+if self.SpawnHiddenOnMap~=nil then
 Template.hidden=self.SpawnHiddenOnMap
 end
 if self.InitLinkUnit then
@@ -23112,7 +23106,7 @@ Template.heliport_modulation=self.InitFarpModu
 Template.unitId=nil
 end
 self.SpawnIndex=self.SpawnIndex+1
-Template.name=self.InitStaticName or string.format("%s#%05d",self.SpawnTemplatePrefix,self.SpawnIndex)
+Template.name=NewName or string.format("%s#%05d",self.SpawnTemplatePrefix,self.SpawnIndex)
 local Static=nil
 if self.ValidateAndRepositionStatic then
 local validPos=UTILS.ValidateAndRepositionStatic(CountryID,Template.category,Template.type,Template,Template.shape_name,self.ValidateAndRepositionStaticMaxRadius)
@@ -23140,6 +23134,10 @@ self:T("Spawning FARP")
 self:T({Template=Template})
 self:T({TemplateGroup=TemplateGroup})
 Static=coalition.addGroup(CountryID,-1,TemplateGroup)
+if not Static then
+self:E(string.format("ERROR: DCS FARP \"%s\" could not be spawned!",tostring(Template.name)))
+return nil
+end
 local Event={
 id=EVENTS.Birth,
 time=timer.getTime(),
@@ -23153,7 +23151,8 @@ Static=coalition.addStaticObject(CountryID,Template)
 if Static then
 self:T(string.format("Succesfully spawned static object \"%s\" ID=%d",Static:getName(),Static:getID()))
 else
-self:E(string.format("ERROR: DCS static object \"%s\" is nil!",tostring(Template.name)))
+self:E(string.format("ERROR: DCS static object \"%s\" could not be spawned!",tostring(Template.name)))
+return nil
 end
 end
 local mystatic=_DATABASE:AddStatic(Template.name)
