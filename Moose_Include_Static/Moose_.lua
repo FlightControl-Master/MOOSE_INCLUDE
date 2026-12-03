@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-11-28T14:17:45+01:00-25e00e88bc9ec8f7cec03f7bbeef6fcaab414df2 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-03T18:25:13+01:00-a4910a5937eecbf9b2f0eb550d44826e837faf8f ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -2587,6 +2587,21 @@ return hPa*0.7500615613030
 end
 UTILS.kg2lbs=function(kg)
 return kg*2.20462
+end
+function UTILS.LLDMSstringToDD(DMS)
+local sign,degrees,minutes,seconds,hemisphere=DMS:match(
+[[^%s*([+-]?)(%d+)%s*°%s*(%d+)%s*'%s*(%d+%.?%d*)%s*"%s*([NSEWnsew]?)%s*$]])
+if not degrees then
+sign,degrees,minutes,seconds,hemisphere=DMS:match(
+[[^%s*([+-]?)(%d+):(%d+):(%d+%.?%d*)%s*([NSEWnsew]?)%s*$]])
+end
+assert(degrees and(sign==""or hemisphere==""),string.format("UTILS.LLDMSstringToDD: Expected a DMS coordinate with an optional sign or hemisphere suffix, got %s.",tostring(DMS)))
+local angle=tonumber(degrees)+tonumber(minutes)/60+tonumber(seconds)/3600
+hemisphere=hemisphere:upper()
+if sign=="-"or hemisphere=="S"or hemisphere=="W"then
+angle=-angle
+end
+return angle
 end
 UTILS.tostringLL=function(lat,lon,acc,DMS)
 local latHemi,lonHemi
@@ -5934,6 +5949,18 @@ PROFILER._flog(f,"**************************************************************
 f:close()
 PROFILER.printCSV(t,runTimeGame)
 end
+local function _CallConditionFunction(Function,FunctionArguments,Object)
+local Arguments={}
+local n=0
+if FunctionArguments then
+n=FunctionArguments.n or#FunctionArguments
+for i=1,n do
+Arguments[i]=FunctionArguments[i]
+end
+end
+Arguments[n+1]=Object
+return Function(unpack(Arguments,1,n+1))
+end
 do
 FIFO={
 ClassName="FIFO",
@@ -6126,7 +6153,7 @@ for ObjectID,ObjectData in pairs(Set)do
 local Object=ObjectData.data
 self:T({Object})
 if Function then
-if Function(unpack(FunctionArguments or{}),Object)==true then
+if _CallConditionFunction(Function,FunctionArguments,Object)==true then
 IteratorFunction(Object,unpack(Arg))
 end
 else
@@ -6373,7 +6400,7 @@ for ObjectID,ObjectData in pairs(Set)do
 local Object=ObjectData.data
 self:T({Object})
 if Function then
-if Function(unpack(FunctionArguments or{}),Object)==true then
+if _CallConditionFunction(Function,FunctionArguments,Object)==true then
 IteratorFunction(Object,unpack(Arg))
 end
 else
@@ -6478,7 +6505,16 @@ BASE._={
 Schedules={},
 }
 function BASE:New()
-local self=UTILS.DeepCopy(self)
+local Fields=self
+if rawequal(self,BASE)then
+Fields={}
+for Key,Value in pairs(self)do
+if Key~="Debug"and Key~="Scheduler"then
+Fields[Key]=Value
+end
+end
+end
+local self=UTILS.DeepCopy(Fields)
 _ClassID=_ClassID+1
 self.ClassID=_ClassID
 return self
@@ -6567,6 +6603,7 @@ return self._.EventPriority or 5
 end
 function BASE:SetEventPriority(EventPriority)
 self._.EventPriority=EventPriority
+return self
 end
 function BASE:EventRemoveAll()
 self:EventDispatcher():RemoveAll(self)
@@ -6717,13 +6754,12 @@ end
 end
 do
 function BASE:ScheduleOnce(Start,SchedulerFunction,...)
-local ObjectName="-"
-ObjectName=self.ClassName..self.ClassID
+local ObjectName=self.ClassName..self.ClassID
 self:F3({"ScheduleOnce: ",ObjectName,Start})
 if not self.Scheduler then
 self.Scheduler=SCHEDULER:New(self)
 end
-local ScheduleID=self.Scheduler:Schedule(nil,SchedulerFunction,{...},Start)
+local ScheduleID=self.Scheduler:Schedule(nil,SchedulerFunction,{...},Start,nil,nil,nil,4)
 return ScheduleID
 end
 function BASE:ScheduleRepeat(Start,Repeat,RandomizeFactor,Stop,SchedulerFunction,...)
@@ -6763,8 +6799,7 @@ end
 function BASE:GetState(Object,Key)
 local ClassNameAndID=Object:GetClassNameAndID()
 if self.States[ClassNameAndID]then
-local Value=self.States[ClassNameAndID][Key]or false
-return Value
+return self.States[ClassNameAndID][Key]
 end
 return nil
 end
@@ -6801,7 +6836,7 @@ _TraceOnOff=true
 end
 end
 function BASE:IsTrace()
-if BASE.Debug and(_TraceAll==true)or(_TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
+if BASE.Debug and _TraceOnOff==true and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
 return true
 else
 return false
@@ -6825,14 +6860,10 @@ end
 end
 function BASE:TraceClass(Class)
 _TraceClass[Class]=true
-_TraceClassMethod[Class]={}
 self:I("Tracing class "..Class)
 end
 function BASE:TraceClassMethod(Class,Method)
-if not _TraceClassMethod[Class]then
-_TraceClassMethod[Class]={}
-_TraceClassMethod[Class].Method={}
-end
+_TraceClassMethod[Class]=_TraceClassMethod[Class]or{Method={}}
 _TraceClassMethod[Class].Method[Method]=true
 self:I("Tracing method "..Method.." of class "..Class)
 end
@@ -6845,7 +6876,7 @@ text=string.gsub(text,"(%s+)"," ")
 return text
 end
 function BASE:_F(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true)or(_TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
+if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
 local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
 local Function="function"
@@ -6878,22 +6909,18 @@ function BASE:F2(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=2 then
 self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
 end
 end
 function BASE:F3(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=3 then
 self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 end
-end
 function BASE:_T(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true)or(_TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
+if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
 local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
 local Function="function"
@@ -6926,18 +6953,14 @@ function BASE:T2(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=2 then
 self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
 end
 end
 function BASE:T3(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=3 then
 self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
 end
 end
 function BASE:E(Arguments)
@@ -7393,6 +7416,7 @@ self:F(Positionable)
 if Positionable:GetPointVec2()then
 self.Positionable=Positionable
 self.name=Positionable:GetName()
+self.StopTokens={}
 self:I(string.format("New BEACON %s",tostring(self.name)))
 return self
 end
@@ -7419,11 +7443,9 @@ System=BEACON.System.TACAN_TANKER_Y
 end
 end
 local UnitID=self.Positionable:GetID()
-self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!",tostring(self.name),Channel,Mode,Message,tostring(Bearing),tostring(Duration))})
+self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!",tostring(self.name),Channel,Mode,tostring(Message),tostring(Bearing),tostring(Duration))})
 self.Positionable:CommandActivateBeacon(Type,System,Frequency,UnitID,Channel,Mode,AA,Message,Bearing)
-if Duration then
-self.Positionable:DeactivateBeacon(Duration)
-end
+self:_ScheduleStop("TACAN",Duration,function()self.Positionable:CommandDeactivateBeacon()end)
 return self
 end
 function BEACON:ActivateICLS(Channel,Callsign,Duration)
@@ -7431,9 +7453,7 @@ self:F({Channel=Channel,Callsign=Callsign,Duration=Duration})
 local UnitID=self.Positionable:GetID()
 self:T2({"ICLS BEACON started!"})
 self.Positionable:CommandActivateICLS(Channel,UnitID,Callsign)
-if Duration then
-self.Positionable:DeactivateBeacon(Duration)
-end
+self:_ScheduleStop("ICLS",Duration,function()self.Positionable:CommandDeactivateICLS()end)
 return self
 end
 function BEACON:ActivateLink4(Frequency,Morse,Duration)
@@ -7441,9 +7461,7 @@ self:F({Frequency=Frequency,Morse=Morse,Duration=Duration})
 local UnitID=self.Positionable:GetID()
 self:T2({"LINK4 BEACON started!"})
 self.Positionable:CommandActivateLink4(Frequency,UnitID,Morse)
-if Duration then
-self.Positionable:CommandDeactivateLink4(Duration)
-end
+self:_ScheduleStop("Link4",Duration,function()self.Positionable:CommandDeactivateLink4()end)
 return self
 end
 function BEACON:AATACAN(TACANChannel,Message,Bearing,BeaconDuration)
@@ -7479,34 +7497,26 @@ bearing=Bearing,
 modeChannel="Y",
 }
 })
-if BeaconDuration then
-SCHEDULER:New(nil,
-function()
-self:StopAATACAN()
-end,{},BeaconDuration)
-end
+self:_ScheduleStop("TACAN",BeaconDuration,function()self:StopAATACAN()end)
 end
 return self
 end
 function BEACON:StopAATACAN()
 self:F()
-if not self.Positionable then
-self:E({"Start the beacon first before stoping it !"})
-else
 self.Positionable:SetCommand({
 id='DeactivateBeacon',
-params={
-}
+params={}
 })
-end
+return self
 end
 function BEACON:RadioBeacon(FileName,Frequency,Modulation,Power,BeaconDuration)
 self:F({FileName,Frequency,Modulation,Power,BeaconDuration})
 local IsValid=false
 Modulation=Modulation or radio.modulation.AM
 if type(FileName)=="string"then
-if FileName:find(".ogg")or FileName:find(".wav")then
-if not FileName:find("l10n/DEFAULT/")then
+local Name=FileName:lower()
+if Name:find("%.ogg$")or Name:find("%.wav$")then
+if not FileName:find("l10n/DEFAULT/",1,true)then
 FileName="l10n/DEFAULT/"..FileName
 end
 IsValid=true
@@ -7519,7 +7529,6 @@ if type(Frequency)~="number"and IsValid then
 self:E({"Frequency invalid. ",Frequency})
 IsValid=false
 end
-Frequency=Frequency*1000000
 if Modulation~=radio.modulation.AM and Modulation~=radio.modulation.FM and IsValid then
 self:E({"Modulation is invalid. Use DCS's enum radio.modulation.",Modulation})
 IsValid=false
@@ -7528,16 +7537,30 @@ if type(Power)~="number"and IsValid then
 self:E({"Power is invalid. ",Power})
 IsValid=false
 end
-Power=math.floor(math.abs(Power))
+local Vec3=IsValid and self.Positionable:GetPositionVec3()or nil
+if IsValid and not Vec3 then
+self:E({"Position of the beacon unit unavailable, the BEACON is not emitting",self.name})
+IsValid=false
+end
 if IsValid then
+Frequency=Frequency*1000000
+Power=math.floor(math.abs(Power))
 self:T2({"Activating Beacon on ",Frequency,Modulation})
+if self.BeaconName then
+self:StopRadioBeacon()
+end
 BEACON.UniqueName=BEACON.UniqueName+1
-self.BeaconName="MooseBeacon"..tostring(BEACON.UniqueName)
-trigger.action.radioTransmission(FileName,self.Positionable:GetPositionVec3(),Modulation,true,Frequency,Power,self.BeaconName)
-if BeaconDuration then
+local BeaconName="MooseBeacon"..tostring(BEACON.UniqueName)
+self.BeaconName=BeaconName
+trigger.action.radioTransmission(FileName,Vec3,Modulation,true,Frequency,Power,BeaconName)
+if BeaconDuration and BeaconDuration<=0 then
+self:StopRadioBeacon()
+elseif BeaconDuration then
 SCHEDULER:New(nil,
 function()
+if self.BeaconName==BeaconName then
 self:StopRadioBeacon()
+end
 end,{},BeaconDuration)
 end
 end
@@ -7545,32 +7568,33 @@ return self
 end
 function BEACON:StopRadioBeacon()
 self:F()
-trigger.action.stopRadioTransmission(self.BeaconName)
+if not self.BeaconName then
+self:T({"No radio beacon running, nothing to stop",self.name})
 return self
+end
+trigger.action.stopRadioTransmission(self.BeaconName)
+self.BeaconName=nil
+return self
+end
+function BEACON:_ScheduleStop(System,Duration,StopFunction)
+local Token=(self.StopTokens[System]or 0)+1
+self.StopTokens[System]=Token
+if Duration and Duration<=0 then
+StopFunction()
+return
+end
+if Duration then
+SCHEDULER:New(nil,
+function()
+if self.StopTokens[System]==Token then
+StopFunction()
+end
+end,{},Duration)
+end
 end
 function BEACON:_TACANToFrequency(TACANChannel,TACANMode)
 self:F3({TACANChannel,TACANMode})
-if type(TACANChannel)~="number"then
-if TACANMode~="X"and TACANMode~="Y"then
-return nil
-end
-end
-local A=1151
-local B=64
-if TACANChannel<64 then
-B=1
-end
-if TACANMode=='Y'then
-A=1025
-if TACANChannel<64 then
-A=1088
-end
-else
-if TACANChannel<64 then
-A=962
-end
-end
-return(A+TACANChannel-B)*1000000
+return UTILS.TACANToFrequency(TACANChannel,TACANMode)
 end
 CONDITION={
 ClassName="CONDITION",
@@ -7581,7 +7605,7 @@ functionsAll={},
 functionCounter=0,
 defaultPersist=false,
 }
-CONDITION.version="0.3.0"
+CONDITION.version="0.3.1"
 function CONDITION:New(Name)
 local self=BASE:Inherit(self,BASE:New())
 self.name=Name or"Condition X"
@@ -7637,7 +7661,7 @@ end
 if data then
 for i=#data,1,-1 do
 local cf=data[i]
-if cf.uid==ConditionFunction.uid then
+if cf==ConditionFunction then
 self:T(self.lid..string.format("Removed ConditionFunction UID=%d",cf.uid))
 table.remove(data,i)
 return self
@@ -7669,55 +7693,67 @@ end
 return self
 end
 function CONDITION:Evaluate(AnyTrue)
-if#self.functionsAll+#self.functionsAny+#self.functionsAll==0 then
+if#self.functionsGen+#self.functionsAny+#self.functionsAll==0 then
 return self.noneResult
 end
 local evalAny=self.isAny
 if AnyTrue~=nil then
 evalAny=AnyTrue
 end
-local isGen=nil
+local isGen,errGen
 if evalAny then
-isGen=self:_EvalConditionsAny(self.functionsGen)
+isGen,errGen=self:_EvalConditionsAny(self.functionsGen)
 else
-isGen=self:_EvalConditionsAll(self.functionsGen)
+isGen,errGen=self:_EvalConditionsAll(self.functionsGen)
 end
-local isAny=self:_EvalConditionsAny(self.functionsAny)
-local isAll=self:_EvalConditionsAll(self.functionsAll)
+local isAny,errAny=self:_EvalConditionsAny(self.functionsAny)
+local isAll,errAll=self:_EvalConditionsAll(self.functionsAll)
+local isError=errGen or errAny or errAll
 local result=isGen and isAny and isAll
 if self.negateResult then
 result=not result
 end
-self:T(self.lid..string.format("Evaluate: isGen=%s, isAny=%s, isAll=%s (negate=%s) ==> result=%s",tostring(isGen),tostring(isAny),tostring(isAll),tostring(self.negateResult),tostring(result)))
+if isError then
+result=false
+end
+self:T(self.lid..string.format("Evaluate: isGen=%s, isAny=%s, isAll=%s (negate=%s, error=%s) ==> result=%s",tostring(isGen),tostring(isAny),tostring(isAll),tostring(self.negateResult),tostring(isError),tostring(result)))
 return result
 end
 function CONDITION:_EvalConditionsAll(functions)
-local gotone=false
-for _,_condition in pairs(functions or{})do
+for _,_condition in ipairs(functions or{})do
 local condition=_condition
-gotone=true
-local istrue=condition.func(unpack(condition.arg))
+local istrue,iserror=self:_CallCondition(condition)
 if not istrue then
-return false
+return false,iserror
 end
 end
-return true
+return true,false
 end
 function CONDITION:_EvalConditionsAny(functions)
 local gotone=false
-for _,_condition in pairs(functions or{})do
+local gotError=false
+for _,_condition in ipairs(functions or{})do
 local condition=_condition
 gotone=true
-local istrue=condition.func(unpack(condition.arg))
+local istrue,iserror=self:_CallCondition(condition)
+gotError=gotError or iserror
 if istrue then
-return true
+return true,gotError
 end
 end
 if gotone then
-return false
+return false,gotError
 else
-return true
+return true,false
 end
+end
+function CONDITION:_CallCondition(condition)
+local ok,result=pcall(condition.func,unpack(condition.arg,1,condition.narg or#condition.arg))
+if not ok then
+self:E(self.lid..string.format("ERROR in condition function UID=%s: %s",tostring(condition.uid),tostring(result)))
+return false,true
+end
+return result,false
 end
 function CONDITION:_CreateCondition(Ftype,Function,...)
 self.functionCounter=self.functionCounter+1
@@ -7726,10 +7762,8 @@ condition.uid=self.functionCounter
 condition.type=Ftype or 0
 condition.persistence=self.defaultPersist
 condition.func=Function
-condition.arg={}
-if arg then
-condition.arg=arg
-end
+condition.arg={...}
+condition.narg=select("#",...)
 return condition
 end
 function CONDITION.IsTimeGreater(Time,Absolute)
@@ -7744,7 +7778,6 @@ return true
 else
 return false
 end
-return nil
 end
 function CONDITION.IsRandomSuccess(Probability)
 Probability=Probability or 50
@@ -7772,24 +7805,84 @@ UserFlagName=nil,
 function USERFLAG:New(UserFlagName)
 local self=BASE:Inherit(self,BASE:New())
 self.UserFlagName=UserFlagName
+self.DelayedCalls={}
+self.DelayedCounter=0
 return self
 end
 function USERFLAG:GetName()
 return self.UserFlagName
 end
 function USERFLAG:Set(Number,Delay)
-if Delay and Delay>0 then
-self:ScheduleOnce(Delay,USERFLAG.Set,self,Number)
-else
-trigger.action.setUserFlag(self.UserFlagName,Number)
+local Value=self:_CheckValue(Number,true,"Set")
+if Value==nil then
+return self
 end
+if Delay and Delay>0 then
+self:_ScheduleDelayed(Delay,USERFLAG.Set,Value)
+else
+trigger.action.setUserFlag(self.UserFlagName,Value)
+end
+return self
+end
+function USERFLAG:Add(Delta,Delay)
+local Value=self:_CheckValue(Delta,false,"Add")
+if Value==nil then
+return self
+end
+if Delay and Delay>0 then
+self:_ScheduleDelayed(Delay,USERFLAG.Add,Value)
+else
+trigger.action.setUserFlag(self.UserFlagName,self:Get()+Value)
+end
+return self
+end
+function USERFLAG:CancelDelayed()
+if self.Scheduler and self.DelayedCalls then
+for Key,ScheduleID in pairs(self.DelayedCalls)do
+self.Scheduler:Remove(ScheduleID)
+end
+end
+self.DelayedCalls={}
 return self
 end
 function USERFLAG:Get()
 return trigger.misc.getUserFlag(self.UserFlagName)
 end
 function USERFLAG:Is(Number)
-return trigger.misc.getUserFlag(self.UserFlagName)==Number
+local Value=self:Get()
+if type(Number)=="boolean"then
+return(Value~=0)==Number
+end
+return Value==Number
+end
+function USERFLAG:IsTrue()
+return self:Is(true)
+end
+function USERFLAG:IsFalse()
+return self:Is(false)
+end
+function USERFLAG:_CheckValue(Value,AllowBoolean,Method)
+if type(Value)=="number"then
+return Value
+elseif type(Value)=="boolean"and AllowBoolean then
+return Value
+elseif type(Value)=="string"and tonumber(Value)then
+return tonumber(Value)
+end
+self:E(string.format("USERFLAG %s: %s() needs a %s, got %s (%s). The flag is not changed.",tostring(self.UserFlagName),Method,AllowBoolean and"number or boolean"or"number",tostring(Value),type(Value)))
+return nil
+end
+function USERFLAG:_ScheduleDelayed(Delay,Func,Value)
+self.DelayedCalls=self.DelayedCalls or{}
+self.DelayedCounter=(self.DelayedCounter or 0)+1
+local Key=self.DelayedCounter
+self.DelayedCalls[Key]=self:ScheduleOnce(Delay,USERFLAG._RunDelayed,self,Key,Func,Value)
+end
+function USERFLAG:_RunDelayed(Key,Func,Value)
+if self.DelayedCalls then
+self.DelayedCalls[Key]=nil
+end
+Func(self,Value)
 end
 end
 REPORT={
@@ -10370,7 +10463,7 @@ ClassName="ZONE_BASE",
 ZoneName="",
 ZoneProbability=1,
 DrawID=nil,
-Color={},
+Color=nil,
 ZoneID=nil,
 Properties={},
 Surface=nil,
@@ -10419,7 +10512,7 @@ end
 function ZONE_BASE:GetVec3(Height)
 Height=Height or 0
 local Vec2=self:GetVec2()
-local Vec3={x=Vec2.x,y=Height and Height or land.getHeight(self:GetVec2()),z=Vec2.y}
+local Vec3={x=Vec2.x,y=land.getHeight(Vec2)+Height,z=Vec2.y}
 return Vec3
 end
 function ZONE_BASE:GetPointVec3(Height)
@@ -10602,60 +10695,59 @@ function ZONE_BASE:SetPartlyInside(state)
 self.PartlyInside=state or not(state==false)
 return self
 end
+function ZONE_BASE:_IsTriggerObjectInZone(obj)
+if self.PartlyInside and obj.ClassName=="GROUP"then
+return obj:IsAnyInZone(self)and true or false
+end
+return self:IsCoordinateInZone(obj:GetCoordinate())and true or false
+end
 function ZONE_BASE:_TriggerCheck(fromstart)
 local objectset=self.objectset or{}
+if fromstart or not self.TriggerStates then
+self.TriggerStates={}
+end
 if fromstart then
 for _,_object in pairs(objectset)do
 local obj=_object
-if not obj.TriggerInZone then
-obj.TriggerInZone={}
-obj.TriggerZoneDeadNotification=false
-end
-if obj and obj:IsAlive()and self:IsCoordinateInZone(obj:GetCoordinate())then
-obj.TriggerInZone[self.ZoneName]=true
+local state={InZone=false,DeadNotification=false}
+self.TriggerStates[obj:GetName()]=state
+if obj:IsAlive()and self:_IsTriggerObjectInZone(obj)then
+state.InZone=true
 self.ObjectsInZone=true
-else
-obj.TriggerInZone[self.ZoneName]=false
 end
 end
 else
 local objcount=0
 for _,_object in pairs(objectset)do
 local obj=_object
-if obj and obj:IsAlive()then
-if not obj.TriggerInZone then
-obj.TriggerInZone={}
+local ObjectName=obj:GetName()
+if not self.TriggerStates[ObjectName]then
+self.TriggerStates[ObjectName]={InZone=false,DeadNotification=false}
 end
-if not obj.TriggerInZone[self.ZoneName]then
-obj.TriggerInZone[self.ZoneName]=false
-end
-local inzone
-if self.PartlyInside and obj.ClassName=="GROUP"then
-inzone=obj:IsAnyInZone(self)
-else
-inzone=self:IsCoordinateInZone(obj:GetCoordinate())
-end
-if inzone and obj.TriggerInZone[self.ZoneName]then
+local state=self.TriggerStates[ObjectName]
+if obj:IsAlive()then
+local inzone=self:_IsTriggerObjectInZone(obj)
+if inzone and state.InZone then
 objcount=objcount+1
 self.ObjectsInZone=true
-obj.TriggerZoneDeadNotification=false
+state.DeadNotification=false
 end
-if inzone and not obj.TriggerInZone[self.ZoneName]then
+if inzone and not state.InZone then
 self:__EnteredZone(0.5,obj)
-obj.TriggerInZone[self.ZoneName]=true
+state.InZone=true
 objcount=objcount+1
 self.ObjectsInZone=true
-obj.TriggerZoneDeadNotification=false
-elseif(not inzone)and obj.TriggerInZone[self.ZoneName]then
+state.DeadNotification=false
+elseif(not inzone)and state.InZone then
 self:__LeftZone(0.5,obj)
-obj.TriggerInZone[self.ZoneName]=false
+state.InZone=false
 else
 end
 else
-if not obj.TriggerZoneDeadNotification==true then
-obj.TriggerInZone=nil
+if not state.DeadNotification then
+state.InZone=false
 self:__ObjectDead(0.5,obj)
-obj.TriggerZoneDeadNotification=true
+state.DeadNotification=true
 end
 end
 end
@@ -11033,8 +11125,8 @@ return UTILS.GetRandomClearZoneCoordinate(self,PosRadius,NumPositions)
 end
 function ZONE_RADIUS:GetRandomVec2(inner,outer,surfacetypes)
 local Vec2=self:GetVec2()
-local _inner=inner or 0
 local _outer=outer or self:GetRadius()
+local _inner=math.min(inner or 0,_outer)
 math.random()
 math.random()
 math.random()
@@ -11042,11 +11134,9 @@ if surfacetypes and type(surfacetypes)~="table"then
 surfacetypes={surfacetypes}
 end
 local function _getpoint()
-local point={}
 local angle=math.random()*math.pi*2
-point.x=Vec2.x+math.cos(angle)*math.random(_inner,_outer)
-point.y=Vec2.y+math.sin(angle)*math.random(_inner,_outer)
-return point
+local distance=math.sqrt(_inner*_inner+math.random()*(_outer*_outer-_inner*_inner))
+return{x=Vec2.x+math.cos(angle)*distance,y=Vec2.y+math.sin(angle)*distance}
 end
 local function _checkSurface(point)
 local stype=land.getSurfaceType(point)
@@ -11077,7 +11167,7 @@ return PointVec2
 end
 function ZONE_RADIUS:GetRandomVec3(inner,outer)
 local Vec2=self:GetRandomVec2(inner,outer)
-return{x=Vec2.x,y=self.y,z=Vec2.y}
+return{x=Vec2.x,y=land.getHeight(Vec2),z=Vec2.y}
 end
 function ZONE_RADIUS:GetRandomPointVec3(inner,outer)
 local PointVec3=COORDINATE:NewFromVec2(self:GetRandomVec2(inner,outer))
@@ -11115,7 +11205,7 @@ MARKER:New(scenery:GetCoordinate(),"Building"):ToAll()
 end
 buildings[#buildings+1]=scenery:GetCoordinate()
 local bradius=scenery:GetBoundingRadius()or dist
-local bzone=ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,false)
+local bzone=ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,true)
 buildingzones[#buildingzones+1]=bzone
 end
 end
@@ -11132,7 +11222,9 @@ rcoord=self:GetRandomCoordinate(inner,outer)
 found=true
 for _,_coord in pairs(buildingzones)do
 local zone=_coord
-if zone:IsPointVec2InZone(rcoord)then
+local zvec2=zone:GetVec2()
+local dx,dy=rcoord.x-zvec2.x,rcoord.z-zvec2.y
+if math.sqrt(dx*dx+dy*dy)<math.max(zone:GetRadius(),dist)then
 found=false
 break
 end
@@ -11145,16 +11237,13 @@ break
 end
 end
 if not found then
-local rcoord=nil
-local found=true
-local iterations=0
 for i=1,1000 do
 iterations=iterations+1
 rcoord=self:GetRandomCoordinate(inner,outer)
 found=true
 for _,_coord in pairs(buildings)do
 local coord=_coord
-if coord:Get3DDistance(rcoord)<dist then
+if coord:Get2DDistance(rcoord)<dist then
 found=false
 end
 end
@@ -11247,17 +11336,6 @@ return self.LastVec2
 end
 return nil
 end
-function ZONE_UNIT:GetRandomVec2()
-local RandomVec2={}
-local Vec2=self:GetVec2()
-if not Vec2 then
-Vec2=self.LastVec2
-end
-local angle=math.random()*math.pi*2;
-RandomVec2.x=Vec2.x+math.cos(angle)*math.random()*self:GetRadius();
-RandomVec2.y=Vec2.y+math.sin(angle)*math.random()*self:GetRadius();
-return RandomVec2
-end
 function ZONE_UNIT:GetVec3(Height)
 Height=Height or 0
 local Vec2=self:GetVec2()
@@ -11294,18 +11372,6 @@ self.Vec2=ZoneVec2
 self._.ZoneVec2Cache=ZoneVec2
 end
 return self
-end
-function ZONE_GROUP:GetRandomVec2()
-local Point={}
-local Vec2=self._.ZoneGROUP:GetVec2()
-local angle=math.random()*math.pi*2;
-Point.x=Vec2.x+math.cos(angle)*math.random()*self:GetRadius();
-Point.y=Vec2.y+math.sin(angle)*math.random()*self:GetRadius();
-return Point
-end
-function ZONE_GROUP:GetRandomPointVec2(inner,outer)
-local PointVec2=COORDINATE:NewFromVec2(self:GetRandomVec2())
-return PointVec2
 end
 _ZONE_TRIANGLE={
 ClassName="ZONE_TRIANGLE",
@@ -11369,11 +11435,7 @@ return self.DrawID
 end
 function _ZONE_TRIANGLE:Fill(Coalition,FillColor,FillAlpha,ReadOnly)
 Coalition=Coalition or-1
-FillColor=FillColor
-FillAlpha=FillAlpha
-local newID=self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
-self.DrawID[#self.DrawID+1]=newID
-return self.DrawID
+return self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
 end
 ZONE_POLYGON_BASE={
 ClassName="ZONE_POLYGON_BASE",
@@ -11386,14 +11448,35 @@ Borderlines={},
 function ZONE_POLYGON_BASE:New(ZoneName,PointsArray)
 local self=BASE:Inherit(self,ZONE_BASE:New(ZoneName))
 if PointsArray then
-self._.Polygon={}
-for i=1,#PointsArray do
-self._.Polygon[i]={}
-self._.Polygon[i].x=PointsArray[i].x
-self._.Polygon[i].y=PointsArray[i].y
+self:_SetPolygon(PointsArray)
 end
+return self
+end
+function ZONE_POLYGON_BASE:_SetPolygon(Points,IsVec3)
+local polygon={}
+for i=1,#Points do
+local x=Points[i].x
+local y=IsVec3 and Points[i].z or Points[i].y
+local last=polygon[#polygon]
+if not(last and last.x==x and last.y==y)then
+polygon[#polygon+1]={x=x,y=y}
+end
+end
+local first,last=polygon[1],polygon[#polygon]
+if#polygon>1 and first.x==last.x and first.y==last.y then
+polygon[#polygon]=nil
+end
+self._.Polygon=polygon
 self._Triangles=self:_Triangulate()
 self.SurfaceArea=self:_CalculateSurfaceArea()
+local area=0
+for i=1,#polygon do
+local j=i%#polygon+1
+area=area+polygon[i].x*polygon[j].y-polygon[j].x*polygon[i].y
+end
+area=math.abs(area)/2
+if math.abs(self.SurfaceArea-area)>1e-6*area then
+self:E(string.format("ZONE_POLYGON %s: triangulation covers %.1f of %.1f m2. Check the polygon for crossing edges.",tostring(self.ZoneName),self.SurfaceArea,area))
 end
 return self
 end
@@ -11471,26 +11554,10 @@ divide_recursively(points)
 return triangles
 end
 function ZONE_POLYGON_BASE:UpdateFromVec2(Vec2Array)
-self._.Polygon={}
-for i=1,#Vec2Array do
-self._.Polygon[i]={}
-self._.Polygon[i].x=Vec2Array[i].x
-self._.Polygon[i].y=Vec2Array[i].y
-end
-self._Triangles=self:_Triangulate()
-self.SurfaceArea=self:_CalculateSurfaceArea()
-return self
+return self:_SetPolygon(Vec2Array)
 end
 function ZONE_POLYGON_BASE:UpdateFromVec3(Vec3Array)
-self._.Polygon={}
-for i=1,#Vec3Array do
-self._.Polygon[i]={}
-self._.Polygon[i].x=Vec3Array[i].x
-self._.Polygon[i].y=Vec3Array[i].z
-end
-self._Triangles=self:_Triangulate()
-self.SurfaceArea=self:_CalculateSurfaceArea()
-return self
+return self:_SetPolygon(Vec3Array,true)
 end
 function ZONE_POLYGON_BASE:_CalculateSurfaceArea()
 local area=0
@@ -11614,19 +11681,16 @@ local color=Color or self:GetFillColorRGB()or{1,0,0}
 local alpha=Alpha or self:GetFillColorAlpha()or 1
 local coalition=self:GetDrawCoalition()or-1
 if#self.FillTriangles>0 then
-for _,triangle in pairs(self._Triangles)do
-triangle:UndrawZone()
-end
 for _,_value in pairs(self.FillTriangles)do
+UTILS.RemoveMark(_value)
 table.remove_by_value(self.DrawID,_value)
 end
-self.FillTriangles=nil
 self.FillTriangles={}
 end
 for _,triangle in pairs(self._Triangles)do
-local draw_ids=triangle:Fill(coalition,color,alpha,nil)
-self.FillTriangles=draw_ids
-table.combine(self.DrawID,draw_ids)
+local newID=triangle:Fill(coalition,color,alpha,nil)
+self.FillTriangles[#self.FillTriangles+1]=newID
+self.DrawID[#self.DrawID+1]=newID
 end
 return self
 end
@@ -11673,26 +11737,39 @@ end
 function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName,DoNotRegisterZone)
 local center=self:GetVec2()
 local radius=self:GetRadius()
-local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName,center,radius,DoNotRegisterZone)
+local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName,center,radius,DoNotRegisterZone or ZoneName==nil)
 return zone
 end
 function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName,DoNotRegisterZone)
 local vec1,vec3=self:GetBoundingVec2()
 local vec2={x=vec1.x,y=vec3.y}
 local vec4={x=vec3.x,y=vec1.y}
-local zone=ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName,{vec1,vec2,vec3,vec4})
+local points={vec1,vec2,vec3,vec4}
+local zone=nil
+if ZoneName and not DoNotRegisterZone then
+zone=ZONE_POLYGON:NewFromPointsArray(ZoneName,points)
+else
+zone=BASE:Inherit(ZONE_POLYGON,ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName,points))
+end
 return zone
 end
 function ZONE_POLYGON_BASE:RemoveJunk(Height)
 Height=Height or 1000
 local vec2SW,vec2NE=self:GetBoundingVec2()
-local vec3SW={x=vec2SW.x,y=-Height,z=vec2SW.y}
-local vec3NE={x=vec2NE.x,y=Height,z=vec2NE.y}
+local hmin=land.getHeight(self:GetVec2())
+local hmax=hmin
+for _,vec2 in pairs(self._.Polygon)do
+local h=land.getHeight(vec2)
+hmin=math.min(hmin,h)
+hmax=math.max(hmax,h)
+end
+local vec3SW={x=vec2SW.x,y=hmin-Height,z=vec2SW.y}
+local vec3NE={x=vec2NE.x,y=hmax+Height,z=vec2NE.y}
 local volume={
 id=world.VolumeType.BOX,
 params={
 min=vec3SW,
-max=vec3SW
+max=vec3NE
 }
 }
 local n=world.removeJunk(volume)
@@ -11760,18 +11837,16 @@ function ZONE_POLYGON_BASE:GetRandomVec2()
 math.random()
 math.random()
 math.random()
-local weights={}
-for _,triangle in pairs(self._Triangles)do
-weights[triangle]=triangle.SurfaceArea/self.SurfaceArea
-end
-local random_weight=math.random()
-local accumulated_weight=0
-for triangle,weight in pairs(weights)do
-accumulated_weight=accumulated_weight+weight
-if accumulated_weight>=random_weight then
+local random_area=math.random()*self.SurfaceArea
+local accumulated_area=0
+for _,triangle in ipairs(self._Triangles)do
+accumulated_area=accumulated_area+triangle.SurfaceArea
+if accumulated_area>=random_area then
 return triangle:GetRandomVec2()
 end
 end
+local triangle=self._Triangles[#self._Triangles]
+return triangle and triangle:GetRandomVec2()or nil
 end
 function ZONE_POLYGON_BASE:GetRandomPointVec2()
 local PointVec2=COORDINATE:NewFromVec2(self:GetRandomVec2())
@@ -11866,8 +11941,8 @@ return self
 end
 function ZONE_POLYGON:NewFromDrawing(DrawingName)
 local points={}
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
+for _,layer in pairs(env.mission.drawings and env.mission.drawings.layers or{})do
+for _,object in pairs(layer["objects"]or{})do
 if object["name"]==DrawingName then
 if(object["primitiveType"]=="Line"and object["closed"]==true)or(object["polygonMode"]=="free")then
 for _,point in UTILS.spairs(object["points"])do
@@ -11897,6 +11972,10 @@ else
 end
 end
 end
+end
+if#points<3 then
+BASE:E(string.format("ZONE_POLYGON: No closed line or polygon drawing with the name %s and at least 3 points found in the mission.",tostring(DrawingName)))
+return nil
 end
 local self=BASE:Inherit(self,ZONE_POLYGON_BASE:New(DrawingName,points))
 _EVENTDISPATCHER:CreateEventNewZone(self)
@@ -12170,7 +12249,10 @@ if#pl==0 then
 return{}
 end
 table.sort(pl,function(left,right)
+if left.x~=right.x then
 return left.x<right.x
+end
+return left.y<right.y
 end)
 local h={}
 local function ccw(a,b,c)
@@ -12196,7 +12278,6 @@ end
 end
 ZONE_OVAL={
 ClassName="OVAL",
-ZoneName="",
 MajorAxis=nil,
 MinorAxis=nil,
 Angle=0,
@@ -12209,24 +12290,28 @@ self.CenterVec2=vec2
 self.MajorAxis=major_axis
 self.MinorAxis=minor_axis
 self.Angle=angle or 0
-_DATABASE:AddZone(name,self)
+_EVENTDISPATCHER:CreateEventNewZone(self)
 return self
 end
 function ZONE_OVAL:NewFromDrawing(DrawingName)
+local oval=nil
+for _,layer in pairs(env.mission.drawings and env.mission.drawings.layers or{})do
+for _,object in pairs(layer["objects"]or{})do
+if object["name"]==DrawingName and object["polygonMode"]=="oval"then
+oval=object
+end
+end
+end
+if not oval then
+BASE:E(string.format("ZONE_OVAL: No oval drawing with the name %s found in the mission.",tostring(DrawingName)))
+return nil
+end
 self=BASE:Inherit(self,ZONE_BASE:New(DrawingName))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
-if string.find(object["name"],DrawingName,1,true)then
-if object["polygonMode"]=="oval"then
-self.CenterVec2={x=object["mapX"],y=object["mapY"]}
-self.MajorAxis=object["r1"]
-self.MinorAxis=object["r2"]
-self.Angle=object["angle"]
-end
-end
-end
-end
-_DATABASE:AddZone(DrawingName,self)
+self.CenterVec2={x=oval["mapX"],y=oval["mapY"]}
+self.MajorAxis=oval["r1"]
+self.MinorAxis=oval["r2"]
+self.Angle=oval["angle"]or 0
+_EVENTDISPATCHER:CreateEventNewZone(self)
 return self
 end
 function ZONE_OVAL:GetMajorAxis()
@@ -12242,30 +12327,36 @@ function ZONE_OVAL:GetVec2()
 return self.CenterVec2
 end
 function ZONE_OVAL:IsVec2InZone(vec2)
-local cos,sin=math.cos,math.sin
+if not vec2 then return false end
+local angle=math.rad(self.Angle)
+local cos,sin=math.cos(angle),math.sin(angle)
 local dx=vec2.x-self.CenterVec2.x
 local dy=vec2.y-self.CenterVec2.y
-local rx=dx*cos(self.Angle)+dy*sin(self.Angle)
-local ry=-dx*sin(self.Angle)+dy*cos(self.Angle)
+local rx=dx*cos+dy*sin
+local ry=-dx*sin+dy*cos
 return rx*rx/(self.MajorAxis*self.MajorAxis)+ry*ry/(self.MinorAxis*self.MinorAxis)<=1
 end
 function ZONE_OVAL:GetBoundingSquare()
-local min_x=self.CenterVec2.x-self.MajorAxis
-local min_y=self.CenterVec2.y-self.MinorAxis
-local max_x=self.CenterVec2.x+self.MajorAxis
-local max_y=self.CenterVec2.y+self.MinorAxis
+local angle=math.rad(self.Angle)
+local a,b=self.MajorAxis,self.MinorAxis
+local half_x=math.sqrt((a*math.cos(angle))^2+(b*math.sin(angle))^2)
+local half_y=math.sqrt((a*math.sin(angle))^2+(b*math.cos(angle))^2)
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+x1=self.CenterVec2.x-half_x,
+y1=self.CenterVec2.y-half_y,
+x2=self.CenterVec2.x+half_x,
+y2=self.CenterVec2.y+half_y,
 }
 end
 function ZONE_OVAL:PointsOnEdge(num_points)
 num_points=num_points or 40
 local points={}
 local dtheta=2*math.pi/num_points
+local angle=math.rad(self.Angle)
 for i=0,num_points-1 do
 local theta=i*dtheta
-local x=self.CenterVec2.x+self.MajorAxis*math.cos(theta)*math.cos(self.Angle)-self.MinorAxis*math.sin(theta)*math.sin(self.Angle)
-local y=self.CenterVec2.y+self.MajorAxis*math.cos(theta)*math.sin(self.Angle)+self.MinorAxis*math.sin(theta)*math.cos(self.Angle)
+local x=self.CenterVec2.x+self.MajorAxis*math.cos(theta)*math.cos(angle)-self.MinorAxis*math.sin(theta)*math.sin(angle)
+local y=self.CenterVec2.y+self.MajorAxis*math.cos(theta)*math.sin(angle)+self.MinorAxis*math.sin(theta)*math.cos(angle)
 table.insert(points,{x=x,y=y})
 end
 return points
@@ -12286,7 +12377,7 @@ function ZONE_OVAL:GetRandomPointVec2()
 return COORDINATE:NewFromVec2(self:GetRandomVec2())
 end
 function ZONE_OVAL:GetRandomPointVec3()
-return COORDINATE:NewFromVec3(self:GetRandomVec2())
+return COORDINATE:NewFromVec2(self:GetRandomVec2())
 end
 function ZONE_OVAL:DrawZone(Coalition,Color,Alpha,FillColor,FillAlpha,LineType)
 Coalition=Coalition or self:GetDrawCoalition()
@@ -12304,8 +12395,10 @@ FillAlpha=0.15
 end
 LineType=LineType or 1
 self:SetFillColor(FillColor,FillAlpha)
-self.DrawPoly=ZONE_POLYGON:NewFromPointsArray(self.ZoneName,self:PointsOnEdge(80))
+self:UndrawZone()
+self.DrawPoly=ZONE_POLYGON_BASE:New(self.ZoneName,self:PointsOnEdge(80))
 self.DrawPoly:DrawZone(Coalition,Color,Alpha,FillColor,FillAlpha,LineType)
+return self
 end
 function ZONE_OVAL:UndrawZone()
 if self.DrawPoly then
@@ -12350,10 +12443,6 @@ else
 ZoneVec2=self._.ZoneVec2Cache
 end
 return ZoneVec2
-end
-function ZONE_AIRBASE:GetRandomPointVec2(inner,outer)
-local PointVec2=COORDINATE:NewFromVec2(self:GetRandomVec2())
-return PointVec2
 end
 end
 ZONE_DETECTION={
@@ -12520,6 +12609,8 @@ self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.Hit,self.AccountHits)
 self:HandleEvent(EVENTS.NewZone)
 self:HandleEvent(EVENTS.DeleteZone)
+self:HandleEvent(EVENTS.NewZoneGoal)
+self:HandleEvent(EVENTS.DeleteZoneGoal)
 self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventOnPlayerLeaveUnit)
 self:HandleEvent(EVENTS.DynamicCargoRemoved,self._EventOnDynamicCargoRemoved)
 self:_RegisterTemplates()
@@ -12745,6 +12836,13 @@ local points=UTILS.DeepCopy(objectData.points)
 for i,_point in pairs(points)do
 local point=_point
 points[i]=UTILS.Vec2Add(point,vec2)
+end
+if objectData.closed==true then
+local first=points[1]
+local last=points[#points]
+if first.x~=last.x or first.y~=last.y then
+table.insert(points,{x=first.x,y=first.y})
+end
 end
 self:I(string.format("Register PATHLINE: %s (Line drawing with %d points)",Name,#points))
 local Pathline=PATHLINE:NewFromVec2Array(Name,points)
@@ -13464,8 +13562,34 @@ end
 end
 function DATABASE:OnEventDeleteZone(EventData)
 self:F2({EventData})
-if EventData.Zone then
-self:DeleteZone(EventData.Zone.ZoneName)
+local Zone=EventData.Zone
+if Zone and Zone.ZoneName and not Zone.NoDestroy and self.ZONES[Zone.ZoneName]==Zone then
+self:DeleteZone(Zone.ZoneName)
+end
+end
+function DATABASE:OnEventNewZoneGoal(EventData)
+self:F2({EventData})
+local ZoneGoal=EventData.ZoneGoal
+if ZoneGoal then
+if ZoneGoal.ClassName=="OPSZONE"then
+self:AddOpsZone(ZoneGoal)
+elseif ZoneGoal.ZoneName then
+self:AddZoneGoal(ZoneGoal.ZoneName,ZoneGoal)
+end
+end
+end
+function DATABASE:OnEventDeleteZoneGoal(EventData)
+self:F2({EventData})
+local ZoneGoal=EventData.ZoneGoal
+if ZoneGoal and not ZoneGoal.NoDestroy then
+if ZoneGoal.ClassName=="OPSZONE"then
+local ZoneName=ZoneGoal:GetName()
+if self.OPSZONES[ZoneName]==ZoneGoal then
+self:DeleteOpsZone(ZoneName)
+end
+elseif ZoneGoal.ZoneName and self.ZONES_GOAL[ZoneGoal.ZoneName]==ZoneGoal then
+self:DeleteZoneGoal(ZoneGoal.ZoneName)
+end
 end
 end
 function DATABASE:GetPlayerSettings(PlayerName)
@@ -13694,7 +13818,7 @@ end
 function SET_BASE:_EvalFilterFunctions(Object)
 for _,_condition in pairs(self.Filter.Functions or{})do
 local condition=_condition
-if condition.func(Object,unpack(condition.arg))==false then
+if not condition.func(Object,unpack(condition.arg))then
 return false
 end
 end
@@ -13725,8 +13849,8 @@ local ObjectFound=self.Set[ObjectName]
 return ObjectFound
 end
 function SET_BASE:_SearchPattern(Name,Pattern,NoRegex,ReplaceDash)
-NoRegex=NoRegex or self.filterNoRegex
-ReplaceDash=ReplaceDash or self.filterReplaceDash
+if NoRegex==nil then NoRegex=self.filterNoRegex end
+if ReplaceDash==nil then ReplaceDash=self.filterReplaceDash end
 if ReplaceDash==true and NoRegex~=true then
 Pattern=Pattern:gsub("-","%%-")
 end
@@ -13735,7 +13859,8 @@ return contain
 end
 function SET_BASE:FilterSetRegex(NoRegex,ReplaceDash)
 if NoRegex~=nil then self.filterNoRegex=NoRegex end
-self.filterReplaceDash=ReplaceDash or true
+if ReplaceDash==nil then ReplaceDash=true end
+self.filterReplaceDash=ReplaceDash
 return self
 end
 function SET_BASE:GetSet()
@@ -13782,6 +13907,10 @@ self:E("SET_BASE:Add - Invalid ObjectName handed")
 self:E({ObjectName=ObjectName,Object=Object})
 return self
 end
+if Object==nil then
+self:E("SET_BASE:Add - No object found for name "..tostring(ObjectName))
+return self
+end
 if self.Set[ObjectName]then
 self:Remove(ObjectName,true)
 end
@@ -13791,53 +13920,60 @@ self:Added(ObjectName,Object)
 return self
 end
 function SET_BASE:AddObject(Object)
-self:Add(Object.ObjectName,Object)
+return self:Add(Object.ObjectName,Object)
 end
 function SET_BASE:SortByName()
 local function sort(a,b)
 return a<b
 end
 table.sort(self.Index)
+return self
 end
 function SET_BASE:AddSet(SetToAdd)
 if not SetToAdd then return self end
-for _,ObjectB in pairs(SetToAdd.Set)do
-self:AddObject(ObjectB)
+for ObjectName,ObjectB in pairs(SetToAdd.Set)do
+self:Add(ObjectName,ObjectB)
 end
 return self
 end
+function SET_BASE:_NewSetOfSameClass(OtherSet)
+if OtherSet and OtherSet.ClassName~=self.ClassName then
+return SET_BASE:New()
+end
+local SetClass=_G[self.ClassName]
+if type(SetClass)=="table"and type(SetClass.New)=="function"then
+return SetClass:New()
+end
+return SET_BASE:New()
+end
 function SET_BASE:GetSetUnion(SetB)
-local union=SET_BASE:New()
-for _,ObjectA in pairs(self.Set)do
-union:AddObject(ObjectA)
-end
-for _,ObjectB in pairs(SetB.Set)do
-union:AddObject(ObjectB)
-end
+local union=self:_NewSetOfSameClass(SetB)
+union:AddSet(self)
+union:AddSet(SetB)
 return union
 end
 function SET_BASE:GetSetIntersection(SetB)
-local intersection=SET_BASE:New()
-local union=self:GetSetUnion(SetB)
-for _,Object in pairs(union.Set)do
-if self:IsIncludeObject(Object)and SetB:IsIncludeObject(Object)then
-intersection:AddObject(Object)
+local intersection=self:_NewSetOfSameClass()
+for ObjectName,Object in pairs(self.Set)do
+if SetB.Set[ObjectName]then
+intersection:Add(ObjectName,Object)
 end
 end
 return intersection
 end
 function SET_BASE:GetSetComplement(SetB)
-local complement=self:GetSetUnion(SetB)
-local intersection=self:GetSetIntersection(SetB)
-for _,Object in pairs(intersection.Set)do
-complement:Remove(Object.ObjectName,true)
+local complement=SetB:_NewSetOfSameClass()
+for ObjectName,Object in pairs(SetB.Set)do
+if not self.Set[ObjectName]then
+complement:Add(ObjectName,Object)
+end
 end
 return complement
 end
 function SET_BASE:CompareSets(SetA,SetB)
-for _,ObjectB in pairs(SetB.Set)do
+for ObjectName,ObjectB in pairs(SetB.Set)do
 if SetA:IsIncludeObject(ObjectB)then
-SetA:Add(ObjectB)
+SetA:Add(ObjectName,ObjectB)
 end
 end
 return SetA
@@ -13862,6 +13998,9 @@ local tablemax=0
 for _,_ind in pairs(self.Index)do
 tablemax=tablemax+1
 end
+if tablemax==0 then
+return nil
+end
 local RandomItem=self.Set[self.Index[math.random(1,tablemax)]]
 return RandomItem
 end
@@ -13871,6 +14010,9 @@ local sorted={}
 for _,_obj in pairs(self.Set)do
 tablemax=tablemax+1
 sorted[tablemax]=_obj
+end
+if tablemax==0 then
+return nil
 end
 local RandomItem=sorted[math.random(1,tablemax)]
 return RandomItem
@@ -13914,7 +14056,10 @@ return self
 end
 function SET_BASE:FilterClear()
 for key,value in pairs(self.Filter)do
-self.Filter[key]={}
+self.Filter[key]=nil
+end
+if self.ZoneTimer and self.ZoneTimer:IsRunning()then
+self.ZoneTimer:Stop()
 end
 return self
 end
@@ -13973,6 +14118,18 @@ self:Remove(ObjectName)
 end
 end
 end
+local function _CallConditionFunction(Function,FunctionArguments,Object)
+local Arguments={}
+local n=0
+if FunctionArguments then
+n=FunctionArguments.n or#FunctionArguments
+for i=1,n do
+Arguments[i]=FunctionArguments[i]
+end
+end
+Arguments[n+1]=Object
+return Function(unpack(Arguments,1,n+1))
+end
 function SET_BASE:ForEach(IteratorFunction,arg,Set,Function,FunctionArguments)
 Set=Set or self:GetSet()
 arg=arg or{}
@@ -13981,7 +14138,7 @@ local Count=0
 for ObjectID,ObjectData in pairs(Set)do
 local Object=ObjectData
 if Function then
-if Function(unpack(FunctionArguments or{}),Object)==true then
+if _CallConditionFunction(Function,FunctionArguments,Object)==true then
 IteratorFunction(Object,unpack(arg))
 end
 else
@@ -14014,7 +14171,7 @@ local Count=0
 for ObjectID,ObjectData in pairs(Set)do
 local Object=ObjectData
 if Function then
-if Function(unpack(FunctionArguments),Object)==true then
+if _CallConditionFunction(Function,FunctionArguments,Object)==true then
 IteratorFunction(Object,unpack(arg))
 end
 else
@@ -14071,13 +14228,35 @@ function SET_BASE:IsInZone(Zone,Any)
 for ObjectName,Object in pairs(self.Set)do
 local object=Object
 local inzone=object:IsInZone(Zone)
-if inzone and Any then
+if Any and inzone then
 return true
-elseif not inzone then
+elseif not Any and not inzone then
 return false
 end
 end
-return true
+return not Any
+end
+function SET_BASE:_GetBoundingBoxCenterVec3(AliveOnly)
+local min,max=nil,nil
+for ObjectName,Object in pairs(self.Set)do
+local vec3=nil
+if not AliveOnly or Object:IsAlive()then
+vec3=Object:GetVec3()
+end
+if vec3 then
+if min then
+min={x=math.min(min.x,vec3.x),y=math.min(min.y,vec3.y),z=math.min(min.z,vec3.z)}
+max={x=math.max(max.x,vec3.x),y=math.max(max.y,vec3.y),z=math.max(max.z,vec3.z)}
+else
+min={x=vec3.x,y=vec3.y,z=vec3.z}
+max={x=vec3.x,y=vec3.y,z=vec3.z}
+end
+end
+end
+if min then
+return{x=(min.x+max.x)/2,y=(min.y+max.y)/2,z=(min.z+max.z)/2}
+end
+return nil
 end
 function SET_BASE:Flush(MasterObject)
 local ObjectNames=""
@@ -14262,8 +14441,8 @@ function SET_GROUP:FilterCategoryStructure()
 self:FilterCategories("structure")
 return self
 end
-function SET_GROUP:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_GROUP:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -14274,8 +14453,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_GROUP:FilterPrefixes(Prefixes)
-if not self.Filter.GroupPrefixes then
+function SET_GROUP:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.GroupPrefixes then
 self.Filter.GroupPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -14289,9 +14468,11 @@ end
 function SET_GROUP:_ContinousZoneFilter()
 local Database=_DATABASE.GROUPS
 for ObjectName,Object in pairs(Database)do
-if self:IsIncludeObject(Object)and self:IsNotInSet(Object)then
+local IsInclude=self:IsIncludeObject(Object)
+local IsInSet=self.Set[ObjectName]~=nil
+if IsInclude and not IsInSet then
 self:Add(ObjectName,Object)
-elseif(not self:IsIncludeObject(Object))and self:IsInSet(Object)then
+elseif(not IsInclude)and IsInSet then
 self:Remove(ObjectName)
 end
 end
@@ -14316,7 +14497,7 @@ self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventOnDeadOrCrash)
 if self.Filter.Zones then
-self.ZoneTimer=TIMER:New(self._ContinousZoneFilter,self)
+self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
 self.ZoneTimer:Start(timing,timing)
 end
@@ -14334,7 +14515,8 @@ self:UnHandleEvent(EVENTS.Dead)
 self:UnHandleEvent(EVENTS.Crash)
 self:UnHandleEvent(EVENTS.RemoveUnit)
 self:UnHandleEvent(EVENTS.UnitLost)
-if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning()then
+self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
+if self.ZoneTimer and self.ZoneTimer:IsRunning()then
 self.ZoneTimer:Stop()
 end
 end
@@ -14684,8 +14866,8 @@ function SET_UNIT:FindUnit(UnitName)
 local UnitFound=self.Set[UnitName]
 return UnitFound
 end
-function SET_UNIT:FilterCategories(Categories)
-if not self.Filter.Categories then
+function SET_UNIT:FilterCategories(Categories,Clear)
+if Clear or not self.Filter.Categories then
 self.Filter.Categories={}
 end
 if type(Categories)~="table"then
@@ -14696,8 +14878,8 @@ self.Filter.Categories[Category]=Category
 end
 return self
 end
-function SET_UNIT:FilterTypes(Types)
-if not self.Filter.Types then
+function SET_UNIT:FilterTypes(Types,Clear)
+if Clear or not self.Filter.Types then
 self.Filter.Types={}
 end
 if type(Types)~="table"then
@@ -14708,8 +14890,8 @@ self.Filter.Types[Type]=Type
 end
 return self
 end
-function SET_UNIT:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_UNIT:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -14720,8 +14902,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_UNIT:FilterPrefixes(Prefixes)
-if not self.Filter.UnitPrefixes then
+function SET_UNIT:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.UnitPrefixes then
 self.Filter.UnitPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -14732,8 +14914,8 @@ self.Filter.UnitPrefixes[Prefix]=Prefix
 end
 return self
 end
-function SET_UNIT:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_UNIT:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -14779,7 +14961,7 @@ if unit then
 local grp=unit:GetGroup()
 local gname=grp~=nil and grp:GetName()or"none"
 for _,_fix in pairs(prefixes or{})do
-if string.find(gname,_fix)then
+if self:_SearchPattern(gname,_fix)then
 outcome=true
 break
 end
@@ -14792,8 +14974,10 @@ end,Prefixes
 )
 return self
 end
-function SET_UNIT:FilterHasRadar(RadarTypes)
-self.Filter.RadarTypes=self.Filter.RadarTypes or{}
+function SET_UNIT:FilterHasRadar(RadarTypes,Clear)
+if Clear or not self.Filter.RadarTypes then
+self.Filter.RadarTypes={}
+end
 if type(RadarTypes)~="table"then
 RadarTypes={RadarTypes}
 end
@@ -14818,9 +15002,9 @@ return CountU
 end
 function SET_UNIT:GetAliveSet()
 local AliveSet=SET_UNIT:New()
-for GroupName,GroupObject in pairs(self.Set)do
-if GroupObject and GroupObject:IsAlive()then
-AliveSet[GroupName]=GroupObject
+for UnitName,UnitObject in pairs(self.Set)do
+if UnitObject and UnitObject:IsAlive()then
+AliveSet:Add(UnitName,UnitObject)
 end
 end
 return AliveSet.Set or{},AliveSet
@@ -14828,9 +15012,11 @@ end
 function SET_UNIT:_ContinousZoneFilter()
 local Database=_DATABASE.UNITS
 for ObjectName,Object in pairs(Database)do
-if self:IsIncludeObject(Object)and self:IsNotInSet(Object)then
+local IsInclude=self:IsIncludeObject(Object)
+local IsInSet=self.Set[ObjectName]~=nil
+if IsInclude and not IsInSet then
 self:Add(ObjectName,Object)
-elseif(not self:IsIncludeObject(Object))and self:IsInSet(Object)then
+elseif(not IsInclude)and IsInSet then
 self:Remove(ObjectName)
 end
 end
@@ -14846,7 +15032,8 @@ self:UnHandleEvent(EVENTS.Birth)
 self:UnHandleEvent(EVENTS.Dead)
 self:UnHandleEvent(EVENTS.Crash)
 self:UnHandleEvent(EVENTS.RemoveUnit)
-if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning()then
+self:UnHandleEvent(EVENTS.UnitLost)
+if self.ZoneTimer and self.ZoneTimer:IsRunning()then
 self.ZoneTimer:Stop()
 end
 end
@@ -14861,7 +15048,7 @@ self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
 if self.Filter.Zones then
-self.ZoneTimer=TIMER:New(self._ContinousZoneFilter,self)
+self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
 self.ZoneTimer:Start(timing,timing)
 end
@@ -14933,6 +15120,7 @@ end
 end
 return OrderedPerThreatLevelSet
 end
+return{}
 end
 function SET_UNIT:ForEachUnitPerThreatLevel(FromThreatLevel,ToThreatLevel,IteratorFunction,...)
 local ThreatLevelSet={}
@@ -15069,27 +15257,22 @@ end
 return Coordinate
 end
 function SET_UNIT:GetVelocity()
-local Coordinate=self:GetFirst():GetCoordinate()
 local MaxVelocity=0
 for UnitName,UnitData in pairs(self:GetSet())do
 local Unit=UnitData
-local Coordinate=Unit:GetCoordinate()
-local Velocity=Coordinate:GetVelocity()
-if Velocity~=0 then
-MaxVelocity=(MaxVelocity<Velocity)and Velocity or MaxVelocity
+if Unit:IsAlive()then
+local Velocity=Unit:GetVelocityMPS()
+MaxVelocity=math.max(MaxVelocity,Velocity)
 end
 end
 return MaxVelocity
 end
 function SET_UNIT:GetHeading()
 local HeadingSet=nil
-local MovingCount=0
 for UnitName,UnitData in pairs(self:GetSet())do
 local Unit=UnitData
-local Coordinate=Unit:GetCoordinate()
-local Velocity=Coordinate:GetVelocity()
-if Velocity~=0 then
-local Heading=Coordinate:GetHeading()
+if Unit:IsAlive()and Unit:GetVelocityMPS()~=0 then
+local Heading=Unit:GetHeading()
 if HeadingSet==nil then
 HeadingSet=Heading
 else
@@ -15296,7 +15479,7 @@ neutral=coalition.side.NEUTRAL,
 Categories={
 plane=Unit.Category.AIRPLANE,
 helicopter=Unit.Category.HELICOPTER,
-ground=Unit.Category.GROUND_STATIC,
+ground=Unit.Category.GROUND_UNIT,
 ship=Unit.Category.SHIP,
 structure=Unit.Category.STRUCTURE,
 },
@@ -15328,8 +15511,8 @@ function SET_STATIC:FindStatic(StaticName)
 local StaticFound=self.Set[StaticName]
 return StaticFound
 end
-function SET_STATIC:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_STATIC:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -15347,8 +15530,8 @@ self.Filter.Zones[zonename]=Zone
 end
 return self
 end
-function SET_STATIC:FilterCategories(Categories)
-if not self.Filter.Categories then
+function SET_STATIC:FilterCategories(Categories,Clear)
+if Clear or not self.Filter.Categories then
 self.Filter.Categories={}
 end
 if type(Categories)~="table"then
@@ -15359,8 +15542,8 @@ self.Filter.Categories[Category]=Category
 end
 return self
 end
-function SET_STATIC:FilterTypes(Types)
-if not self.Filter.Types then
+function SET_STATIC:FilterTypes(Types,Clear)
+if Clear or not self.Filter.Types then
 self.Filter.Types={}
 end
 if type(Types)~="table"then
@@ -15371,8 +15554,8 @@ self.Filter.Types[Type]=Type
 end
 return self
 end
-function SET_STATIC:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_STATIC:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -15383,8 +15566,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_STATIC:FilterPrefixes(Prefixes)
-if not self.Filter.StaticPrefixes then
+function SET_STATIC:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.StaticPrefixes then
 self.Filter.StaticPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -15401,6 +15584,14 @@ self:_FilterStart()
 self:HandleEvent(EVENTS.Birth,self._EventOnBirth)
 self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
+end
+return self
+end
+function SET_STATIC:FilterStop()
+if _DATABASE then
+self:UnHandleEvent(EVENTS.Birth)
+self:UnHandleEvent(EVENTS.Dead)
+self:UnHandleEvent(EVENTS.UnitLost)
 end
 return self
 end
@@ -15427,32 +15618,35 @@ return Event.IniDCSUnitName,self.Set[Event.IniDCSUnitName]
 end
 do
 function SET_STATIC:IsPartiallyInZone(Zone)
-local IsPartiallyInZone=false
-local function EvaluateZone(ZoneStatic)
-local ZoneStaticName=ZoneStatic:GetName()
-if self:FindStatic(ZoneStaticName)then
-IsPartiallyInZone=true
-return false
-end
+for StaticName,Static in pairs(self.Set)do
+if Static:IsInZone(Zone)then
 return true
 end
-return IsPartiallyInZone
+end
+return false
 end
 function SET_STATIC:IsNotInZone(Zone)
-local IsNotInZone=true
-local function EvaluateZone(ZoneStatic)
-local ZoneStaticName=ZoneStatic:GetName()
-if self:FindStatic(ZoneStaticName)then
-IsNotInZone=false
+return not self:IsPartiallyInZone(Zone)
+end
+function SET_STATIC:ForEachStaticInZone(ZoneObject,IteratorFunction,...)
+if type(ZoneObject)=="function"then
+self:E("SET_STATIC:ForEachStaticInZone - No zone given, iterating over all statics. Use ForEachStaticInZone(ZoneObject, IteratorFunction, ...).")
+local n=arg and arg.n or 0
+local Arguments={IteratorFunction}
+for i=1,n do
+Arguments[i+1]=arg[i]
+end
+self:ForEach(ZoneObject,Arguments,self:GetSet())
+return self
+end
+self:ForEach(IteratorFunction,arg,self:GetSet(),
+function(ZoneObject,StaticObject)
+if StaticObject:IsInZone(ZoneObject)then
+return true
+else
 return false
 end
-return true
-end
-Zone:Search(EvaluateZone)
-return IsNotInZone
-end
-function SET_STATIC:ForEachStaticInZone(IteratorFunction,...)
-self:ForEach(IteratorFunction,arg,self:GetSet())
+end,{ZoneObject})
 return self
 end
 end
@@ -15510,40 +15704,13 @@ end
 return table.concat(MT,", ")
 end
 function SET_STATIC:GetCoordinate()
-local Coordinate=self:GetFirst():GetCoordinate()
-local x1=Coordinate.x
-local x2=Coordinate.x
-local y1=Coordinate.y
-local y2=Coordinate.y
-local z1=Coordinate.z
-local z2=Coordinate.z
-local MaxVelocity=0
-local AvgHeading=nil
-local MovingCount=0
-for StaticName,StaticData in pairs(self:GetSet())do
-local Static=StaticData
-local Coordinate=Static:GetCoordinate()
-x1=(Coordinate.x<x1)and Coordinate.x or x1
-x2=(Coordinate.x>x2)and Coordinate.x or x2
-y1=(Coordinate.y<y1)and Coordinate.y or y1
-y2=(Coordinate.y>y2)and Coordinate.y or y2
-z1=(Coordinate.y<z1)and Coordinate.z or z1
-z2=(Coordinate.y>z2)and Coordinate.z or z2
-local Velocity=Coordinate:GetVelocity()
-if Velocity~=0 then
-MaxVelocity=(MaxVelocity<Velocity)and Velocity or MaxVelocity
-local Heading=Coordinate:GetHeading()
-AvgHeading=AvgHeading and(AvgHeading+Heading)or Heading
-MovingCount=MovingCount+1
-end
-end
-AvgHeading=AvgHeading and(AvgHeading/MovingCount)
-Coordinate.x=(x2-x1)/2+x1
-Coordinate.y=(y2-y1)/2+y1
-Coordinate.z=(z2-z1)/2+z1
-Coordinate:SetHeading(AvgHeading)
-Coordinate:SetVelocity(MaxVelocity)
+local Vec3=self:_GetBoundingBoxCenterVec3(true)
+if Vec3 then
+local Coordinate=COORDINATE:NewFromVec3(Vec3)
+Coordinate:SetVelocity(0)
 return Coordinate
+end
+return nil
 end
 function SET_STATIC:GetVelocity()
 return 0
@@ -15597,8 +15764,10 @@ MStaticInclude=MStaticInclude and MStaticCoalition
 end
 if self.Filter.Categories then
 local MStaticCategory=false
+local MStaticDesc=MStatic:GetDesc()
+local MStaticDescCategory=MStaticDesc and MStaticDesc.category
 for CategoryID,CategoryName in pairs(self.Filter.Categories)do
-if self.FilterMeta.Categories[CategoryName]and self.FilterMeta.Categories[CategoryName]==MStatic:GetDesc().category then
+if MStaticDescCategory~=nil and self.FilterMeta.Categories[CategoryName]==MStaticDescCategory then
 MStaticCategory=true
 end
 end
@@ -15720,9 +15889,18 @@ end
 return self
 end
 function SET_CLIENT:RemoveClientsByName(RemoveClientNames)
-local RemoveClientNamesArray=(type(RemoveClientNames)=="table")and RemoveClientNames or{RemoveClientNames}
-for RemoveClientID,RemoveClientName in pairs(RemoveClientNamesArray)do
-self:Remove(RemoveClientName.ClientName)
+local RemoveClientNamesArray=RemoveClientNames
+if type(RemoveClientNames)~="table"or RemoveClientNames.ClassName then
+RemoveClientNamesArray={RemoveClientNames}
+end
+for RemoveClientID,RemoveClient in pairs(RemoveClientNamesArray)do
+local RemoveClientName=RemoveClient
+if type(RemoveClient)=="table"then
+RemoveClientName=RemoveClient.ClientName
+end
+if RemoveClientName then
+self:Remove(RemoveClientName)
+end
 end
 return self
 end
@@ -15730,8 +15908,8 @@ function SET_CLIENT:FindClient(ClientName)
 local ClientFound=self.Set[ClientName]
 return ClientFound
 end
-function SET_CLIENT:FilterCallsigns(Callsigns)
-if not self.Filter.Callsigns then
+function SET_CLIENT:FilterCallsigns(Callsigns,Clear)
+if Clear or not self.Filter.Callsigns then
 self.Filter.Callsigns={}
 end
 if type(Callsigns)~="table"then
@@ -15742,8 +15920,8 @@ self.Filter.Callsigns[callsign]=callsign
 end
 return self
 end
-function SET_CLIENT:FilterPlayernames(Playernames)
-if not self.Filter.Playernames then
+function SET_CLIENT:FilterPlayernames(Playernames,Clear)
+if Clear or not self.Filter.Playernames then
 self.Filter.Playernames={}
 end
 if type(Playernames)~="table"then
@@ -15754,8 +15932,8 @@ self.Filter.Playernames[playername]=playername
 end
 return self
 end
-function SET_CLIENT:FilterCategories(Categories)
-if not self.Filter.Categories then
+function SET_CLIENT:FilterCategories(Categories,Clear)
+if Clear or not self.Filter.Categories then
 self.Filter.Categories={}
 end
 if type(Categories)~="table"then
@@ -15766,8 +15944,8 @@ self.Filter.Categories[Category]=Category
 end
 return self
 end
-function SET_CLIENT:FilterTypes(Types)
-if not self.Filter.Types then
+function SET_CLIENT:FilterTypes(Types,Clear)
+if Clear or not self.Filter.Types then
 self.Filter.Types={}
 end
 if type(Types)~="table"then
@@ -15778,8 +15956,8 @@ self.Filter.Types[Type]=Type
 end
 return self
 end
-function SET_CLIENT:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_CLIENT:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -15790,8 +15968,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_CLIENT:FilterPrefixes(Prefixes)
-if not self.Filter.ClientPrefixes then
+function SET_CLIENT:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.ClientPrefixes then
 self.Filter.ClientPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -15813,7 +15991,7 @@ if unit then
 local grp=unit:GetGroup()
 local gname=grp~=nil and grp:GetName()or"none"
 for _,_fix in pairs(prefixes or{})do
-if string.find(gname,_fix)then
+if self:_SearchPattern(gname,_fix)then
 outcome=true
 break
 end
@@ -15843,8 +16021,8 @@ end
 )
 return self
 end
-function SET_CLIENT:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_CLIENT:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -15865,9 +16043,11 @@ end
 function SET_CLIENT:_ContinousZoneFilter()
 local Database=_DATABASE.CLIENTS
 for ObjectName,Object in pairs(Database)do
-if self:IsIncludeObject(Object)and self:IsNotInSet(Object)then
+local IsInclude=self:IsIncludeObject(Object)
+local IsInSet=self.Set[ObjectName]~=nil
+if IsInclude and not IsInSet then
 self:Add(ObjectName,Object)
-elseif(not self:IsIncludeObject(Object))and self:IsInSet(Object)then
+elseif(not IsInclude)and IsInSet then
 self:Remove(ObjectName)
 end
 end
@@ -15882,8 +16062,9 @@ if _DATABASE then
 self:UnHandleEvent(EVENTS.Birth)
 self:UnHandleEvent(EVENTS.Dead)
 self:UnHandleEvent(EVENTS.Crash)
+self:UnHandleEvent(EVENTS.PlayerEnterUnit)
 self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
-if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning()then
+if self.ZoneTimer and self.ZoneTimer:IsRunning()then
 self.ZoneTimer:Stop()
 end
 end
@@ -15895,8 +16076,11 @@ self:HandleEvent(EVENTS.Birth,self._EventOnBirth)
 self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventPlayerLeaveUnit)
+if self.HandleCASlotsEnabled then
+self:HandleEvent(EVENTS.PlayerEnterUnit,self._EventPlayerEnterUnit)
+end
 if self.Filter.Zones then
-self.ZoneTimer=TIMER:New(self._ContinousZoneFilter,self)
+self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
 self.ZoneTimer:Start(timing,timing)
 end
@@ -15927,6 +16111,7 @@ end
 return self
 end
 function SET_CLIENT:HandleCASlots()
+self.HandleCASlotsEnabled=true
 self:HandleEvent(EVENTS.PlayerEnterUnit,self._EventPlayerEnterUnit)
 self:FilterFunction(function(client)if client and client:IsAlive()and client:IsGround()then return true else return false end end)
 return self
@@ -16395,8 +16580,8 @@ function SET_AIRBASE:GetRandomAirbase()
 local RandomAirbase=self:GetRandom()
 return RandomAirbase
 end
-function SET_AIRBASE:FilterCategories(Categories)
-if not self.Filter.Categories then
+function SET_AIRBASE:FilterCategories(Categories,Clear)
+if Clear or not self.Filter.Categories then
 self.Filter.Categories={}
 end
 if type(Categories)~="table"then
@@ -16407,8 +16592,8 @@ self.Filter.Categories[Category]=Category
 end
 return self
 end
-function SET_AIRBASE:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_AIRBASE:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -16437,6 +16622,13 @@ else
 self:RemoveAirbasesByName(ObjectName)
 end
 end
+end
+return self
+end
+function SET_AIRBASE:FilterStop()
+if _DATABASE then
+self:UnHandleEvent(EVENTS.BaseCaptured)
+self:UnHandleEvent(EVENTS.Dead)
 end
 return self
 end
@@ -16554,7 +16746,7 @@ if self:Count()~=0 then
 local Index=self.Index
 local ZoneFound=nil
 local counter=0
-while(not ZoneFound)or(counter<margin)do
+while(not ZoneFound)and(counter<margin)do
 local ZoneRandom=math.random(1,#Index)
 ZoneFound=self.Set[Index[ZoneRandom]]:GetZoneMaybe()
 counter=counter+1
@@ -16567,8 +16759,8 @@ function SET_ZONE:SetZoneProbability(ZoneName,ZoneProbability)
 local Zone=self:FindZone(ZoneName)
 Zone:SetZoneProbability(ZoneProbability)
 end
-function SET_ZONE:FilterPrefixes(Prefixes)
-if not self.Filter.Prefixes then
+function SET_ZONE:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.Prefixes then
 self.Filter.Prefixes={}
 end
 if type(Prefixes)~="table"then
@@ -16655,21 +16847,18 @@ end
 return MZoneInclude
 end
 function SET_ZONE:OnEventNewZone(EventData)
-if EventData.Zone then
-if EventData.Zone and self:IsIncludeObject(EventData.Zone)then
-self:Add(EventData.Zone.ZoneName,EventData.Zone)
+local Zone=EventData.Zone
+if Zone and Zone.ZoneName then
+Zone=self.Database[Zone.ZoneName]or Zone
+if self:IsIncludeObject(Zone)then
+self:Add(Zone.ZoneName,Zone)
 end
 end
 end
 function SET_ZONE:OnEventDeleteZone(EventData)
-if EventData.Zone then
-local Zone=_DATABASE:FindZone(EventData.Zone.ZoneName)
-if Zone and Zone.ZoneName then
-if Zone.NoDestroy then
-else
+local Zone=EventData.Zone
+if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName]==Zone then
 self:Remove(Zone.ZoneName)
-end
-end
 end
 end
 function SET_ZONE:IsCoordinateInZone(Coordinate)
@@ -16723,18 +16912,24 @@ end
 end
 return self
 end
+function SET_ZONE:_IsTriggerObjectInZone(obj,zone)
+if zone.PartlyInside and obj.ClassName=="GROUP"then
+return obj:IsAnyInZone(zone)and true or false
+end
+return zone:IsCoordinateInZone(obj:GetCoordinate())and true or false
+end
 function SET_ZONE:_TriggerCheck(fromstart)
+if fromstart or not self.TriggerInZone then
+self.TriggerInZone={}
+end
 if fromstart then
 for _,_object in pairs(self.objectset)do
 local obj=_object
 if obj and obj:IsAlive()then
+local TriggerInZone={}
+self.TriggerInZone[obj:GetName()]=TriggerInZone
 for _,_zone in pairs(self.Set)do
-if not obj.TriggerInZone then obj.TriggerInZone={}end
-if _zone:IsCoordinateInZone(obj:GetCoordinate())then
-obj.TriggerInZone[_zone.ZoneName]=true
-else
-obj.TriggerInZone[_zone.ZoneName]=false
-end
+TriggerInZone[_zone.ZoneName]=self:_IsTriggerObjectInZone(obj,_zone)
 end
 end
 end
@@ -16742,25 +16937,22 @@ else
 for _,_object in pairs(self.objectset)do
 local obj=_object
 if obj and obj:IsAlive()then
+local ObjectName=obj:GetName()
+if not self.TriggerInZone[ObjectName]then
+self.TriggerInZone[ObjectName]={}
+end
+local TriggerInZone=self.TriggerInZone[ObjectName]
 for _,_zone in pairs(self.Set)do
-if not obj.TriggerInZone then
-obj.TriggerInZone={}
+if not TriggerInZone[_zone.ZoneName]then
+TriggerInZone[_zone.ZoneName]=false
 end
-if not obj.TriggerInZone[_zone.ZoneName]then
-obj.TriggerInZone[_zone.ZoneName]=false
-end
-local inzone
-if _zone.PartlyInside and obj.ClassName=="GROUP"then
-inzone=obj:IsAnyInZone(_zone)
-else
-inzone=_zone:IsCoordinateInZone(obj:GetCoordinate())
-end
-if inzone and not obj.TriggerInZone[_zone.ZoneName]then
+local inzone=self:_IsTriggerObjectInZone(obj,_zone)
+if inzone and not TriggerInZone[_zone.ZoneName]then
 self:__EnteredZone(0.5,obj,_zone)
-obj.TriggerInZone[_zone.ZoneName]=true
-elseif(not inzone)and obj.TriggerInZone[_zone.ZoneName]then
+TriggerInZone[_zone.ZoneName]=true
+elseif(not inzone)and TriggerInZone[_zone.ZoneName]then
 self:__LeftZone(0.5,obj,_zone)
-obj.TriggerInZone[_zone.ZoneName]=false
+TriggerInZone[_zone.ZoneName]=false
 else
 end
 end
@@ -16806,13 +16998,16 @@ function SET_ZONE_GOAL:FindZone(ZoneName)
 local ZoneFound=self.Set[ZoneName]
 return ZoneFound
 end
-function SET_ZONE_GOAL:GetRandomZone()
+function SET_ZONE_GOAL:GetRandomZone(margin)
+local margin=margin or 100
 if self:Count()~=0 then
 local Index=self.Index
 local ZoneFound=nil
-while not ZoneFound do
+local counter=0
+while(not ZoneFound)and(counter<margin)do
 local ZoneRandom=math.random(1,#Index)
 ZoneFound=self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+counter=counter+1
 end
 return ZoneFound
 end
@@ -16822,8 +17017,8 @@ function SET_ZONE_GOAL:SetZoneProbability(ZoneName,ZoneProbability)
 local Zone=self:FindZone(ZoneName)
 Zone:SetZoneProbability(ZoneProbability)
 end
-function SET_ZONE_GOAL:FilterPrefixes(Prefixes)
-if not self.Filter.Prefixes then
+function SET_ZONE_GOAL:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.Prefixes then
 self.Filter.Prefixes={}
 end
 if type(Prefixes)~="table"then
@@ -16884,21 +17079,18 @@ end
 return MZoneInclude
 end
 function SET_ZONE_GOAL:OnEventNewZoneGoal(EventData)
-if EventData.ZoneGoal then
-if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal)then
-self:Add(EventData.ZoneGoal.ZoneName,EventData.ZoneGoal)
+local ZoneGoal=EventData.ZoneGoal
+if ZoneGoal and ZoneGoal.ZoneName then
+ZoneGoal=self.Database[ZoneGoal.ZoneName]or ZoneGoal
+if self:IsIncludeObject(ZoneGoal)then
+self:Add(ZoneGoal.ZoneName,ZoneGoal)
 end
 end
 end
 function SET_ZONE_GOAL:OnEventDeleteZoneGoal(EventData)
-if EventData.ZoneGoal then
-local Zone=_DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-if Zone and Zone.ZoneName then
-if Zone.NoDestroy then
-else
+local Zone=EventData.ZoneGoal
+if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName]==Zone then
 self:Remove(Zone.ZoneName)
-end
-end
 end
 end
 function SET_ZONE_GOAL:IsCoordinateInZone(Coordinate)
@@ -16946,25 +17138,31 @@ function SET_OPSZONE:FindZone(ZoneName)
 local ZoneFound=self.Set[ZoneName]
 return ZoneFound
 end
-function SET_OPSZONE:GetRandomZone()
+function SET_OPSZONE:GetRandomZone(margin)
+local margin=margin or 100
 if self:Count()~=0 then
 local Index=self.Index
 local ZoneFound=nil
-while not ZoneFound do
+local counter=0
+while(not ZoneFound)and(counter<margin)do
 local ZoneRandom=math.random(1,#Index)
-ZoneFound=self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+local OpsZone=self.Set[Index[ZoneRandom]]
+if OpsZone:GetZone():GetZoneMaybe()then
+ZoneFound=OpsZone
+end
+counter=counter+1
 end
 return ZoneFound
 end
 return nil
 end
 function SET_OPSZONE:SetZoneProbability(ZoneName,Probability)
-local Zone=self:FindZone(ZoneName)
-Zone:SetZoneProbability(Probability)
+local OpsZone=self:FindZone(ZoneName)
+OpsZone:GetZone():SetZoneProbability(Probability)
 return self
 end
-function SET_OPSZONE:FilterPrefixes(Prefixes)
-if not self.Filter.Prefixes then
+function SET_OPSZONE:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.Prefixes then
 self.Filter.Prefixes={}
 end
 Prefixes=UTILS.EnsureTable(Prefixes,false)
@@ -16983,8 +17181,7 @@ end
 return self
 end
 function SET_OPSZONE:FilterClear()
-local parent=self:GetParent(self,SET_OPSZONE)
-parent:FilterClear()
+SET_BASE.FilterClear(self)
 return self
 end
 function SET_OPSZONE:FilterStart()
@@ -17049,20 +17246,21 @@ end
 return MZoneInclude
 end
 function SET_OPSZONE:OnEventNewZoneGoal(EventData)
-if EventData.ZoneGoal then
-if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal)then
-self:Add(EventData.ZoneGoal.ZoneName,EventData.ZoneGoal)
+local OpsZone=EventData.ZoneGoal
+if OpsZone and OpsZone.ClassName=="OPSZONE"then
+local ZoneName=OpsZone:GetName()
+OpsZone=self.Database[ZoneName]or OpsZone
+if self:IsIncludeObject(OpsZone)then
+self:Add(ZoneName,OpsZone)
 end
 end
 end
 function SET_OPSZONE:OnEventDeleteZoneGoal(EventData)
-if EventData.ZoneGoal then
-local Zone=_DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-if Zone and Zone.ZoneName then
-if Zone.NoDestroy then
-else
-self:Remove(Zone.ZoneName)
-end
+local OpsZone=EventData.ZoneGoal
+if OpsZone and OpsZone.ClassName=="OPSZONE"and not OpsZone.NoDestroy then
+local ZoneName=OpsZone:GetName()
+if self.Set[ZoneName]==OpsZone then
+self:Remove(ZoneName)
 end
 end
 end
@@ -17141,6 +17339,10 @@ end
 return AliveSet.Set or{}
 end
 function SET_OPSGROUP:Add(ObjectName,Object)
+if Object==nil then
+self:E("SET_OPSGROUP:Add - No object found for name "..tostring(ObjectName))
+return self
+end
 if self.Set[ObjectName]then
 self:Remove(ObjectName,true)
 end
@@ -17163,9 +17365,13 @@ object=Object
 else
 env.error("ERROR: Object must be a GROUP or OPSGROUP!")
 end
+if object==nil then
+return self
+end
 self.Set[ObjectName]=object
 table.insert(self.Index,ObjectName)
 self:Added(ObjectName,object)
+return self
 end
 function SET_OPSGROUP:AddObject(Object)
 self:Add(Object.groupname,Object)
@@ -17286,6 +17492,16 @@ self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
+end
+return self
+end
+function SET_OPSGROUP:FilterStop()
+if _DATABASE then
+self:UnHandleEvent(EVENTS.Birth)
+self:UnHandleEvent(EVENTS.Dead)
+self:UnHandleEvent(EVENTS.Crash)
+self:UnHandleEvent(EVENTS.RemoveUnit)
+self:UnHandleEvent(EVENTS.UnitLost)
 end
 return self
 end
@@ -17447,8 +17663,8 @@ function SET_SCENERY:FindScenery(SceneryName)
 local SceneryFound=self.Set[SceneryName]
 return SceneryFound
 end
-function SET_SCENERY:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_SCENERY:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -17466,8 +17682,8 @@ self.Filter.Zones[zonename]=Zone
 end
 return self
 end
-function SET_SCENERY:FilterPrefixes(Prefixes)
-if not self.Filter.SceneryPrefixes then
+function SET_SCENERY:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.SceneryPrefixes then
 self.Filter.SceneryPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -17478,8 +17694,8 @@ self.Filter.SceneryPrefixes[Prefix]=Prefix
 end
 return self
 end
-function SET_SCENERY:FilterRoles(Role)
-if not self.Filter.SceneryRoles then
+function SET_SCENERY:FilterRoles(Role,Clear)
+if Clear or not self.Filter.SceneryRoles then
 self.Filter.SceneryRoles={}
 end
 if type(Role)~="table"then
@@ -17517,35 +17733,19 @@ self:ForEach(IteratorFunction,arg,self:GetSet())
 return self
 end
 function SET_SCENERY:GetCoordinate()
-local Coordinate=self:GetFirst():GetCoordinate()
-local x1=Coordinate.x
-local x2=Coordinate.x
-local y1=Coordinate.y
-local y2=Coordinate.y
-local z1=Coordinate.z
-local z2=Coordinate.z
-for SceneryName,SceneryData in pairs(self:GetSet())do
-local Scenery=SceneryData
-local Coordinate=Scenery:GetCoordinate()
-x1=(Coordinate.x<x1)and Coordinate.x or x1
-x2=(Coordinate.x>x2)and Coordinate.x or x2
-y1=(Coordinate.y<y1)and Coordinate.y or y1
-y2=(Coordinate.y>y2)and Coordinate.y or y2
-z1=(Coordinate.y<z1)and Coordinate.z or z1
-z2=(Coordinate.y>z2)and Coordinate.z or z2
+local Vec3=self:_GetBoundingBoxCenterVec3(false)
+if Vec3 then
+return COORDINATE:NewFromVec3(Vec3)
 end
-Coordinate.x=(x2-x1)/2+x1
-Coordinate.y=(y2-y1)/2+y1
-Coordinate.z=(z2-z1)/2+z1
-return Coordinate
+return nil
 end
 function SET_SCENERY:IsIncludeObject(MScenery)
 local MSceneryInclude=true
 if MScenery then
 local MSceneryName=MScenery:GetName()
-if self.Filter.Prefixes then
+if self.Filter.SceneryPrefixes then
 local MSceneryPrefix=false
-for ZonePrefixId,ZonePrefix in pairs(self.Filter.Prefixes)do
+for ZonePrefixId,ZonePrefix in pairs(self.Filter.SceneryPrefixes)do
 if self:_SearchPattern(MSceneryName,ZonePrefix,self.filterNoRegex,self.filterReplaceDash)then
 MSceneryPrefix=true
 end
@@ -17580,12 +17780,14 @@ end
 return MSceneryInclude
 end
 function SET_SCENERY:FilterOnce()
+local RemoveNames={}
 for ObjectName,Object in pairs(self:GetSet())do
-if self:IsIncludeObject(Object)then
-self:Add(ObjectName,Object)
-else
-self:Remove(ObjectName,true)
+if not self:IsIncludeObject(Object)then
+table.insert(RemoveNames,ObjectName)
 end
+end
+for _,ObjectName in ipairs(RemoveNames)do
+self:Remove(ObjectName,true)
 end
 return self
 end
@@ -17612,6 +17814,9 @@ end
 function SET_SCENERY:GetRelativeLife()
 local life=self:GetLife()
 local life0=self:GetLife0()
+if life0<=0 then
+return 0
+end
 local rlife=math.floor((life/life0)*100)
 return rlife
 end
@@ -17698,8 +17903,8 @@ DCargoInclude=DCargoInclude and MClientFunc
 end
 return DCargoInclude
 end
-function SET_DYNAMICCARGO:FilterTypes(Types)
-if not self.Filter.Types then
+function SET_DYNAMICCARGO:FilterTypes(Types,Clear)
+if Clear or not self.Filter.Types then
 self.Filter.Types={}
 end
 if type(Types)~="table"then
@@ -17710,8 +17915,8 @@ self.Filter.Types[Type]=Type
 end
 return self
 end
-function SET_DYNAMICCARGO:FilterCountries(Countries)
-if not self.Filter.Countries then
+function SET_DYNAMICCARGO:FilterCountries(Countries,Clear)
+if Clear or not self.Filter.Countries then
 self.Filter.Countries={}
 end
 if type(Countries)~="table"then
@@ -17722,8 +17927,8 @@ self.Filter.Countries[Country]=Country
 end
 return self
 end
-function SET_DYNAMICCARGO:FilterPrefixes(Prefixes)
-if not self.Filter.StaticPrefixes then
+function SET_DYNAMICCARGO:FilterPrefixes(Prefixes,Clear)
+if Clear or not self.Filter.StaticPrefixes then
 self.Filter.StaticPrefixes={}
 end
 if type(Prefixes)~="table"then
@@ -17734,8 +17939,8 @@ self.Filter.StaticPrefixes[Prefix]=Prefix
 end
 return self
 end
-function SET_DYNAMICCARGO:FilterNamePattern(Patterns)
-return self:FilterPrefixes(Patterns)
+function SET_DYNAMICCARGO:FilterNamePattern(Patterns,Clear)
+return self:FilterPrefixes(Patterns,Clear)
 end
 function SET_DYNAMICCARGO:FilterIsLoaded()
 self:FilterFunction(
@@ -17785,8 +17990,8 @@ end
 )
 return self
 end
-function SET_DYNAMICCARGO:FilterZones(Zones)
-if not self.Filter.Zones then
+function SET_DYNAMICCARGO:FilterZones(Zones,Clear)
+if Clear or not self.Filter.Zones then
 self.Filter.Zones={}
 end
 local zones={}
@@ -17809,7 +18014,7 @@ if _DATABASE then
 self:HandleEvent(EVENTS.NewDynamicCargo,self._EventHandlerDCAdd)
 self:HandleEvent(EVENTS.DynamicCargoRemoved,self._EventHandlerDCRemove)
 if self.Filter.Zones then
-self.ZoneTimer=TIMER:New(self._ContinousZoneFilter,self)
+self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
 self.ZoneTimer:Start(timing,timing)
 end
@@ -17830,9 +18035,11 @@ end
 function SET_DYNAMICCARGO:_ContinousZoneFilter()
 local Database=_DATABASE.DYNAMICCARGO
 for ObjectName,Object in pairs(Database)do
-if self:IsIncludeObject(Object)and self:IsNotInSet(Object)then
+local IsInclude=self:IsIncludeObject(Object)
+local IsInSet=self.Set[ObjectName]~=nil
+if IsInclude and not IsInSet then
 self:Add(ObjectName,Object)
-elseif(not self:IsIncludeObject(Object))and self:IsInSet(Object)then
+elseif(not IsInclude)and IsInSet then
 self:Remove(ObjectName)
 end
 end
@@ -17851,16 +18058,13 @@ end
 return self
 end
 function SET_DYNAMICCARGO:_EventHandlerDCRemove(Event)
-if Event.IniDCSUnitName then
-local ObjectName,Object=self:FindInDatabase(Event)
-if ObjectName then
-self:Remove(ObjectName)
-end
+if Event.IniDynamicCargoName then
+self:Remove(Event.IniDynamicCargoName)
 end
 return self
 end
 function SET_DYNAMICCARGO:FindInDatabase(Event)
-return Event.IniDCSUnitName,self.Set[Event.IniDCSUnitName]
+return Event.IniDynamicCargoName,self.Database[Event.IniDynamicCargoName]
 end
 function SET_DYNAMICCARGO:FilterZoneTimer(Seconds)
 self.ZoneTimerInterval=Seconds or 30
@@ -17877,7 +18081,7 @@ local owners={}
 self:ForEach(
 function(cargo)
 if cargo and cargo.Owner then
-table.insert(owners,cargo.Owner,cargo.Owner)
+owners[cargo.Owner]=cargo.Owner
 end
 end
 )
@@ -17888,7 +18092,7 @@ local owners={}
 self:ForEach(
 function(cargo)
 if cargo and cargo.warehouse then
-table.insert(owners,cargo.StaticName,cargo.warehouse)
+owners[cargo.StaticName]=cargo.warehouse
 end
 end
 )
@@ -17901,7 +18105,7 @@ function(cargo)
 if cargo and cargo.Owner then
 local client=CLIENT:FindByPlayerName(cargo.Owner)
 if client then
-table.insert(owners,cargo.Owner,client)
+owners[cargo.Owner]=client
 end
 end
 end
@@ -18016,7 +18220,7 @@ function COORDINATE:NewFromLLDD(latitude,longitude,altitude)
 local vec3=coord.LLtoLO(latitude,longitude)
 local _coord=self:NewFromVec3(vec3)
 if altitude==nil then
-_coord.y=self:GetLandHeight()
+_coord.y=_coord:GetLandHeight()
 else
 _coord.y=altitude
 end
@@ -18514,14 +18718,14 @@ self.z=z
 return self
 end
 function COORDINATE:GetAlt()
-return self.y~=0 or land.getHeight({x=self.x,y=self.z})
+return self.y
 end
 function COORDINATE:SetAlt(Altitude)
 self.y=Altitude or land.getHeight({x=self.x,y=self.z})
 return self
 end
 function COORDINATE:AddAlt(Altitude)
-self.y=land.getHeight({x=self.x,y=self.z})+Altitude or 0
+self.y=land.getHeight({x=self.x,y=self.z})+(Altitude or 0)
 return self
 end
 function COORDINATE:GetRandomPointVec2InRadius(OuterRadius,InnerRadius)
@@ -20748,7 +20952,7 @@ end
 function SPAWN:NewFromTemplate(SpawnTemplate,SpawnTemplatePrefix,SpawnAliasPrefix,NoMooseNamingPostfix)
 local self=BASE:Inherit(self,BASE:New())
 if SpawnTemplatePrefix==nil or SpawnTemplatePrefix==""then
-BASE:I("ERROR: in function NewFromTemplate, required parameter SpawnTemplatePrefix is not set")
+BASE:E("ERROR: in function NewFromTemplate, required parameter SpawnTemplatePrefix is not set")
 return nil
 end
 if SpawnTemplate then
@@ -20870,8 +21074,8 @@ if num==nil or num<1 then
 self:E("WARNING - STN "..tostring(Octal).." is not valid!")
 return self
 end
-if _DATABASE.STNS[num]~=nil then
-self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for ".._DATABASE.STNS[Octal])
+if _DATABASE.STNS[tonumber(Octal)]~=nil then
+self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.STNS[tonumber(Octal)]))
 end
 return self
 end
@@ -20882,8 +21086,8 @@ if num==nil or num<1 then
 self:E("WARNING - SADL "..tostring(Octal).." is not valid!")
 return self
 end
-if _DATABASE.SADL[num]~=nil then
-self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for ".._DATABASE.SADL[Octal])
+if _DATABASE.SADL[tonumber(Octal)]~=nil then
+self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.SADL[tonumber(Octal)]))
 end
 return self
 end
@@ -21029,12 +21233,32 @@ self.SpawnInitCallSignID=ID or 1
 self.SpawnInitCallSignMinor=Minor or 1
 self.SpawnInitCallSignMajor=Major or 1
 self.SpawnInitCallSignName=string.lower(Name):gsub("^%l",string.upper)
+for _,SpawnGroup in pairs(self.SpawnGroups or{})do
+if SpawnGroup.SpawnTemplate and not SpawnGroup.Spawned then
+self:_ApplyInitCallSign(SpawnGroup.SpawnTemplate)
+end
+end
 return self
+end
+function SPAWN:_ApplyInitCallSign(SpawnTemplate)
+for UnitID=1,#SpawnTemplate.units do
+local Callsign=SpawnTemplate.units[UnitID].callsign
+if Callsign and type(Callsign)~="number"then
+local name=string.format("%s%d%d",self.SpawnInitCallSignName,self.SpawnInitCallSignMajor,self.SpawnInitCallSignMinor)
+Callsign[1]=self.SpawnInitCallSignID
+Callsign[2]=self.SpawnInitCallSignMajor
+Callsign[3]=self.SpawnInitCallSignMinor
+Callsign["name"]=name
+Callsign[4]=name
+self:T({"InitCallSign applied",SpawnTemplate.name,Callsign})
+end
+end
 end
 function SPAWN:InitCallSignRed(ID)
 self.SpawnInitCallSign=true
 self.SpawnInitCallSignID=ID or 100
 self.SpawnInitCallSignRED=true
+return self
 end
 function SPAWN:InitPositionCoordinate(Coordinate)
 self:InitPositionVec2(Coordinate:GetVec2())
@@ -22126,13 +22350,13 @@ SpawnTemplate=UTILS.DeepCopy(_DATABASE.Templates.Groups[SpawnTemplatePrefix].Tem
 if SpawnTemplate==nil then
 error('No Template returned for SpawnTemplatePrefix = '..SpawnTemplatePrefix)
 end
-self:T3({SpawnTemplate})
+self:T({SpawnTemplate})
 return SpawnTemplate
 end
 function SPAWN:_Prepare(SpawnTemplatePrefix,SpawnIndex)
 local SpawnTemplate
 if self.TweakedTemplate~=nil and self.TweakedTemplate==true then
-BASE:I("WARNING: You are using a tweaked template.")
+self:T("WARNING: You are using a tweaked template.")
 SpawnTemplate=self.SpawnTemplate
 if self.MooseNameing==true then
 SpawnTemplate.name=self:SpawnGroupName(SpawnIndex)
@@ -22222,9 +22446,9 @@ end
 end
 for UnitID=1,#SpawnTemplate.units do
 SpawnTemplate.units[UnitID].callsign[1]=callsignnr
-SpawnTemplate.units[UnitID].callsign[2]=UnitID
-SpawnTemplate.units[UnitID].callsign[3]="1"
-SpawnTemplate.units[UnitID].callsign["name"]=tostring(callsignname)..tostring(UnitID).."1"
+SpawnTemplate.units[UnitID].callsign[2]=1
+SpawnTemplate.units[UnitID].callsign[3]=UnitID
+SpawnTemplate.units[UnitID].callsign["name"]=tostring(callsignname).."1"..tostring(UnitID)
 end
 else
 for UnitID=1,#SpawnTemplate.units do
@@ -22232,34 +22456,26 @@ SpawnTemplate.units[UnitID].callsign=math.random(1,999)
 end
 end
 end
-if self.SpawnInitCallSign then
+if self.SpawnInitCallSign==true then
 if self.SpawnInitCallSignRED==true then
 for UnitID=1,#SpawnTemplate.units do
 SpawnTemplate.units[UnitID].callsign=self.SpawnInitCallSignID
 self.SpawnInitCallSignID=self.SpawnInitCallSignID+1
 end
 else
-for UnitID=1,#SpawnTemplate.units do
-local Callsign=SpawnTemplate.units[UnitID].callsign
-if Callsign and type(Callsign)~="number"then
-SpawnTemplate.units[UnitID].callsign[1]=self.SpawnInitCallSignID
-SpawnTemplate.units[UnitID].callsign[2]=self.SpawnInitCallSignMinor
-SpawnTemplate.units[UnitID].callsign[3]=self.SpawnInitCallSignMajor
-SpawnTemplate.units[UnitID].callsign["name"]=string.format("%s%d%d",self.SpawnInitCallSignName,self.SpawnInitCallSignMinor,self.SpawnInitCallSignMajor)
-end
-end
+self:_ApplyInitCallSign(SpawnTemplate)
 end
 end
 for UnitID=1,#SpawnTemplate.units do
 local Callsign=SpawnTemplate.units[UnitID].callsign
 if Callsign then
-if type(Callsign)~="number"and not self.SpawnInitCallSign then
-Callsign[2]=((SpawnIndex-1)%10)+1
-local CallsignName=SpawnTemplate.units[UnitID].callsign["name"]
-CallsignName=string.match(CallsignName,"^(%a+)")
-local CallsignLen=CallsignName:len()
-SpawnTemplate.units[UnitID].callsign[2]=UnitID
-SpawnTemplate.units[UnitID].callsign["name"]=CallsignName:sub(1,CallsignLen)..SpawnTemplate.units[UnitID].callsign[2]..SpawnTemplate.units[UnitID].callsign[3]
+if type(Callsign)~="number"and self.SpawnInitCallSign~=true then
+local CallsignName=string.match(Callsign["name"]or"","^(%a+)")
+Callsign[2]=Callsign[2]or 1
+Callsign[3]=UnitID
+if CallsignName then
+Callsign["name"]=CallsignName..Callsign[2]..Callsign[3]
+end
 elseif type(Callsign)=="number"and self.SpawnInitCallSignRED~=true then
 SpawnTemplate.units[UnitID].callsign=Callsign+SpawnIndex
 end
@@ -22279,8 +22495,7 @@ SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16=string.format("%05d",octal)
 else
 if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16)~=nil then
 local octal=SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16
-local num=UTILS.OctalToDecimal(octal)
-if _DATABASE.STNS[num]~=nil or UnitID>1 then
+if _DATABASE.STNS[tonumber(octal)]~=nil or UnitID>1 then
 octal=_DATABASE:GetNextSTN(octal,SpawnTemplate.units[UnitID].name)
 end
 SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16=string.format("%05d",octal)
@@ -22300,9 +22515,8 @@ SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN=string.format("%04d",octal)
 else
 if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN)~=nil then
 local octal=SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
-local num=UTILS.OctalToDecimal(octal)
-self.SpawnInitSADL=num
-if _DATABASE.SADL[num]~=nil or UnitID>1 then
+self.SpawnInitSADL=tonumber(octal)
+if _DATABASE.SADL[tonumber(octal)]~=nil or UnitID>1 then
 octal=_DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
 end
 SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN=string.format("%04d",octal)
@@ -22674,23 +22888,24 @@ self.TemplateStaticUnit.resourcePayload={
 }
 end
 self:InitCargo(true)
-self:InitCargoMass(CombinedWeight or 1)
+self:InitCargoMass(CombinedWeight or self.InitStaticCargoMass or 1)
 return self
 end
 function SPAWNSTATIC:AddCargoResource(Type,Name,Amount,CombinedWeight)
 if not self.TemplateStaticUnit.resourcePayload then
 self:_InitResourceTable(CombinedWeight)
 end
+local payload=self.TemplateStaticUnit.resourcePayload
 if Type==STORAGE.Type.LIQUIDS and type(Name)=="string"then
-self.TemplateStaticUnit.resourcePayload[Name]=Amount
+payload[Name]=Amount
 else
-self.TemplateStaticUnit.resourcePayload[Type]={
-[Name]={
-["amount"]=Amount,
-}
-}
+payload[Type]=payload[Type]or{}
+payload[Type][Name]={["amount"]=Amount}
 end
-UTILS.PrintTableToLog(self.TemplateStaticUnit)
+if CombinedWeight then
+self:InitCargoMass(CombinedWeight)
+end
+self:T2({resourcePayload=payload})
 return self
 end
 function SPAWNSTATIC:ResetCargoResources()
@@ -22736,7 +22951,7 @@ self.InitStaticCargo=IsCargo
 return self
 end
 function SPAWNSTATIC:InitHiddenOnMap(OnOff)
-self.SpawnHiddenOnMap=OnOff==false and false or true
+self.SpawnHiddenOnMap=OnOff~=false
 return self
 end
 function SPAWNSTATIC:InitHiddenOnMFD()
@@ -22784,14 +22999,10 @@ function SPAWNSTATIC:Spawn(Heading,NewName)
 if Heading then
 self.InitStaticHeading=Heading
 end
-if NewName then
-self.InitStaticName=NewName
-end
-return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID)
+return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID,NewName)
 end
 function SPAWNSTATIC:SpawnFromPointVec2(PointVec2,Heading,NewName)
-local vec2={x=PointVec2:GetX(),y=PointVec2:GetY()}
-local Coordinate=COORDINATE:NewFromVec2(vec2)
+local Coordinate=COORDINATE:NewFromVec2(PointVec2:GetVec2())
 return self:SpawnFromCoordinate(Coordinate,Heading,NewName)
 end
 function SPAWNSTATIC:SpawnFromCoordinate(Coordinate,Heading,NewName)
@@ -22799,16 +23010,13 @@ self.InitStaticCoordinate=Coordinate
 if Heading then
 self.InitStaticHeading=Heading
 end
-if NewName then
-self.InitStaticName=NewName
-end
-return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID)
+return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID,NewName)
 end
 function SPAWNSTATIC:SpawnFromZone(Zone,Heading,NewName)
 local Static=self:SpawnFromCoordinate(Zone:GetCoordinate(),Heading,NewName)
 return Static
 end
-function SPAWNSTATIC:_SpawnStatic(Template,CountryID)
+function SPAWNSTATIC:_SpawnStatic(Template,CountryID,NewName)
 Template=Template or{}
 local CountryID=CountryID or self.CountryID
 if self.InitStaticType then
@@ -22846,7 +23054,7 @@ end
 if self.SpawnHiddenOnMFD then
 Template.hiddenOnMFD=true
 end
-if self.SpawnHiddenOnMap then
+if self.SpawnHiddenOnMap~=nil then
 Template.hidden=self.SpawnHiddenOnMap
 end
 if self.InitLinkUnit then
@@ -22864,7 +23072,7 @@ Template.heliport_modulation=self.InitFarpModu
 Template.unitId=nil
 end
 self.SpawnIndex=self.SpawnIndex+1
-Template.name=self.InitStaticName or string.format("%s#%05d",self.SpawnTemplatePrefix,self.SpawnIndex)
+Template.name=NewName or string.format("%s#%05d",self.SpawnTemplatePrefix,self.SpawnIndex)
 local Static=nil
 if self.ValidateAndRepositionStatic then
 local validPos=UTILS.ValidateAndRepositionStatic(CountryID,Template.category,Template.type,Template,Template.shape_name,self.ValidateAndRepositionStaticMaxRadius)
@@ -22892,6 +23100,10 @@ self:T("Spawning FARP")
 self:T({Template=Template})
 self:T({TemplateGroup=TemplateGroup})
 Static=coalition.addGroup(CountryID,-1,TemplateGroup)
+if not Static then
+self:E(string.format("ERROR: DCS FARP \"%s\" could not be spawned!",tostring(Template.name)))
+return nil
+end
 local Event={
 id=EVENTS.Birth,
 time=timer.getTime(),
@@ -22905,7 +23117,8 @@ Static=coalition.addStaticObject(CountryID,Template)
 if Static then
 self:T(string.format("Succesfully spawned static object \"%s\" ID=%d",Static:getName(),Static:getID()))
 else
-self:E(string.format("ERROR: DCS static object \"%s\" is nil!",tostring(Template.name)))
+self:E(string.format("ERROR: DCS static object \"%s\" could not be spawned!",tostring(Template.name)))
+return nil
 end
 end
 local mystatic=_DATABASE:AddStatic(Template.name)
@@ -22929,11 +23142,14 @@ ClassName="TIMER",
 lid=nil,
 }
 _TIMERID=0
-TIMER.version="0.2.0"
+TIMER.version="0.3.0"
 function TIMER:New(Function,...)
 local self=BASE:Inherit(self,BASE:New())
 self.func=Function
-self.para=arg or{}
+self.para={n=select("#",...),...}
+self.call=function()
+return self.func(unpack(self.para,1,self.para.n))
+end
 self.ncalls=0
 self.isrunning=false
 _TIMERID=_TIMERID+1
@@ -22942,14 +23158,18 @@ self.lid=string.format("TIMER UID=%d | ",self.uid)
 return self
 end
 function TIMER:Start(Tstart,dT,Duration)
+if self.tid then
+self:Stop()
+end
+self.ncalls=0
+self.generation=(self.generation or 0)+1
 local Tnow=timer.getTime()
 self.Tstart=Tstart and Tnow+math.max(Tstart,0.001)or Tnow+0.001
-self.dT=dT
-if Duration then
-self.Tstop=self.Tstart+Duration
-end
-self.tid=timer.scheduleFunction(self._Function,self,self.Tstart)
-self.lid=string.format("TIMER UID=%d/%d | ",self.uid,self.tid)
+self:SetTimeInterval(dT)
+self.Tstop=Duration and self.Tstart+Duration or nil
+self.Tnext=self.Tstart
+self.stopPending=false
+self:_Schedule(self.Tstart)
 self.isrunning=true
 self:T(self.lid..string.format("Starting Timer in %.3f sec, dT=%s, Tstop=%s",self.Tstart-Tnow,tostring(self.dT),tostring(self.Tstop)))
 return self
@@ -22963,6 +23183,17 @@ end
 function TIMER:Stop(Delay)
 if Delay and Delay>0 then
 self.Tstop=timer.getTime()+Delay
+if self.isrunning and self.tid then
+if self:_IsAfterStop(self.Tnext)then
+self:T(self.lid..string.format("Delayed stop at %.3f before next call at %.3f",self.Tstop,self.Tnext))
+self.stopPending=true
+self:_Reschedule(self.Tstop)
+elseif self.stopPending then
+self:T(self.lid..string.format("Delayed stop moved to %.3f after next call at %.3f",self.Tstop,self.Tnext))
+self.stopPending=false
+self:_Reschedule(self.Tnext)
+end
+end
 else
 if self.tid then
 self:T(self.lid..string.format("Stopping timer by removing timer function after %d calls!",self.ncalls))
@@ -22976,6 +23207,7 @@ self:T2(self.lid..string.format("Stopped timer!"))
 else
 self:E(self.lid..string.format("WARNING: Could not remove timer function! isrunning=%s",tostring(self.isrunning)))
 end
+self.tid=nil
 self.isrunning=false
 end
 end
@@ -22986,31 +23218,86 @@ self.ncallsMax=Nmax
 return self
 end
 function TIMER:SetTimeInterval(dT)
-self.dT=dT
+self.dT=dT and math.max(dT,0.001)or nil
 return self
 end
 function TIMER:IsRunning()
 return self.isrunning
 end
+function TIMER._ErrorHandler(message)
+if BASE.Debug and BASE.Debug.traceback then
+return BASE.Debug.traceback(tostring(message),2)
+end
+return tostring(message)
+end
+function TIMER:_Schedule(time)
+local token=(self.nativeToken or 0)+1
+self.nativeToken=token
+local function run(owner,t)
+if owner.nativeToken~=token or not owner.isrunning then
+return nil
+end
+return owner:_Function(t)
+end
+self.tid=timer.scheduleFunction(run,self,time)
+self.lid=string.format("TIMER UID=%d/%d | ",self.uid,self.tid)
+end
+function TIMER:_Reschedule(time)
+pcall(timer.removeFunction,self.tid)
+self:_Schedule(time)
+end
+function TIMER:_IsAfterStop(time)
+return self.Tstop~=nil and time>self.Tstop+0.00001
+end
 function TIMER:_Function(time)
-self.func(unpack(self.para))
+if self.stopPending then
+self:T(self.lid..string.format("Stop time %.3f reached ==> Stopping timer after %d function calls",self.Tstop or time,self.ncalls))
+self:Stop()
+return nil
+end
+if self:_IsAfterStop(time)then
+self:T(self.lid..string.format("Stop time %.3f before call at %.3f ==> Stopping timer after %d function calls",self.Tstop,time,self.ncalls))
+self:Stop()
+return nil
+end
+local generation=self.generation
+local lid=self.lid
+local ncalls=self.ncalls
+local ok,message=xpcall(self.call,TIMER._ErrorHandler)
+if not ok then
+env.error(lid..string.format("ERROR in timer function after %d completed calls: %s",ncalls,tostring(message)))
+if self.generation==generation and self.isrunning then
+self:Stop()
+end
+return nil
+end
+if self.generation~=generation or not self.isrunning then
+return nil
+end
 self.ncalls=self.ncalls+1
 local Tnext=self.dT and time+self.dT or nil
 local stopme=false
 if Tnext==nil then
 self:T(self.lid..string.format("No next time as dT=nil ==> Stopping timer after %d function calls",self.ncalls))
 stopme=true
-elseif self.Tstop and Tnext>self.Tstop then
-self:T(self.lid..string.format("Stop time passed %.3f > %.3f ==> Stopping timer after %d function calls",Tnext,self.Tstop,self.ncalls))
-stopme=true
 elseif self.ncallsMax and self.ncalls>=self.ncallsMax then
 self:T(self.lid..string.format("Max function calls Nmax=%d reached ==> Stopping timer after %d function calls",self.ncallsMax,self.ncalls))
+stopme=true
+elseif self:_IsAfterStop(Tnext)then
+if self.Tstop>time+0.00001 then
+self:T(self.lid..string.format("Next call %.3f after stop time %.3f ==> Stopping timer at the stop time after %d function calls",Tnext,self.Tstop,self.ncalls))
+self.stopPending=true
+self.Tnext=Tnext
+return self.Tstop
+end
+self:T(self.lid..string.format("Stop time passed %.3f > %.3f ==> Stopping timer after %d function calls",Tnext,self.Tstop,self.ncalls))
 stopme=true
 end
 if stopme then
 self:Stop()
 return nil
 else
+self.Tnext=Tnext
 return Tnext
 end
 end
@@ -23396,7 +23683,8 @@ PATHLINE.version="0.2.0"
 function PATHLINE:New(Name)
 local self=BASE:Inherit(self,BASE:New())
 self.name=Name or"Unknown Path"
-self.lid=string.format("PATHLINE %s | ",Name)
+self.lid=string.format("PATHLINE %s | ",self.name)
+self.points={}
 return self
 end
 function PATHLINE:NewFromVec2Array(Name,Vec2Array)
@@ -23443,7 +23731,7 @@ return self.points
 end
 function PATHLINE:GetPoints3D()
 local vecs={}
-for _,_point in pairs(self.points)do
+for _,_point in ipairs(self.points)do
 local point=_point
 table.insert(vecs,point.vec3)
 end
@@ -23451,7 +23739,7 @@ return vecs
 end
 function PATHLINE:GetPoints2D()
 local vecs={}
-for _,_point in pairs(self.points)do
+for _,_point in ipairs(self.points)do
 local point=_point
 table.insert(vecs,point.vec2)
 end
@@ -23459,7 +23747,7 @@ return vecs
 end
 function PATHLINE:GetCoordinates()
 local vecs={}
-for _,_point in pairs(self.points)do
+for _,_point in ipairs(self.points)do
 local point=_point
 local coord=COORDINATE:NewFromVec3(point.vec3)
 table.insert(vecs,coord)
@@ -23506,11 +23794,12 @@ end
 return l
 end
 function PATHLINE:MarkPoints(Switch)
-for i,_point in pairs(self.points)do
+for i,_point in ipairs(self.points)do
 local point=_point
 if Switch==false then
 if point.markerID then
 UTILS.RemoveMark(point.markerID)
+point.markerID=nil
 end
 else
 if point.markerID then
@@ -23518,7 +23807,7 @@ UTILS.RemoveMark(point.markerID)
 end
 point.markerID=UTILS.GetMarkID()
 local text=string.format("Pathline %s: Point #%d\nSurface Type=%d\nHeight=%.1f m\nDepth=%.1f m",self.name,i,point.surfaceType,point.landHeight,point.depth)
-trigger.action.markToAll(point.markerID,text,point.vec3,"")
+trigger.action.markToAll(point.markerID,text,point.vec3,false,"")
 end
 end
 return self
@@ -23528,6 +23817,7 @@ Recipient=Recipient or-1
 Color=Color or{1,0,0,1.0}
 LineType=LineType or 1
 local ReadOnly=false
+self:UnDrawLine()
 local np=#self.points
 for i=1,np-1 do
 local p1=self.points[i]
@@ -23538,11 +23828,11 @@ end
 return self
 end
 function PATHLINE:UnDrawLine(Delay)
-local np=#self.points
-for _,_point in pairs(self.points)do
+for _,_point in ipairs(self.points)do
 local p=_point
 if p.lineID then
 UTILS.RemoveMark(p.lineID,Delay)
+p.lineID=nil
 end
 end
 return self
@@ -24106,56 +24396,36 @@ local vector=VECTOR:New(Vec.x,Vec.y,Vec.z)
 return vector
 end
 function VECTOR:NewFromPolar(r,phi)
-local Phi=math.rad(phi)
-local x=r*math.cos(phi)
-local y=r*math.sin(phi)
-local v=VECTOR:New(x,y)
-return self
+local heading=math.rad(phi)
+local x=r*math.cos(heading)
+local z=r*math.sin(heading)
+return VECTOR:New(x,0,z)
 end
 function VECTOR:NewFromSpherical(r,theta,phi)
-local sinPhi=math.sin(math.rad(phi))
-local cosPhi=math.cos(math.rad(phi))
-local sinTheta=math.sin(math.rad(theta))
-local cosTheta=math.cos(math.rad(theta))
-local x=r*sinTheta*cosPhi
-local y=r*sinTheta*sinPhi
-local z=r*cosTheta
-local v=VECTOR:New(x,y,z)
-return self
+local polarAngle=math.rad(theta)
+local heading=math.rad(phi)
+local horizontalDistance=r*math.sin(polarAngle)
+local x=horizontalDistance*math.cos(heading)
+local y=r*math.cos(polarAngle)
+local z=horizontalDistance*math.sin(heading)
+return VECTOR:New(x,y,z)
 end
 function VECTOR:NewDirectionalVector(a,b)
 local x=b.x-a.x
-local y
-local z
 if a.z and b.z then
-y=b.y-a.y
-z=b.z-a.z
-elseif b.z then
-y=b.y-0
-z=b.z-a.y
-elseif a.z then
-y=0-a.y
-z=b.y-a.z
-else
-y=b.y-a.y
-z=nil
+return VECTOR:New(x,b.y-a.y,b.z-a.z)
 end
-local c=VECTOR:New(x,y,z)
-return c
+return VECTOR:New(x,(b.z or b.y)-(a.z or a.y))
 end
 function VECTOR:NewFromLLDD(Latitude,Longitude,Altitude)
 local vec3=coord.LLtoLO(Latitude,Longitude)
-self=VECTOR:NewFromVec(vec3)
-if Altitude then
-self.y=Altitude
-end
-return self
+local vector=VECTOR:NewFromVec(vec3)
+return vector:SetY(Altitude)
 end
 function VECTOR:NewFromLLDMS(Latitude,Longitude,Altitude)
-local lat=UTILS.LLDMSstringToDD(Latitude)
-local lon=UTILS.LLDMSstringToDD(Longitude)
-self=VECTOR:NewFromLLDD(lat,lon,Altitude)
-return self
+local latitude=UTILS.LLDMSstringToDD(Latitude)
+local longitude=UTILS.LLDMSstringToDD(Longitude)
+return VECTOR:NewFromLLDD(latitude,longitude,Altitude)
 end
 function VECTOR:GetVec2()
 local vec={x=self.x,y=self.z}
@@ -24222,14 +24492,9 @@ local l=math.sqrt(self.x*self.x+self.y*self.y+self.z*self.z)
 return l
 end
 function VECTOR:GetHeading(To360)
-local heading=math.atan2(self.z,self.x)
-heading=math.deg(heading)
+local heading=math.deg(math.atan2(self.z,self.x))
 if To360==nil or To360==true then
 heading=UTILS.AdjustHeading360(heading)
-else
-if heading==360.0 then
-heading=0.0
-end
 end
 return heading
 end
@@ -24256,18 +24521,15 @@ local mgrs=coord.LLtoMGRS(lat,long)
 return mgrs
 end
 function VECTOR:GetHeadingDelta(Vector)
-local h1=self:GetHeading(false)
-local h2=Vector:GetHeading(false)
-local delta=h2-h1
-return delta
+local fromHeading=self:GetHeading(false)
+local toHeading=Vector:GetHeading(false)
+local delta=toHeading-fromHeading
+return(delta+180)%360-180
 end
 function VECTOR:GetIntermediateVector(Vector,Fraction)
-local f=Fraction or 0.5
-local vec=self:GetDirectionalVectorTo(Vector)
-local length=vec:GetLength()
-vec:SetLength(f*length)
-vec=self+vec
-return vec
+local fraction=Fraction or 0.5
+local offset=self:GetDirectionalVectorTo(Vector)*fraction
+return self+offset
 end
 function VECTOR:SetLength(Length)
 self:Normalize()
@@ -24320,13 +24582,14 @@ end
 return dot
 end
 function VECTOR:Rot(Vec)
-local dot=self.x*Vec.x
-if Vec.z then
-dot=dot+self.y*Vec.y+self.z*Vec.z
-else
-dot=dot+self.z*Vec.y
+local vx,vy,vz=Vec.x,Vec.y,Vec.z
+if vz==nil then
+vy,vz=0,vy
 end
-return dot
+local x=self.y*vz-self.z*vy
+local y=self.z*vx-self.x*vz
+local z=self.x*vy-self.y*vx
+return VECTOR:New(x,y,z)
 end
 function VECTOR:Copy()
 local c=VECTOR:New(self.x,self.y,self.z)
@@ -24379,9 +24642,7 @@ end
 end
 function VECTOR:ToStringMGRS(Settings)
 local MGRS_Accuracy=Settings and Settings.MGRS_Accuracy or _SETTINGS.MGRS_Accuracy
-local lat,lon=coord.LOtoLL(self:GetVec3())
-local MGRS=coord.LLtoMGRS(lat,lon)
-local text="MGRS "..UTILS.tostringMGRS(MGRS,MGRS_Accuracy)
+local text="MGRS "..UTILS.tostringMGRS(self:GetMGRS(),MGRS_Accuracy)
 return text
 end
 function VECTOR:GetSurfaceType()
@@ -24392,7 +24653,7 @@ end
 function VECTOR:GetSurfaceTypeName()
 local vec2=self:GetVec2()
 local s=land.getSurfaceType(vec2)
-for name,id in land.SurfaceType()do
+for name,id in pairs(land.SurfaceType)do
 if id==s then
 return name
 end
@@ -24400,10 +24661,12 @@ end
 return"unknown"
 end
 function VECTOR:IsVisible(Vec)
-local vec1=self:GetVec3()
-local vec2={x=Vec.x,Vec.y,Vec.z}
-local los=land.isVisible(vec1,vec2)
-return los
+local origin=self:GetVec3()
+local target={x=Vec.x,y=Vec.y,z=Vec.z}
+if Vec.z==nil then
+target={x=Vec.x,y=land.getHeight(Vec),z=Vec.y}
+end
+return land.isVisible(origin,target)
 end
 function VECTOR:GetClosestRoad()
 local vec2=self:GetVec2()
@@ -24425,26 +24688,38 @@ return road
 end
 function VECTOR:GetPathOnRoad(Vec)
 local vec1=self:GetVec2()
-local vec2=Vec:GetVec2()
-local vec2points=land.findPathOnRoads("roads",vec1.x,vec1.y,vec2.x,vec2.y)
+local destination
+if Vec.GetVec2 then
+destination=Vec:GetVec2()
+else
+destination={x=Vec.x,y=Vec.z or Vec.y}
+end
+if destination==nil then
+return nil
+end
+local vec2points=land.findPathOnRoads("roads",vec1.x,vec1.y,destination.x,destination.y)
 local path=nil
 if vec2points then
 path=PATHLINE:NewFromVec2Array("Road",vec2points)
 end
 return path
 end
-function VECTOR:GetProfile(Vec3)
-local vec3=self:GetVec3()
-local vec3s=land.profile(vec3,Vec3)
-local profile=nil
-if vec3s then
-profile=PATHLINE:NewFromVec3Array("Profile",vec3s)
+function VECTOR:GetProfile(Destination)
+local origin=self:GetVec3()
+local target=Destination
+if Destination.z==nil then
+target={x=Destination.x,y=land.getHeight(Destination),z=Destination.y}
 end
-return profile
+local points=land.profile(origin,target)
+if points then
+return PATHLINE:NewFromVec3Array("Profile",points)
+end
+return nil
 end
 function VECTOR:GetInterceptPoint(DirectionVector,Distance)
 local vec3=self:GetVec3()
-local ip3=land.getIP(vec3,DirectionVector,Distance or 1000)
+local direction=VECTOR:NewFromVec(DirectionVector):Normalize():GetVec3()
+local ip3=land.getIP(vec3,direction,Distance or 1000)
 local ipvector=nil
 if ip3 then
 ipvector=VECTOR:New(ip3.x,ip3.y,ip3.z)
@@ -24469,18 +24744,26 @@ wind=atmosphere.getWindWithTurbulence(vec3)
 else
 wind=atmosphere.getWind(vec3)
 end
-local vector=VECTOR:New(wind)
+local vector=VECTOR:NewFromVec(wind)
 return vector
 end
-function VECTOR:GetTemperaturAndPressure()
+function VECTOR:GetTemperatureAndPressure()
 local vec3=self:GetVec3()
 local t,p=atmosphere.getTemperatureAndPressure(vec3)
 return t,p
 end
+function VECTOR:GetTemperaturAndPressure()
+return self:GetTemperatureAndPressure()
+end
+local smokeEffectId=0
+local function nextSmokeEffectName(effect,vectorId)
+smokeEffectId=smokeEffectId+1
+return string.format("Vector-%s-%d-%d",effect,vectorId,smokeEffectId)
+end
 function VECTOR:Smoke(Color,Duration)
 local vec3=self:GetVec3()
 Color=Color or 0
-local name=string.format("Vector-Smoke-%d",self.uid)
+local name=nextSmokeEffectName("Smoke",self.uid)
 trigger.action.smoke(vec3,Color,name)
 if Duration and Duration>0 then
 self:StopSmoke(name,Duration)
@@ -24491,7 +24774,7 @@ function VECTOR:SmokeAndFire(Preset,Density,Duration)
 Preset=Preset or BIGSMOKEPRESET.LargeSmokeAndFire
 Density=Density or 0.5
 local vec3=self:GetVec3()
-local name=string.format("Vector-Fire-%d",self.uid)
+local name=nextSmokeEffectName("Fire",self.uid)
 trigger.action.effectSmokeBig(vec3,Preset,Density,name)
 if Duration and Duration>0 then
 self:StopSmoke(name,Duration)
@@ -24543,15 +24826,16 @@ end
 function VECTOR:Mark(MarkText,Recipient,ReadOnly)
 Recipient=Recipient or-1
 if type(Recipient)=="number"then
+local sides={[0]=coalition.side.NEUTRAL,[1]=coalition.side.RED,[2]=coalition.side.BLUE}
+if Recipient~=-1 and sides[Recipient]==nil then
+env.error(string.format("VECTOR.Mark: Unknown recipient %s. Expected -1, 0, 1, 2 or a GROUP.",tostring(Recipient)))
+return nil
+end
 local MarkID=UTILS.GetMarkID()
 if Recipient==-1 then
 trigger.action.markToAll(MarkID,MarkText,self:GetVec3(),ReadOnly,"")
-elseif Recipient==0 then
-trigger.action.markToCoalition(MarkID,MarkText,self:GetVec3(),coalition.side.NEUTRAL,ReadOnly,"")
-elseif Recipient==1 then
-trigger.action.markToCoalition(MarkID,MarkText,self:GetVec3(),coalition.side.RED,ReadOnly,"")
-elseif Recipient==2 then
-trigger.action.markToCoalition(MarkID,MarkText,self:GetVec3(),coalition.side.BLUE,ReadOnly,"")
+else
+trigger.action.markToCoalition(MarkID,MarkText,self:GetVec3(),sides[Recipient],ReadOnly,"")
 end
 return MarkID
 elseif type(Recipient)=="table"then
@@ -38346,7 +38630,7 @@ self:HandleEvent(EVENTS.Shot,self.HandleEventShot)
 self:SetStartState("Running")
 self:AddTransition("*","ManageEvasion","*")
 self:AddTransition("*","CalculateHitZone","*")
-self:I("*** SEAD - Started Version 0.5.0")
+self:I("*** SEAD - Started Version 0.5.1")
 return self
 end
 function SEAD:UpdateSet(SEADGroupPrefixes)
@@ -38421,6 +38705,44 @@ self:E({_point1,_point2})
 return-1
 end
 end
+function SEAD.PredictHitRange(WeaponName,Height,GlideRatio)
+local name=WeaponName or""
+local wpndata=SEAD.HarmData["AGM_88"]
+local isglide=false
+if string.find(name,"AGM_154",1,true)then
+wpndata=SEAD.HarmData["AGM_154"]
+isglide=true
+elseif string.find(name,"AGM_45",1,true)then
+wpndata=SEAD.HarmData["AGM_45"]
+end
+local mheight=Height or 0
+local maxrange=wpndata[1]*1000
+local mveloc=math.floor(wpndata[2]*340.29)
+local Ropt
+if isglide then
+Ropt=mheight*(GlideRatio or SEAD.GlideRatio)
+else
+local c1=(2*mheight*9.81)/(mveloc^2)
+local c2=(mveloc^2)/9.81
+Ropt=c2*math.sqrt(c1+1)
+if mheight<=5000 then
+Ropt=Ropt*0.72
+elseif mheight<=7500 then
+Ropt=Ropt*0.82
+elseif mheight<=10000 then
+Ropt=Ropt*0.87
+elseif mheight<=12500 then
+Ropt=Ropt*0.98
+end
+end
+Ropt=math.min(Ropt,maxrange)
+local zoneradius=math.min(20000,maxrange*0.5)
+return Ropt,mveloc,zoneradius
+end
+function SEAD.HitZoneDelay(WeaponName)
+if string.find(WeaponName or"","AGM_45",1,true)then return 3 end
+return 20
+end
 function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName)
 self:T("**** Calculating hit zone for "..(SEADWeaponName or"None"))
 if SEADWeapon and SEADWeapon:isExist()then
@@ -38431,41 +38753,15 @@ if wph<0 then
 wph=wph+2*math.pi
 end
 wph=math.deg(wph)
-local wpndata=SEAD.HarmData["AGM_88"]
-local isglide=false
-if string.find(SEADWeaponName,"154",1,true)then
-wpndata=SEAD.HarmData["AGM_154"]
-isglide=true
-end
-if string.find(SEADWeaponName,"45",1,true)then
-wpndata=SEAD.HarmData["AGM_45"]
-end
-local mveloc=math.floor(wpndata[2]*340.29)
-local Ropt
-if isglide then
-Ropt=math.min(mheight*self.GlideRatio,wpndata[1]*1000)
-else
-local c1=(2*mheight*9.81)/(mveloc^2)
-local c2=(mveloc^2)/9.81
-Ropt=c2*math.sqrt(c1+1)
-if height<=5000 then
-Ropt=Ropt*0.72
-elseif height<=7500 then
-Ropt=Ropt*0.82
-elseif height<=10000 then
-Ropt=Ropt*0.87
-elseif height<=12500 then
-Ropt=Ropt*0.98
-end
-end
+local Ropt,mveloc,zoneradius=SEAD.PredictHitRange(SEADWeaponName,mheight,self.GlideRatio)
 local WeaponWrapper=WEAPON:New(SEADWeapon)
 for n=1,3 do
-local dist=Ropt-((n-1)*20000)
+local dist=Ropt-((n-1)*zoneradius)
 local predpos=(dist>0)and pos0:Translate(dist,wph)or nil
 if predpos then
-local targetzone=ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000,true)
+local targetzone=ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
 if self.debug then
-predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%ddeg | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
+predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
 targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
 end
 local seadset=SET_GROUP:New():FilterPrefixes(self.SEADGroupPrefixes):FilterZones({targetzone}):FilterOnce()
@@ -38476,7 +38772,8 @@ local _targetskill="Random"
 if tgtgrp and tgtgrp:IsAlive()then
 _targetgroup=tgtgrp
 _targetgroupname=tgtgrp:GetName()
-_targetskill=tgtgrp:GetUnit(1):GetSkill()
+local unit=tgtgrp:GetFirstUnitAlive()
+_targetskill=unit and unit:GetSkill()or"Random"
 self:T("*** Found Target = ".._targetgroupname)
 self:ManageEvasion(_targetskill,_targetgroup,pos0,SEADWeaponName,SEADGroup,20,WeaponWrapper)
 end
@@ -38720,7 +39017,7 @@ if string.find(SEADWeaponName,"AGM_88",1,true)or string.find(SEADWeaponName,"AGM
 self:T("**** Tracking AGM-45/88/154 with no target data.")
 local pos0=SEADPlane:GetCoordinate()
 local fheight=SEADPlane:GetHeight()
-self:__CalculateHitZone(20,SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
+self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
 end
 return self
 end
@@ -39549,7 +39846,7 @@ if NotInRunwayZone then
 if IsOnGround then
 local Taxi=Client:GetState(self,"Taxi")
 self:T(Taxi)
-if Taxi==false then
+if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
 Velocity:ToString(),20,"ATC")
@@ -39804,7 +40101,7 @@ if NotInRunwayZone then
 local Taxi=Client:GetState(self,"Taxi")
 if IsOnGround then
 self:T(Taxi)
-if Taxi==false then
+if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
 Velocity:ToString(),20,"ATC")
@@ -47326,10 +47623,10 @@ local _BoTgtgs=MENU_GROUP_COMMAND:New(group,"Bombing Targets",_infoPath,self._Di
 local _StrPits=MENU_GROUP_COMMAND:New(group,"Strafe Pits",_infoPath,self._DisplayStrafePits,self,_unitName):Refresh()
 end
 else
-self:E(self.lid.."Could not find group or group ID in AddF10Menu() function. Unit name: ".._unitName or"N/A")
+self:E(self.lid.."Could not find group or group ID in AddF10Menu() function. Unit name: "..tostring(_unitName or"N/A"))
 end
 else
-self:E(self.lid.."Player unit does not exist in AddF10Menu() function. Unit name: ".._unitName or"N/A")
+self:E(self.lid.."Player unit does not exist in AddF10Menu() function. Unit name: "..tostring(_unitName or"N/A"))
 end
 end
 function RANGE:_GetBombTargetCoordinate(target)
@@ -50096,13 +50393,12 @@ local _flat="%d+:%d+:%d+%s*[N,S]"
 local _flon="%d+:%d+:%d+%s*[W,E]"
 local _lat=keyphrase:match(_flat)
 local _lon=keyphrase:match(_flon)
-self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS",_lat,_lon))
+self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS",tostring(_lat),tostring(_lon)))
 if _lat and _lon then
-local _latitude,_longitude=self:_LLDMS2DD(_lat,_lon)
+local _latitude=UTILS.LLDMSstringToDD(_lat)
+local _longitude=UTILS.LLDMSstringToDD(_lon)
 self:T2(self.lid..string.format("Key LLDMS: lat=%.3f, long=%.3f  format=DD",_latitude,_longitude))
-if _latitude and _longitude then
 assignment.coord=COORDINATE:NewFromLLDD(_latitude,_longitude)
-end
 end
 end
 end
@@ -50560,40 +50856,6 @@ function ARTY:_MoveInfo(move)
 self:F3(move)
 local _clock=self:_SecondsToClock(move.time)
 return string.format("%s: time=%s, speed=%d, onroad=%s, cancel=%s",move.name,_clock,move.speed,tostring(move.onroad),tostring(move.cancel))
-end
-function ARTY:_LLDMS2DD(l1,l2)
-self:F2(l1,l2)
-local _latlong={l1,l2}
-local _latitude=nil
-local _longitude=nil
-for _,ll in pairs(_latlong)do
-local _format="%d+:%d+:%d+"
-local _ldms=ll:match(_format)
-if _ldms then
-local _dms=self:_split(_ldms,":")
-local _deg=tonumber(_dms[1])
-local _min=tonumber(_dms[2])
-local _sec=tonumber(_dms[3])
-local function DMS2DD(d,m,s)
-return d+m/60+s/3600
-end
-if ll:match("N")then
-_latitude=DMS2DD(_deg,_min,_sec)
-elseif ll:match("S")then
-_latitude=-DMS2DD(_deg,_min,_sec)
-elseif ll:match("W")then
-_longitude=-DMS2DD(_deg,_min,_sec)
-elseif ll:match("E")then
-_longitude=DMS2DD(_deg,_min,_sec)
-end
-local text=string.format("DMS %02d Deg %02d min %02d sec",_deg,_min,_sec)
-self:T2(self.lid..text)
-end
-end
-local text=string.format("\nLatitude  %s",tostring(_latitude))
-text=text..string.format("\nLongitude %s",tostring(_longitude))
-self:T2(self.lid..text)
-return _latitude,_longitude
 end
 function ARTY:_SecondsToClock(seconds)
 self:F3({seconds=seconds})
@@ -59620,6 +59882,9 @@ MANTIS._InjectNavyGroupAPI()
 end
 SHORAD={
 ClassName="SHORAD",
+version="0.3.7",
+StaticTargetRadius=3000,
+GlideRatio=10,
 name="MyShorad",
 debug=false,
 Prefixes="",
@@ -59671,12 +59936,14 @@ SHORAD.Mavs={
 function SHORAD:New(Name,ShoradPrefix,Samset,Radius,ActiveTimer,Coalition,UseEmOnOff,SmokeDecoy,SmokeDecoyColor)
 local self=BASE:Inherit(self,FSM:New())
 self:T({Name,ShoradPrefix,Samset,Radius,ActiveTimer,Coalition})
+if type(Coalition)=="number"then Coalition=UTILS.GetCoalitionName(Coalition)end
+Coalition=string.lower(Coalition or"blue")
+ShoradPrefix=ShoradPrefix or"SAM SHORAD"
 local GroupSet=SET_GROUP:New():FilterPrefixes(ShoradPrefix):FilterCoalitions(Coalition):FilterCategoryGround():FilterStart()
 self.name=Name or"MyShorad"
-self.Prefixes=ShoradPrefix or"SAM SHORAD"
+self.Prefixes=ShoradPrefix
 self.Radius=Radius or 20000
-if type(Coalition)=="number"then Coalition=string.lower(UTILS.GetCoalitionName(Coalition))end
-self.Coalition=Coalition or"blue"
+self.Coalition=Coalition
 self.Samset=Samset or GroupSet
 self.ActiveTimer=ActiveTimer or 600
 self.ActiveGroups={}
@@ -59691,7 +59958,7 @@ if SmokeDecoy then
 self.SmokeDecoy=SmokeDecoy
 self.SmokeDecoyColor=SmokeDecoyColor or SMOKECOLOR.White
 end
-self:I("*** SHORAD - Started Version 0.3.6")
+self:I("*** SHORAD - Started Version "..SHORAD.version)
 self.lid=string.format("SHORAD %s | ",self.name)
 self:_InitState()
 self:HandleEvent(EVENTS.Shot,self.HandleEventShot)
@@ -59752,14 +60019,12 @@ return self
 end
 function SHORAD:SwitchHARMDefense(onoff)
 self:T({onoff})
-local onoff=onoff or true
-self.DefendHarms=onoff
+self.DefendHarms=(onoff~=false)
 return self
 end
 function SHORAD:SwitchAGMDefense(onoff)
 self:T({onoff})
-local onoff=onoff or true
-self.DefendMavs=onoff
+self.DefendMavs=(onoff~=false)
 return self
 end
 function SHORAD:SetDefenseLimits(low,high)
@@ -59796,7 +60061,14 @@ return self
 end
 function SHORAD:SetUsingEmOnOff(switch)
 self:T(self.lid.." SetUsingEmOnOff")
-self.UseEmOnOff=switch or false
+local new=switch or false
+if new~=self.UseEmOnOff then
+self.UseEmOnOff=new
+for _,_group in pairs(self.Groupset:GetAliveSet())do
+if new==false then _group:EnableEmission(true)end
+end
+self:_InitState()
+end
 return self
 end
 function SHORAD:_CheckHarms(WeaponName)
@@ -59841,33 +60113,13 @@ end
 end
 function SHORAD:_CheckShotAtShorad(TargetGroupName)
 self:T(self.lid.." _CheckShotAtShorad")
-local tgtgrp=TargetGroupName
-local shorad=self.Groupset
-local shoradset=shorad:GetAliveSet()
-local returnname=false
-for _,_groups in pairs(shoradset)do
-local groupname=_groups:GetName()
-if string.find(groupname,tgtgrp,1,true)then
-returnname=true
-end
-end
-return returnname
+local grp=self.Groupset:FindGroup(TargetGroupName)
+return(grp~=nil and grp:IsAlive())and true or false
 end
 function SHORAD:_CheckShotAtSams(TargetGroupName)
 self:T(self.lid.." _CheckShotAtSams")
-local tgtgrp=TargetGroupName
-local shorad=self.Samset
-local shoradset=shorad:GetSet()
-local returnname=false
-for _,_groups in pairs(shoradset)do
-local groupname=_groups:GetName()
-if string.find(groupname,tgtgrp,1,true)then
-if _groups:IsSAM()then
-returnname=true
-end
-end
-end
-return returnname
+local grp=self.Samset:FindGroup(TargetGroupName)
+return(grp~=nil and grp:IsSAM())and true or false
 end
 function SHORAD:AddCallBack(Object)
 self:T({Class=Object.ClassName})
@@ -59885,10 +60137,10 @@ if unit and unit:IsAlive()then
 local coordinate=unit:GetCoordinate()
 if coordinate then
 coordinate:SwitchSmokeOffsetOn()
-coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,1,20)
-coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,180,20)
-coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,270,20)
-coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,90,20)
+coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,1,20)
+coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,180,20)
+coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,270,20)
+coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,90,20)
 end
 end
 end
@@ -59910,6 +60162,13 @@ end
 function SHORAD:onafterWakeUpShorad(From,Event,To,TargetGroup,Radius,ActiveTimer,TargetCat,ShotAt,TargetedShot)
 self:T(self.lid.." WakeUpShorad")
 local TDiff=4
+local function StopTimer(groupname)
+local active=self.ActiveGroups[groupname]
+if active and active.Timer then
+active.Timer:Stop()
+end
+self.ActiveGroups[groupname]=nil
+end
 local function SleepShorad(group)
 if group and group:IsAlive()then
 local groupname=group:GetName()
@@ -59941,14 +60200,13 @@ end
 _group:OptionAlarmStateRed()
 _group:SetProperty("SHORAD_ACTIVE",true)
 self:_SmokeUnits(_group)
-if self.ActiveGroups[groupname]==nil then
-self.ActiveGroups[groupname]={Timing=ActiveTimer}
-local endtime=timer.getTime()+(ActiveTimer*math.random(75,100)/100)
-self.ActiveGroups[groupname].Timer=TIMER:New(SleepShorad,_group):Start(endtime)
-if self.shootandscoot then
+local firstwake=(self.ActiveGroups[groupname]==nil)
+StopTimer(groupname)
+local ontime=ActiveTimer*math.random(75,100)/100
+self.ActiveGroups[groupname]={Timing=ActiveTimer,Timer=TIMER:New(SleepShorad,_group):Start(ontime)}
+if firstwake and self.shootandscoot then
 self:__ShootAndScoot(TDiff,_group)
 TDiff=TDiff+1
-end
 end
 end
 local function EvadeShorad(_group)
@@ -59960,7 +60218,8 @@ if self.UseEmOnOff then
 _group:EnableEmission(false)
 end
 _group:OptionAlarmStateGreen()
-self.ActiveGroups[groupname]=nil
+StopTimer(groupname)
+_group:SetProperty("SHORAD_ACTIVE",false)
 local text=string.format("Shot at SHORAD %s! Evading!",groupname)
 self:T(text)
 local m=MESSAGE:New(text,10,"SHORAD"):ToAllIf(self.debug)
@@ -59976,15 +60235,21 @@ local targetcat=TargetCat or Object.Category.UNIT
 local targetgroup=TargetGroup
 local targetvec2=nil
 if targetcat==Object.Category.UNIT then
-targetvec2=GROUP:FindByName(targetgroup):GetVec2()
+local grp=GROUP:FindByName(targetgroup)
+targetvec2=grp and grp:GetVec2()or nil
 elseif targetcat==Object.Category.STATIC then
-targetvec2=STATIC:FindByName(targetgroup,false):GetVec2()
+local static=STATIC:FindByName(targetgroup,false)
+targetvec2=static and static:GetVec2()or nil
 else
-local samset=self.Samset
-local sam=samset:GetRandom()
-targetvec2=sam:GetVec2()
+local sam=self.Samset:GetRandom()
+targetvec2=sam and sam:GetVec2()or nil
 end
-local targetzone=ZONE_RADIUS:New("Shorad",targetvec2,Radius)
+if not targetvec2 then
+self:T(self.lid.."WakeUpShorad - no position for target "..tostring(targetgroup))
+return self
+end
+local targetzone=ZONE_RADIUS:New("Shorad",targetvec2,Radius or self.Radius,true)
+ActiveTimer=ActiveTimer or self.ActiveTimer
 local groupset=self.Groupset
 local shoradset=groupset:GetAliveSet()
 for _,_group in pairs(shoradset)do
@@ -60001,8 +60266,9 @@ allow=self.CallBack:SeadAllowSuppression(_group,groupname)
 end
 if allow==true then
 if TargetedShot and ammo then
-local targetskill=_group:GetUnit(1):GetSkill()
-if targetskill=="Random"then
+local unit=_group:GetFirstUnitAlive()
+local targetskill=unit and unit:GetSkill()or"Random"
+if targetskill=="Random"or SEAD.TargetSkill[targetskill]==nil then
 local skills={"Average","Good","High","Excellent"}
 targetskill=skills[math.random(1,4)]
 end
@@ -60021,9 +60287,9 @@ end
 end
 return self
 end
-function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup)
-self:T("**** Calculating hit zone")
-if SEADWeapon and SEADWeapon:isExist()then
+function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName)
+self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
+if SEADWeapon and SEADWeapon:isExist()and pos0 and height then
 local position=SEADWeapon:getPosition()
 local mheight=height
 local wph=math.atan2(position.x.z,position.x.x)
@@ -60031,41 +60297,28 @@ if wph<0 then
 wph=wph+2*math.pi
 end
 wph=math.deg(wph)
-local wpndata=SEAD.HarmData["AGM_88"]
-local mveloc=math.floor(wpndata[2]*340.29)
-local c1=(2*mheight*9.81)/(mveloc^2)
-local c2=(mveloc^2)/9.81
-local Ropt=c2*math.sqrt(c1+1)
-if height<=5000 then
-Ropt=Ropt*0.72
-elseif height<=7500 then
-Ropt=Ropt*0.82
-elseif height<=10000 then
-Ropt=Ropt*0.87
-elseif height<=12500 then
-Ropt=Ropt*0.98
-end
+local Ropt,mveloc,zoneradius=SEAD.PredictHitRange(SEADWeaponName,mheight,self.GlideRatio)
+local done={}
 for n=1,3 do
-local dist=Ropt-((n-1)*20000)
-local predpos=pos0:Translate(dist,wph)
+local dist=Ropt-((n-1)*zoneradius)
+local predpos=(dist>0)and pos0:Translate(dist,wph)or nil
 if predpos then
-local targetzone=ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000)
 if self.debug then
-predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%ddeg | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
+local targetzone=ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
+predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
 targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
 end
-local seadset=self.Groupset
-local tgtcoord=targetzone:GetRandomPointVec2()
-local tgtgrp=seadset:FindNearestGroupFromPointVec2(tgtcoord)
-local _targetgroup=nil
-local _targetgroupname="none"
-local _targetskill="Random"
+for _,set in pairs({self.Groupset,self.Samset})do
+local tgtgrp=set:FindNearestGroupFromPointVec2(predpos)
 if tgtgrp and tgtgrp:IsAlive()then
-_targetgroup=tgtgrp
-_targetgroupname=tgtgrp:GetName()
-_targetskill=tgtgrp:GetUnit(1):GetSkill()
-self:T("*** Found Target = ".._targetgroupname)
-self:WakeUpShorad(_targetgroupname,self.Radius,self.ActiveTimer,Object.Category.UNIT,true)
+local name=tgtgrp:GetName()
+local tcoord=tgtgrp:GetCoordinate()
+if(not done[name])and tcoord and tcoord:Get2DDistance(predpos)<=zoneradius then
+done[name]=true
+self:T("*** Found Target = "..name)
+self:WakeUpShorad(name,self.Radius,self.ActiveTimer,Object.Category.UNIT,true)
+end
+end
 end
 end
 end
@@ -60079,21 +60332,23 @@ local mindist=self.minscootdist or 100
 local maxdist=self.maxscootdist or 3000
 if Shorad and Shorad:IsAlive()then
 local NowCoord=Shorad:GetCoordinate()
+if not(NowCoord and self.SkateZones)then return self end
 for _,_zone in pairs(self.SkateZones.Set)do
 local zone=_zone
 local dist=NowCoord:Get2DDistance(zone:GetCoordinate())
 if dist>=mindist and dist<=maxdist then
-possibleZones[#possibleZones+1]=zone
-if#possibleZones==self.SkateNumber then break end
+possibleZones[#possibleZones+1]={zone=zone,dist=dist}
 end
 end
-if#possibleZones>0 and Shorad:GetVelocityKMH()<2 then
-local rand=math.floor(math.random(1,#possibleZones*1000)/1000+0.5)
-if rand==0 then rand=1 end
+table.sort(possibleZones,function(a,b)return a.dist<b.dist end)
+local n=math.min(#possibleZones,self.SkateNumber or 3)
+if n>0 and Shorad:GetVelocityKMH()<2 then
+local rand=math.random(1,n)
 self:T(self.lid.." ShootAndScoot to zone "..rand)
-local ToCoordinate=possibleZones[rand]:GetCoordinate()
+local tozone=possibleZones[rand].zone
+local ToCoordinate=tozone:GetCoordinate()
 if self.scootrandomcoord then
-ToCoordinate=possibleZones[rand]:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND,land.SurfaceType.ROAD})
+ToCoordinate=tozone:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND,land.SurfaceType.ROAD})
 end
 local formation=self.scootformation or"Cone"
 Shorad:RouteGroundTo(ToCoordinate,20,formation,1)
@@ -60117,14 +60372,16 @@ local text=string.format("%s Missile Launched = %s | Detected probability state 
 self:T(text)
 local m=MESSAGE:New(text,10,"Info"):ToAllIf(self.debug)
 if(self:_CheckHarms(ShootingWeaponName)or self:_CheckMavs(ShootingWeaponName))and IsDetected then
-local targetdata=EventData.Weapon:getTarget()
-if not targetdata or self.debug then
-if string.find(ShootingWeaponName,"AGM_88",1,true)then
-self:T("**** Tracking AGM-88 with no target data.")
+local targetdata=ShootingWeapon and ShootingWeapon:getTarget()or nil
+local ishitzone=string.find(ShootingWeaponName,"AGM_88",1,true)or string.find(ShootingWeaponName,"AGM_45",1,true)
+or string.find(ShootingWeaponName,"AGM_154",1,true)
+if(not targetdata or self.debug)and ishitzone and EventData.IniUnit then
+self:T("**** Tracking "..ShootingWeaponName.." with no target data.")
 local pos0=EventData.IniUnit:GetCoordinate()
 local fheight=EventData.IniUnit:GetHeight()
-self:__CalculateHitZone(20,ShootingWeapon,pos0,fheight,EventData.IniGroup)
+self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName)
 end
+if not targetdata then
 return self
 end
 local targetcat=Object.getCategory(targetdata)
@@ -60137,13 +60394,12 @@ elseif targetcat==Object.Category.STATIC then
 local tgtcoord=COORDINATE:NewFromVec3(targetdata:getPoint())
 local sam=self.Samset:FindNearestGroupFromPointVec2(tgtcoord)
 local shorad=self.Groupset:FindNearestGroupFromPointVec2(tgtcoord)
-targetunit=shorad or sam
-if sam and shorad then
-local samDistance=tgtcoord:Get2DDistance(sam:GetCoordinate())
-local shoradDistance=tgtcoord:Get2DDistance(shorad:GetCoordinate())
-if samDistance<shoradDistance then
-targetunit=sam
-end
+local samDistance=sam and sam:GetCoordinate()and tgtcoord:Get2DDistance(sam:GetCoordinate())or math.huge
+local shoradDistance=shorad and shorad:GetCoordinate()and tgtcoord:Get2DDistance(shorad:GetCoordinate())or math.huge
+local maxdist=self.StaticTargetRadius or 3000
+targetunit=nil
+if samDistance<=maxdist or shoradDistance<=maxdist then
+targetunit=(samDistance<shoradDistance)and sam or shorad
 end
 if targetunit then
 targetcat=Object.Category.UNIT
@@ -60181,7 +60437,7 @@ end
 end
 AICSAR={
 ClassName="AICSAR",
-version="0.1.18",
+version="0.1.19",
 lid="",
 coalition=coalition.side.BLUE,
 template="",
@@ -60228,6 +60484,8 @@ UseEventEject=false,
 Delay=100,
 UseRescueZone=false,
 RescueZone=nil,
+HeloDespawnDelay=60,
+HeloHomeRadius=1000,
 }
 AICSAR.Messages={
 EN={
@@ -60306,7 +60564,14 @@ self.template=Pilottemplate
 self.helotemplate=Helotemplate
 self.farp=FARP
 self.farpzone=MASHZone
-self.playerset=SET_CLIENT:New():FilterActive(true):FilterCategories("helicopter"):FilterStart()
+if not(Pilottemplate and Helotemplate and FARP and MASHZone)then
+self:E(string.format("AICSAR %s: Pilottemplate, Helotemplate, FARP and MASHZone are required - rescue operations will fail!",tostring(self.alias)))
+end
+self.playerset=SET_CLIENT:New():FilterActive(true):FilterCategories("helicopter")
+if self.coalitiontxt then
+self.playerset:FilterCoalitions(self.coalitiontxt)
+end
+self.playerset:FilterStart()
 self.UseEventEject=false
 self.Delay=300
 self.SRS=nil
@@ -60325,6 +60590,8 @@ self.DCSModulation=radio.modulation.AM
 self.DCSRadioGroup=nil
 self.DCSRadioQueue=nil
 self.MGRS_Accuracy=2
+self.HeloDespawnDelay=60
+self.HeloHomeRadius=1000
 self.limithelos=true
 self.helonumber=Helonumber or 3
 self:InitLocalization()
@@ -60351,14 +60618,14 @@ end
 function AICSAR:InitLocalization()
 self:T(self.lid.."InitLocalization")
 self.gettext=TEXTANDSOUND:New(self.ClassName,"en")
-self.gettext:AddEntry("en","INITIALOK",AICSAR.Messages.EN.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.INITIALOK)
+self.gettext:AddEntry("en","INITIALOK",AICSAR.Messages.EN.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.EN.INITIALOK)
 self.gettext:AddEntry("en","INITIALNOTOK",AICSAR.Messages.EN.INITIALNOTOK,AICSAR.RadioMessages.EN.INITIALNOTOK,AICSAR.RadioLength.EN.INITIALNOTOK)
 self.gettext:AddEntry("en","HELODOWN",AICSAR.Messages.EN.HELODOWN,AICSAR.RadioMessages.EN.HELODOWN,AICSAR.RadioLength.EN.HELODOWN)
 self.gettext:AddEntry("en","PILOTDOWN",AICSAR.Messages.EN.PILOTDOWN,AICSAR.RadioMessages.EN.PILOTDOWN,AICSAR.RadioLength.EN.PILOTDOWN)
 self.gettext:AddEntry("en","PILOTINHELO",AICSAR.Messages.EN.PILOTINHELO,AICSAR.RadioMessages.EN.PILOTINHELO,AICSAR.RadioLength.EN.PILOTINHELO)
 self.gettext:AddEntry("en","PILOTKIA",AICSAR.Messages.EN.PILOTKIA,AICSAR.RadioMessages.EN.PILOTKIA,AICSAR.RadioLength.EN.PILOTKIA)
 self.gettext:AddEntry("en","PILOTRESCUED",AICSAR.Messages.EN.PILOTRESCUED,AICSAR.RadioMessages.EN.PILOTRESCUED,AICSAR.RadioLength.EN.PILOTRESCUED)
-self.gettext:AddEntry("de","INITIALOK",AICSAR.Messages.DE.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.INITIALOK)
+self.gettext:AddEntry("de","INITIALOK",AICSAR.Messages.DE.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.EN.INITIALOK)
 self.gettext:AddEntry("de","INITIALNOTOK",AICSAR.Messages.DE.INITIALNOTOK,AICSAR.RadioMessages.EN.INITIALNOTOK,AICSAR.RadioLength.EN.INITIALNOTOK)
 self.gettext:AddEntry("de","HELODOWN",AICSAR.Messages.DE.HELODOWN,AICSAR.RadioMessages.EN.HELODOWN,AICSAR.RadioLength.EN.HELODOWN)
 self.gettext:AddEntry("de","PILOTDOWN",AICSAR.Messages.DE.PILOTDOWN,AICSAR.RadioMessages.EN.PILOTDOWN,AICSAR.RadioLength.EN.PILOTDOWN)
@@ -60366,6 +60633,12 @@ self.gettext:AddEntry("de","PILOTINHELO",AICSAR.Messages.DE.PILOTINHELO,AICSAR.R
 self.gettext:AddEntry("de","PILOTKIA",AICSAR.Messages.DE.PILOTKIA,AICSAR.RadioMessages.EN.PILOTKIA,AICSAR.RadioLength.EN.PILOTKIA)
 self.gettext:AddEntry("de","PILOTRESCUED",AICSAR.Messages.DE.PILOTRESCUED,AICSAR.RadioMessages.EN.PILOTRESCUED,AICSAR.RadioLength.EN.PILOTRESCUED)
 self.locale="en"
+return self
+end
+function AICSAR:SetHeloDespawn(Delay,Radius)
+self:T(self.lid.."SetHeloDespawn")
+self.HeloDespawnDelay=Delay or 60
+self.HeloHomeRadius=Radius or 1000
 return self
 end
 function AICSAR:SetUsingRescueZone(Zone)
@@ -60379,15 +60652,18 @@ self.SRSRadio=OnOff and true
 self.SRSTTSRadio=false
 self.SRSFrequency=Frequency or 243
 self.SRSPath=Path or MSRS.path or"C:\\Program Files\\DCS-SimpleRadio-Standalone\\ExternalAudio"
-self.SRS:SetLabel("ACSR")
-self.SRS:SetCoalition(self.coalition)
 self.SRSModulation=Modulation or radio.modulation.AM
-local soundpath=os.getenv('TMP').."\\DCS\\Mission\\l10n\\DEFAULT"
+local soundpath="l10n/DEFAULT/"
+if os and os.getenv and os.getenv('TMP')then
+soundpath=os.getenv('TMP').."\\DCS\\Mission\\l10n\\DEFAULT"
+end
 self.SRSSoundPath=SoundPath or soundpath
 self.SRSPort=Port or MSRS.port or 5002
 if OnOff then
-self.SRS=MSRS:New(Path,Frequency,Modulation)
+self.SRS=MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
 self.SRS:SetPort(self.SRSPort)
+self.SRS:SetLabel("ACSR")
+self.SRS:SetCoalition(self.coalition)
 end
 return self
 end
@@ -60400,7 +60676,7 @@ self.SRSPath=Path or MSRS.path or"C:\\Program Files\\DCS-SimpleRadio-Standalone\
 self.SRSModulation=Modulation or radio.modulation.AM
 self.SRSPort=Port or MSRS.port or 5002
 if OnOff then
-self.SRS=MSRS:New(self.SRSPath,Frequency,Modulation)
+self.SRS=MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
 self.SRS:SetPort(self.SRSPort)
 self.SRS:SetCoalition(self.coalition)
 self.SRS:SetLabel("ACSR")
@@ -60410,23 +60686,31 @@ self.SRS:SetSpeakerPiper(Speaker)
 end
 self.SRS:SetCulture(Culture)
 self.SRS:SetGender(Gender)
-if GoogleCredentials and not Provider then
-self.SRS:SetProviderOptionsGoogle(GoogleCredentials,GoogleCredentials)
+if GoogleCredentials then
+self.SRS:SetProviderOptionsGoogle(GoogleCredentials)
+if not Provider then
 self.SRS:SetProvider(MSRS.Provider.GOOGLE)
 self.SRSGoogle=true
 end
+end
 if Provider then
 self.SRS:SetProvider(Provider)
+self.SRSGoogle=(Provider==MSRS.Provider.GOOGLE)
 end
+self.SRSProvider=Provider or(GoogleCredentials and MSRS.Provider.GOOGLE)or nil
 self.SRSQ=MSRSQUEUE:New(self.alias)
 end
 return self
 end
 function AICSAR:SetPilotTTSVoice(Voice,Culture,Gender,Speaker)
 self:T(self.lid.."SetPilotTTSVoice")
+if not self.SRS then
+self:E(self.lid.."SetPilotTTSVoice: call SetSRSTTSRadio() first!")
+return self
+end
 self.SRSPilotVoice=true
 self.SRSPilot=MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
-self.SRSPilot:SetCoalition(self.coalition)
+self:_CopySRSSettings(self.SRSPilot)
 self.SRSPilot:SetVoice(Voice)
 if Speaker then
 self.SRSPilot:SetSpeakerPiper(Speaker)
@@ -60434,18 +60718,34 @@ end
 self.SRSPilot:SetCulture(Culture or"en-US")
 self.SRSPilot:SetGender(Gender or"male")
 self.SRSPilot:SetLabel("PILOT")
+return self
+end
+function AICSAR:_CopySRSSettings(Msrs)
+Msrs:SetPort(self.SRSPort)
+Msrs:SetCoalition(self.coalition)
+if self.SRS.backend then
+Msrs:SetBackend(self.SRS.backend)
+end
 if self.SRSGoogle then
 local poptions=self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
-self.SRSPilot:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
-self.SRSPilot:SetProvider(MSRS.Provider.GOOGLE)
+if poptions then
+Msrs:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
+end
+Msrs:SetProvider(MSRS.Provider.GOOGLE)
+elseif self.SRSProvider then
+Msrs:SetProvider(self.SRSProvider)
 end
 return self
 end
 function AICSAR:SetOperatorTTSVoice(Voice,Culture,Gender,Speaker)
 self:T(self.lid.."SetOperatorTTSVoice")
+if not self.SRS then
+self:E(self.lid.."SetOperatorTTSVoice: call SetSRSTTSRadio() first!")
+return self
+end
 self.SRSOperatorVoice=true
 self.SRSOperator=MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
-self.SRSOperator:SetCoalition(self.coalition)
+self:_CopySRSSettings(self.SRSOperator)
 self.SRSOperator:SetVoice(Voice)
 if Speaker then
 self.SRSOperator:SetSpeakerPiper(Speaker)
@@ -60453,11 +60753,6 @@ end
 self.SRSOperator:SetCulture(Culture or"en-GB")
 self.SRSOperator:SetGender(Gender or"female")
 self.SRSOperator:SetLabel("RESCUE")
-if self.SRSGoogle then
-local poptions=self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
-self.SRSOperator:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
-self.SRSOperator:SetProvider(MSRS.Provider.GOOGLE)
-end
 return self
 end
 function AICSAR:SetDCSRadio(OnOff,Frequency,Modulation,Group)
@@ -60467,8 +60762,12 @@ self.DCSRadio=OnOff and true
 self.DCSFrequency=Frequency or 243
 self.DCSModulation=Modulation or radio.modulation.AM
 self.DCSRadioGroup=Group
+if self.DCSRadio and not Group then
+self:E(self.lid.."SetDCSRadio: a sending GROUP is required - DCS radio stays off!")
+self.DCSRadio=false
+end
 if self.DCSRadio then
-self.DCSRadioQueue=RADIOQUEUE:New(Frequency,Modulation,"AI-CSAR")
+self.DCSRadioQueue=RADIOQUEUE:New(self.DCSFrequency,self.DCSModulation,"AI-CSAR")
 self.DCSRadioQueue:Start(5,5)
 self.DCSRadioQueue:SetRadioPower(1000)
 self.DCSRadioQueue:SetSenderCoordinate(Group:GetCoordinate())
@@ -60487,20 +60786,29 @@ return self
 end
 function AICSAR:_EjectEventHandler(EventData)
 local _event=EventData
-if _event.IniPlayerName then
+if not _event.initiator then return self end
+local _coalition=_event.IniCoalition
+if not _coalition or _coalition==0 then
+local ok,c=pcall(function()return coalition.getCountryCoalition(_event.initiator:getCountry())end)
+if ok then _coalition=c end
+end
+if _event.IniPlayerName and _coalition==self.coalition then
 self.PilotStore:Push(_event.IniPlayerName)
 self:T(self.lid.."Pilot Ejected: ".._event.IniPlayerName)
-if self.UseEventEject then
-local _LandingPos=COORDINATE:NewFromVec3(_event.initiator:getPosition().p)
-local _country=_event.initiator:getCountry()
-local _coalition=coalition.getCountryCoalition(_country)
-Unit.destroy(_event.initiator)
-self:ScheduleOnce(self.Delay,self._DelayedSpawnPilot,self,_LandingPos,_coalition)
 end
+if self.UseEventEject and _coalition==self.coalition then
+local _LandingPos=COORDINATE:NewFromVec3(_event.initiator:getPosition().p)
+if _event.target then
+pcall(function()_event.target:destroy()end)
+end
+self:ScheduleOnce(self.Delay,self._DelayedSpawnPilot,self,_LandingPos,_coalition)
 end
 return self
 end
 function AICSAR:_DelayedSpawnPilot(_LandingPos,_coalition)
+if self.autoonoff and self.playerset:CountAlive()>0 then
+return self
+end
 local distancetofarp=_LandingPos:Get2DDistance(self.farp:GetCoordinate())
 if self.UseRescueZone==true and self.RescueZone~=nil then
 if self.RescueZone:IsCoordinateInZone(_LandingPos)then
@@ -60662,7 +60970,9 @@ helo.AICSARReserved=true
 helo:SetDefaultAltitude(self.Altitude or 1500)
 helo:SetDefaultSpeed(self.Speed or 100)
 helo:AddOpsTransport(opstransport)
+helo.AICSARTransport=opstransport
 local function AICPickedUp(Helo,Cargo,Index)
+Helo.AICSARLoading=true
 self:__PilotPickedUp(2,Helo,Cargo,Index)
 end
 local function AICHeloDead(Helo,Index)
@@ -60675,14 +60985,21 @@ function helo:OnAfterLoading(From,Event,To)
 AICPickedUp(helo,helo:GetCargoGroups(),Index)
 helo:__LoadingDone(5)
 end
-function helo:OnAfterDead(From,Event,To)
+function helo:OnAfterDestroyed(From,Event,To)
 AICHeloDead(helo,Index)
 end
 function helo:OnAfterUnloaded(From,Event,To,OpsGroupCargo)
+helo.AICSARDone=true
 AICHeloUnloaded(helo,OpsGroupCargo)
 helo:__UnloadingDone(5)
 end
+local aicsar=self
+function helo:OnAfterLanded(From,Event,To,airbase)
+aicsar:_DespawnIfHome(helo)
+end
 function helo:OnAfterLandAtAirbase(From,Event,To,airbase)
+helo.AICSARDespawning=true
+helo.OnAfterDestroyed=nil
 helo:Despawn(2)
 end
 self.helos[Index]=helo
@@ -60706,6 +61023,19 @@ self:T(self.lid.."SetDefaultAltitude")
 self.Altitude=Feet or 1500
 return self
 end
+function AICSAR:_DespawnIfHome(helo)
+if not helo or helo.AICSARDespawning or not helo.AICSARDone then return false end
+if not helo:IsAlive()then return false end
+local grp=helo:GetGroup()
+if not(grp and grp:AllOnGround())then return false end
+local pos=helo:GetCoordinate()
+if not(pos and self.farp)or pos:Get2DDistance(self.farp:GetCoordinate())>(self.HeloHomeRadius or 1000)then return false end
+helo.AICSARDespawning=true
+helo.OnAfterDestroyed=nil
+helo:Despawn(self.HeloDespawnDelay or 60)
+self:T(self.lid..string.format("Helo %s back at %s, despawn in %d s",helo:GetName(),self.farp:GetName(),self.HeloDespawnDelay or 60))
+return true
+end
 function AICSAR:_CheckHelos()
 self:T(self.lid.."_CheckHelos")
 for _index,_helo in pairs(self.helos)do
@@ -60714,10 +61044,16 @@ if helo and helo.ClassName=="FLIGHTGROUP"then
 local state=helo:GetState()
 local name=helo:GetName()
 self:T("Helo group "..name.." in state "..state)
-if state=="Arrived"then
-helo.OnAfterDead=nil
-helo:Despawn(35)
+if helo:IsDead()then
 self.helos[_index]=nil
+elseif state=="Arrived"then
+if not helo.AICSARDespawning then
+helo.AICSARDespawning=true
+helo.OnAfterDestroyed=nil
+helo:Despawn(self.HeloDespawnDelay or 60)
+end
+else
+self:_DespawnIfHome(helo)
 end
 else
 self.helos[_index]=nil
@@ -60736,18 +61072,26 @@ end
 function AICSAR:_CheckQueue(OpsGroup)
 self:T(self.lid.."_CheckQueue")
 for _index,_pilot in pairs(self.pilotqueue)do
-local classname=_pilot.ClassName and _pilot.ClassName or"NONE"
-local name=_pilot.GroupName and _pilot.GroupName or"NONE"
 local playername="John Doe"
 local helocount=self:_CountHelos()
 if _pilot and _pilot.ClassName and _pilot.ClassName=="GROUP"then
 local flightgroup=self.helos[_index]
-if self:_CheckInMashZone(_pilot)then
-self:T("Pilot".._pilot.GroupName.." rescued!")
-if OpsGroup then
+local boarding=(_pilot.AICSAR and _pilot.AICSAR.Boarded)or(flightgroup and flightgroup.AICSARLoading)
+if not _pilot:IsAlive()and not boarding then
+self:T(self.lid.."Pilot "..tostring(_pilot.GroupName).." lost before pickup")
+self.pilotqueue[_index]=nil
+if flightgroup and flightgroup:IsAlive()then
+flightgroup.AICSARDone=true
+if flightgroup.AICSARTransport then
+flightgroup.AICSARTransport:Cancel()
 else
-_pilot:Destroy(true,10)
+flightgroup:__RTB(2,self.farp)
 end
+end
+self:__PilotKIA(2)
+elseif self:_CheckInMashZone(_pilot)then
+self:T("Pilot".._pilot.GroupName.." rescued!")
+_pilot:Destroy(nil,30)
 self.pilotqueue[_index]=nil
 self.rescued[_index]=true
 if self.PilotStore:Count()>0 then
@@ -60758,6 +61102,7 @@ if flightgroup then
 flightgroup.AICSARReserved=false
 end
 end
+if self.pilotqueue[_index]then
 if not _pilot.AICSAR then
 if self.limithelos and helocount>=self.helonumber then
 break
@@ -60775,6 +61120,7 @@ end
 end
 end
 end
+end
 return self
 end
 function AICSAR:onafterStart(From,Event,To)
@@ -60785,12 +61131,14 @@ end
 function AICSAR:onafterStatus(From,Event,To)
 self:T({From,Event,To})
 self:_CheckHelos()
+self:_CheckQueue()
 self:__Status(30)
 return self
 end
 function AICSAR:onafterStop(From,Event,To)
 self:T({From,Event,To})
 self:UnHandleEvent(EVENTS.LandingAfterEjection)
+self:UnHandleEvent(EVENTS.Ejection)
 if self.DCSRadioQueue then
 self.DCSRadioQueue:Stop()
 end
@@ -60855,9 +61203,15 @@ self.SRS:PlaySoundFile(sound,2)
 elseif self.DCSRadio then
 self:DCSRadioBroadcast(Soundfile,Soundlength,text)
 elseif self.SRSTTSRadio then
-self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
 end
 return self
+end
+function AICSAR:_OperatorVoice()
+if self.SRSOperatorVoice and self.SRSOperator then
+return self.SRSOperator
+end
+return self.SRS
 end
 function AICSAR:onafterHeloDown(From,Event,To,Helo,Index)
 self:T({From,Event,To})
@@ -60892,14 +61246,16 @@ break
 end
 end
 end
-if findex>0 and not self.rescued[findex]then
-local pilot=self.pilotqueue[findex]
+if findex>0 then
 self.helos[findex]=nil
-if pilot.AICSAR.Boarded then
+end
+local pilot=(findex>0)and self.pilotqueue[findex]or nil
+if pilot and not self.rescued[findex]then
+if(pilot.AICSAR and pilot.AICSAR.Boarded)or Helo.AICSARLoading then
 self:T("Helo Down: Found DEAD Pilot ID "..findex.." with name "..pilot:GetName())
 self:__PilotKIA(2)
 self.pilotqueue[findex]=nil
-else
+elseif pilot:IsAlive()then
 self:T("Helo Down: Found ALIVE Pilot ID "..findex.." with name "..pilot:GetName())
 self:_InitMission(pilot,findex)
 end
@@ -60919,7 +61275,7 @@ self.SRS:PlaySoundFile(sound,2)
 elseif self.DCSRadio then
 self:DCSRadioBroadcast(Soundfile,Soundlength,text)
 elseif self.SRSTTSRadio then
-self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
 end
 return self
 end
@@ -60941,7 +61297,7 @@ self.SRS:PlaySoundFile(sound,2)
 elseif self.DCSRadio then
 self:DCSRadioBroadcast(Soundfile,Soundlength,text)
 elseif self.SRSTTSRadio then
-self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
 end
 local findex=0
 local fhname=Helo:GetName()
@@ -60957,8 +61313,8 @@ break
 end
 end
 end
-if findex>0 then
-local pilot=self.pilotqueue[findex]
+local pilot=(findex>0)and self.pilotqueue[findex]or nil
+if pilot and pilot.AICSAR then
 self:T("Boarded: Found Pilot ID "..findex.." with name "..pilot:GetName())
 pilot.AICSAR.Boarded=true
 end
@@ -60967,7 +61323,7 @@ end
 AMMOTRUCK={
 ClassName="AMMOTRUCK",
 lid="",
-version="0.0.12",
+version="0.0.13",
 alias="",
 debug=false,
 trucklist={},
@@ -61012,7 +61368,10 @@ self.homezone=Homezone
 self.waitingtime=1800
 self.usearmygroup=false
 self.hasarmygroup=false
-self.lid=string.format("AMMOTRUCK %s | %s | ",self.version,self.alias)
+self.lid=string.format("AMMOTRUCK %s | %s | ",self.version,tostring(self.alias))
+if not(Truckset and Targetset and Homezone)then
+self:E(self.lid.."Truckset, Targetset and Homezone are required - AMMOTRUCK will not work!")
+end
 self:SetStartState("Stopped")
 self:AddTransition("Stopped","Start","Running")
 self:AddTransition("*","Monitor","*")
@@ -61034,16 +61393,21 @@ local truck=_data
 local coord=truck.group:GetCoordinate()
 local tgtcoord=truck.targetcoordinate
 local dist=coord:Get2DDistance(tgtcoord)
-if dist<=150 then
+if not(truck.targetgroup and truck.targetgroup:IsAlive())then
+self:T(self.lid..truck.name.." target lost, returning")
+truck.statusquo=AMMOTRUCK.State.RETURNING
+truck.timestamp=timer.getAbsTime()
+self:__TruckReturning(1,truck)
+elseif dist<=150 then
 truck.statusquo=AMMOTRUCK.State.ARRIVED
 truck.timestamp=timer.getAbsTime()
 truck.coordinate=coord
 self:__TruckArrived(1,truck)
 end
 local Tnow=timer.getAbsTime()
-if Tnow-truck.timestamp>30 then
+if truck.statusquo==AMMOTRUCK.State.DRIVING and Tnow-truck.timestamp>30 then
 local group=truck.group
-if self.usearmygroup then
+if self.hasarmygroup then
 group=truck.group:GetGroup()
 end
 local currspeed=group:GetVelocityKMH()
@@ -61062,14 +61426,15 @@ else
 truck.lastspeed=currspeed
 truck.timestamp=timer.getAbsTime()
 end
-self:I({truck=truck.group:GetName(),currspeed=currspeed,lastspeed=truck.lastspeed})
+self:T({truck=truck.group:GetName(),currspeed=currspeed,lastspeed=truck.lastspeed})
 end
 end
 return self
 end
 function AMMOTRUCK:GetAmmoStatus(Group)
+if not(Group and Group:IsAlive())then return 0 end
 local ammotot,shells,rockets,bombs,missiles,narti=Group:GetAmmunition()
-return rockets+missiles+narti
+return(rockets or 0)+(missiles or 0)+(narti or 0)
 end
 function AMMOTRUCK:CheckWaitingTargets(dataset)
 self:T(self.lid.." CheckWaitingTargets")
@@ -61092,14 +61457,10 @@ end
 function AMMOTRUCK:CheckReturningTrucks(dataset)
 self:T(self.lid.." CheckReturningTrucks")
 local data=dataset
-local tgtcoord=self.homezone:GetCoordinate()
-local radius=self.homezone:GetRadius()
 for _,_data in pairs(data)do
 local truck=_data
 local coord=truck.group:GetCoordinate()
-local dist=coord:Get2DDistance(tgtcoord)
-self:T({name=truck.name,radius=radius,distance=dist})
-if dist<=radius then
+if coord and self.homezone:IsCoordinateInZone(coord)then
 truck.statusquo=AMMOTRUCK.State.IDLE
 truck.timestamp=timer.getAbsTime()
 truck.coordinate=coord
@@ -61158,8 +61519,9 @@ for _,_data in pairs(data)do
 local truck=_data
 local Tnow=timer.getAbsTime()
 local Tpassed=Tnow-truck.timestamp
+local targetalive=truck.targetgroup and truck.targetgroup:IsAlive()
 local hasammo=self:GetAmmoStatus(truck.targetgroup)
-if Tpassed>self.unloadtime and hasammo>self.ammothreshold then
+if(not targetalive)or(Tpassed>self.unloadtime and hasammo>self.ammothreshold)or Tpassed>self.waitingtime then
 truck.statusquo=AMMOTRUCK.State.RETURNING
 truck.timestamp=timer.getAbsTime()
 self:__TruckReturning(2,truck)
@@ -61257,6 +61619,10 @@ self:CheckTrucksAlive()
 self:__Monitor(-30)
 return self
 end
+function AMMOTRUCK:onbeforeMonitor(From,Event,To)
+if self:Is("Stopped")then return false end
+return true
+end
 function AMMOTRUCK:onafterMonitor(From,Event,To)
 self:T({From,Event,To})
 self:CheckTargetsAlive()
@@ -61268,7 +61634,6 @@ for _,_ari in pairs(self.targetlist)do
 local data=_ari
 if data.group and data.group:IsAlive()then
 data.ammo=self:GetAmmoStatus(data.group)
-data.timestamp=timer.getAbsTime()
 local text=string.format("Ari %s | Ammo %d | State %s",data.name,data.ammo,data.statusquo)
 self:T(text)
 if data.ammo<=self.ammothreshold and(data.statusquo==AMMOTRUCK.State.IDLE or data.statusquo==AMMOTRUCK.State.OUTOFAMMO)then
@@ -61310,7 +61675,7 @@ found=true
 end
 end
 else
-self.truckset[data.name]=nil
+self.trucklist[data.name]=nil
 end
 end
 local n=0
@@ -61325,6 +61690,7 @@ local distance=truckcoord:Get2DDistance(aricoord)
 if distance<=self.remunidist and aridata.statusquo==AMMOTRUCK.State.OUTOFAMMO and n<=#idletrucks then
 n=n+1
 aridata.statusquo=AMMOTRUCK.State.REQUESTED
+truckdata.statusquo=AMMOTRUCK.State.REQUESTED
 self:__RouteTruck(n*5,truckdata,aridata)
 break
 end
@@ -61354,7 +61720,11 @@ self:T({From,Event,To,Truckdata.name,Aridata.name})
 local truckdata=Truckdata
 local aridata=Aridata
 local tgtgrp=aridata.group
-local tgtzone=ZONE_GROUP:New(aridata.name,tgtgrp,30)
+if not(tgtgrp and tgtgrp:IsAlive())then
+if truckdata.statusquo==AMMOTRUCK.State.REQUESTED then truckdata.statusquo=AMMOTRUCK.State.IDLE end
+return self
+end
+local tgtzone=ZONE_RADIUS:New(aridata.name,tgtgrp:GetVec2(),30,true)
 local tgtcoord=tgtzone:GetRandomCoordinate(15)
 if self.hasarmygroup then
 local mission=AUFTRAG:NewONGUARD(tgtcoord)
@@ -61369,6 +61739,8 @@ else
 truckdata.group:RouteGroundTo(tgtcoord,30)
 end
 truckdata.statusquo=AMMOTRUCK.State.DRIVING
+truckdata.timestamp=timer.getAbsTime()
+truckdata.lastspeed=nil
 truckdata.targetgroup=tgtgrp
 truckdata.targetname=aridata.name
 truckdata.targetcoordinate=tgtcoord
@@ -61380,8 +61752,8 @@ function AMMOTRUCK:onafterTruckUnloading(From,Event,To,Truckdata)
 local m=MESSAGE:New("Truck "..Truckdata.name.." unloading!",15,"AmmoTruck"):ToCoalitionIf(self.coalition,self.debug)
 local truck=Truckdata
 local coord=truck.group:GetCoordinate()
-local heading=truck.group:GetHeading()
-heading=heading<180 and(360-heading)or(heading-180)
+local heading=truck.group:GetHeading()or 0
+heading=(heading+180)%360
 local cid=self.coalition==coalition.side.BLUE and country.id.USA or country.id.RUSSIA
 cid=self.coalition==coalition.side.NEUTRAL and country.id.UN_PEACEKEEPERS or cid
 local ammo={}
@@ -61435,20 +61807,23 @@ RoundingPrecision=0,
 increasegroundawareness=false,
 MonitorFrequency=30,
 }
-AUTOLASE.version="0.1.31"
+AUTOLASE.version="0.1.32"
 function AUTOLASE:New(RecceSet,Coalition,Alias,PilotSet)
 BASE:T({RecceSet,Coalition,Alias,PilotSet})
 local self=BASE:Inherit(self,BASE:New())
 if Coalition and type(Coalition)=="string"then
-if Coalition=="blue"then
+local coa=string.lower(Coalition)
+if coa=="blue"then
 self.coalition=coalition.side.BLUE
-elseif Coalition=="red"then
+elseif coa=="red"then
 self.coalition=coalition.side.RED
-elseif Coalition=="neutral"then
+elseif coa=="neutral"then
 self.coalition=coalition.side.NEUTRAL
 else
 self:E("ERROR: Unknown coalition in AUTOLASE!")
 end
+elseif type(Coalition)=="number"then
+self.coalition=Coalition
 end
 if Alias then
 self.alias=tostring(Alias)
@@ -61462,7 +61837,7 @@ self.alias="Fox"
 end
 end
 end
-local self=BASE:Inherit(self,INTEL:New(RecceSet,Coalition,Alias))
+local self=BASE:Inherit(self,INTEL:New(RecceSet,self.coalition or Coalition,Alias))
 self.RecceSet=RecceSet
 self.DetectVisual=true
 self.DetectOptical=true
@@ -61544,6 +61919,7 @@ self.increasegroundawareness=false
 return self
 end
 function AUTOLASE:SetPilotMenu()
+if self.NoMenus or self.cancelled then return self end
 if self.usepilotset then
 local pilottable=self.pilotset:GetSetObjects()or{}
 local grouptable={}
@@ -61571,9 +61947,8 @@ local threatmenu=MENU_GROUP_COMMAND:New(Group,text,threatmenutop,self.SetMinThre
 end
 end
 for _,_grp in pairs(self.RecceSet.Set)do
-local grp=_grp
-local unit=grp:GetUnit(1)
-if unit and unit:IsAlive()then
+local unit=self:_GetRecceUnit(_grp)
+if unit then
 local name=unit:GetName()
 local mname=string.gsub(name,".%d+.%d+$","")
 local code=self:GetLaserCode(name)
@@ -61650,7 +62025,7 @@ self.Volume=Volume or 1.0
 self.Label=Label
 self.SRS=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
 self.SRS:SetCoalition(self.coalition)
-self.SRS:SetLabel(self.MenuName or self.Name)
+self.SRS:SetLabel(self.Label or self.alias)
 self.SRS:SetGender(self.Gender)
 self.SRS:SetCulture(self.Culture)
 self.SRS:SetPort(self.Port)
@@ -61719,7 +62094,7 @@ return self
 end
 function AUTOLASE:SetSmokeTargets(OnOff,Color)
 self.smoketargets=OnOff
-self.smokecolor=Color or SMOKECOLOR.Red
+self.smokecolor=Color or self.smokecolor or SMOKECOLOR.Red
 local smktxt=OnOff==true and"on"or"off"
 local Message="Smoking targets is now "..smktxt.."!"
 self:NotifyPilots(Message,10)
@@ -61728,6 +62103,9 @@ end
 function AUTOLASE:SetRoundingPrecsion(IDP)
 self.RoundingPrecision=IDP or 0
 return self
+end
+function AUTOLASE:SetRoundingPrecision(IDP)
+return self:SetRoundingPrecsion(IDP)
 end
 function AUTOLASE:EnableSmokeMenu(Offset)
 self.smokemenu=true
@@ -61753,89 +62131,90 @@ return self
 end
 function AUTOLASE:GetLosFromUnit(Unit)
 local lasedistance=self.LaseDistance
-local unitheight=Unit:GetHeight()
-local coord=Unit:GetCoord()
+local unitheight=Unit and Unit:GetHeight()
+local coord=Unit and Unit:GetCoord()
+if not(unitheight and coord)then return lasedistance end
 local landheight=coord:GetLandHeight()
-local asl=unitheight-landheight
-if asl>100 then
-local absquare=lasedistance^2+asl^2
-lasedistance=math.sqrt(absquare)
+local agl=unitheight-landheight
+if agl>100 then
+lasedistance=math.sqrt(lasedistance^2+agl^2)
 end
 return lasedistance
+end
+function AUTOLASE:_IsCoolingDown(RecceName)
+local data=self.RecceUnits[RecceName]
+if not(self.forcecooldown and data and data.cooldown)then return false end
+if timer.getAbsTime()-data.timestamp<self.cooldowntime then
+return true
+end
+data.cooldown=false
+return false
+end
+function AUTOLASE:_GetRecceUnit(Recce)
+if Recce and Recce:IsAlive()then
+return Recce:GetFirstUnitAlive()
+end
+return nil
 end
 function AUTOLASE:CleanCurrentLasing()
 local lasingtable=self.CurrentLasing
 local newtable={}
 local newreccecount={}
 local lasing=0
-for _ind,_entry in pairs(lasingtable)do
-local entry=_entry
-if not newreccecount[entry.reccename]then
-newreccecount[entry.reccename]=0
-end
-end
+local Tnow=timer.getAbsTime()
 for _,_recce in pairs(self.RecceSet:GetSetObjects())do
-local recce=_recce
-if recce and recce:IsAlive()then
-local unit=recce:GetUnit(1)
+local unit=self:_GetRecceUnit(_recce)
+if unit then
 local name=unit:GetName()
 if not self.RecceUnits[name]then
-local isground=(unit and unit.IsGround)and unit:IsGround()or false
-self.RecceUnits[name]={name=name,unit=unit,cooldown=false,timestamp=timer.getAbsTime(),isground=isground}
+local isground=(unit.IsGround and unit:IsGround())or false
+self.RecceUnits[name]={name=name,unit=unit,cooldown=false,timestamp=Tnow,isground=isground,scantime=0}
 end
 end
 end
-for _ind,_entry in pairs(lasingtable)do
+for _,_entry in pairs(lasingtable)do
 local entry=_entry
-local valid=0
-local reccedead=false
-local unitdead=false
-local lostsight=false
-local timeout=false
-local Tnow=timer.getAbsTime()
+local data=self.RecceUnits[entry.reccename]
+if data and(not data.cooldown)and Tnow-entry.timestamp>=self.LaseDuration then
+data.cooldown=true
+data.timestamp=Tnow
+end
+end
+local kiareported={}
+for _,_entry in pairs(lasingtable)do
+local entry=_entry
 local recce=entry.lasingunit
-if recce and recce:IsAlive()then
-valid=valid+1
-else
-reccedead=true
+local unit=entry.lasedunit
+local keep=false
+if not(recce and recce:IsAlive())then
+if not kiareported[entry.reccename]then
+kiareported[entry.reccename]=true
 self:__RecceKIA(2,entry.reccename)
 end
-local unit=entry.lasedunit
-if unit and unit:IsAlive()==true then
-valid=valid+1
-else
-unitdead=true
+elseif not(unit and unit:IsAlive()==true)then
 if not self.deadunitnotes[entry.unitname]then
 self.deadunitnotes[entry.unitname]=true
 self:__TargetDestroyed(2,entry.unitname,entry.reccename)
 end
-end
-if not reccedead and not unitdead then
-if self:CanLase(recce,unit)then
-valid=valid+1
-else
-lostsight=true
-entry.laserspot:LaseOff()
-self:__TargetLost(2,entry.unitname,entry.reccename)
-end
-end
-local timestamp=entry.timestamp
-if Tnow-timestamp<self.LaseDuration and not lostsight then
-valid=valid+1
-else
-timeout=true
-entry.laserspot:LaseOff()
-self.RecceUnits[entry.reccename].cooldown=true
-self.RecceUnits[entry.reccename].timestamp=timer.getAbsTime()
-if not lostsight then
+elseif Tnow-entry.timestamp>=self.LaseDuration or self:_IsCoolingDown(entry.reccename)then
 self:__LaserTimeout(2,entry.unitname,entry.reccename)
+elseif not self:CanLase(recce,unit,true)then
+self:__TargetLost(2,entry.unitname,entry.reccename)
+else
+keep=true
 end
-end
-if valid==4 then
+if keep then
 self.lasingindex=self.lasingindex+1
 newtable[self.lasingindex]=entry
-newreccecount[entry.reccename]=newreccecount[entry.reccename]+1
+newreccecount[entry.reccename]=(newreccecount[entry.reccename]or 0)+1
 lasing=lasing+1
+else
+entry.laserspot:LaseOff()
+end
+end
+for _name,_data in pairs(self.RecceUnits)do
+if not(_data.unit and _data.unit:IsAlive())then
+self.RecceUnits[_name]=nil
 end
 end
 self.CurrentLasing=newtable
@@ -61846,8 +62225,8 @@ function AUTOLASE:ShowStatus(Group,Unit)
 local report=REPORT:New("Autolase")
 local reccetable=self.RecceSet:GetSetObjects()
 for _,_recce in pairs(reccetable)do
-if _recce and _recce:IsAlive()then
-local unit=_recce:GetUnit(1)
+local unit=self:_GetRecceUnit(_recce)
+if unit then
 local name=unit:GetName()
 if string.find(name,"#")then
 name=string.match(name,"^(.*)#")
@@ -61886,8 +62265,10 @@ locationstring=entry.coordinate:ToStringLLDMS(settings)
 elseif settings:IsA2G_LL_DDM()then
 locationstring=entry.coordinate:ToStringLLDDM(settings)
 elseif settings:IsA2G_BR()then
-local startcoordinate=Unit:GetCoord()or Group:GetCoord()
+local startcoordinate=(Unit and Unit:IsAlive()and Unit:GetCoordinate())or(Group and Group:GetCoordinate())
+if startcoordinate then
 locationstring=entry.coordinate:ToStringBR(startcoordinate,settings,false,self.RoundingPrecision)
+end
 end
 end
 end
@@ -61914,11 +62295,16 @@ end
 function AUTOLASE:NotifyPilots(Message,Duration)
 if self.usepilotset then
 local pilotset=self.pilotset:GetSetObjects()
+local sent={}
 for _,_pilot in pairs(pilotset)do
 local pilot=_pilot
 if pilot and pilot:IsAlive()then
 local Group=pilot:GetGroup()
+local gname=Group and Group:GetName()
+if gname and not sent[gname]then
+sent[gname]=true
 local m=MESSAGE:New(Message,Duration,"Autolase"):ToGroup(Group)
+end
 end
 end
 elseif not self.debug then
@@ -61947,7 +62333,7 @@ end
 end
 return outcome
 end
-function AUTOLASE:CanLase(Recce,Unit)
+function AUTOLASE:CanLase(Recce,Unit,IgnoreCooldown)
 local function HasNoBlackListAttribute(Unit)
 local nogos=self.blacklistattributes or{}
 local having=true
@@ -61961,19 +62347,13 @@ end
 return having
 end
 local canlase=false
-if Recce and Recce:IsAlive()==true then
-local name=Recce:GetName()
-local cooldown=self.RecceUnits[name].cooldown and self.forcecooldown
-if cooldown then
-local Tdiff=timer.getAbsTime()-self.RecceUnits[name].timestamp
-if Tdiff<self.cooldowntime then
+if Recce and Recce:IsAlive()==true and Unit and Unit:IsAlive()then
+if(not IgnoreCooldown)and self:_IsCoolingDown(Recce:GetName())then
 return false
-else
-self.RecceUnits[name].cooldown=false
-end
 end
 local reccecoord=Recce:GetCoord()
 local unitcoord=Unit:GetCoord()
+if not(reccecoord and unitcoord)then return false end
 local islos=reccecoord:IsLOS(unitcoord,2.5)
 local distance=math.floor(reccecoord:Get3DDistance(unitcoord))
 local lasedistance=self:GetLosFromUnit(Recce)
@@ -61998,14 +62378,16 @@ needsinit=true
 end
 local dist=position:Get2DDistance(lastposition)
 local TNow=timer.getAbsTime()
-if dist>10 or needsinit==true or TNow-_data.timestamp>29 then
+if dist>10 or needsinit==true or TNow-(_data.scantime or 0)>29 then
+_data.scantime=TNow
+unit:SetProperty("lastposition",position)
 local hasunits,hasstatics,_,Units,Statics=position:ScanObjects(self.LaseDistance,true,true,false)
 if hasunits then
 self:T(self.lid.."Checking possibly visible UNITs for Recce "..unit:GetName())
 for _,_target in pairs(Units)do
 local target=_target
-if target and target:GetCoalition()~=self.coalition then
-if unit:IsLOS(target)and(not target:IsUnitDetected(unit))then
+if target and target:IsAlive()and target:GetCoalition()~=self.coalition then
+if unit:IsLOS(target)and(not unit:IsUnitDetected(target))then
 unit:KnowUnit(target,true,true)
 end
 end
@@ -62031,6 +62413,7 @@ return self
 end
 function AUTOLASE:onbeforeMonitor(From,Event,To)
 self:T({From,Event,To})
+if self.cancelled then return false end
 if self.increasegroundawareness then
 self:_Prescient()
 end
@@ -62052,10 +62435,10 @@ local coord=contact.position
 local reccename=contact.recce or"none"
 local threat=contact.threatlevel or 0
 local reccegrp=UNIT:FindByName(reccename)
-if reccegrp then
-local reccecoord=reccegrp:GetCoord()
+local reccecoord=reccegrp and reccegrp:IsAlive()and reccegrp:GetCoord()or nil
+if reccecoord and coord and grp and not contact.isStatic then
 local distance=math.floor(reccecoord:Get3DDistance(coord))
-local text=string.format("%s of %s | Distance %d km | Threatlevel %d",contact.attribute,contact.groupname,math.floor(distance/1000),contact.threatlevel)
+local text=string.format("%s of %s | Distance %d km | Threatlevel %d",tostring(contact.attribute),tostring(contact.groupname),math.floor(distance/1000),threat)
 report:Add(text)
 self:T(text)
 if self.debug then self:I(text)end
@@ -62133,16 +62516,17 @@ targets=targets+1
 local code=self:GetLaserCode(reccename)
 local spot=SPOT:New(recce)
 spot:LaseOn(unit,code,self.LaseDuration)
-local locationstring=unit:GetCoord():ToStringLLDDM()
+local unitcoord=unit:GetCoordinate()
+local locationstring=unitcoord:ToStringLLDDM()
 if _SETTINGS:IsA2G_MGRS()then
 local precision=_SETTINGS:GetMGRS_Accuracy()
 local settings={}
 settings.MGRS_Accuracy=precision
-locationstring=unit:GetCoord():ToStringMGRS(settings)
+locationstring=unitcoord:ToStringMGRS(settings)
 elseif _SETTINGS:IsA2G_LL_DMS()then
-locationstring=unit:GetCoord():ToStringLLDMS(_SETTINGS)
+locationstring=unitcoord:ToStringLLDMS(_SETTINGS)
 elseif _SETTINGS:IsA2G_BR()then
-locationstring=unit:GetCoord():ToStringBULLS(self.coalition,_SETTINGS)
+locationstring=unitcoord:ToStringBULLS(self.coalition,_SETTINGS)
 end
 local laserspot={
 laserspot=spot,
@@ -62154,7 +62538,7 @@ timestamp=timer.getAbsTime(),
 unitname=unitname,
 reccename=reccename,
 unittype=unit:GetTypeName(),
-coordinate=unit:GetCoord(),
+coordinate=unitcoord,
 }
 if self.smoketargets then
 local coord=unit:GetCoordinate()
@@ -62170,7 +62554,7 @@ self:__Lasing(2,laserspot)
 end
 end
 end
-local nextloop=-self.MonitorFrequency or-30
+local nextloop=-(self.MonitorFrequency or 30)
 self:__Monitor(nextloop)
 return self
 end
@@ -62219,7 +62603,8 @@ function AUTOLASE:onbeforeLasing(From,Event,To,LaserSpot)
 self:T({From,Event,To,LaserSpot.unittype})
 if self.notifypilots or self.debug then
 local laserspot=LaserSpot
-local name=laserspot.reccename if string.find(name,"#")then
+local name=laserspot.reccename
+if string.find(name,"#")then
 name=string.match(name,"^(.*)#")
 end
 local text=string.format("%s is lasing %s code %d\nat %s",name,laserspot.unittype,laserspot.lasercode,laserspot.location)
@@ -62229,13 +62614,26 @@ return self
 end
 function AUTOLASE:onbeforeCancel(From,Event,To)
 self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+self.cancelled=true
+for _,_entry in pairs(self.CurrentLasing or{})do
+if _entry.laserspot then _entry.laserspot:LaseOff()end
+end
+self.CurrentLasing={}
+for _,_menu in pairs(self.playermenus or{})do
+_menu:Remove()
+end
+self.playermenus={}
+if self.Menu then
+self.Menu:Remove()
+self.Menu=nil
+end
 self:__Stop(2)
 return self
 end
 TIRESIAS={
 ClassName="TIRESIAS",
 debug=false,
-version=" 0.0.8",
+version="0.0.9",
 Interval=20,
 GroundSet=nil,
 VehicleSet=nil,
@@ -62246,8 +62644,8 @@ AAARange=60,
 HeloSwitchRange=10,
 PlaneSwitchRange=25,
 SwitchAAA=true,
+_cycle=0,
 _cached_zones={},
-_cached_groupsets={},
 }
 function TIRESIAS:New()
 local self=BASE:Inherit(self,FSM:New())
@@ -62257,11 +62655,25 @@ self:AddTransition("*","Status","*")
 self:AddTransition("*","Stop","Stopped")
 self.ExceptionSet=SET_GROUP:New()
 self._cached_zones={}
-self:HandleEvent(EVENTS.PlayerEnterAircraft,self._EventHandler)
+self._cycle=0
 self.lid="TIRESIAS "..self.version.." | "
 self:I(self.lid.."Managing ground groups!")
 self:__Start(1)
 return self
+end
+function TIRESIAS._NewData(Type,AIOff,Range)
+local isexception=(Type=="Exception")
+return{
+type=Type,
+invisible=not isexception,
+AIOff=AIOff and true or false,
+range=Range,
+exception=isexception,
+cycle=-1,
+}
+end
+function TIRESIAS._IsException(Group)
+return Group and Group.Tiresias and Group.Tiresias.exception==true or false
 end
 function TIRESIAS:SetActivationRanges(HeloMiles,PlaneMiles)
 self.HeloSwitchRange=HeloMiles or 10
@@ -62275,21 +62687,22 @@ self.SwitchAAA=(SwitchAAA==false)and false or true
 return self
 end
 function TIRESIAS:AddExceptionSet(Set)
-self:T(self.lid.." AddExceptionSet")
+self:T(self.lid.."AddExceptionSet")
 if not self.ExceptionSet then
 self.ExceptionSet=SET_GROUP:New()
 end
 local exceptions=self.ExceptionSet
-local exception_data={
-type=" Exception",
-exception=true,
-}
 Set:ForEachGroupAlive(
 function(grp)
-if grp:IsGround()and(not grp.Tiresias)then
-grp.Tiresias=exception_data
+if grp:IsGround()and not TIRESIAS._IsException(grp)then
+if grp.Tiresias then
+grp:SetCommandInvisible(false)
+grp:SetAIOn()
+grp:EnableEmission(true)
+end
+grp.Tiresias=TIRESIAS._NewData("Exception",false)
 exceptions:AddGroup(grp,true)
-BASE:T(" TIRESIAS: Added exception group: "..grp:GetName())
+BASE:T("TIRESIAS: Added exception group: "..grp:GetName())
 end
 end
 )
@@ -62297,125 +62710,100 @@ return self
 end
 function TIRESIAS._FilterNotAAA(Group)
 local grp=Group
-local is_air=grp:IsAir()
-local is_ship=grp:IsShip()
-local is_AAA=grp:IsAAA()
-if is_air or grp:IsShip()then
+if grp:IsAir()or grp:IsShip()then
 return true
 end
-return not is_AAA
+return not grp:IsAAA()
 end
 function TIRESIAS._FilterNotSAM(Group)
 local grp=Group
-local is_air=grp:IsGround()
-local is_ship=grp:IsShip()
-local is_SAM=grp:IsSAM()
-if is_air or grp:IsShip()then
+if grp:IsAir()or grp:IsShip()then
 return true
 end
-return not is_SAM
+return not grp:IsSAM()
 end
 function TIRESIAS._FilterAAA(Group)
 local grp=Group
-local is_ground=grp:IsGround()
-if(not is_ground)or grp:IsShip()then
+if(not grp:IsGround())or grp:IsShip()then
 return false
 end
 return grp:IsAAA()
 end
 function TIRESIAS._FilterSAM(Group)
 local grp=Group
-local is_ground=grp:IsGround()
-if(not is_ground)or grp:IsShip()then
+if(not grp:IsGround())or grp:IsShip()then
 return false
 end
 return grp:IsSAM()
 end
+function TIRESIAS:_SwitchOffGroup(grp)
+local data=grp.Tiresias
+if not data.invisible then
+grp:SetCommandInvisible(true)
+data.invisible=true
+end
+if data.type=="Vehicle"and not data.AIOff then
+grp:SetAIOff()
+data.AIOff=true
+elseif data.type=="AAA"and self.SwitchAAA and not data.AIOff then
+grp:SetAIOff()
+grp:EnableEmission(false)
+data.AIOff=true
+end
+return self
+end
 function TIRESIAS:_InitGroups()
-self:T(self.lid.." _InitGroups")
+self:T(self.lid.."_InitGroups")
 local EngageRange=self.AAARange
 local SwitchAAA=self.SwitchAAA
-local aaa_data_template={
-type=" AAA",
-invisible=true,
-range=EngageRange,
-exception=false,
-AIOff=SwitchAAA,
-}
-local vehicle_data_template={
-type=" Vehicle",
-invisible=true,
-AIOff=true,
-exception=false,
-}
-local sam_data_template={
-type=" SAM",
-invisible=true,
-exception=false,
-}
+local cycle=self._cycle
 self.AAASet:ForEachGroupAlive(
 function(grp)
-local tiresias_data=grp.Tiresias
-if not tiresias_data then
+local data=grp.Tiresias
+if not data then
 grp:OptionEngageRange(EngageRange)
 grp:SetCommandInvisible(true)
 if SwitchAAA then
 grp:SetAIOff()
 grp:EnableEmission(false)
 end
-grp.Tiresias=aaa_data_template
-elseif not tiresias_data.exception==true then
-if not tiresias_data.invisible==true then
-grp:SetCommandInvisible(true)
-tiresias_data.invisible=true
-if SwitchAAA==true then
-grp:SetAIOff()
-grp:EnableEmission(false)
-tiresias_data.AIOff=true
-end
-end
+grp.Tiresias=TIRESIAS._NewData("AAA",SwitchAAA,EngageRange)
+elseif data.exception~=true and data.cycle~=cycle then
+self:_SwitchOffGroup(grp)
 end
 end
 )
 self.VehicleSet:ForEachGroupAlive(
 function(grp)
-local tiresias_data=grp.Tiresias
-if not tiresias_data then
+local data=grp.Tiresias
+if not data then
 grp:SetAIOff()
 grp:SetCommandInvisible(true)
-grp.Tiresias=vehicle_data_template
-elseif not tiresias_data.exception==true then
-if not tiresias_data.invisible then
-grp:SetCommandInvisible(true)
-grp:SetAIOff()
-tiresias_data.invisible=true
-tiresias_data.AIOff=true
-end
+grp.Tiresias=TIRESIAS._NewData("Vehicle",true)
+elseif data.exception~=true and data.cycle~=cycle then
+self:_SwitchOffGroup(grp)
 end
 end
 )
 self.SAMSet:ForEachGroupAlive(
 function(grp)
-local tiresias_data=grp.Tiresias
-if not tiresias_data then
+local data=grp.Tiresias
+if not data then
 grp:SetCommandInvisible(true)
-grp.Tiresias=sam_data_template
-elseif not tiresias_data.exception==true then
-if not tiresias_data.invisible then
-grp:SetCommandInvisible(true)
-tiresias_data.invisible=true
-end
+grp.Tiresias=TIRESIAS._NewData("SAM",false)
+elseif data.exception~=true and data.cycle~=cycle then
+self:_SwitchOffGroup(grp)
 end
 end
 )
 return self
 end
 function TIRESIAS:_EventHandler(EventData)
-self:T(string.format(" %s Event = %d",self.lid,EventData.id))
+self:T(string.format("%sEvent = %d",self.lid,EventData.id))
 local event=EventData
 if event.id==EVENTS.PlayerEnterAircraft or event.id==EVENTS.PlayerEnterUnit then
 local _group=event.IniGroup
-if _group and _group:IsAlive()then
+if _group and _group:IsAlive()and self:Is("Running")then
 local radius=_group:IsHelicopter()and self.HeloSwitchRange or self.PlaneSwitchRange
 self:_SwitchOnGroups(_group,radius)
 end
@@ -62423,47 +62811,49 @@ end
 return self
 end
 function TIRESIAS:_SwitchOnGroups(group,radius)
-self:T(self.lid.." _SwitchOnGroups "..group:GetName().."  Radius "..radius.."  NM")
+self:T(self.lid.."_SwitchOnGroups "..group:GetName().." Radius "..radius.." NM")
 local group_name=group:GetName()
-local cache_key=group_name.." _"..radius
-local zone=self._cached_zones[cache_key]
-if not zone then
-zone=ZONE_GROUP:New(" Zone-"..group_name,group,UTILS.NMToMeters(radius))
-self._cached_zones[cache_key]=zone
+local cache_key=group_name.."_"..radius
+local entry=self._cached_zones[cache_key]
+if not entry then
+entry={zone=ZONE_GROUP:New("Zone-"..group_name,group,UTILS.NMToMeters(radius)),group=group}
+self._cached_zones[cache_key]=entry
 else
-zone:UpdateFromGroup(group)
+entry.zone:UpdateFromGroup(group)
 end
+local zone=entry.zone
 zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
 local ground=zone:GetScannedSetGroup()
 local count=ground:CountAlive()
 if self.debug then
-self:I(string.format(" There are %d groups around this plane or helo!",count))
+self:I(string.format("There are %d groups around %s!",count,group_name))
 end
 if count>0 then
 local SwitchAAA=self.SwitchAAA
 local group_coalition=group:GetCoalition()
+local cycle=self._cycle
 ground:ForEachGroupAlive(
 function(grp)
-local tiresias_data=grp.Tiresias
+local data=grp.Tiresias
 if grp:GetCoalition()~=group_coalition
-and tiresias_data
-and tiresias_data.type
-and not tiresias_data.exception==true then
-if tiresias_data.invisible==true then
+and data
+and data.type
+and data.exception~=true then
+data.cycle=cycle
+if data.invisible==true then
 grp:SetCommandInvisible(false)
-tiresias_data.invisible=false
+data.invisible=false
 end
-local grp_type=tiresias_data.type
-if grp_type=="Vehicle"and tiresias_data.AIOff==true then
+if data.type=="Vehicle"and data.AIOff==true then
 grp:SetAIOn()
-tiresias_data.AIOff=false
-elseif SwitchAAA==true and grp_type=="AAA"and tiresias_data.AIOff==true then
+data.AIOff=false
+elseif SwitchAAA==true and data.type=="AAA"and data.AIOff==true then
 grp:SetAIOn()
 grp:EnableEmission(true)
-tiresias_data.AIOff=false
+data.AIOff=false
 end
 else
-BASE:T("TIRESIAS - This group "..tostring(grp:GetName()).." has not been initialized or is an exception!")
+BASE:T("TIRESIAS - This group "..tostring(grp:GetName()).." has not been initialized, is own coalition or is an exception!")
 end
 end
 )
@@ -62476,37 +62866,14 @@ local VehicleSet=SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS.
 local AAASet=SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterAAA):FilterStart()
 local SAMSet=SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterSAM):FilterStart()
 local OpsGroupSet=SET_OPSGROUP:New():FilterActive(true):FilterStart()
-self.FlightSet=SET_GROUP:New():FilterCategories({" plane"," helicopter"}):FilterStart()
+self.FlightSet=SET_GROUP:New():FilterCategories({"plane","helicopter"}):FilterStart()
 local EngageRange=self.AAARange
 local SwitchAAA=self.SwitchAAA
 local ExceptionSet=self.ExceptionSet
-local exception_data={
-type=" Exception",
-exception=true,
-}
-local vehicle_data={
-type=" Vehicle",
-invisible=true,
-AIOff=true,
-exception=false,
-}
-local aaa_data={
-type=" AAA",
-invisible=true,
-range=EngageRange,
-exception=false,
-AIOff=SwitchAAA,
-}
-local sam_data={
-type=" SAM",
-invisible=true,
-exception=false,
-}
-if ExceptionSet then
 function ExceptionSet:OnAfterAdded(From,Event,To,ObjectName,Object)
-BASE:I(" TIRESIAS: EXCEPTION Object Added: "..Object:GetName())
+BASE:I("TIRESIAS: EXCEPTION Object Added: "..Object:GetName())
 if Object and Object:IsAlive()then
-Object.Tiresias=exception_data
+Object.Tiresias=TIRESIAS._NewData("Exception",false)
 Object:SetAIOn()
 Object:SetCommandInvisible(false)
 Object:EnableEmission(true)
@@ -62516,51 +62883,55 @@ local OGS=OpsGroupSet:GetAliveSet()
 for _,_OG in pairs(OGS or{})do
 local OG=_OG
 local grp=OG:GetGroup()
+if grp then
 ExceptionSet:AddGroup(grp,true)
+end
 end
 function OpsGroupSet:OnAfterAdded(From,Event,To,ObjectName,Object)
 local grp=Object:GetGroup()
+if grp then
 ExceptionSet:AddGroup(grp,true)
 end
 end
 function VehicleSet:OnAfterAdded(From,Event,To,ObjectName,Object)
-BASE:T(" TIRESIAS: VEHICLE Object Added: "..Object:GetName())
-if Object and Object:IsAlive()then
+BASE:T("TIRESIAS: VEHICLE Object Added: "..Object:GetName())
+if Object and Object:IsAlive()and not TIRESIAS._IsException(Object)then
 Object:SetAIOff()
 Object:SetCommandInvisible(true)
-Object.Tiresias=vehicle_data
+Object.Tiresias=TIRESIAS._NewData("Vehicle",true)
 end
 end
 function AAASet:OnAfterAdded(From,Event,To,ObjectName,Object)
-if Object and Object:IsAlive()then
-BASE:I(" TIRESIAS: AAA Object Added: "..Object:GetName())
+if Object and Object:IsAlive()and not TIRESIAS._IsException(Object)then
+BASE:T("TIRESIAS: AAA Object Added: "..Object:GetName())
 Object:OptionEngageRange(EngageRange)
 Object:SetCommandInvisible(true)
 if SwitchAAA then
 Object:SetAIOff()
 Object:EnableEmission(false)
 end
-Object.Tiresias=aaa_data
+Object.Tiresias=TIRESIAS._NewData("AAA",SwitchAAA,EngageRange)
 end
 end
 function SAMSet:OnAfterAdded(From,Event,To,ObjectName,Object)
-if Object and Object:IsAlive()then
-BASE:T(" TIRESIAS: SAM Object Added: "..Object:GetName())
+if Object and Object:IsAlive()and not TIRESIAS._IsException(Object)then
+BASE:T("TIRESIAS: SAM Object Added: "..Object:GetName())
 Object:SetCommandInvisible(true)
-Object.Tiresias=sam_data
+Object.Tiresias=TIRESIAS._NewData("SAM",false)
 end
 end
 self.VehicleSet=VehicleSet
 self.AAASet=AAASet
 self.SAMSet=SAMSet
 self.OpsGroupSet=OpsGroupSet
+self:HandleEvent(EVENTS.PlayerEnterAircraft,self._EventHandler)
 self:_InitGroups()
 self:__Status(1)
 return self
 end
 function TIRESIAS:onbeforeStatus(From,Event,To)
 self:T({From,Event,To})
-return self:GetState()~=" Stopped"
+return self:GetState()~="Stopped"
 end
 function TIRESIAS:onafterStatus(From,Event,To)
 self:T({From,Event,To})
@@ -62568,10 +62939,9 @@ if self.debug then
 local count=self.VehicleSet:CountAlive()
 local AAAcount=self.AAASet:CountAlive()
 local SAMcount=self.SAMSet:CountAlive()
-self:I(string.format(" Overall: %d | Vehicles: %d | AAA: %d | SAM: %d",
-count+AAAcount+SAMcount,count,AAAcount,SAMcount))
+self:I(string.format("Overall: %d | Vehicles: %d | AAA: %d | SAM: %d",count+AAAcount+SAMcount,count,AAAcount,SAMcount))
 end
-self:_InitGroups()
+self._cycle=self._cycle+1
 local flight_count=self.FlightSet:CountAlive()
 if flight_count>0 then
 local Set=self.FlightSet:GetAliveSet()
@@ -62583,7 +62953,13 @@ local radius=plane:IsHelicopter()and helo_range or plane_range
 self:_SwitchOnGroups(plane,radius)
 end
 end
-if self:GetState()~=" Stopped"then
+self:_InitGroups()
+for key,entry in pairs(self._cached_zones)do
+if not(entry.group and entry.group:IsAlive())then
+self._cached_zones[key]=nil
+end
+end
+if self:GetState()~="Stopped"then
 self:__Status(self.Interval)
 end
 return self
@@ -62591,6 +62967,23 @@ end
 function TIRESIAS:onafterStop(From,Event,To)
 self:T({From,Event,To})
 self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+local function restore(grp)
+local data=grp.Tiresias
+if data and data.exception~=true then
+grp:SetCommandInvisible(false)
+if data.AIOff then
+grp:SetAIOn()
+if data.type=="AAA"then grp:EnableEmission(true)end
+end
+grp.Tiresias=nil
+end
+end
+for _,set in pairs({self.VehicleSet,self.AAASet,self.SAMSet})do
+set:ForEachGroupAlive(restore)
+end
+for _,set in pairs({self.VehicleSet,self.AAASet,self.SAMSet,self.OpsGroupSet,self.FlightSet})do
+if set then set:FilterStop()end
+end
 self._cached_zones={}
 return self
 end
@@ -62599,7 +62992,7 @@ ClassName="STRATEGO",
 debug=false,
 drawzone=false,
 markzone=false,
-version="0.3.1",
+version="0.3.2",
 portweight=3,
 POIweight=1,
 maxrunways=3,
@@ -62611,6 +63004,7 @@ easynames={},
 maxdist=150,
 disttable={},
 routexists={},
+routeset={},
 routefactor=5,
 OpsZones={},
 NeutralBenefit=100,
@@ -62636,6 +63030,10 @@ self.name=Name or"Hannibal"
 self.maxdist=MaxDist or 150
 self.disttable={}
 self.routexists={}
+self.routeset={}
+self.airbasetable={}
+self.nonconnectedab={}
+self.easynames={}
 self.ExcludeShips=true
 self.lid=string.format("STRATEGO %s %s | ",self.name,self.version)
 self.bases=SET_AIRBASE:New():FilterOnce()
@@ -62678,7 +63076,7 @@ end
 function STRATEGO:SetUsingBudget(Usebudget,StartBudget)
 self:T(self.lid.."SetUsingBudget")
 self.usebudget=Usebudget
-self.Budget=StartBudget
+self.Budget=StartBudget or 500
 return self
 end
 function STRATEGO:SetDebug(Debug,DrawZones,MarkZones)
@@ -62732,8 +63130,9 @@ end
 end
 local abname=ab:GetName()
 local runways=ab:GetRunways()
-local numrwys=#runways
-if numrwys>=1 then numrwys=numrwys*0.5 end
+local numrwys=math.ceil(#runways*0.5)
+if numrwys<1 then numrwys=1 end
+if numrwys>self.maxrunways then numrwys=self.maxrunways end
 local abzone=ab:GetZone()
 if not abzone then
 abzone=ZONE_RADIUS:New(abname,ab:GetVec2(),500)
@@ -62778,23 +63177,25 @@ return self
 end
 function STRATEGO:UpdateNodeCoalitions()
 self:T(self.lid.."UpdateNodeCoalitions")
-local newtable={}
 for _id,_data in pairs(self.airbasetable)do
 local data=_data
 if data.type==STRATEGO.Type.AIRBASE or data.type==STRATEGO.Type.FARP or data.type==STRATEGO.Type.SHIP then
-data.coalition=AIRBASE:FindByName(data.name):GetCoalition()or 0
-else
+local ab=AIRBASE:FindByName(data.name)
+local coa=ab and ab:GetCoalition()or nil
+if coa~=nil then data.coalition=coa end
+elseif data.opszone then
 data.coalition=data.opszone:GetOwner()or 0
 end
-newtable[_id]=_data
 end
-self.airbasetable=nil
-self.airbasetable=newtable
 return self
 end
 function STRATEGO:GetNewOpsZone(Zone,Coalition)
 self:T(self.lid.."GetNewOpsZone")
 local opszone=OPSZONE:New(Zone,Coalition or 0)
+if not opszone then
+self:E(self.lid.."Could not create an OpsZone for "..tostring(type(Zone)=="table"and Zone:GetName()or Zone))
+return nil
+end
 opszone:SetCaptureNunits(self.CaptureUnits)
 opszone:SetCaptureThreatlevel(self.CaptureThreatlevel)
 opszone:SetObjectCategories(self.CaptureObjectCategories)
@@ -62802,6 +63203,10 @@ opszone:SetDrawZone(self.drawzone)
 opszone:SetMarkZone(self.markzone)
 opszone:Start()
 local function Captured(opszone,coalition)
+local node=self.airbasetable[opszone:GetName()]
+if node and(node.type==STRATEGO.Type.PORT or node.type==STRATEGO.Type.POI)then
+node.coalition=coalition
+end
 self:__NodeEvent(1,opszone,coalition)
 end
 function opszone:OnBeforeCaptured(From,Event,To,Coalition)
@@ -62816,11 +63221,15 @@ local debug=self.debug
 local airbasetable=self.airbasetable
 local nonconnectedab=self.nonconnectedab
 local easynames=self.easynames
+local szone=self.StrategoZone
 Set:ForEach(
 function(port)
 local zone=port
 local zname=zone:GetName()
 local coord=zone:GetCoordinate()
+if szone~=nil and not szone:IsCoordinateInZone(coord)then
+return
+end
 if debug then
 zone:DrawZone(-1,colors[1],1,colors[1],0.3,1)
 coord:TextToAll(tostring(Weight),-1,{0,0,0},1,colors[1],0.3,20)
@@ -62854,44 +63263,75 @@ local fromto=pstart..";"..pend
 local tofrom=pend..";"..pstart
 return fromto,tofrom
 end
+function STRATEGO:_GetRouteTarget(Route,Easyname)
+local a,b=string.match(Route,"^(.-);(.*)$")
+if a==Easyname then return b end
+if b==Easyname then return a end
+return nil
+end
+function STRATEGO:_RouteExists(StartPoint,EndPoint)
+local fromto,tofrom=self:GetToFrom(StartPoint,EndPoint)
+return(self.routeset[fromto]or self.routeset[tofrom])and true or false
+end
+function STRATEGO:_RegisterRoute(StartPoint,EndPoint,Dist)
+local fromto,tofrom=self:GetToFrom(StartPoint,EndPoint)
+local data={
+start=StartPoint,
+target=EndPoint,
+dist=Dist,
+}
+self.disttable[fromto]=data
+self.disttable[tofrom]=data
+table.insert(self.routexists,fromto)
+table.insert(self.routexists,tofrom)
+self.routeset[fromto]=true
+self.routeset[tofrom]=true
+return self
+end
+function STRATEGO:_WeightClass(BaseWeight)
+local c=math.floor((BaseWeight or 0)+0.5)
+if c<1 then c=1 end
+if c>self.maxrunways then c=self.maxrunways end
+return c
+end
 function STRATEGO:GetRoutesFromNode(StartPoint)
 self:T(self.lid.."GetRoutesFromNode")
 local pstart=string.gsub(StartPoint,"[%p%s]",".")
 local found=false
-pstart=pstart..";"
 local routes={}
 local listed={}
 for _,_data in pairs(self.routexists)do
-if string.find(_data,pstart,1,true)and not listed[_data]then
-local target=string.gsub(_data,pstart,"")
+local target=self:_GetRouteTarget(_data,pstart)
+if target and not listed[target]then
 local fname=self.easynames[target]
+if fname then
 table.insert(routes,fname)
 found=true
-listed[_data]=true
+end
+listed[target]=true
 end
 end
 return found,routes
 end
 function STRATEGO:AddRoutesManually(Startpoint,Endpoint,Color,Linetype,Draw)
 self:T(self.lid.."AddRoutesManually")
-local fromto,tofrom=self:GetToFrom(Startpoint,Endpoint)
+if not(Startpoint and Endpoint and self.airbasetable[Startpoint]and self.airbasetable[Endpoint])then
+self:E(self.lid.."AddRoutesManually: unknown node(s) "..tostring(Startpoint).." / "..tostring(Endpoint)..". Call after Start()!")
+return self
+end
+if Startpoint==Endpoint or self:_RouteExists(Startpoint,Endpoint)then
+self:T(self.lid.."AddRoutesManually: route exists already "..Startpoint.." / "..Endpoint)
+return self
+end
 local startcoordinate=self.airbasetable[Startpoint].coord
 local targetcoordinate=self.airbasetable[Endpoint].coord
 local dist=UTILS.Round(targetcoordinate:Get2DDistance(startcoordinate),-2)/1000
 local color=Color or{136/255,0,1}
 local linetype=Linetype or 5
-local data={
-start=Startpoint,
-target=Endpoint,
-dist=dist,
-}
-self.disttable[fromto]=data
-self.disttable[tofrom]=data
-table.insert(self.routexists,fromto)
-table.insert(self.routexists,tofrom)
+self:_RegisterRoute(Startpoint,Endpoint,dist)
 self.nonconnectedab[Endpoint]=false
 self.nonconnectedab[Startpoint]=false
-local factor=self.airbasetable[Startpoint].baseweight*self.routefactor
+local factor=(self:_WeightClass(self.airbasetable[Startpoint].baseweight)+self:_WeightClass(self.airbasetable[Endpoint].baseweight))*self.routefactor
 self.airbasetable[Startpoint].weight=self.airbasetable[Startpoint].weight+factor
 self.airbasetable[Endpoint].weight=self.airbasetable[Endpoint].weight+factor
 self.airbasetable[Endpoint].connections=self.airbasetable[Endpoint].connections+2
@@ -62904,31 +63344,24 @@ end
 function STRATEGO:AnalyseRoutes(tgtrwys,factor,color,linetype)
 self:T(self.lid.."AnalyseRoutes")
 for _,_ab in pairs(self.airbasetable)do
-if _ab.baseweight>=1 then
+if _ab.baseweight>0 then
 local startpoint=_ab.name
 local startcoord=_ab.coord
+local startclass=self:_WeightClass(_ab.baseweight)
 for _,_data in pairs(self.airbasetable)do
-local fromto,tofrom=self:GetToFrom(startpoint,_data.name)
 if _data.name==startpoint then
-elseif _data.baseweight==tgtrwys and not(self.routexists[fromto]or self.routexists[tofrom])then
+elseif _data.baseweight>0 and self:_WeightClass(_data.baseweight)==tgtrwys and not self:_RouteExists(startpoint,_data.name)then
 local tgtc=_data.coord
 local dist=UTILS.Round(tgtc:Get2DDistance(startcoord),-2)/1000
 if dist<=self.maxdist then
-local data={
-start=startpoint,
-target=_data.name,
-dist=dist,
-}
-self.disttable[fromto]=data
-self.disttable[tofrom]=data
-table.insert(self.routexists,fromto)
-table.insert(self.routexists,tofrom)
+self:_RegisterRoute(startpoint,_data.name,dist)
+local rfactor=(startclass+tgtrwys)*self.routefactor
 self.nonconnectedab[_data.name]=false
 self.nonconnectedab[startpoint]=false
-self.airbasetable[startpoint].weight=self.airbasetable[startpoint].weight+factor
-self.airbasetable[_data.name].weight=self.airbasetable[_data.name].weight+factor
-self.airbasetable[startpoint].connections=self.airbasetable[startpoint].connections+1
-self.airbasetable[_data.name].connections=self.airbasetable[_data.name].connections+1
+self.airbasetable[startpoint].weight=self.airbasetable[startpoint].weight+rfactor
+self.airbasetable[_data.name].weight=self.airbasetable[_data.name].weight+rfactor
+self.airbasetable[startpoint].connections=self.airbasetable[startpoint].connections+2
+self.airbasetable[_data.name].connections=self.airbasetable[_data.name].connections+2
 if self.debug then
 startcoord:LineToAll(tgtc,-1,color,1,linetype,nil,string.format("%dkm",dist))
 end
@@ -62967,16 +63400,7 @@ self.airbasetable[startpoint].weight=self.airbasetable[startpoint].weight+1
 self.airbasetable[closest].weight=self.airbasetable[closest].weight+1
 self.airbasetable[startpoint].connections=self.airbasetable[startpoint].connections+2
 self.airbasetable[closest].connections=self.airbasetable[closest].connections+2
-local data={
-start=startpoint,
-target=closest,
-dist=shortest,
-}
-local fromto,tofrom=self:GetToFrom(startpoint,closest)
-self.disttable[fromto]=data
-self.disttable[tofrom]=data
-table.insert(self.routexists,fromto)
-table.insert(self.routexists,tofrom)
+self:_RegisterRoute(startpoint,closest,shortest)
 end
 end
 end
@@ -63141,7 +63565,7 @@ return false
 end
 end
 function STRATEGO:FindClosestConsolidationTarget(Startpoint,BaseWeight)
-self:T(self.lid.."FindClosestConsolidationTarget for "..Startpoint.." Weight "..BaseWeight or 0)
+self:T(self.lid.."FindClosestConsolidationTarget for "..tostring(Startpoint).." Weight "..tostring(BaseWeight))
 local shortest=1000*1000
 local target=nil
 local weight=0
@@ -63149,26 +63573,26 @@ local coa=nil
 if not BaseWeight then BaseWeight=self.maxrunways-1 end
 local startpoint=string.gsub(Startpoint,"[%p%s]",".")
 for _,_route in pairs(self.routexists)do
-if string.find(_route,startpoint,1,true)then
+local tname=self:_GetRouteTarget(_route,startpoint)
+local cname=tname and self.easynames[tname]
+local node=cname and self.airbasetable[cname]
+if node then
 local dist=self.disttable[_route].dist
-local tname=string.gsub(_route,startpoint,"")
-local tname=string.gsub(tname,";","")
-local cname=self.easynames[tname]
-local targetweight=self.airbasetable[cname].baseweight
-coa=self.airbasetable[cname].coalition
-if(dist<shortest)and(coa~=self.coalition)and(BaseWeight>=targetweight)then
+local targetweight=node.baseweight
+local tcoa=node.coalition
+if(dist<shortest)and(tcoa~=self.coalition)and(BaseWeight>=targetweight)then
 self:T("Found Consolidation Target: "..cname)
 shortest=dist
 target=cname
-weight=self.airbasetable[cname].weight
-coa=coa
+weight=node.weight
+coa=tcoa
 end
 end
 end
 return shortest,target,weight,coa
 end
 function STRATEGO:FindClosestStrategicTarget(Startpoint,Weight)
-self:T(self.lid.."FindClosestStrategicTarget for "..Startpoint.." Weight "..Weight or 0)
+self:T(self.lid.."FindClosestStrategicTarget for "..tostring(Startpoint).." Weight "..tostring(Weight))
 local shortest=1000*1000
 local target=nil
 local weight=0
@@ -63176,24 +63600,38 @@ local coa=nil
 if not Weight then Weight=self.maxrunways end
 local startpoint=string.gsub(Startpoint,"[%p%s]",".")
 for _,_route in pairs(self.routexists)do
-if string.find(_route,startpoint,1,true)then
+local tname=self:_GetRouteTarget(_route,startpoint)
+local cname=tname and self.easynames[tname]
+local node=cname and self.airbasetable[cname]
+if node then
 local dist=self.disttable[_route].dist
-local tname=string.gsub(_route,startpoint,"")
-local tname=string.gsub(tname,";","")
-local cname=self.easynames[tname]
-local coa=self.airbasetable[cname].coalition
-local tweight=self.airbasetable[cname].baseweight
-local ttweight=self.airbasetable[cname].weight
-if(dist<shortest)and(coa~=self.coalition)and(tweight>=Weight)then
+local tcoa=node.coalition
+local ttweight=node.weight
+if(dist<shortest)and(tcoa~=self.coalition)and(ttweight>=Weight)then
 self:T("Found Strategic Target: "..cname)
 shortest=dist
 target=cname
-weight=self.airbasetable[cname].weight
-coa=self.airbasetable[cname].coalition
+weight=ttweight
+coa=tcoa
 end
 end
 end
 return shortest,target,weight,coa
+end
+function STRATEGO:_NewTarget(Name,Dist,Points,Coalition)
+local points=Points
+if Coalition==coalition.side.NEUTRAL then
+points=math.max(0,Points-self.NeutralBenefit)
+end
+local tdata={
+name=Name,
+dist=Dist,
+points=points,
+coalition=Coalition,
+coalitionname=UTILS.GetCoalitionName(Coalition),
+coordinate=self.airbasetable[Name].coord,
+}
+return tdata
 end
 function STRATEGO:FindStrategicTargets()
 self:T(self.lid.."FindStrategicTargets")
@@ -63202,31 +63640,9 @@ for _,_data in pairs(self.airbasetable)do
 local data=_data
 if data.coalition==self.coalition then
 local dist,name,points,coa=self:FindClosestStrategicTarget(data.name,data.weight)
-if points>0 then
+if name and points~=0 then
 self:T({dist=dist,name=name,points=points,coa=coa})
-end
-if points~=0 then
-local enemycoa=self.coalition==coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
-self:T("Enemycoa = "..enemycoa)
-if coa==coalition.side.NEUTRAL then
-local tdata={}
-tdata.name=name
-tdata.dist=dist
-tdata.points=points+self.NeutralBenefit
-tdata.coalition=coa
-tdata.coalitionname=UTILS.GetCoalitionName(coa)
-tdata.coordinate=self.airbasetable[name].coord
-table.insert(targets,tdata)
-else
-local tdata={}
-tdata.name=name
-tdata.dist=dist
-tdata.points=points
-tdata.coalition=coa
-tdata.coalitionname=UTILS.GetCoalitionName(coa)
-tdata.coordinate=self.airbasetable[name].coord
-table.insert(targets,tdata)
-end
+table.insert(targets,self:_NewTarget(name,dist,points,coa))
 end
 end
 end
@@ -63239,31 +63655,9 @@ for _,_data in pairs(self.airbasetable)do
 local data=_data
 if data.coalition==self.coalition then
 local dist,name,points,coa=self:FindClosestConsolidationTarget(data.name,self.maxrunways-1)
-if points>0 then
+if name and points~=0 then
 self:T({dist=dist,name=name,points=points,coa=coa})
-end
-if points~=0 then
-local enemycoa=self.coalition==coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
-self:T("Enemycoa = "..enemycoa)
-if coa==coalition.side.NEUTRAL then
-local tdata={}
-tdata.name=name
-tdata.dist=dist
-tdata.points=points+self.NeutralBenefit
-tdata.coalition=coa
-tdata.coalitionname=UTILS.GetCoalitionName(coa)
-tdata.coordinate=self.airbasetable[name].coord
-table.insert(targets,tdata)
-else
-local tdata={}
-tdata.name=name
-tdata.dist=dist
-tdata.points=points
-tdata.coalition=coa
-tdata.coalitionname=UTILS.GetCoalitionName(coa)
-tdata.coordinate=self.airbasetable[name].coord
-table.insert(targets,tdata)
-end
+table.insert(targets,self:_NewTarget(name,dist,points,coa))
 end
 end
 end
@@ -63276,12 +63670,11 @@ local name=string.gsub(Name,"[%p%s]",".")
 local shortestdist=1000*1000
 local nearest=nil
 for _route,_data in pairs(self.disttable)do
-if string.find(_route,name,1,true)then
-local dist=self.disttable[_route]
-local tname=string.gsub(_route,name,"")
-local tname=string.gsub(tname,";","")
+local tname=self:_GetRouteTarget(_route,name)
+if tname then
+local dist=_data
 local cname=self.easynames[tname]
-if cname then
+if cname and self.airbasetable[cname]then
 local encoa=self.coalition==coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
 if Enemies==true then
 if self.airbasetable[cname].coalition==encoa then
@@ -63322,13 +63715,17 @@ end
 end
 return closest
 end
-function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize)
+function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize,_IsReverse)
 self:T(self.lid.."FindRoute")
 local Route={}
 local InRoute={}
 local hops=Hops or 4
 local routecomplete=false
 local reverse=false
+if not(Start and End and self.airbasetable[Start]and self.airbasetable[End])then
+self:E(self.lid.."FindRoute: unknown node(s) "..tostring(Start).." / "..tostring(End))
+return Route,false,false
+end
 local function Checker(neighbors)
 for _name,_data in pairs(neighbors)do
 if _name==End then
@@ -63401,20 +63798,22 @@ if i<=cut.i or i>=cut.j then
 table.insert(newroute,Route[i])
 end
 end
-return newroute
+return newroute,true
 end
-return Route,foundcut
+return Route,false
 end
-if routecomplete==true and NoOptimize~=true then
+if routecomplete==true then
+if NoOptimize~=true then
 local foundcut=true
-while foundcut~=false do
+while foundcut==true do
 Route,foundcut=OptimizeRoute(Route)
 end
-else
-Route,routecomplete=self:FindRoute(End,Start,Hops,Draw,Color,LineType)
+end
+elseif _IsReverse~=true then
+Route,routecomplete=self:FindRoute(End,Start,Hops,false,Color,LineType,NoOptimize,true)
 reverse=true
 end
-if(self.debug or Draw)then DrawRoute(Route)end
+if(self.debug or Draw)and _IsReverse~=true then DrawRoute(Route)end
 return Route,routecomplete,reverse
 end
 function STRATEGO:AddBudget(Number)
@@ -63529,73 +63928,49 @@ end
 return filled,unfilled
 end
 function STRATEGO:_FloodTest(connect,draw)
-local function GetElastic(bases)
+local function DrawElastic(bases)
 local vec2table={}
 for _name,_ in pairs(bases)do
-local coord=self.airbasetable[_name].coord
-local vec2=coord:GetVec2()
-table.insert(vec2table,vec2)
+table.insert(vec2table,self.airbasetable[_name].coord:GetVec2())
 end
+if#vec2table<3 then return end
 local zone=ZONE_ELASTIC:New("STRATEGO-Floodtest-"..math.random(1,10000),vec2table)
-return zone
-end
-local function DrawElastic(filled,drawit)
-local zone=GetElastic(filled)
-if drawit then
 zone:SetColor({1,1,1},1)
 zone:SetDrawCoalition(-1)
 zone:Update(1,true)
 end
-return zone
-end
 local _,_,weight,name=self:GetHighestWeightNodes()
 local filled,unfilled=self:_FloodFill(name)
-local allin=true
-if table.length(unfilled)>0 then
+if not filled then return false,{},{}end
+local allin=(table.length(unfilled)==0)
+if not allin then
 MESSAGE:New("There is at least one node island!",15,"STRATEGO"):ToAllIf(self.debug):ToLog()
-allin=false
-if self.debug==true then
-local zone1=DrawElastic(filled,draw)
-local zone2=DrawElastic(unfilled,draw)
-local vertices1=zone1:GetVerticiesVec2()
-local vertices2=zone2:GetVerticiesVec2()
-local corner1=nil
-local corner2=nil
+if draw==true then
+DrawElastic(filled)
+DrawElastic(unfilled)
+end
+end
+local tries=0
+while connect==true and not allin and tries<25 do
+tries=tries+1
 local mindist=math.huge
-local found=false
-for _,_edge in pairs(vertices1)do
-for _,_edge2 in pairs(vertices2)do
-local dist=UTILS.VecDist2D(_edge,_edge2)
+local node1,node2
+for _name1,_ in pairs(filled)do
+local c1=self.airbasetable[_name1].coord
+for _name2,_ in pairs(unfilled)do
+local dist=c1:Get2DDistance(self.airbasetable[_name2].coord)
 if dist<mindist then
 mindist=dist
-corner1=_edge
-corner2=_edge2
-found=true
+node1=_name1
+node2=_name2
 end
 end
 end
-if found then
-local Corner=COORDINATE:NewFromVec2(corner1)
-local Corner2=COORDINATE:NewFromVec2(corner2)
-Corner:LineToAll(Corner2,-1,{1,1,1},1,1,true,"Island2Island")
-local cornername
-local cornername2
-for _name,_data in pairs(self.airbasetable)do
-local zone=_data.zone
-if zone:IsVec2InZone(corner1)then
-cornername=_name
-self:T("Corner1 = ".._name)
-end
-if zone:IsVec2InZone(corner2)then
-cornername2=_name
-self:T("Corner2 = ".._name)
-end
-if cornername and cornername2 and connect==true then
-self:AddRoutesManually(cornername,cornername2,Color,Linetype,self.debug)
-end
-end
-end
-end
+if not(node1 and node2)then break end
+self:T(self.lid.."Island2Island: "..node1.." <-> "..node2)
+self:AddRoutesManually(node1,node2,{1,1,1},1,(self.debug or draw)and true or false)
+filled,unfilled=self:_FloodFill(name)
+allin=(table.length(unfilled)==0)
 end
 return allin,filled,unfilled
 end
@@ -113563,7 +113938,7 @@ PLANNED="Planned",
 ACTIVE="Active",
 OVER="Over",
 }
-OPERATION.version="0.2.0"
+OPERATION.version="0.2.1"
 function OPERATION:New(Name)
 local self=BASE:Inherit(self,FSM:New())
 _OPERATIONID=_OPERATIONID+1
@@ -113572,10 +113947,10 @@ self.name=Name or string.format("Operation-%02d",_OPERATIONID)
 self.lid=string.format("%s | ",self.name)
 self:SetStartState("Planned")
 self.branchMaster=self:AddBranch("Master")
-self.conditionStart=CONDITION:New("Operation %s start",self.name)
+self.conditionStart=CONDITION:New(string.format("Operation %s start",self.name))
 self.conditionStart:SetNoneResult(false)
 self.conditionStart:SetDefaultPersistence(false)
-self.conditionOver=CONDITION:New("Operation %s over",self.name)
+self.conditionOver=CONDITION:New(string.format("Operation %s over",self.name))
 self.conditionOver:SetNoneResult(false)
 self.conditionOver:SetDefaultPersistence(false)
 self.branchActive=self.branchMaster
@@ -113621,7 +113996,10 @@ function OPERATION:AddConditonOverAll(Function,...)
 local cf=self.conditionOver:AddFunctionAll(Function,...)
 return cf
 end
-function OPERATION:AddConditonOverAny(Phase,Function,...)
+function OPERATION:AddConditonOverAny(Function,...)
+if type(Function)~="function"and select("#",...)>0 and type((select(1,...)))=="function"then
+return self.conditionOver:AddFunctionAny(select(1,...))
+end
 local cf=self.conditionOver:AddFunctionAny(Function,...)
 return cf
 end
@@ -114031,6 +114409,11 @@ isOver=true
 end
 if isOver then
 self:SetPhaseStatus(phase,OPERATION.PhaseStatus.OVER)
+if phase.conditionRepeat and phase.conditionRepeat:Evaluate()then
+self:T(self.lid..string.format("Repeating phase %s",tostring(phase.name)))
+self:PhaseChange(phase)
+return
+end
 end
 end
 if phase==nil or phase.status==OPERATION.PhaseStatus.OVER then
@@ -114059,8 +114442,10 @@ self.counterPhase=self.counterPhase+1
 local phase={}
 phase.uid=self.counterPhase
 phase.name=Name or string.format("Phase-%02d",self.counterPhase)
-phase.conditionOver=CONDITION:New(Name.." Over")
+phase.conditionOver=CONDITION:New(phase.name.." Over")
 phase.conditionOver:SetDefaultPersistence(false)
+phase.conditionRepeat=CONDITION:New(phase.name.." Repeat")
+phase.conditionRepeat:SetNoneResult(false)
 phase.status=OPERATION.PhaseStatus.PLANNED
 phase.nActive=0
 return phase
@@ -115623,17 +116008,17 @@ end
 function OPSGROUP:RemoveWaypoint(wpindex)
 if self.waypoints then
 local wp=self:GetWaypoint(wpindex)
+if not wp then
+self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%s as it does not exist! N=%d waypoints",tostring(wpindex),#self.waypoints))
+return self
+end
 local istemp=wp.temp or wp.detour or wp.astar or wp.missionUID
 local N=#self.waypoints
 if N==1 then
 self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%d! It is the only waypoint and a group needs at least ONE waypoint",wpindex))
 return self
 end
-if wpindex>N then
-self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%d as there are only N=%d waypoints!",wpindex,N))
-return self
-end
-if wp and wp.marker then
+if wp.marker then
 wp.marker:Remove()
 end
 table.remove(self.waypoints,wpindex)
@@ -130054,7 +130439,7 @@ TARS_SESSION={}
 TARS_SESSION.debug=false
 TARS_SESSION.debugunitsearch=false
 TARS={}
-TARS.version="v2.3.2"
+TARS.version="v2.3.3"
 TARS.locale=TARS.locale or"en"
 TARS.debug=false
 TARS.mooseScoring=true
@@ -130130,8 +130515,6 @@ TARS.instances={}
 TARS.groundMenus={}
 TARS.detectedTargets={}
 TARS.marks={blue={},red={}}
-TARS.redMarkCount=150000
-TARS.blueMarkCount=160000
 TARS.scoring=nil
 TARS.locale="en"
 TARS.Messages={
@@ -130286,7 +130669,7 @@ end
 function TARS.life2text(life)
 if life==nil then return"Undefined"
 elseif life>90 then return"No damage"
-elseif life>70 then return"Slightly damage"
+elseif life>70 then return"Slightly damaged"
 elseif life>40 then return"Damaged"
 elseif life>20 then return"Major damage"
 elseif life>0 then return"Destroyed"
@@ -130311,12 +130694,15 @@ function TARS_SESSION:SetObjectParamsLight(unit)
 self:T2(self.lid.."SetObjectParamsLight")
 self:_SetSharedParams(unit)
 end
-function TARS_SESSION:SetObjectParams(unit)
+function TARS_SESSION:SetObjectParams(unit,NoMenu)
 self:T(self.lid.."SetObjectParams")
 self:_SetSharedParams(unit)
+local params=self.Callback and self.Callback.parameters[self.type]
 self.category=unit:GetGroup():GetCategory()
 self.capturing=false
-self.duration=TARS.parameters[self.type].duration
+self.duration=params and params.duration or 0
+self.loopID=(self.loopID or 0)+1
+self.debriefID=(self.debriefID or 0)+1
 self.targetList={}
 self.captureCount=0
 self.loop=false
@@ -130325,31 +130711,35 @@ self.filmExhausted=false
 self.sessionEnded=false
 self.wasCapturing=false
 self.landingScheduled=false
-if self.playerName and TARS.groundMenus[self.playerName]and self.Callback then
+if(not NoMenu)and self.playerName and self.Callback and self.Callback.groundMenus[self.playerName]then
 self.Callback:_MenuAddValidation(self.playerName)
 end
 return self
 end
-function TARS_SESSION:New(unit,Callback)
+function TARS_SESSION:New(unit,Callback,NoMenu)
 local self=BASE:Inherit(self,BASE:New())
 self.lid=string.format("TARS_SESSION %s | ",TARS.version)
 self.Callback=Callback
 self.PilotParameterHelper=Callback.PilotParameterHelper
-self:SetObjectParams(unit)
+self:SetObjectParams(unit,NoMenu)
 self:T("TARS_SESSION created — unit="..tostring(self.objectName)
 .." type="..tostring(self.type))
 return self
 end
 function TARS_SESSION:AddToTargetList(list)
 self:T(self.lid.."AddToTargetList")
+local cb=self.Callback
 for k,v in pairs(list)do
+if cb.filmLimitEnabled and(self.captureCount or 0)>=cb.filmLimitMax then
+break
+end
 if self.targetList[k]==nil then
 self.targetList[k]=self:_FreezeUnit(v)
 self.captureCount=(self.captureCount or 0)+1
 local msg
-if TARS.filmLimitEnabled then
-msg=self.Callback:_Txt("TARS_CAPTURE_HIT_MAX",
-self.captureCount,TARS.filmLimitMax)
+if cb.filmLimitEnabled then
+msg=cb:_Txt("TARS_CAPTURE_HIT_MAX",
+self.captureCount,cb.filmLimitMax)
 else
 msg=self.Callback:_Txt("TARS_CAPTURE_HIT",self.captureCount)
 end
@@ -130369,8 +130759,11 @@ self.Callback:OutMark(v,self.coa)
 self.Callback.detectedTargets[v.name]=v
 self:T("New target: "..v.type.."/"..v.name)
 elseif existing.life~=v.life then
-local markID=TARS.marks.blue[v.name]or TARS.marks.red[v.name]
+local marks=self.Callback.marks
+local markID=marks.blue[v.name]or marks.red[v.name]
 if markID then trigger.action.removeMark(markID)end
+marks.blue[v.name]=nil
+marks.red[v.name]=nil
 count=count+1
 self.Callback:OutMark(v,self.coa)
 self.Callback.detectedTargets[v.name]=v
@@ -130392,14 +130785,31 @@ end
 self.capturing=true
 self.loop=true
 self.standby=false
-self:T("FILM START — film="..self.duration.."s")
+self.loopID=(self.loopID or 0)+1
+self:T("FILM START — film="..self.duration.." expositions")
 self.Callback:_MsgUnit(
 self.Callback:_Txt("TARS_FILM_START",self.duration),5,self.playerName)
-timer.scheduleFunction(TARS_SESSION.CaptureLoop,self,timer.getTime()+2)
+self:_ScheduleLoop(2)
+end
+function TARS_SESSION:_ScheduleLoop(delay)
+local loopID=self.loopID
+timer.scheduleFunction(function()
+if self.loopID~=loopID then return nil end
+local ok,err=pcall(self.CaptureLoop,self)
+if not ok then
+self:E(self.lid.."CaptureLoop error: "..tostring(err))
+end
+return nil
+end,nil,timer.getTime()+delay)
 end
 function TARS_SESSION:Delete()
 self:T(self.lid.."Delete")
-TARS.instances[self.objectName]=nil
+self.loop=false
+self.capturing=false
+self.loopID=(self.loopID or 0)+1
+if self.Callback and self.Callback.instances[self.objectName]==self then
+self.Callback.instances[self.objectName]=nil
+end
 end
 function TARS_SESSION:_NormalizeLife(unit)
 if not unit or not unit:IsAlive()then return nil end
@@ -130444,8 +130854,8 @@ rad=rad,
 }
 end
 function TARS_SESSION:_ValidateObjectFound(_Object)
-self:T(self.lid.."_ValidateObjectFound "..tostring(_Object:GetName()))
 if not(_Object and _Object:IsAlive())then return false end
+self:T(self.lid.."_ValidateObjectFound "..tostring(_Object:GetName()))
 if _Object:GetCoalition()==self.coa then return false end
 if self.Callback.targetNameFilter.enabled then
 local keywords=self.Callback.targetNameFilter.keywords[_Object:GetCoalition()]
@@ -130454,13 +130864,14 @@ local targetGroup
 local targetGroupName
 if _Object:IsInstanceOf("UNIT")then
 targetGroup=_Object:GetGroup()
-if targetGroup then targetGroupName=string.lower(targetGroup:GetName())end
+if targetGroup then targetGroupName=string.lower(targetGroup:GetName()or"")end
 end
 if type(keywords)=="string"then keywords={keywords}end
 local matched=false
 for _,kw in pairs(keywords or{})do
-if string.find(targetName,string.lower(kw))then matched=true;break end
-if targetGroupName and string.find(targetName,string.lower(kw))then matched=true;break end
+local kwl=string.lower(kw)
+if string.find(targetName,kwl,1,true)then matched=true;break end
+if targetGroupName and string.find(targetGroupName,kwl,1,true)then matched=true;break end
 end
 if not matched then return false end
 end
@@ -130480,14 +130891,14 @@ elseif unitCat==Unit.Category.SHIP then
 return self.Callback.units.ship
 end
 elseif objCat==Object.Category.STATIC or objCat==Object.Category.BASE then
-if self.Callback.statics.farps and string.find(typeNameLower,"farp")then
+if self.Callback.statics.farps and string.find(typeNameLower,"farp",1,true)then
 return true
 end
 if self.Callback.statics.captureUnique then
 return self.Callback.statics.captureUniqueList[typeName]==true
 elseif self.Callback.statics.captureExceptions then
 for _,exName in pairs(self.Callback.statics.captureExceptionsList)do
-if string.find(typeNameLower,string.lower(exName))then return true end
+if string.find(typeNameLower,string.lower(exName),1,true)then return true end
 end
 end
 end
@@ -130495,8 +130906,13 @@ return false
 end
 function TARS_SESSION:CaptureLoop()
 if not self or not self.loop then return end
+if not(self.unit and self.unit:IsAlive())then
+self.loop=false
+self.capturing=false
+return
+end
 if self.capturing and self.standby then
-timer.scheduleFunction(TARS_SESSION.CaptureLoop,self,timer.getTime()+10)
+self:_ScheduleLoop(10)
 return
 end
 if self.capturing and self.duration>0 then
@@ -130519,7 +130935,7 @@ if self.debugunitsearch then
 self:T(self.lid..string.format(
 "CaptureLoop interval=%.1fs duration=%.0fs",interval,self.duration))
 end
-timer.scheduleFunction(TARS_SESSION.CaptureLoop,self,timer.getTime()+interval)
+self:_ScheduleLoop(interval)
 end
 if self.duration<=0 and self.loop then
 self.loop=false
@@ -130541,14 +130957,27 @@ else
 return params.maxRange
 end
 end
+function TARS_SESSION:_CalcFootprint(params,alt)
+if params.optimalAlt then
+local r=self:_CalcVisualRange(params,alt)
+return r,r,0
+end
+local elev=params.offset
+local half_fov=math.rad((params.fov or 30)/2)
+local d_ground=alt/math.tan(elev)
+local b=d_ground*math.tan(half_fov)
+if(elev-half_fov)>math.rad(2)then
+local d_near=alt/math.tan(elev+half_fov)
+local d_far=alt/math.tan(elev-half_fov)
+return(d_far-d_near)/2,b,(d_far+d_near)/2-d_ground
+end
+return b,b,0
+end
 function TARS_SESSION:_CalcInterval(unit,params)
 local vec3=unit:GetVec3()
 local alt=vec3.y-land.getHeight({x=vec3.x,y=vec3.z})
 alt=math.max(alt,1)
-local elev=params.offset
-local half_fov=math.rad(params.fov/2)
-local d_ground=alt/math.tan(elev)
-local b=d_ground*math.tan(half_fov)
+local _,b=self:_CalcFootprint(params,alt)
 local diameter=2*b
 local vel=unit:GetVelocityVec3()
 local speed=math.sqrt(vel.x*vel.x+vel.y*vel.y+vel.z*vel.z)
@@ -130570,45 +130999,30 @@ end
 function TARS_SESSION:FindTargets()
 local unit=self.unit
 local params=self.Callback.parameters[self.type]
+if not(unit and unit:IsAlive()and params)then return{}end
 local roll=math.abs(TARS.getRoll(unit))
 local pitch=math.abs(TARS.getPitch(unit))
 local isFlat=roll<params.maxRoll and pitch<params.maxPitch
-local elev=params.offset
-local half_fov=math.rad(params.fov/2)
-local center_shift=0
-local a,b
 local offset_data=self:_OffsetCalc(unit,params,0)
 local alt=offset_data.alt
-local MSL=offset_data.MSL
-local d_ground=alt/math.tan(elev)
-b=d_ground*math.tan(half_fov)
-if(elev-half_fov)>math.rad(2)then
-local d_near=alt/math.tan(elev+half_fov)
-local d_far=alt/math.tan(elev-half_fov)
-a=(d_far-d_near)/2
-center_shift=(d_far+d_near)/2-d_ground
-else
-a=b
-center_shift=0
-self:T(self.lid.."FindTargets: elev-fov margin too small, fallback to circle")
-end
+local a,b,center_shift=self:_CalcFootprint(params,math.max(alt,1))
+local d_ground=alt/math.tan(params.offset)
 local offset=self:_OffsetCalc(unit,params,center_shift)
+if self.debugunitsearch then
 local unit_pos=unit:GetVec3()
-local hdg=unit:GetHeading()
-local expected_x=unit_pos.x+math.sin(math.rad(hdg))*(d_ground+center_shift)
-local expected_z=unit_pos.z+math.cos(math.rad(hdg))*(d_ground+center_shift)
+local hdg=math.rad(unit:GetHeading())
+local expected_x=unit_pos.x+math.cos(hdg)*(d_ground+center_shift)
+local expected_z=unit_pos.z+math.sin(hdg)*(d_ground+center_shift)
 self:T(string.format(
-"OFFSET DRIFT: _OffsetCalc=(%.0f,%.0f)  expected=(%.0f,%.0f)  drift=(Δx=%.0f,Δz=%.0f)",
-offset.x,offset.z,
-expected_x,expected_z,
-offset.x-expected_x,
-offset.z-expected_z))
+"OFFSET DRIFT: _OffsetCalc=(%.0f,%.0f)  expected=(%.0f,%.0f)  drift=(dx=%.0f,dz=%.0f)",
+offset.x,offset.z,expected_x,expected_z,
+offset.x-expected_x,offset.z-expected_z))
+end
 local coordinate=self.coordinate
 or COORDINATE:New(offset.x,offset.MSL,offset.z)
 coordinate=coordinate:UpdateFromVec3({x=offset.x,y=offset.MSL,z=offset.z})
 self.coordinate=coordinate
 local scan_radius=math.max(a,b)
-local heading=unit:GetHeading()
 if self.debugunitsearch then
 local searchzone=self.searchzone
 or ZONE_RADIUS:New("TARS Debug",coordinate:GetVec2(),scan_radius)
@@ -130630,10 +131044,10 @@ else
 MESSAGE:New(string.format("Params OK | a=%.0fm b=%.0fm shift=%.0fm",a,b,center_shift),9,"PARAM"):ToUnit(unit)
 end
 end
-local ScannedUnits=self.Callback.detectUnits and coordinate:ScanUnits(scan_radius)or nil
-local ScannedStatics=self.Callback.detectStatics and coordinate:ScanStatics(scan_radius)or nil
 local targetList={}
 if alt>params.minAlt and alt<params.maxAlt and isFlat then
+local ScannedUnits=self.Callback.detectUnits and coordinate:ScanUnits(scan_radius)or nil
+local ScannedStatics=self.Callback.detectStatics and coordinate:ScanStatics(scan_radius)or nil
 for _,u in pairs(ScannedUnits and ScannedUnits.Set or{})do
 if self:_ValidateObjectFound(u)then
 local uv=u:GetVec3()
@@ -130719,9 +131133,14 @@ end
 return false
 end
 function TARS:_GetUnitFromPlayerName(playerName)
-local data=TARS.groundMenus[playerName]
+local data=self.groundMenus[playerName]
 if not data or not data.unitName then return nil end
 return UNIT:FindByName(data.unitName)
+end
+function TARS:_MatchRecoNameFilter(name)
+if not self.recoNameFilter.enabled then return true end
+local kw=string.lower(self.recoNameFilter.keyword or"")
+return string.find(string.lower(name or""),kw,1,true)~=nil
 end
 function TARS:_CbValidate(playerName)
 local u=self:_GetUnitFromPlayerName(playerName)
@@ -130757,28 +131176,25 @@ else self:_MsgUnit(self:_Txt("TARS_FILM_NO_CAPTURE"),4,playerName)end
 end
 function TARS:CreateInstance(unit)
 self:T(self.lid.."CreateInstance")
-local inst=TARS_SESSION:New(unit,self)
+local inst=TARS_SESSION:New(unit,self,true)
 self.instances[inst.objectName]=inst
 return inst
 end
 function TARS:CheckIfRecon(unit)
 if not unit then return false end
 local typeName=unit:GetTypeName()
-if not TARS.reconTypes[typeName]then return false end
-if TARS.recoNameFilter.enabled then
+if not self.reconTypes[typeName]then return false end
 local grp=unit:GetGroup()
-local name=(grp and grp:GetName())or unit:GetName()or""
-if not string.find(string.lower(name),string.lower(TARS.recoNameFilter.keyword))then
+if not self:_MatchRecoNameFilter((grp and grp:GetName())or unit:GetName())then
 return false
 end
-end
-if not TARS.parameters[typeName]then return false end
+if not self.parameters[typeName]then return false end
 local ammo=unit:GetAmmo()
 if type(ammo)~="table"then return true end
 for _,w in ipairs(ammo)do
 if w and w.desc then
 local name=w.desc.displayName or w.desc.typeName or w.desc.name
-if name and not TARS.allowedAmmo[name]then
+if name and not self.allowedAmmo[name]then
 return false,name
 end
 end
@@ -130797,21 +131213,18 @@ or self:_Txt("TARS_VALID_AIRBORNE")
 self:_MsgUnit(msg,5,unit:GetPlayerName()or unit:GetName())
 return
 end
-if self.recoNameFilter.enabled then
 local grp=unit:GetGroup()
-local groupName=grp and grp:GetName()or""
-if not string.find(string.lower(groupName),string.lower(self.recoNameFilter.keyword))then
+if not self:_MatchRecoNameFilter(grp and grp:GetName()or"")then
 self:_MsgUnit(
 self:_Txt("TARS_VALID_GROUP_FILTER",self.recoNameFilter.keyword),
 10,unit:GetPlayerName()or unit:GetName(),true)
 return
 end
-end
 local playerName=unit:GetPlayerName()or unit:GetName()
 local reconOk,refusedWeapon=self:CheckIfRecon(unit)
-TARS.groundMenus[playerName]=TARS.groundMenus[playerName]or{}
-TARS.groundMenus[playerName].approved=reconOk
-TARS.groundMenus[playerName].playerName=playerName
+self.groundMenus[playerName]=self.groundMenus[playerName]or{}
+self.groundMenus[playerName].approved=reconOk
+self.groundMenus[playerName].playerName=playerName
 if reconOk then
 self:T("VALIDATE OK — "..unit:GetName().." / "..tostring(playerName))
 self:_MenuRemoveValidation(playerName)
@@ -130862,6 +131275,10 @@ instance.filmExhausted
 and self:_Txt("TARS_FILM_EXHAUSTED")
 or self:_Txt("TARS_FILM_STOP"),
 8,instance.playerName)
+if instance.unit and instance.unit:IsAlive()and not instance.unit:InAir(false)then
+instance.wasCapturing=false
+self:_ScheduleDebrief(instance)
+end
 end
 function TARS:StandbyCapture(instance)
 if not instance then return end
@@ -130883,7 +131300,7 @@ or self:_Txt("TARS_FILM_RESUME_MANUAL"),
 end
 function TARS:ShowPlatformInfo(instance)
 if not instance or not instance.unit or not instance.unit:IsAlive()then return end
-local params=TARS.parameters[instance.type]
+local params=self.parameters[instance.type]
 if not params then return end
 local msg=self:_Txt("TARS_PLATFORM_INFO").."\n"
 ..self:_Txt("TARS_PLATFORM_LABEL").." : "..params.name.."\n"
@@ -130900,13 +131317,11 @@ local hPa=UTILS.Round(c:GetPressure(),2)
 local inHg=UTILS.Round(hPa*0.02953,2)
 local text=string.format(
 "%.4f, %.4f | %.2f hPa / %.2f inHg\nTYPE: %s  STATUS: %s",
-lat,lon,hPa,inHg,snap.type,TARS.life2text(snap.life))
+lat,lon,hPa,inHg,tostring(snap.type),TARS.life2text(snap.life))
 local markTable=(coa==1)and self.marks.red or self.marks.blue
-local counter=(coa==1)and self.redMarkCount or self.blueMarkCount
+local counter=UTILS.GetMarkID()
 trigger.action.markToCoalition(counter,text,snap.point,coa,true)
 markTable[snap.name]=counter
-if coa==1 then self.redMarkCount=self.redMarkCount+1
-else self.blueMarkCount=self.blueMarkCount+1 end
 local out=true
 if self.OnBeforeDataProcessing then out=self:OnBeforeDataProcessing(snap)end
 if out==true and self.OnAfterDataProcessing then self:OnAfterDataProcessing(snap)end
@@ -130924,31 +131339,37 @@ return
 end
 local count=instance:ReturnReconTargets()
 instance:I("DEBRIEF — targets="..count.." player="..tostring(instance.playerName))
-if TARS.mooseScoring and count>0 and TARS.scoring then
-local pts=count*TARS.valueScoring
-local mooseUnit=UNIT:FindByName(instance.objectName)
-if mooseUnit and mooseUnit:IsAlive()then
-TARS.scoring:_AddPlayerFromUnit(mooseUnit)
-TARS.scoring:AddGoalScore(mooseUnit,
+if count>0 then
+if self.mooseScoring then
+if self.scoring then
+local pts=count*self.valueScoring
+self.scoring:_AddPlayerFromUnit(unit)
+self.scoring:AddGoalScore(unit,
 string.format("RECCE_%s_T%d",instance.objectName,math.floor(timer.getTime())),
 string.format("[TARS] %d target(s) captured +%d pts",count,pts),pts)
 self:_MsgUnit(self:_Txt("TARS_DEBRIEF_TARGETS",count,pts),8,instance.playerName,true)
 end
 else
 local pts=math.ceil(count/4)
-self:_AddUserPoints(instance.playerName,pts)
+if self:_AddUserPoints(instance.playerName,pts)then
 self:_MsgUnit(self:_Txt("TARS_DEBRIEF_CREDITS",pts),8,instance.playerName)
 end
+end
+end
 self:_MsgCoalition(
-self:_Txt("TARS_DEBRIEF_COALITION",unit:GetPlayerName(),count),
+self:_Txt("TARS_DEBRIEF_COALITION",tostring(instance.playerName or unit:GetPlayerName()),count),
 8,instance.coa)
 instance:I("SESSION RESET")
+if instance.playerName and self.groundMenus[instance.playerName]then
+self.groundMenus[instance.playerName].approved=false
+end
 instance:SetObjectParams(unit)
 end
 function TARS:RemoveUnusedMarks(_,time)
 local function sweep(markTable)
 for unitName,markID in next,markTable do
-local u=UNIT:FindByName(unitName)
+local snap=self.detectedTargets[unitName]
+local u=(snap and snap.unit)or UNIT:FindByName(unitName)or STATIC:FindByName(unitName,false)
 if not u or not u:IsAlive()then
 trigger.action.removeMark(markID)
 markTable[unitName]=nil
@@ -130962,12 +131383,14 @@ return time+120
 end
 function TARS:IsNearAlliedBase(unit)
 if self.debug then return true end
+if not(unit and unit:IsAlive())then return false end
 local pos=unit:GetCoordinate()
-local _,distance=pos:GetClosestAirbase(nil,unit:GetCoalition())
-return distance<TARS.landingDistance
+local base,distance=pos:GetClosestAirbase(nil,unit:GetCoalition())
+if not(base and distance)then return false end
+return distance<self.landingDistance
 end
 function TARS:_MenuAddValidation(playerName)
-local d=TARS.groundMenus[playerName]
+local d=self.groundMenus[playerName]
 if not d or not d.menuHandle or d.itemValidate then return end
 local grp=d.group
 local label=self:_Txt("TARS_MENU_VALIDATE")
@@ -130978,7 +131401,7 @@ d.menuHandle:RefreshAndOrderByTag()
 self:T(self.lid.."MENU +validate — "..tostring(playerName))
 end
 function TARS:_MenuRemoveValidation(playerName)
-local d=TARS.groundMenus[playerName]
+local d=self.groundMenus[playerName]
 if not d or not d.itemValidate then return end
 d.itemValidate:Remove()
 d.itemValidate=nil
@@ -130986,7 +131409,7 @@ d.menuHandle:RefreshAndOrderByTag()
 self:T(self.lid.."MENU -validate — "..tostring(playerName))
 end
 function TARS:_MenuAddFilmControls(playerName)
-local d=TARS.groundMenus[playerName]
+local d=self.groundMenus[playerName]
 if not d or not d.menuHandle or d.itemStart then return end
 local grp=d.group
 d.itemStart=MENU_GROUP_COMMAND:New(grp,self:_Txt("TARS_MENU_START"),
@@ -131002,7 +131425,7 @@ d.menuHandle:RefreshAndOrderByTag()
 self:T(self.lid.."MENU +film controls — "..tostring(playerName))
 end
 function TARS:_MenuRemoveFilmControls(playerName)
-local d=TARS.groundMenus[playerName]
+local d=self.groundMenus[playerName]
 if not d then return end
 if d.itemStart then d.itemStart:Remove();d.itemStart=nil end
 if d.itemStb then d.itemStb:Remove();d.itemStb=nil end
@@ -131014,24 +131437,20 @@ function TARS:AddBaseMenu(unit,playerName)
 self:T(self.lid.."AddBaseMenu — "..unit:GetName()
 .." / "..tostring(playerName))
 local typeName=unit:GetTypeName()
-if not TARS.reconTypes[typeName]then return end
+if not self.reconTypes[typeName]then return end
 local grp=unit:GetGroup()
 if not grp then return end
-if TARS.recoNameFilter.enabled then
-local groupName=grp:GetName()or""
-if not string.find(string.lower(groupName),
-string.lower(TARS.recoNameFilter.keyword))then
+if not self:_MatchRecoNameFilter(grp:GetName()or"")then
 return
-end
 end
 local groupID=grp:GetID()
 local unitName=unit:GetName()
-local existing=TARS.groundMenus[playerName]
+local existing=self.groundMenus[playerName]
 if existing and existing.menuHandle then
 if existing.groupID~=groupID then
 self:T(self.lid.."AddBaseMenu — group changed, rebuilding")
 existing.menuHandle:Remove()
-TARS.groundMenus[playerName]=nil
+self.groundMenus[playerName]=nil
 else
 if existing.unitName~=unitName then
 existing.unitName=unitName
@@ -131048,7 +131467,7 @@ subMenu.MenuTag=-1
 local itemInfo=MENU_GROUP_COMMAND:New(grp,self:_Txt("TARS_MENU_INFO"),
 subMenu,TARS._CbInfo,self,playerName)
 itemInfo.MenuTag=0
-TARS.groundMenus[playerName]={
+self.groundMenus[playerName]={
 menuHandle=subMenu,
 itemValidate=nil,
 itemInfo=itemInfo,
@@ -131066,11 +131485,11 @@ self:T(self.lid.."MENU created — "..tostring(playerName)
 .." group="..grp:GetName())
 end
 function TARS:RemoveGroundMenu(playerName)
-local data=TARS.groundMenus[playerName]
+local data=self.groundMenus[playerName]
 if not data or not data.menuHandle then return end
 data.menuHandle:Remove()
 self:T(self.lid.."MENU removed — "..tostring(playerName))
-TARS.groundMenus[playerName]=nil
+self.groundMenus[playerName]=nil
 end
 function TARS:_OnEventBirth(EventData)
 self:T(self.lid.."OnEventBirth")
@@ -131103,7 +131522,9 @@ local unit=EventData.IniUnit
 if not unit then return end
 local name=unit:GetName()
 local playerName=EventData.IniPlayerName
-if TARS.groundMenus[playerName]then self:RemoveGroundMenu(playerName)end
+if playerName and self.groundMenus[playerName]then self:RemoveGroundMenu(playerName)end
+local inst=self.instances[name]
+if inst then inst:Delete()end
 if self.detectedTargets[name]then
 local markID=self.marks.blue[name]or self.marks.red[name]
 if markID then trigger.action.removeMark(markID)end
@@ -131116,7 +131537,9 @@ function TARS:_OnEventPlayerLeaveUnit(EventData)
 local unit=EventData.IniUnit
 if not unit then return end
 local playerName=EventData.IniPlayerName
-if TARS.groundMenus[playerName]then self:RemoveGroundMenu(playerName)end
+if playerName and self.groundMenus[playerName]then self:RemoveGroundMenu(playerName)end
+local inst=self.instances[unit:GetName()]
+if inst then inst:Delete()end
 end
 function TARS:_OnEventTakeOff(EventData)
 self:T(self.lid.."_OnEventTakeOff")
@@ -131158,7 +131581,15 @@ return
 end
 local playerName=EventData.IniPlayerName
 if playerName==nil then return end
-local groundData=TARS.groundMenus[playerName]
+if instance and instance.sessionEnded and next(instance.targetList or{})~=nil then
+instance:SetObjectParamsLight(unit)
+instance.landingScheduled=false
+instance.debriefID=(instance.debriefID or 0)+1
+instance.lastTakeoffTime=now
+self:_MsgUnit(self:_Txt("TARS_SESSION_ENDED"),8,instance.playerName)
+return
+end
+local groundData=self.groundMenus[playerName]
 if not(groundData and groundData.approved)then return end
 local reconOk,refused=self:CheckIfRecon(unit)
 if not reconOk then
@@ -131166,8 +131597,8 @@ local msg=self:_Txt("TARS_LOADOUT_BAD")
 if refused then
 msg=msg.."\n"..self:_Txt("TARS_VALID_REFUSED_AMMO",refused)
 end
-if TARS.groundMenus[playerName]then
-TARS.groundMenus[playerName].approved=false
+if self.groundMenus[playerName]then
+self.groundMenus[playerName].approved=false
 end
 self:_MsgUnit(msg,10,playerName)
 return
@@ -131175,7 +131606,7 @@ end
 if not instance then
 instance=self:CreateInstance(unit)
 else
-instance:SetObjectParams(unit)
+instance:SetObjectParams(unit,true)
 end
 instance.lastTakeoffTime=now
 self:_MenuAddFilmControls(playerName)
@@ -131200,35 +131631,46 @@ self:_MsgUnit(self:_Txt("TARS_FILM_STB_LAND"),5,instance.playerName)
 return
 end
 if not(instance and instance.sessionEnded)then return end
-if instance.landingScheduled then return end
-if not TARS.reconTypes[unit:GetTypeName()]then return end
+if not self.reconTypes[unit:GetTypeName()]then return end
+self:_ScheduleDebrief(instance)
+end
+function TARS:_ScheduleDebrief(instance)
+if not instance or instance.landingScheduled then return end
+local unit=instance.unit
+if not(unit and unit:IsAlive())then return end
 if not self:IsNearAlliedBase(unit)then
 self:_MsgUnit(self:_Txt("TARS_NOT_AT_BASE"),10,instance.playerName)
 return
 end
 instance.landingScheduled=true
+instance.debriefID=(instance.debriefID or 0)+1
+local debriefID=instance.debriefID
 local landTime=timer.getTime()
 local inst=instance
-local msgTime=TARS.debriefDelay*0.98
+local msgTime=self.debriefDelay*0.98
 self:_MenuRemoveFilmControls(instance.playerName)
 timer.scheduleFunction(function()
+if inst.debriefID~=debriefID then return end
 if inst.unit:IsAlive()and not inst.unit:InAir(false)then
-self:_MsgUnit(self:_Txt("TARS_LAND_VALIDATED"),10,instance.playerName)
+self:_MsgUnit(self:_Txt("TARS_LAND_VALIDATED"),10,inst.playerName)
 self:_MsgUnit(
-self:_Txt("TARS_LAND_VALIDATED_TIME",TARS.debriefDelay),
+self:_Txt("TARS_LAND_VALIDATED_TIME",self.debriefDelay),
 msgTime,inst.playerName)
-inst:I("Landing validated — debrief in "..TARS.debriefDelay.."s")
+inst:I("Landing validated — debrief in "..self.debriefDelay.."s")
 end
-end,nil,landTime+TARS.landingDelay)
+end,nil,landTime+self.landingDelay)
 timer.scheduleFunction(function()
+if inst.debriefID~=debriefID then return end
 self:ProcessLanding(inst)
-end,nil,landTime+TARS.landingDelay+TARS.debriefDelay)
+end,nil,landTime+self.landingDelay+self.debriefDelay)
 end
-function TARS:New(locale)
+function TARS:New(locale,Scoring)
 local self=BASE:Inherit(self,BASE:New())
 self.lid="TARS "..TARS.version.." | "
-if TARS.mooseScoring then
-TARS.scoring=SCORING:New("TARS Scoring")
+if Scoring then
+self.scoring=Scoring
+elseif self.mooseScoring then
+self.scoring=SCORING:New("TARS Scoring")
 end
 self:HandleEvent(EVENTS.Birth,self._OnEventBirth)
 self:HandleEvent(EVENTS.EngineStartup,self._OnEventEngineStartup)
@@ -131257,6 +131699,11 @@ end
 function TARS:SetSRSPiperSpeaker(Speaker)
 self:T(self.lid.."SetSRSPiperSpeaker "..tostring(Speaker))
 self.SRSSpeaker=Speaker
+if _MESSAGESRS and _MESSAGESRS.MSRS and _MESSAGESRS.MSRS.SetSpeakerPiper then
+_MESSAGESRS.MSRS:SetSpeakerPiper(Speaker)
+else
+self:E(self.lid.."SetSRSPiperSpeaker: call SetSRS() first!")
+end
 return self
 end
 function TARS:OnBeforeDataProcessing(TargetSnap)

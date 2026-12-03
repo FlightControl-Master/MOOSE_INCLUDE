@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-11-28T14:17:45+01:00-25e00e88bc9ec8f7cec03f7bbeef6fcaab414df2 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-03T18:25:13+01:00-a4910a5937eecbf9b2f0eb550d44826e837faf8f ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -3100,6 +3100,35 @@ end
 -- @return #number Mass in lbs.
 UTILS.kg2lbs = function( kg )
   return kg * 2.20462
+end
+
+--- Convert a latitude or longitude in degrees, minutes, and seconds (DMS) to decimal degrees (DD).
+-- The expected format is `[sign]D°M'S"[hemisphere]`, for example `42° 24' 14.3"N`, `-043°15'00"` or the output of @{#UTILS.tostringLL}.
+-- The colon format `[sign]D:M:S[hemisphere]`, for example `41:51:00N` or `041:47:58 E`, is accepted as well.
+-- Spaces between the parts are optional and seconds may have decimals. Use either a leading sign or a trailing hemisphere letter (N, S, E, W, also lowercase), not both.
+-- @param #string DMS The coordinate in DMS.
+-- @return #number The coordinate in decimal degrees. South and West are negative.
+function UTILS.LLDMSstringToDD(DMS)
+
+  -- Captures: sign, degrees, minutes, seconds, hemisphere.
+  local sign, degrees, minutes, seconds, hemisphere=DMS:match(
+    [[^%s*([+-]?)(%d+)%s*°%s*(%d+)%s*'%s*(%d+%.?%d*)%s*"%s*([NSEWnsew]?)%s*$]])
+
+  -- Colon format.
+  if not degrees then
+    sign, degrees, minutes, seconds, hemisphere=DMS:match(
+      [[^%s*([+-]?)(%d+):(%d+):(%d+%.?%d*)%s*([NSEWnsew]?)%s*$]])
+  end
+  assert(degrees and (sign=="" or hemisphere==""), string.format("UTILS.LLDMSstringToDD: Expected a DMS coordinate with an optional sign or hemisphere suffix, got %s.", tostring(DMS)))
+
+  local angle=tonumber(degrees)+tonumber(minutes)/60+tonumber(seconds)/3600
+
+  hemisphere=hemisphere:upper()
+  if sign=="-" or hemisphere=="S" or hemisphere=="W" then
+    angle=-angle
+  end
+
+  return angle
 end
 
 --[[acc:
@@ -8495,6 +8524,24 @@ end
 
 -- Date: April 2022
 
+--- [Internal] Calls a condition function with its arguments followed by the object.
+-- @param #function Function The condition function.
+-- @param #table FunctionArguments (Optional) Arguments passed to the function before the object.
+-- @param #table Object The object passed as last argument.
+-- @return #boolean The result of the condition function.
+local function _CallConditionFunction( Function, FunctionArguments, Object )
+  local Arguments = {}
+  local n = 0
+  if FunctionArguments then
+    n = FunctionArguments.n or #FunctionArguments
+    for i = 1, n do
+      Arguments[i] = FunctionArguments[i]
+    end
+  end
+  Arguments[n + 1] = Object
+  return Function( unpack( Arguments, 1, n + 1 ) )
+end
+
 do
 --- FIFO class.
 -- @type FIFO
@@ -8811,7 +8858,7 @@ function FIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
       local Object = ObjectData.data
         self:T( {Object} )
         if Function then
-          if Function( unpack( FunctionArguments or {} ), Object ) == true then
+          if _CallConditionFunction( Function, FunctionArguments, Object ) == true then
             IteratorFunction( Object, unpack( Arg ) )
           end
         else
@@ -9214,7 +9261,7 @@ function LIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
       local Object = ObjectData.data
         self:T( {Object} )
         if Function then
-          if Function( unpack( FunctionArguments or {} ), Object ) == true then
+          if _CallConditionFunction( Function, FunctionArguments, Object ) == true then
             IteratorFunction( Object, unpack( Arg ) )
           end
         else
@@ -9476,9 +9523,10 @@ local _ClassID = 0
 --- Base class of everything
 -- @type BASE
 -- @field #string ClassName The name of the class.
--- @field #number ClassID The ID number of the class.
--- @field #string ClassNameAndID The name of the class concatenated with the ID number of the class.
--- @field Core.Scheduler#SCHEDULER Scheduler The scheduler object.
+-- @field #number ClassID The ID number of the object. Each object created with @{#BASE.New}() gets the next number.
+-- @field #table States States stored with @{#BASE.SetState}(), indexed by the class name and ID of the given object.
+-- @field #table Properties Properties stored with @{#BASE.SetProperty}().
+-- @field Core.Scheduler#SCHEDULER Scheduler The scheduler object used by @{#BASE.ScheduleOnce}() and @{#BASE.ScheduleRepeat}(). Created on first use.
 
 --- BASE class
 --
@@ -9506,10 +9554,10 @@ local _ClassID = 0
 --
 --     local Object1 = "Object1"
 --     local Object2 = 3
---     local Object3 = { Object 1, Object 2 }
+--     local Object3 = { Object1, Object2 }
 --     self:E( { Object1, Object2, Object3 } )
 --
--- Results with the text [1]={[1]="Object",[2]=3,[3]={[1]="Object",[2]=3}} in the dcs.log.
+-- The log entry contains the two values and the nested table.
 --
 --     local SpawnObject = SPAWN:New( "Plane" )
 --     local GroupObject = GROUP:FindByName( "Group" )
@@ -9521,11 +9569,12 @@ local _ClassID = 0
 --
 -- ## 2.1. Tracing methods categories.
 --
--- There are basically 3 types of tracing methods available:
+-- There are basically 4 types of tracing methods available:
 --
---   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. An F is indicated at column 44 in the DCS.log file.
---   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. A T is indicated at column 44 in the DCS.log file.
---   * @{#BASE.E}: Used to always trace information giving optional variables or parameters. An E is indicated at column 44 in the DCS.log file.
+--   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The log line is marked with "/F:" after the line numbers.
+--   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The log line is marked with "/T:".
+--   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry has an `E:` marker.
+--   * @{#BASE.I}() logs information independently of the trace settings. The entry has an `I:` marker.
 --
 -- ## 2.2 Tracing levels.
 --
@@ -9543,15 +9592,29 @@ local _ClassID = 0
 --
 -- Tracing can be activated in several ways:
 --
---   * Switch tracing on or off through the @{#BASE.TraceOnOff}() method.
+--   * Switch tracing on or off through the @{#BASE.TraceOn}(), @{#BASE.TraceOff}() or @{#BASE.TraceOnOff}() methods.
 --   * Activate all tracing through the @{#BASE.TraceAll}() method.
---   * Activate only the tracing of a certain class (name) through the @{#BASE.TraceClass}() method.
---   * Activate only the tracing of a certain method of a certain class through the @{#BASE.TraceClassMethod}() method.
---   * Activate only the tracing of a certain level through the @{#BASE.TraceLevel}() method.
+--   * Select all methods of a class through @{#BASE.TraceClass}().
+--   * Select a method of a class through @{#BASE.TraceClassMethod}().
+--   * Set the highest trace level through the @{#BASE.TraceLevel}() method. Level 2 also enables level 1, level 3 enables all levels.
+--
+-- F and T methods only write to the log when tracing is switched on **and** @{#BASE.TraceAll}(), @{#BASE.TraceClass}() or
+-- @{#BASE.TraceClassMethod}() selects the object. Tracing also needs the Lua debug library (BASE.Debug).
+-- E and I methods always write to the log.
+--
+--     BASE:TraceOn()
+--     BASE:TraceLevel( 2 )
+--     BASE:TraceClass( "SPAWN" )
 --
 -- ## 2.4. Check if tracing is on.
 --
--- The method @{#BASE.IsTrace}() will validate if tracing is activated or not.
+-- @{#BASE.IsTrace}() checks whether tracing is enabled and a filter selects the object's class or one of its methods.
+-- Individual F and T calls still follow the method filter and trace level.
+--
+-- ## 2.5. Debug flag of derived classes.
+--
+-- The Lua debug library lives on `BASE.Debug`. When @{#BASE.New}() copies the BASE class itself, it leaves out that reference.
+-- Derived classes can define their own `Debug` flag, for example `Debug = false` in the class table.
 --
 -- # 3. DCS simulator Event Handling.
 --
@@ -9566,6 +9629,9 @@ local _ClassID = 0
 --
 --   * @{#BASE.HandleEvent}(): Subscribe to a DCS Event.
 --   * @{#BASE.UnHandleEvent}(): Unsubscribe from a DCS Event.
+--   * @{#BASE.EventRemoveAll}(): Unsubscribe from all DCS Events.
+--
+-- If no event function is given to @{#BASE.HandleEvent}(), the event calls the method named after the event, e.g. `OnEventDead` for EVENTS.Dead.
 --
 -- ## 3.2. Event Handling of DCS Events.
 --
@@ -9607,28 +9673,51 @@ local _ClassID = 0
 --   * @{#BASE.GetClassID}(): Gets the ID (number) of the object. Each object created is assigned a number, that is incremented by one.
 --   * @{#BASE.GetClassName}(): Gets the name of the object, which is the name of the class the object was instantiated from.
 --   * @{#BASE.GetClassNameAndID}(): Gets the name and ID of the object.
+--   * @{#BASE.IsInstanceOf}(): Checks if the object is an instance of a class or of a class derived from it.
 --
 -- # 5. All objects derived from BASE can have "States".
 --
 -- A mechanism is in place in MOOSE, that allows to let the objects administer **states**.
--- States are essentially properties of objects, which are identified by a **Key** and a **Value**.
+-- States are values, which are identified by a **Key**, that one object keeps about another object.
 --
--- The method @{#BASE.SetState}() can be used to set a Value with a reference Key to the object.
--- To **read or retrieve** a state Value based on a Key, use the @{#BASE.GetState} method.
+-- The method @{#BASE.SetState}() can be used to set a Value with a reference Key for a given object.
+-- To **read or retrieve** a state Value based on a Key, use the @{#BASE.GetState} method. It returns nil if no value is stored.
+-- Use @{#BASE.ClearState}() to remove a value.
 --
--- These two methods provide a very handy way to keep state at long lasting processes.
--- Values can be stored within the objects, and later retrieved or changed when needed.
--- There is one other important thing to note, the @{#BASE.SetState}() and @{#BASE.GetState} methods
--- receive as the **first parameter the object for which the state needs to be set**.
--- Thus, if the state is to be set for the same object as the object for which the method is used, then provide the same
--- object name to the method.
+-- The @{#BASE.SetState}() and @{#BASE.GetState} methods receive as the **first parameter the object the state is about**.
+-- The values are stored in the object on which the method is called, indexed by the class name and ID of the given object.
+-- They are not removed when the given object is destroyed or garbage collected.
 --
--- # 6. Inheritance.
+--     -- Keep a state per client in this object.
+--     self:SetState( Client, "Taxi", false )
+--     local Taxi = self:GetState( Client, "Taxi" ) -- false
+--     self:ClearState( Client, "Taxi" )
+--     local ClearedTaxi = self:GetState( Client, "Taxi" ) -- nil
+--
+-- # 6. Properties.
+--
+-- Simple key/value properties of the object itself can be stored with @{#BASE.SetProperty}() and read with
+-- @{#BASE.GetProperty}() or @{#BASE.GetProperties}().
+--
+-- # 7. Scheduling.
+--
+--   * @{#BASE.ScheduleOnce}(): Calls a function once after a delay.
+--   * @{#BASE.ScheduleRepeat}(): Calls a function repeatedly.
+--   * @{#BASE.ScheduleStop}(): Stops a schedule of the object.
+--
+-- The schedules start immediately. The function is called **without** the object as first argument.
+-- Pass the object explicitly if needed:
+--
+--     self:ScheduleOnce( 5, MYCLASS.Stop, self )
+--
+-- # 8. Inheritance.
 --
 -- The following methods are available to implement inheritance
 --
+--   * @{#BASE.New}: Creates a new object as a deep copy of the class with a new ClassID.
 --   * @{#BASE.Inherit}: Inherits from a class.
 --   * @{#BASE.GetParent}: Returns the parent object from the object it is handling, or nil if there is no parent object.
+--   * @{#BASE.IsInstanceOf}: Checks if the object is an instance of a class.
 --
 -- ===
 --
@@ -9653,6 +9742,10 @@ BASE._ = {
 
 --- BASE constructor.
 --
+-- Creates a new object as a deep copy of the table the method is called on and assigns the next ClassID.
+-- When the BASE class itself is copied, its class-level fields Debug (the Lua debug library) and Scheduler are left out.
+-- When the method is called on a derived class or instance, its own Debug and Scheduler fields are copied along with its other fields.
+--
 -- This is an example how to use the BASE:New() constructor in a new class definition when inheriting from BASE.
 --
 --     function EVENT:New()
@@ -9661,28 +9754,37 @@ BASE._ = {
 --     end
 --
 -- @param #BASE self
--- @return #BASE
+-- @return #BASE The new object.
 function BASE:New()
-  --local self = UTILS.DeepCopy( self ) -- Create a new self instance
-  local self = UTILS.DeepCopy(self)
+
+  -- Copy the fields into the new instance. When copying the BASE class itself, Debug (the Lua debug library) and
+  -- Scheduler (set by a static BASE:ScheduleOnce() or BASE:ScheduleRepeat() call) are class-level references and
+  -- are not copied. Otherwise every object would carry its own copy and inherit a truthy self.Debug.
+  -- A derived class or instance that reaches this method keeps its own Debug and Scheduler fields.
+  local Fields = self
+  if rawequal( self, BASE ) then
+    Fields = {}
+    for Key, Value in pairs( self ) do
+      if Key ~= "Debug" and Key ~= "Scheduler" then
+        Fields[Key] = Value
+      end
+    end
+  end
+  local self = UTILS.DeepCopy( Fields )
 
   _ClassID = _ClassID + 1
   self.ClassID = _ClassID
-
-  -- This is for "private" methods...
-  -- When a __ is passed to a method as "self", the __index will search for the method on the public method list too!
-  --  if rawget( self, "__" ) then
-  -- setmetatable( self, { __index = self.__ } )
-  --  end
 
   return self
 end
 
 --- This is the worker method to inherit from a parent class.
+-- The Child class table is deep copied. The copy looks up missing fields and methods in Parent through its metatable.
+-- Parent is usually a new object of the parent class, e.g. `BASE:Inherit( self, BASE:New() )`.
 -- @param #BASE self
--- @param Child is the Child class that inherits.
--- @param #BASE Parent is the Parent class that the Child inherits from.
--- @return #BASE Child
+-- @param #table Child The Child class that inherits.
+-- @param #BASE Parent The Parent object that the Child inherits from.
+-- @return #BASE The new Child object.
 function BASE:Inherit( Child, Parent )
 
   -- Create child.
@@ -9720,16 +9822,18 @@ local function getParent( Child )
   return Parent
 end
 
---- This is the worker method to retrieve the Parent class.
--- Note that the Parent class must be passed to call the parent class method.
+--- Get the parent object from the inheritance chain.
+-- To run a parent method on the current instance, call the function with `self` as its first argument.
 --
---     self:GetParent(self):ParentMethod()
+--     local Parent = self:GetParent( self, MYCLASS )
+--     Parent.ParentMethod( self )
 --
 --
 -- @param #BASE self
 -- @param #BASE Child This is the Child class from which the Parent class needs to be retrieved.
--- @param #BASE FromClass (Optional) The class from which to get the parent.
--- @return #BASE
+-- @param #BASE FromClass (Optional) Walk up the chain of Child to this class first and return its parent.
+-- Use this to call a parent method from a method of an intermediate class.
+-- @return #BASE The parent, or nil if there is none.
 function BASE:GetParent( Child, FromClass )
 
   local Parent
@@ -9768,8 +9872,8 @@ end
 --    * ZONE:New( 'some zone' ):IsInstanceOf( 'GROUP' ) will return false
 --
 -- @param #BASE self
--- @param ClassName is the name of the class or the class itself to run the check against
--- @return #boolean
+-- @param ClassName The name of the class (#string, case insensitive) or the class itself to run the check against.
+-- @return #boolean True if the object is an instance of the class or of a class derived from it. False for an invalid parameter.
 function BASE:IsInstanceOf( ClassName )
 
   -- Is className NOT a string ?
@@ -9831,7 +9935,7 @@ end
 
 --- Get the ClassID of the class instance.
 -- @param #BASE self
--- @return #string The ClassID of the class instance.
+-- @return #number The ClassID of the class instance.
 function BASE:GetClassID()
   return self.ClassID
 end
@@ -9846,23 +9950,21 @@ do -- Event Handling
     return _EVENTDISPATCHER
   end
 
-  --- Get the Class @{Core.Event} processing Priority.
-  -- The Event processing Priority is a number from 1 to 10,
-  -- reflecting the order of the classes subscribed to the Event to be processed.
+  --- Get the object's configured event priority.
   -- @param #BASE self
-  -- @return #number The @{Core.Event} processing Priority.
+  -- @return #number The configured priority. Defaults to `5`.
   function BASE:GetEventPriority()
     return self._.EventPriority or 5
   end
 
-  --- Set the Class @{Core.Event} processing Priority.
-  -- The Event processing Priority is a number from 1 to 10,
-  -- reflecting the order of the classes subscribed to the Event to be processed.
+  --- Set the object's event priority for subsequent subscriptions.
+  -- The @{Core.Event} dispatcher processes priorities 1 through 5. Each subscription is stored under the priority in effect when it is registered.
   -- @param #BASE self
-  -- @param #number EventPriority The @{Core.Event} processing Priority.
+  -- @param #number EventPriority Priority used when registering events.
   -- @return #BASE self
   function BASE:SetEventPriority( EventPriority )
     self._.EventPriority = EventPriority
+    return self
   end
 
   --- Remove all subscribed events
@@ -9878,8 +9980,9 @@ do -- Event Handling
   --- Subscribe to a DCS Event.
   -- @param #BASE self
   -- @param Core.Event#EVENTS EventID Event ID.
-  -- @param #function EventFunction (optional) The function to be called when the event occurs for the unit.
-  -- @return #BASE
+  -- @param #function EventFunction (Optional) The function to be called as EventFunction( self, EventData ) when the event occurs.
+  -- If not given, the method named after the event is called, e.g. self:OnEventDead( EventData ).
+  -- @return #BASE self
   function BASE:HandleEvent( EventID, EventFunction )
 
     self:EventDispatcher():OnEventGeneric( EventFunction, self, EventID )
@@ -10028,7 +10131,7 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Occurs when any player assumes direct control of a unit. Note - not Mulitplayer safe. Use PlayerEnterAircraft.
+  --- Occurs when any player assumes direct control of a unit. Note - not multiplayer safe. Use PlayerEnterAircraft.
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
   -- initiator : The unit that is being taken control of. 
   -- @function [parent=#BASE] OnEventPlayerEnterUnit
@@ -10104,13 +10207,6 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Occurs when any modification to the "Score" as seen on the debrief menu would occur.
-  -- There is no information on what values the score was changed to. Event is likely similar to player_comment in this regard.
-  -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
-  -- @function [parent=#BASE] OnEventScore
-  -- @param #BASE self
-  -- @param Core.Event#EVENTDATA EventData The EventData structure.
-
   --- Occurs when the game thinks an object is destroyed.
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
   -- 
@@ -10120,7 +10216,7 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Occurs shortly after the landing animation of an ejected pilot touching the ground and standing up. Event does not occur if the pilot lands in the water and sub combs to Davey Jones Locker.
+  --- Occurs shortly after the landing animation of an ejected pilot touching the ground and standing up. Event does not occur if the pilot lands in the water and succumbs to Davy Jones' Locker.
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
   -- 
   -- * initiator: Static object representing the ejected pilot. Place : Aircraft that the pilot ejected from.
@@ -10143,9 +10239,9 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Weapon add. Fires when entering a mission per pylon with the name of the weapon (double pylons not counted, infinite wep reload not counted.
+  --- Weapon add. Fires when entering a mission per pylon with the name of the weapon (double pylons not counted, infinite weapon reload not counted).
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
-  -- @function [parent=#BASE] OnEventParatrooperLanding
+  -- @function [parent=#BASE] OnEventWeaponAdd
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
@@ -10182,25 +10278,25 @@ do -- Event Handling
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
   --- Occurs when a player creates a dynamic cargo object from the F8 ground crew menu.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventNewDynamicCargo
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
     --- Occurs when a player loads a dynamic cargo object with the F8 ground crew menu into a helo.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventDynamicCargoLoaded
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
   --- Occurs when a player unloads a dynamic cargo object with the F8 ground crew menu from a helo.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventDynamicCargoUnloaded
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
   --- Occurs when a dynamic cargo crate is removed.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventDynamicCargoRemoved
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
@@ -10212,8 +10308,8 @@ end
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
 -- @param #string IniUnitName The initiating unit name.
--- @param place
--- @param subplace
+-- @param DCS#Airbase place (Optional) The airbase, FARP or ship where the object was born.
+-- @param #number subplace (Optional) The subplace.
 function BASE:CreateEventBirth( EventTime, Initiator, IniUnitName, place, subplace )
   self:F( { EventTime, Initiator, IniUnitName, place, subplace } )
 
@@ -10233,6 +10329,7 @@ end
 -- @param #BASE self
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
+-- @param #number IniObjectCategory (Optional) The object category of the initiator.
 function BASE:CreateEventCrash( EventTime, Initiator, IniObjectCategory )
   self:F( { EventTime, Initiator } )
 
@@ -10246,7 +10343,7 @@ function BASE:CreateEventCrash( EventTime, Initiator, IniObjectCategory )
   world.onEvent( Event )
 end
 
---- Creation of a Crash Event.
+--- Creation of a Unit Lost Event.
 -- @param #BASE self
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
@@ -10266,6 +10363,7 @@ end
 -- @param #BASE self
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
+-- @param #number IniObjectCategory (Optional) The object category of the initiator.
 function BASE:CreateEventDead( EventTime, Initiator, IniObjectCategory )
   self:F( { EventTime, Initiator, IniObjectCategory } )
 
@@ -10342,7 +10440,7 @@ end
     world.onEvent( Event )
   end
   
-    --- Creation of a S_EVENT_NEW_DYNAMIC_CARGO event.
+  --- Creation of a S_EVENT_NEW_DYNAMIC_CARGO event.
   -- @param #BASE self
   -- @param Wrapper.DynamicCargo#DYNAMICCARGO DynamicCargo the dynamic cargo object
   function BASE:CreateEventNewDynamicCargo(DynamicCargo)
@@ -10431,52 +10529,42 @@ end
 
 do -- Scheduling
 
-  --- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+  --- Schedule a function call once after a delay. The schedule starts immediately.
+  -- The function is called without the object as first argument. Pass the object explicitly if needed, e.g. `self:ScheduleOnce( 5, MYCLASS.Stop, self )`.
   -- @param #BASE self
-  -- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
-  -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
-  -- @param ... Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
+  -- @param #number Start Delay in seconds before the function is called.
+  -- @param #function SchedulerFunction The function to be called. It receives the optional arguments given after it.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #string The Schedule ID of the planned schedule.
   function BASE:ScheduleOnce( Start, SchedulerFunction, ... )
-  
+
     -- Object name.
-    local ObjectName = "-"
-    ObjectName = self.ClassName .. self.ClassID
-    
+    local ObjectName = self.ClassName .. self.ClassID
+
     -- Debug info.
-    self:F3( { "ScheduleOnce: ", ObjectName,  Start } )
-    
+    self:F3( { "ScheduleOnce: ", ObjectName, Start } )
+
     if not self.Scheduler then
       self.Scheduler = SCHEDULER:New( self )
     end
-  
-    -- FF this was wrong!
-    --[[
-    local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( 
-      self, 
-      SchedulerFunction,
-      { ... },
-      Start,
-      nil,
-      nil,
-      nil
-    )
-    ]]
-    
+
     -- NOTE: MasterObject (first parameter) needs to be nil or it will be the first argument passed to the SchedulerFunction!
-    local ScheduleID = self.Scheduler:Schedule(nil, SchedulerFunction, {...}, Start)
-    
+    -- Trace level 4 points the scheduler trace info to the caller of this method.
+    local ScheduleID = self.Scheduler:Schedule( nil, SchedulerFunction, { ... }, Start, nil, nil, nil, 4 )
+
     return ScheduleID
   end
 
-  --- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+  --- Schedule a repeated function call. The schedule starts immediately.
+  -- The function is called without the object as first argument. Pass the object explicitly if needed.
   -- @param #BASE self
-  -- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
-  -- @param #number Repeat Specifies the interval in seconds when the scheduler will call the event function.
-  -- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
-  -- @param #number Stop Specifies the amount of seconds when the scheduler will be stopped.
-  -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
-  -- @param #table ... Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
+  -- @param #number Start Delay in seconds before the first call.
+  -- @param #number Repeat Interval in seconds between the calls.
+  -- @param #number RandomizeFactor Randomization factor between 0 and 1 to randomize the Repeat interval.
+  -- @param #number Stop (Optional) Time limit in seconds from when the schedule starts. Omit it or use `0` for no time limit.
+  -- The dispatcher checks the limit after each call, so a call that was already scheduled can run after the limit expires.
+  -- @param #function SchedulerFunction The function to be called. It receives the optional arguments given after it.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #string The Schedule ID of the planned schedule.
   function BASE:ScheduleRepeat( Start, Repeat, RandomizeFactor, Stop, SchedulerFunction, ... )
     self:F2( { Start } )
@@ -10521,11 +10609,12 @@ do -- Scheduling
 end
 
 --- Set a state or property of the Object given a Key and a Value.
--- Note that if the Object is destroyed, set to nil, or garbage collected, then the Values and Keys will also be gone.
+-- The values are stored in the calling object, keyed by the class name and ID of the given Object.
+-- They are not removed when the given Object is destroyed or garbage collected. Use @{#BASE.ClearState}() to remove a value.
 -- @param #BASE self
--- @param Object The object that will hold the Value set by the Key.
+-- @param Object The object the state is about. Its class name and ID are used as index.
 -- @param Key The key that is used as a reference of the value. Note that the key can be a #string, but it can also be any other type!
--- @param Value The value to is stored in the object.
+-- @param Value The value to be stored.
 -- @return The Value set. 
 function BASE:SetState( Object, Key, Value )
 
@@ -10538,27 +10627,27 @@ function BASE:SetState( Object, Key, Value )
 end
 
 --- Get a Value given a Key from the Object.
--- Note that if the Object is destroyed, set to nil, or garbage collected, then the Values and Keys will also be gone.
+-- The values are stored in the calling object, keyed by the class name and ID of the given Object.
+-- They are not removed when the given Object is destroyed or garbage collected. Use @{#BASE.ClearState}() to remove a value.
 -- @param #BASE self
--- @param Object The object that holds the Value set by the Key.
+-- @param Object The object the state is about.
 -- @param Key The key that is used to retrieve the value. Note that the key can be a #string, but it can also be any other type!
--- @return The Value retrieved or nil if the Key was not found and thus the Value could not be retrieved.
+-- @return The Value retrieved, or nil if no value is stored for the Key.
 function BASE:GetState( Object, Key )
 
   local ClassNameAndID = Object:GetClassNameAndID()
 
   if self.States[ClassNameAndID] then
-    local Value = self.States[ClassNameAndID][Key] or false
-    return Value
+    return self.States[ClassNameAndID][Key]
   end
 
   return nil
 end
 
---- Clear the state of an object.
+--- Clear a state value that was set for an object.
 -- @param #BASE self
--- @param Object The object that holds the Value set by the Key.
--- @param StateName The key that is should be cleared.
+-- @param Object The object the state is about.
+-- @param StateName The key that should be cleared.
 function BASE:ClearState( Object, StateName )
 
   local ClassNameAndID = Object:GetClassNameAndID()
@@ -10615,13 +10704,10 @@ function BASE:TraceOff()
   self:TraceOnOff( false )
 end
 
---- Set trace on or off
--- Note that when trace is off, no BASE.Debug statement is performed, increasing performance!
--- When Moose is loaded statically, (as one file), tracing is switched off by default.
--- So tracing must be switched on manually in your mission if you are using Moose statically.
--- When moose is loading dynamically (for moose class development), tracing is switched on by default.
+--- Switch F and T tracing on or off. Tracing starts disabled in BASE.
+-- @{#BASE.E}() and @{#BASE.I}() log independently of this switch.
 -- @param #BASE self
--- @param #boolean TraceOnOff Switch the tracing on or off.
+-- @param #boolean TraceOnOff (Optional) Use `false` to disable tracing. Defaults to `true`.
 -- @usage
 --
 --   -- Switch the tracing On
@@ -10640,21 +10726,22 @@ function BASE:TraceOnOff( TraceOnOff )
   end
 end
 
---- Enquires if tracing is on (for the class).
+--- Check whether tracing is enabled for the object.
 -- @param #BASE self
--- @return #boolean
+-- @return #boolean `true` when the Lua debug library is available, tracing is on, and TraceAll, TraceClass, or TraceClassMethod selects the object.
 function BASE:IsTrace()
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  -- Tracing needs the debug library, the global switch (TraceOn) and a class filter or TraceAll.
+  if BASE.Debug and _TraceOnOff == true and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
     return true
   else
     return false
   end
 end
 
---- Set trace level
+--- Set the highest trace level. F and T methods up to this level write to the log.
 -- @param #BASE self
--- @param #number Level
+-- @param #number Level (Optional) Trace level 1, 2, or 3. Defaults to `1`.
 function BASE:TraceLevel( Level )
   _TraceLevel = Level or 1
   self:I( "Tracing level " .. _TraceLevel )
@@ -10662,7 +10749,7 @@ end
 
 --- Trace all methods in MOOSE
 -- @param #BASE self
--- @param #boolean TraceAll true = trace all methods in MOOSE.
+-- @param #boolean TraceAll (Optional) true or nil = trace all methods in MOOSE, false = switch it off.
 function BASE:TraceAll( TraceAll )
 
   if TraceAll == false then
@@ -10678,24 +10765,20 @@ function BASE:TraceAll( TraceAll )
   end
 end
 
---- Set tracing for a class
+--- Set tracing for all methods of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
 -- @param #BASE self
 -- @param #string Class Class name.
 function BASE:TraceClass( Class )
   _TraceClass[Class] = true
-  _TraceClassMethod[Class] = {}
   self:I( "Tracing class " .. Class )
 end
 
---- Set tracing for a specific method of  class
+--- Set tracing for a specific method of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
 -- @param #BASE self
 -- @param #string Class Class name.
 -- @param #string Method Method.
 function BASE:TraceClassMethod( Class, Method )
-  if not _TraceClassMethod[Class] then
-    _TraceClassMethod[Class] = {}
-    _TraceClassMethod[Class].Method = {}
-  end
+  _TraceClassMethod[Class] = _TraceClassMethod[Class] or { Method = {} }
   _TraceClassMethod[Class].Method[Method] = true
   self:I( "Tracing method " .. Method .. " of class " .. Class )
 end
@@ -10713,21 +10796,12 @@ function BASE:_Serialize(Arguments)
   return text
 end
 
------ (Internal) Serialize arguments
----- @param #BASE self
----- @param #table Arguments
----- @return #string Text
---function BASE:_Serialize(Arguments)
---  local text=UTILS.BasicSerialize(Arguments)
---  return text
---end
-
 --- Trace a function call. This function is private.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:_F( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
 
     local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
@@ -10775,9 +10849,7 @@ function BASE:F2( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 2 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -10790,9 +10862,7 @@ function BASE:F3( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 3 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -10801,7 +10871,7 @@ end
 -- @param Arguments A #table or any field.
 function BASE:_T( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
 
     local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
@@ -10849,9 +10919,7 @@ function BASE:T2( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 2 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -10864,9 +10932,7 @@ function BASE:T3( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 3 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -11890,26 +11956,33 @@ end
 
 --- *In order for the light to shine so brightly, the darkness must be present.* -- Francis Bacon
 -- 
--- After attaching a @{#BEACON} to your @{Wrapper.Positionable#POSITIONABLE}, you need to select the right function to activate the kind of beacon you want. 
--- There are two types of BEACONs available : the (aircraft) TACAN Beacon and the general purpose Radio Beacon.
--- Note that in both case, you can set an optional parameter : the `BeaconDuration`. This can be very useful to simulate the battery time if your BEACON is
--- attach to a cargo crate, for example. 
--- 
--- ## Aircraft TACAN Beacon usage
--- 
--- This beacon only works with airborne @{Wrapper.Unit#UNIT} or a @{Wrapper.Group#GROUP}. Use @{#BEACON.ActivateTACAN}() to set the beacon parameters and start the beacon.
--- Use @{#BEACON.StopRadioBeacon}() to stop it.
--- 
--- ## General Purpose Radio Beacon usage
--- 
--- This beacon will work with any @{Wrapper.Positionable#POSITIONABLE}, but **it won't follow the @{Wrapper.Positionable#POSITIONABLE}** ! This means that you should only use it with
--- @{Wrapper.Positionable#POSITIONABLE} that don't move, or move very slowly. Use @{#BEACON.RadioBeacon}() to set the beacon parameters and start the beacon.
--- Use @{#BEACON.StopRadioBeacon}() to stop it.
+-- Obtain a BEACON with @{Wrapper.Positionable#POSITIONABLE.GetBeacon}(). Keep the returned object for later calls because `GetBeacon()` creates a new instance each time.
+--
+-- ## Controller beacons
+--
+-- TACAN, ICLS and Link4 use the controller of a @{Wrapper.Controllable#CONTROLLABLE} that supports the selected system.
+--
+-- * @{#BEACON.ActivateTACAN}() selects the TACAN system for an aircraft or other supported controllable. Stop it with @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateBeacon}() on the controllable.
+-- * @{#BEACON.ActivateICLS}() starts ICLS on a supported aircraft carrier. Stop it with @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateICLS}() on the controllable.
+-- * @{#BEACON.ActivateLink4}() starts Link4 on a supported aircraft carrier. Stop it with @{Wrapper.Controllable#CONTROLLABLE.CommandDeactivateLink4}() on the controllable.
+--
+-- A positive duration schedules a stop in seconds. A duration of `0` or less stops the beacon immediately after activation. Omit the duration to leave the beacon running until stopped.
+-- Reactivating the same system on the same BEACON instance makes the earlier scheduled stop ineffective, even when the new call omits the duration.
+-- The legacy @{#BEACON.AATACAN}() counts as TACAN and shares the scheduled stop with @{#BEACON.ActivateTACAN}().
+--
+-- ## General-purpose radio beacons
+--
+-- @{#BEACON.RadioBeacon}() broadcasts a looped mission audio file from the position of a @{Wrapper.Positionable#POSITIONABLE} at activation.
+-- The transmission stays at that location. A successful start replaces the current transmission of this BEACON.
+-- Use @{#BEACON.StopRadioBeacon}() to stop the transmission manually.
 -- 
 -- @type BEACON
 -- @field #string ClassName Name of the class "BEACON".
--- @field Wrapper.Controllable#CONTROLLABLE Positionable The @{Wrapper.Controllable#CONTROLLABLE} that will receive radio capabilities.
--- @field #number UniqueName Counter to make the unique naming work.
+-- @field Wrapper.Positionable#POSITIONABLE Positionable The source of the beacon. Controller beacons require a supported CONTROLLABLE.
+-- @field #string name Name of the positionable.
+-- @field #string BeaconName Name of the current radio transmission, or `nil` if none is running.
+-- @field #number UniqueName Shared counter used to name radio transmissions.
+-- @field #table StopTokens Token of the latest scheduled stop for each beacon system ("TACAN", "ICLS", "Link4").
 -- @extends Core.Base#BASE
 BEACON = {
   ClassName    = "BEACON",
@@ -11975,8 +12048,8 @@ BEACON.Type={
 -- @field #number VOR Very High Frequency Omni-Directional Range
 -- @field #number ILS_LOCALIZER ILS localizer
 -- @field #number ILS_GLIDESLOPE ILS glide slope.
--- @field #number PRGM_LOCALIZER PRGM localizer.
--- @field #number PRGM_GLIDESLOPE PRGM glide slope.
+-- @field #number PRMG_LOCALIZER PRMG localizer.
+-- @field #number PRMG_GLIDESLOPE PRMG glide slope.
 -- @field #number BROADCAST_STATION Broadcast station.
 -- @field #number VORTAC Radio-based navigational aid for aircraft pilots consisting of a co-located VHF omni-directional range (VOR) beacon and a tactical air navigation system (TACAN) beacon.
 -- @field #number TACAN_AA_MODE_X TACtical Air Navigation for aircraft on X band.
@@ -12004,11 +12077,11 @@ BEACON.System={
   ICLS_GLIDESLOPE   = 17,
 }
 
---- Create a new BEACON Object. This doesn't activate the beacon, though, use @{#BEACON.ActivateTACAN} etc.
--- If you want to create a BEACON, you probably should use @{Wrapper.Positionable#POSITIONABLE.GetBeacon}() instead.
+--- Creates an inactive BEACON for the given positionable.
+-- @{Wrapper.Positionable#POSITIONABLE.GetBeacon}() also creates a new instance.
 -- @param #BEACON self
--- @param Wrapper.Positionable#POSITIONABLE Positionable The @{Wrapper.Positionable} that will receive radio capabilities.
--- @return #BEACON Beacon object or #nil if the positionable is invalid.
+-- @param Wrapper.Positionable#POSITIONABLE Positionable Source object for the beacon.
+-- @return #BEACON The new beacon, or `nil` if the provided object has no position.
 function BEACON:New(Positionable)
 
   -- Inherit BASE.
@@ -12021,6 +12094,7 @@ function BEACON:New(Positionable)
   if Positionable:GetPointVec2() then -- It's stupid, but the only way I found to make sure positionable is valid
     self.Positionable = Positionable
     self.name=Positionable:GetName()
+    self.StopTokens={}
     self:I(string.format("New BEACON %s", tostring(self.name)))
     return self
   end
@@ -12029,13 +12103,13 @@ function BEACON:New(Positionable)
   return nil
 end
 
---- Activates a TACAN BEACON.
+--- Activates TACAN on a supported controllable.
 -- @param #BEACON self
--- @param #number Channel TACAN channel, i.e. the "10" part in "10Y".
--- @param #string Mode TACAN mode, i.e. the "Y" part in "10Y".
--- @param #string Message The Message that is going to be coded in Morse and broadcasted by the beacon.
--- @param #boolean Bearing If true, beacon provides bearing information. If false (or nil), only distance information is available.
--- @param #number Duration How long will the beacon last in seconds. Omit for forever.
+-- @param #number Channel TACAN channel number, such as `10` for `10Y`.
+-- @param #string Mode (Optional) TACAN mode `X` or `Y`. Defaults to `Y`.
+-- @param #string Message (Optional) Beacon identification callsign.
+-- @param #boolean Bearing (Optional) Pass `true` to request bearing information on supported controllables.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 -- @usage
 -- -- Let's create a TACAN Beacon for a tanker
@@ -12082,24 +12156,22 @@ function BEACON:ActivateTACAN(Channel, Mode, Message, Bearing, Duration)
   local UnitID=self.Positionable:GetID()
 
   -- Debug.
-  self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!", tostring(self.name), Channel, Mode, Message, tostring(Bearing), tostring(Duration))})
+  self:I({string.format("BEACON Activating TACAN %s: Channel=%d%s, Morse=%s, Bearing=%s, Duration=%s!", tostring(self.name), Channel, Mode, tostring(Message), tostring(Bearing), tostring(Duration))})
 
   -- Start beacon.
   self.Positionable:CommandActivateBeacon(Type, System, Frequency, UnitID, Channel, Mode, AA, Message, Bearing)
 
-  -- Stop scheduler.
-  if Duration then
-    self.Positionable:DeactivateBeacon(Duration)
-  end
+  -- Schedule the stop of the beacon, replacing an earlier one.
+  self:_ScheduleStop("TACAN", Duration, function() self.Positionable:CommandDeactivateBeacon() end)
 
   return self
 end
 
---- Activates an ICLS BEACON. The unit the BEACON is attached to should be an aircraft carrier supporting this system.
+--- Activates ICLS on a supported aircraft carrier.
 -- @param #BEACON self
 -- @param #number Channel ICLS channel.
--- @param #string Callsign The Message that is going to be coded in Morse and broadcasted by the beacon.
--- @param #number Duration How long will the beacon last in seconds. Omit for forever.
+-- @param #string Callsign Beacon identification passed to the controller.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 function BEACON:ActivateICLS(Channel, Callsign, Duration)
   self:F({Channel=Channel, Callsign=Callsign, Duration=Duration})
@@ -12113,19 +12185,17 @@ function BEACON:ActivateICLS(Channel, Callsign, Duration)
   -- Start beacon.
   self.Positionable:CommandActivateICLS(Channel, UnitID, Callsign)
 
-  -- Stop scheduler
-  if Duration then -- Schedule the stop of the BEACON if asked by the MD
-    self.Positionable:DeactivateBeacon(Duration)
-  end
+  -- Schedule the stop of the beacon, replacing an earlier one.
+  self:_ScheduleStop("ICLS", Duration, function() self.Positionable:CommandDeactivateICLS() end)
 
   return self
 end
 
---- Activates a LINK4 BEACON. The unit the BEACON is attached to should be an aircraft carrier supporting this system.
+--- Activates Link4 on a supported aircraft carrier.
 -- @param #BEACON self
--- @param #number Frequency LINK4 FRequency in MHz, eg 336.
--- @param #string Morse The ID that is going to be coded in Morse and broadcasted by the beacon.
--- @param #number Duration How long will the beacon last in seconds. Omit for forever.
+-- @param #number Frequency (Optional) Link4 frequency in MHz. Defaults to `336`.
+-- @param #string Morse (Optional) Beacon identification. Defaults to `"LNK"`.
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 function BEACON:ActivateLink4(Frequency, Morse, Duration)
   self:F({Frequency=Frequency, Morse=Morse, Duration=Duration})
@@ -12139,10 +12209,8 @@ function BEACON:ActivateLink4(Frequency, Morse, Duration)
   -- Start beacon.
   self.Positionable:CommandActivateLink4(Frequency,UnitID,Morse)
 
-  -- Stop sheduler
-  if Duration then -- Schedule the stop of the BEACON if asked by the MD
-    self.Positionable:CommandDeactivateLink4(Duration)
-  end
+  -- Schedule the stop of the beacon, replacing an earlier one.
+  self:_ScheduleStop("Link4", Duration, function() self.Positionable:CommandDeactivateLink4() end)
 
   return self
 end
@@ -12150,10 +12218,10 @@ end
 --- DEPRECATED: Please use @{#BEACON.ActivateTACAN}() instead.
 -- Activates a TACAN BEACON on an Aircraft.
 -- @param #BEACON self
--- @param #number TACANChannel (the "10" part in "10Y"). Note that AA TACAN are only available on Y Channels
+-- @param #number TACANChannel TACAN channel number. This legacy method uses `Y` mode.
 -- @param #string Message The Message that is going to be coded in Morse and broadcasted by the beacon
--- @param #boolean Bearing Can the BEACON be homed on ?
--- @param #number BeaconDuration How long will the beacon last in seconds. Omit for forever.
+-- @param #boolean Bearing (Optional) Pass `true` to request bearing information on supported aircraft.
+-- @param #number BeaconDuration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. Omit to keep the beacon running until stopped.
 -- @return #BEACON self
 -- @usage
 -- -- Let's create a TACAN Beacon for a tanker
@@ -12201,59 +12269,50 @@ function BEACON:AATACAN(TACANChannel, Message, Bearing, BeaconDuration)
         }
       })
 
-    if BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
-      SCHEDULER:New(nil, 
-      function()
-        self:StopAATACAN()
-      end, {}, BeaconDuration)
-    end
+    -- Schedule the stop of the beacon, replacing an earlier one.
+    self:_ScheduleStop("TACAN", BeaconDuration, function() self:StopAATACAN() end)
   end
 
   return self
 end
 
---- Stops the AA TACAN BEACON
+--- Stops the active TACAN beacon of the controllable. Counterpart of the legacy @{#BEACON.AATACAN}() method.
+-- This also stops a beacon started with @{#BEACON.ActivateTACAN}(), because DCS deactivates any active beacon of the controllable.
 -- @param #BEACON self
 -- @return #BEACON self
 function BEACON:StopAATACAN()
   self:F()
-  if not self.Positionable then
-    self:E({"Start the beacon first before stoping it !"})
-  else
-    self.Positionable:SetCommand({
-      id = 'DeactivateBeacon', 
-        params = { 
-      } 
-    })
-  end
+  self.Positionable:SetCommand({
+    id = 'DeactivateBeacon',
+    params = {}
+  })
+  return self
 end
 
---- Activates a general purpose Radio Beacon
--- This uses the very generic singleton function "trigger.action.radioTransmission()" provided by DCS to broadcast a sound file on a specific frequency.
--- Although any frequency could be used, only a few DCS Modules can home on radio beacons at the time of writing, i.e. the Mi-8, Huey, Gazelle etc.
--- The following e.g. can home in on these specific frequencies : 
--- * **Mi8**
--- * R-828 -> 20-60MHz
--- * ARKUD -> 100-150MHz (canal 1 : 114166, canal 2 : 114333, canal 3 : 114583, canal 4 : 121500, canal 5 : 123100, canal 6 : 124100) AM
--- * ARK9 -> 150-1300KHz
+--- Starts a looped radio transmission at the positionable's current location using `trigger.action.radioTransmission()`.
+-- Receiver support depends on the DCS module and its radio equipment.
+--
+-- * **Mi-8**
+--   * R-828, 20–60 MHz
+--   * ARK-UD, 100–150 MHz AM
+--     Presets 1 through 6 in kHz are 114166, 114333, 114583, 121500, 123100 and 124100.
+--   * ARK-9, 150–1300 kHz
 -- * **Huey**
--- * AN/ARC-131 -> 30-76 Mhz FM
+--   * AN/ARC-131, 30–76 MHz FM
+--
+-- A successful start replaces any active radio transmission on this BEACON. Invalid parameters or an unavailable position leave the current transmission running.
 -- @param #BEACON self
--- @param #string FileName The name of the audio file
--- @param #number Frequency in MHz
--- @param #number Modulation either radio.modulation.AM or radio.modulation.FM
--- @param #number Power in W
--- @param #number BeaconDuration How long will the beacon last in seconds. Omit for forever.
+-- @param #string FileName Mission audio file ending in `.ogg` or `.wav`. The extension is checked without regard to case. A name without `l10n/DEFAULT/` is prefixed with it.
+-- @param #number Frequency Frequency in MHz, e.g. `0.4` for 400 kHz.
+-- @param #number Modulation (Optional) `radio.modulation.AM` or `radio.modulation.FM`. Defaults to AM.
+-- @param #number Power Transmitter power in watts.
+-- @param #number BeaconDuration (Optional) Seconds until the scheduled stop. A value of `0` or less stops immediately. Omit to keep transmitting until the beacon is stopped or replaced.
 -- @return #BEACON self
 -- @usage
--- -- Let's create a beacon for a unit in distress.
--- -- Frequency will be 40MHz FM (home-able by a Huey's AN/ARC-131)
--- -- The beacon they use is battery-powered, and only lasts for 5 min
+-- -- Broadcast a mission sound file for five minutes from Unit1's current location.
 -- local UnitInDistress = UNIT:FindByName("Unit1")
 -- local UnitBeacon = UnitInDistress:GetBeacon()
--- 
--- -- Set the beacon and start it
--- UnitBeacon:RadioBeacon("MySoundFileSOS.ogg", 40, radio.modulation.FM, 20, 5*60)
+-- UnitBeacon:RadioBeacon("MySoundFileSOS.ogg", 40, radio.modulation.FM, 20, 300)
 function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDuration)
   self:F({FileName, Frequency, Modulation, Power, BeaconDuration})
   local IsValid = false
@@ -12262,8 +12321,10 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
   
   -- Check the filename
   if type(FileName) == "string" then
-    if FileName:find(".ogg") or FileName:find(".wav") then
-      if not FileName:find("l10n/DEFAULT/") then
+    -- The file must end with .ogg or .wav, in any letter case.
+    local Name = FileName:lower()
+    if Name:find("%.ogg$") or Name:find("%.wav$") then
+      if not FileName:find("l10n/DEFAULT/", 1, true) then
         FileName = "l10n/DEFAULT/" .. FileName
       end
       IsValid = true
@@ -12278,7 +12339,6 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     self:E({"Frequency invalid. ", Frequency})
     IsValid = false
   end
-  Frequency = Frequency * 1000000 -- Conversion to Hz
 
   -- Check the modulation
   if Modulation ~= radio.modulation.AM and Modulation ~= radio.modulation.FM and IsValid then --TODO Maybe make this future proof if ED decides to add an other modulation ?
@@ -12291,78 +12351,113 @@ function BEACON:RadioBeacon(FileName, Frequency, Modulation, Power, BeaconDurati
     self:E({"Power is invalid. ", Power})
     IsValid = false
   end
-  Power = math.floor(math.abs(Power)) --TODO Find what is the maximum power allowed by DCS and limit power to that
+
+  -- Check the position. It is nil if the DCS object no longer exists.
+  local Vec3 = IsValid and self.Positionable:GetPositionVec3() or nil
+  if IsValid and not Vec3 then
+    self:E({"Position of the beacon unit unavailable, the BEACON is not emitting", self.name})
+    IsValid = false
+  end
 
   if IsValid then
+    -- Convert the validated parameters.
+    Frequency = Frequency * 1000000 -- Conversion to Hz
+    Power = math.floor(math.abs(Power)) --TODO Find what is the maximum power allowed by DCS and limit power to that
+
     self:T2({"Activating Beacon on ", Frequency, Modulation})
+
+    -- A BEACON runs one radio transmission. Stop the previous one, so it does not keep running without a name to stop it.
+    if self.BeaconName then
+      self:StopRadioBeacon()
+    end
+
     -- Note that this is looped. I have to give this transmission a unique name, I use the class ID
     BEACON.UniqueName = BEACON.UniqueName + 1
-    self.BeaconName = "MooseBeacon"..tostring(BEACON.UniqueName)
-    trigger.action.radioTransmission(FileName, self.Positionable:GetPositionVec3(), Modulation, true, Frequency, Power, self.BeaconName)
+    local BeaconName = "MooseBeacon"..tostring(BEACON.UniqueName)
+    self.BeaconName = BeaconName
+    trigger.action.radioTransmission(FileName, Vec3, Modulation, true, Frequency, Power, BeaconName)
 
-     if BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
-       SCHEDULER:New( nil, 
-         function()
-           self:StopRadioBeacon()
-         end, {}, BeaconDuration)
-     end
+    -- Without delay, stop at once like the controller beacons.
+    if BeaconDuration and BeaconDuration <= 0 then
+      self:StopRadioBeacon()
+    elseif BeaconDuration then -- Schedule the stop of the BEACON if asked by the MD
+      SCHEDULER:New( nil,
+        function()
+          -- Only stop the transmission started here, not a later one of this BEACON.
+          if self.BeaconName == BeaconName then
+            self:StopRadioBeacon()
+          end
+        end, {}, BeaconDuration)
+    end
   end
   return self 
 end
 
---- Stops the Radio Beacon
+--- Stops this BEACON's current @{#BEACON.RadioBeacon}() transmission.
+-- Without a running transmission, nothing is sent to DCS.
 -- @param #BEACON self
 -- @return #BEACON self
 function BEACON:StopRadioBeacon()
   self:F()
+
+  -- Nothing to stop without a running transmission.
+  if not self.BeaconName then
+    self:T({"No radio beacon running, nothing to stop", self.name})
+    return self
+  end
+
   -- The unique name of the transmission is the class ID
   trigger.action.stopRadioTransmission(self.BeaconName)
+  self.BeaconName = nil
+
   return self
 end
 
---- Converts a TACAN Channel/Mode couple into a frequency in Hz
+--- [Internal] Applies the new duration for one controller beacon system. Earlier stop callbacks for that system become ineffective.
 -- @param #BEACON self
--- @param #number TACANChannel
--- @param #string TACANMode
--- @return #number Frequecy
--- @return #nil if parameters are invalid
+-- @param #string System Beacon system key, i.e. "TACAN", "ICLS" or "Link4".
+-- @param #number Duration (Optional) Seconds until deactivation. A value of `0` or less stops immediately. An omitted duration makes earlier stops ineffective.
+-- @param #function StopFunction Function that stops the beacon.
+function BEACON:_ScheduleStop(System, Duration, StopFunction)
+
+  -- A new token invalidates the stop scheduled earlier for this system.
+  local Token=(self.StopTokens[System] or 0)+1
+  self.StopTokens[System]=Token
+
+  -- Without delay, stop at once like CONTROLLABLE does.
+  if Duration and Duration<=0 then
+    StopFunction()
+    return
+  end
+
+  -- Stop only if no later activation of this system replaced the token.
+  if Duration then
+    SCHEDULER:New(nil,
+      function()
+        if self.StopTokens[System]==Token then
+          StopFunction()
+        end
+      end, {}, Duration)
+  end
+end
+
+--- [Internal] Converts a TACAN channel and mode into a frequency. Use @{Utilities.Utils#UTILS.TACANToFrequency}() instead.
+-- @param #BEACON self
+-- @param #number TACANChannel TACAN channel number, such as `10` for `10Y`.
+-- @param #string TACANMode TACAN mode `X` or `Y`.
+-- @return #number Frequency in Hz, or `nil` if the parameters are invalid.
 function BEACON:_TACANToFrequency(TACANChannel, TACANMode)
   self:F3({TACANChannel, TACANMode})
 
-  if type(TACANChannel) ~= "number" then
-    if TACANMode ~= "X" and TACANMode ~= "Y" then
-      return nil -- error in arguments
-    end
-  end
-
--- This code is largely based on ED's code, in DCS World\Scripts\World\Radio\BeaconTypes.lua, line 137.
--- I have no idea what it does but it seems to work
-  local A = 1151 -- 'X', channel >= 64
-  local B = 64   -- channel >= 64
-
-  if TACANChannel < 64 then
-    B = 1
-  end
-
-  if TACANMode == 'Y' then
-    A = 1025
-    if TACANChannel < 64 then
-      A = 1088
-    end
-  else -- 'X'
-    if TACANChannel < 64 then
-      A = 962
-    end
-  end
-
-  return (A + TACANChannel - B) * 1000000
+  -- Use the shared conversion, which also validates the channel and mode.
+  return UTILS.TACANToFrequency(TACANChannel, TACANMode)
 end
---- **Core** - Define any or all conditions to be evaluated.
+--- **Core** - Combine callback results into a single condition.
 --
 -- **Main Features:**
 --
---    * Add arbitrary numbers of conditon functions
---    * Evaluate *any* or *all* conditions
+--    * Register callbacks with optional arguments.
+--    * Combine groups in which any or all callbacks must pass.
 --
 -- ===
 --
@@ -12378,14 +12473,14 @@ end
 -- @module Core.Condition
 -- @image MOOSE.JPG
 
---- CONDITON class.
+--- CONDITION class.
 -- @type CONDITION
 -- @field #string ClassName Name of the class.
 -- @field #string lid Class id string for output to DCS log file.
 -- @field #string name Name of the condition.
--- @field #boolean isAny General functions are evaluated as any condition.
--- @field #boolean negateResult Negate result of evaluation.
--- @field #boolean noneResult Boolean that is returned if no condition functions at all were specified.
+-- @field #boolean isAny Whether any callback in the general group can make that group pass.
+-- @field #boolean negateResult Whether to invert the combined group result.
+-- @field #boolean noneResult Result returned when all three callback groups are empty. Defaults to `false`.
 -- @field #table functionsGen General condition functions.
 -- @field #table functionsAny Any condition functions.
 -- @field #table functionsAll All condition functions.
@@ -12399,8 +12494,19 @@ end
 -- ===
 --
 -- # The CONDITION Concept
--- 
--- 
+--
+-- A CONDITION evaluates up to three groups of callbacks according to how they were registered.
+--
+-- * @{#CONDITION.AddFunction}() adds to the general group. All its callbacks must pass by default. Use @{#CONDITION.SetAny}() to change the default or pass `AnyTrue` to @{#CONDITION.Evaluate}() for a single call.
+-- * @{#CONDITION.AddFunctionAny}() adds to a group that passes when any callback returns `true`.
+-- * @{#CONDITION.AddFunctionAll}() adds to a group that passes when all callbacks return `true`.
+--
+-- Each group evaluates callbacks in registration order. A group that requires any callback to pass stops at the first `true` result.
+-- A group that requires all callbacks to pass stops at the first `false` or `nil` result.
+--
+-- The combined result is `true` when every populated group passes. Use @{#CONDITION.SetNegateResult}() to invert that result.
+-- If there are no callbacks, @{#CONDITION.Evaluate}() returns the value set by @{#CONDITION.SetNoneResult}().
+-- If an evaluated callback raises a Lua error, the error is logged and the evaluation returns `false` even when negation is enabled.
 --
 -- @field #CONDITION
 CONDITION = {
@@ -12415,15 +12521,16 @@ CONDITION = {
 
 --- Condition function.
 -- @type CONDITION.Function
--- @field #number uid Unique ID of the condition function.
--- @field #string type Type of the condition function: "gen", "any", "all".
+-- @field #number uid ID of the callback within this CONDITION instance.
+-- @field #number type Type of the condition function: 0=general (`AddFunction`), 1=any (`AddFunctionAny`), 2=all (`AddFunctionAll`).
 -- @field #boolean persistence If `true`, this is persistent.
--- @field #function func Callback function to check for a condition. Must return a `#boolean`.
--- @field #table arg (Optional) Arguments passed to the condition callback function if any.
+-- @field #function func Callback that returns `true`, `false`, or `nil`. A `nil` result counts as `false`.
+-- @field #table arg Arguments passed to the callback.
+-- @field #number narg Number of arguments passed to the condition callback function (including `nil` values).
 
 --- CONDITION class version.
 -- @field #string version
-CONDITION.version="0.3.0"
+CONDITION.version="0.3.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -12455,27 +12562,28 @@ function CONDITION:New(Name)
   return self
 end
 
---- Set that general condition functions return `true` if `any` function returns `true`. Default is that *all* functions must return `true`.
+--- Set how the general group added through @{#CONDITION.AddFunction}() is evaluated.
 -- @param #CONDITION self
--- @param #boolean Any If `true`, *any* condition can be true. Else *all* conditions must result `true`.
+-- @param #boolean Any If `true`, the general group passes when any callback returns `true`. Otherwise all callbacks in the group must return `true`, which is the default.
 -- @return #CONDITION self
 function CONDITION:SetAny(Any)
   self.isAny=Any
   return self
 end
 
---- Negate result.
+--- Invert the combined result of the callback groups.
+-- Empty evaluations return the value configured by @{#CONDITION.SetNoneResult}(). A callback error always makes the evaluation return `false`.
 -- @param #CONDITION self
--- @param #boolean Negate If `true`, result is negated else  not.
+-- @param #boolean Negate If `true`, invert the combined result.
 -- @return #CONDITION self
 function CONDITION:SetNegateResult(Negate)
   self.negateResult=Negate
   return self
 end
 
---- Set whether `true` or `false` is returned, if no conditions at all were specified. By default `false` is returned.
+--- Set the result of an evaluation with no registered callbacks.
 -- @param #CONDITION self
--- @param #boolean ReturnValue Returns this boolean.
+-- @param #boolean ReturnValue Result to return for an empty evaluation. Defaults to `false`.
 -- @return #CONDITION self
 function CONDITION:SetNoneResult(ReturnValue)
   if not ReturnValue then
@@ -12486,28 +12594,27 @@ function CONDITION:SetNoneResult(ReturnValue)
   return self
 end
 
---- Set whether condition functions are persistent, *i.e.* are removed.
+--- Set the default persistence for newly added callbacks.
 -- @param #CONDITION self
--- @param #boolean IsPersistent If `true`, condition functions are persistent.
+-- @param #boolean IsPersistent If `true`, newly added callbacks survive @{#CONDITION.RemoveNonPersistant}(). Defaults to `false`.
 -- @return #CONDITION self
 function CONDITION:SetDefaultPersistence(IsPersistent)
   self.defaultPersist=IsPersistent
   return self
 end
 
---- Add a function that is evaluated. It must return a `#boolean` value, *i.e.* either `true` or `false` (or `nil`).
+--- Add a callback to the general group. Use @{#CONDITION.SetAny}() to choose whether any or all callbacks in this group must pass.
 -- @param #CONDITION self
--- @param #function Function The function to call.
--- @param ... (Optional) Parameters passed to the function (if any).
--- 
+-- @param #function Function Callback that returns `true`, `false`, or `nil`. A `nil` result counts as `false`.
+-- @param ... (Optional) Arguments passed to the callback, including any `nil` values.
+-- @return #CONDITION.Function Callback table. Pass this table to @{#CONDITION.RemoveFunction}() to remove the callback.
 -- @usage
--- local function isAequalB(a, b)
---   return a==b
+-- local function valuesMatch(a, b)
+--   return a == b
 -- end
--- 
--- myCondition:AddFunction(isAequalB, a, b)
--- 
--- @return #CONDITION.Function Condition function table.
+-- local condition = CONDITION:New("Matching values")
+-- condition:AddFunction(valuesMatch, 3, 3)
+-- local matches = condition:Evaluate() -- true
 function CONDITION:AddFunction(Function, ...)
 
   -- Condition function.
@@ -12519,11 +12626,11 @@ function CONDITION:AddFunction(Function, ...)
   return condition
 end
 
---- Add a function that is evaluated. It must return a `#boolean` value, *i.e.* either `true` or `false` (or `nil`).
+--- Add a callback to the group that passes when any callback returns `true`.
 -- @param #CONDITION self
--- @param #function Function The function to call.
--- @param ... (Optional) Parameters passed to the function (if any).
--- @return #CONDITION.Function Condition function table.
+-- @param #function Function Callback that returns `true`, `false`, or `nil`. A `nil` result counts as `false`.
+-- @param ... (Optional) Arguments passed to the callback, including any `nil` values.
+-- @return #CONDITION.Function Callback table. Pass this table to @{#CONDITION.RemoveFunction}() to remove the callback.
 function CONDITION:AddFunctionAny(Function, ...)
 
   -- Condition function.
@@ -12535,11 +12642,11 @@ function CONDITION:AddFunctionAny(Function, ...)
   return condition
 end
 
---- Add a function that is evaluated. It must return a `#boolean` value, *i.e.* either `true` or `false` (or `nil`).
+--- Add a callback to the group that passes when all callbacks return `true`.
 -- @param #CONDITION self
--- @param #function Function The function to call.
--- @param ... (Optional) Parameters passed to the function (if any).
--- @return #CONDITION.Function Condition function table.
+-- @param #function Function Callback that returns `true`, `false`, or `nil`. A `nil` result counts as `false`.
+-- @param ... (Optional) Arguments passed to the callback, including any `nil` values.
+-- @return #CONDITION.Function Callback table. Pass this table to @{#CONDITION.RemoveFunction}() to remove the callback.
 function CONDITION:AddFunctionAll(Function, ...)
 
   -- Condition function.
@@ -12551,9 +12658,9 @@ function CONDITION:AddFunctionAll(Function, ...)
   return condition
 end
 
---- Remove a condition function.
+--- Remove a registered callback from this CONDITION instance.
 -- @param #CONDITION self
--- @param #CONDITION.Function ConditionFunction The condition function to be removed.
+-- @param #CONDITION.Function ConditionFunction Original callback table returned by @{#CONDITION.AddFunction}(), @{#CONDITION.AddFunctionAny}(), or @{#CONDITION.AddFunctionAll}() on this instance.
 -- @return #CONDITION self
 function CONDITION:RemoveFunction(ConditionFunction)
 
@@ -12571,7 +12678,7 @@ function CONDITION:RemoveFunction(ConditionFunction)
     if data then
       for i=#data,1,-1 do
         local cf=data[i] --#CONDITION.Function
-        if cf.uid==ConditionFunction.uid then
+        if cf==ConditionFunction then
           self:T(self.lid..string.format("Removed ConditionFunction UID=%d", cf.uid))
           table.remove(data, i)
           return self
@@ -12584,7 +12691,7 @@ function CONDITION:RemoveFunction(ConditionFunction)
   return self
 end
 
---- Remove all non-persistant condition functions.
+--- Remove all nonpersistent callbacks from all three groups.
 -- @param #CONDITION self
 -- @return #CONDITION self
 function CONDITION:RemoveNonPersistant()
@@ -12614,14 +12721,16 @@ function CONDITION:RemoveNonPersistant()
 end
 
 
---- Evaluate conditon functions.
+--- Evaluate the callback groups.
+-- Every populated group must pass. With no callbacks, the return value is the one configured by @{#CONDITION.SetNoneResult}().
+-- An error raised by an evaluated callback is logged and makes this call return `false` even when negation is enabled.
 -- @param #CONDITION self
--- @param #boolean AnyTrue (Optional) If `true`, evaluation return `true` if *any* condition function returns `true`. By default, *all* condition functions must return true.
--- @return #boolean Result of condition functions.
+-- @param #boolean AnyTrue (Optional) Override the general group for this call. Use `true` to require any callback to pass or `false` to require all callbacks to pass. Defaults to the setting from @{#CONDITION.SetAny}().
+-- @return #boolean Combined result of the populated groups after applying negation. An empty evaluation returns the configured empty result, and a callback error returns `false`.
 function CONDITION:Evaluate(AnyTrue)
 
   -- Check if at least one function was given.
-  if #self.functionsAll + #self.functionsAny + #self.functionsAll == 0 then
+  if #self.functionsGen + #self.functionsAny + #self.functionsAll == 0 then
     return self.noneResult
   end
 
@@ -12631,18 +12740,22 @@ function CONDITION:Evaluate(AnyTrue)
     evalAny=AnyTrue
   end
   
-  local isGen=nil
+  -- Errors are tracked per call (no instance field), so nested calls of Evaluate() do not interfere.
+  local isGen, errGen
   if evalAny then
-    isGen=self:_EvalConditionsAny(self.functionsGen)
+    isGen, errGen=self:_EvalConditionsAny(self.functionsGen)
   else
-    isGen=self:_EvalConditionsAll(self.functionsGen)
+    isGen, errGen=self:_EvalConditionsAll(self.functionsGen)
   end
   
   -- Is any?
-  local isAny=self:_EvalConditionsAny(self.functionsAny)
+  local isAny, errAny=self:_EvalConditionsAny(self.functionsAny)
   
   -- Is all?
-  local isAll=self:_EvalConditionsAll(self.functionsAll)
+  local isAll, errAll=self:_EvalConditionsAll(self.functionsAll)
+
+  -- Did any condition function raise a Lua error?
+  local isError=errGen or errAny or errAll
   
   -- Result.
   local result=isGen and isAny and isAll
@@ -12651,9 +12764,14 @@ function CONDITION:Evaluate(AnyTrue)
   if self.negateResult then
     result=not result
   end
+
+  -- A Lua error in a condition function blocks the condition, also if the result is negated.
+  if isError then
+    result=false
+  end
   
   -- Debug message.
-  self:T(self.lid..string.format("Evaluate: isGen=%s, isAny=%s, isAll=%s (negate=%s) ==> result=%s", tostring(isGen), tostring(isAny), tostring(isAll), tostring(self.negateResult), tostring(result)))
+  self:T(self.lid..string.format("Evaluate: isGen=%s, isAny=%s, isAll=%s (negate=%s, error=%s) ==> result=%s", tostring(isGen), tostring(isAny), tostring(isAll), tostring(self.negateResult), tostring(isError), tostring(result)))
 
   return result
 end
@@ -12662,76 +12780,92 @@ end
 -- Private Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Check if all given condition are true.
+--- Check whether all callbacks in a group pass.
 -- @param #CONDITION self
--- @param #table functions Functions to evaluate.
--- @return #boolean If true, all conditions were true (or functions was empty/nil). Returns false if at least one condition returned false.
+-- @param #table functions Callbacks to evaluate.
+-- @return #boolean Whether all callbacks passed. An empty group passes. The first failing callback ends the evaluation of this group.
+-- @return #boolean Whether an evaluated callback raised a Lua error.
 function CONDITION:_EvalConditionsAll(functions)
 
-  -- At least one condition?
-  local gotone=false
-
-
-  -- Any stop condition must be true.
-  for _,_condition in pairs(functions or {}) do
+  -- All conditions must be true.
+  for _,_condition in ipairs(functions or {}) do
     local condition=_condition --#CONDITION.Function
 
-    -- At least one condition was defined.
-    gotone=true
-
     -- Call function.
-    local istrue=condition.func(unpack(condition.arg))
+    local istrue, iserror=self:_CallCondition(condition)
 
     -- Any false will return false.
     if not istrue then
-      return false
+      return false, iserror
     end
 
   end
   
   -- All conditions were true.
-  return true
+  return true, false
 end
 
 
---- Check if any of the given conditions is true.
+--- Check whether any callback in a group passes.
 -- @param #CONDITION self
--- @param #table functions Functions to evaluate.
--- @return #boolean If true, at least one condition is true (or functions was emtpy/nil).
+-- @param #table functions Callbacks to evaluate.
+-- @return #boolean Whether a callback passed or the group was empty. The first passing callback ends the evaluation of this group.
+-- @return #boolean Whether an evaluated callback raised a Lua error.
 function CONDITION:_EvalConditionsAny(functions)
 
   -- At least one condition?
   local gotone=false
 
-  -- Any stop condition must be true.
-  for _,_condition in pairs(functions or {}) do
+  -- Did a condition function raise a Lua error?
+  local gotError=false
+
+  -- Any condition must be true.
+  for _,_condition in ipairs(functions or {}) do
     local condition=_condition --#CONDITION.Function
     
     -- At least one condition was defined.
     gotone=true
 
     -- Call function.
-    local istrue=condition.func(unpack(condition.arg))
+    local istrue, iserror=self:_CallCondition(condition)
+    gotError=gotError or iserror
 
     -- Any true will return true.
     if istrue then
-      return true
+      return true, gotError
     end
 
   end
   
   -- No condition was true.
   if gotone then
-    return false
+    return false, gotError
   else
     -- No functions passed.
-    return true
+    return true, false
   end
 end
 
---- Create conditon function object.
+--- Call a condition callback with its arguments and log any Lua error it raises.
 -- @param #CONDITION self
--- @param #number Ftype Function type: 0=Gen, 1=All, 2=Any.
+-- @param #CONDITION.Function condition Callback registration.
+-- @return Callback result (`true`, `false`, or `nil`). Returns `false` on error.
+-- @return #boolean Whether the callback raised a Lua error.
+function CONDITION:_CallCondition(condition)
+
+  local ok, result=pcall(condition.func, unpack(condition.arg, 1, condition.narg or #condition.arg))
+
+  if not ok then
+    self:E(self.lid..string.format("ERROR in condition function UID=%s: %s", tostring(condition.uid), tostring(result)))
+    return false, true
+  end
+
+  return result, false
+end
+
+--- Create a callback registration with the original argument count.
+-- @param #CONDITION self
+-- @param #number Ftype Function type: 0=Gen, 1=Any, 2=All.
 -- @param #function Function The function to call.
 -- @param ... (Optional) Parameters passed to the function (if any).
 -- @return #CONDITION.Function Condition function.
@@ -12746,10 +12880,8 @@ function CONDITION:_CreateCondition(Ftype, Function, ...)
   condition.type=Ftype or 0
   condition.persistence=self.defaultPersist
   condition.func=Function
-  condition.arg={}
-  if arg then
-    condition.arg=arg
-  end
+  condition.arg={...}
+  condition.narg=select("#", ...)
   
   return condition
 end
@@ -12758,10 +12890,10 @@ end
 -- Global Condition Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Condition to check if time is greater than a given threshold time.
--- @param #number Time Time in seconds.
--- @param #boolean Absolute (Optional) If `true`, abs. mission time from `timer.getAbsTime()` is checked. Default is relative mission time from `timer.getTime()`.
--- @return #boolean Returns `true` if time is greater than give the time.
+--- Check whether the current simulation time exceeds a threshold.
+-- @param #number Time Threshold in seconds on the selected clock.
+-- @param #boolean Absolute (Optional) If `true`, use mission time from `timer.getAbsTime()`. Defaults to model time from `timer.getTime()`.
+-- @return #boolean `true` when the selected clock is strictly past the threshold.
 function CONDITION.IsTimeGreater(Time, Absolute)
 
   local Tnow=nil 
@@ -12778,13 +12910,11 @@ function CONDITION.IsTimeGreater(Time, Absolute)
     return false      
   end    
 
-  return nil
 end
 
---- Function that returns `true` (success) with a certain probability. For example, if you specify `Probability=80` there is an 80% chance that `true` is returned.
--- Technically, a random number between 0 and 100 is created. If the given success probability is less then this number, `true` is returned.
--- @param #number Probability (Optional) Success probability in percent. Default 50 %.
--- @return #boolean Returns `true` for success and `false` otherwise.
+--- Return `true` with the specified probability.
+-- @param #number Probability (Optional) Success probability in percent, from 0 to 100. Defaults to 50.
+-- @return #boolean `true` if the random draw falls below the specified probability.
 function CONDITION.IsRandomSuccess(Probability)
 
   Probability=Probability or 50
@@ -12820,38 +12950,64 @@ end
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- **Core** - Manage user flags to interact with the mission editor trigger system and server side scripts.
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+--- **Core** - Manage user flags to interact with the mission editor trigger system and server side scripts.
 --
 -- ===
--- 
+--
 -- ## Features:
--- 
+--
 --   * Set or get DCS user flags within running missions.
--- 
+--   * Set or change flags with a delay, and cancel pending delayed changes.
+--   * Check flags against a number, or against true (value is not 0) and false (value is 0).
+--
 -- ===
--- 
+--
 -- ### Author: **FlightControl**
--- 
+--
 -- ===
--- 
+--
 -- @module Core.UserFlag
 -- @image Core_Userflag.JPG
--- 
+--
 
 do -- UserFlag
 
-  -- @type USERFLAG
+  --- @type USERFLAG
   -- @field #string ClassName Name of the class
   -- @field #string UserFlagName Name of the flag.
+  -- @field #table DelayedCalls Pending delayed calls of @{#USERFLAG.Set}() and @{#USERFLAG.Add}(), indexed by an internal key. Values are schedule IDs.
+  -- @field #number DelayedCounter Counter for the keys of the delayed calls.
   -- @extends Core.Base#BASE
 
 
   --- Management of DCS User Flags.
-  -- 
+  --
   -- # 1. USERFLAG constructor
-  --   
+  --
   --   * @{#USERFLAG.New}(): Creates a new USERFLAG object.
-  -- 
+  --
+  -- # 2. Set and change the flag value
+  --
+  --   * @{#USERFLAG.Set}(): Sets the flag to a number or to true/false (stored by DCS as 1/0), optionally with a delay.
+  --   * @{#USERFLAG.Add}(): Adds a number to the flag value, optionally with a delay. The value is read when the change is made.
+  --   
+  -- Both functions also accept a string that contains a number, which is converted to that number.
+  -- Without a delay or with a delay that is not positive, the change is made at once.
+  --   * @{#USERFLAG.CancelDelayed}(): Cancels all pending delayed calls of @{#USERFLAG.Set}() and @{#USERFLAG.Add}().
+  --
+  -- Note that a delayed call is not cancelled by a later call. For example, after `Set( 1, 10 )` and `Set( 0 )`, the flag is 1 after 10 seconds.
+  -- Use @{#USERFLAG.CancelDelayed}() before the new call if the earlier delayed call should not take effect.
+  --
+  -- # 3. Get and check the flag value
+  --
+  --   * @{#USERFLAG.Get}(): Returns the flag value. DCS returns 0 for a flag that was never set.
+  --   * @{#USERFLAG.Is}(): Checks the flag against a number, or against true (value is not 0) or false (value is 0).
+  --   * @{#USERFLAG.IsTrue}() and @{#USERFLAG.IsFalse}(): Check if the value is not 0, or if it is 0.
+  --   
+  -- Every value that is not 0 counts as true, also a negative value like -1.
+  --   * @{#USERFLAG.GetName}(): Returns the flag name.
+  --
   -- @field #USERFLAG
   USERFLAG = {
     ClassName    = "USERFLAG",
@@ -12868,6 +13024,9 @@ do -- UserFlag
 
     self.UserFlagName = UserFlagName
 
+    self.DelayedCalls = {}
+    self.DelayedCounter = 0
+
     return self
   end
 
@@ -12876,45 +13035,103 @@ do -- UserFlag
   -- @return #string Name of the user flag.
   function USERFLAG:GetName()
     return self.UserFlagName
-  end  
+  end
 
   --- Set the userflag to a given Number.
+  -- A boolean value is stored by DCS as 1 (true) or 0 (false). A string that contains a number is converted to that number.
+  -- Any other value is rejected with an error message in the log, and the flag is not changed.
   -- @param #USERFLAG self
-  -- @param #number Number The number value to set the flag to.
-  -- @param #number Delay Delay in seconds, before the flag is set.
+  -- @param #number Number The number value to set the flag to. Can also be true or false, or a string that contains a number.
+  -- @param #number Delay (Optional) Delay in seconds, before the flag is set. Without a positive value, the flag is set at once. A pending delayed call can be cancelled with @{#USERFLAG.CancelDelayed}().
   -- @return #USERFLAG The userflag instance.
   -- @usage
   --   local BlueVictory = USERFLAG:New( "VictoryBlue" )
   --   BlueVictory:Set( 100 ) -- Set the UserFlag VictoryBlue to 100.
-  --   
+  --
   function USERFLAG:Set( Number, Delay ) --R2.3
 
+    local Value = self:_CheckValue( Number, true, "Set" )
+    if Value == nil then
+      return self
+    end
+
     if Delay and Delay>0 then
-      self:ScheduleOnce(Delay, USERFLAG.Set, self, Number)
+      self:_ScheduleDelayed( Delay, USERFLAG.Set, Value )
     else
       --env.info(string.format("Setting flag \"%s\" to %d at T=%.1f", self.UserFlagName, Number, timer.getTime()))
-      trigger.action.setUserFlag( self.UserFlagName, Number )
+      trigger.action.setUserFlag( self.UserFlagName, Value )
     end
+
+    return self
+  end
+
+  --- Add a number to the userflag value. A negative number decreases the value.
+  -- With a delay, the flag value is read when the change is made, not when this function is called.
+  -- A string that contains a number is converted to that number. Any other value that is not a number is rejected with an error message in the log, and the flag is not changed.
+  -- @param #USERFLAG self
+  -- @param #number Delta The number to add to the flag value. Can also be a string that contains a number.
+  -- @param #number Delay (Optional) Delay in seconds, before the value is changed. Without a positive value, the value is changed at once. A pending delayed call can be cancelled with @{#USERFLAG.CancelDelayed}().
+  -- @return #USERFLAG The userflag instance.
+  -- @usage
+  --   local Kills = USERFLAG:New( "KillCounter" )
+  --   Kills:Add( 1 ) -- Increase the UserFlag KillCounter by 1.
+  --
+  function USERFLAG:Add( Delta, Delay )
+
+    local Value = self:_CheckValue( Delta, false, "Add" )
+    if Value == nil then
+      return self
+    end
+
+    if Delay and Delay>0 then
+      self:_ScheduleDelayed( Delay, USERFLAG.Add, Value )
+    else
+      trigger.action.setUserFlag( self.UserFlagName, self:Get() + Value )
+    end
+
+    return self
+  end
+
+  --- Cancel all pending delayed calls of @{#USERFLAG.Set}() and @{#USERFLAG.Add}() of this userflag object.
+  -- Delayed calls made with another USERFLAG object for the same flag name are not cancelled.
+  -- @param #USERFLAG self
+  -- @return #USERFLAG The userflag instance.
+  -- @usage
+  --   local Alarm = USERFLAG:New( "Alarm" )
+  --   Alarm:Set( 1, 60 )      -- Set the alarm in 60 seconds.
+  --   Alarm:CancelDelayed()   -- The alarm is not set.
+  --
+  function USERFLAG:CancelDelayed()
+
+    if self.Scheduler and self.DelayedCalls then
+      for Key, ScheduleID in pairs( self.DelayedCalls ) do
+        self.Scheduler:Remove( ScheduleID )
+      end
+    end
+
+    self.DelayedCalls = {}
 
     return self
   end
 
   --- Get the userflag Number.
   -- @param #USERFLAG self
-  -- @return #number Number The number value to be checked if it is the same as the userflag.
+  -- @return #number The value of the userflag. DCS returns 0 for a flag that was never set.
   -- @usage
   --   local BlueVictory = USERFLAG:New( "VictoryBlue" )
   --   local BlueVictoryValue = BlueVictory:Get() -- Get the UserFlag VictoryBlue value.
-  --   
+  --
   function USERFLAG:Get() --R2.3
 
     return trigger.misc.getUserFlag( self.UserFlagName )
   end
 
   --- Check if the userflag has a value of Number.
+  -- If Number is true, the check is if the flag value is not 0. Every value that is not 0 counts as true, also a negative value like -1.
+  -- If Number is false, the check is if the flag value is 0.
   -- @param #USERFLAG self
-  -- @param #number Number The number value to be checked if it is the same as the userflag.
-  -- @return #boolean true if the Number is the value of the userflag.
+  -- @param #number Number The number value to be checked if it is the same as the userflag. Can also be true or false.
+  -- @return #boolean If Number is a number: true if it is the value of the userflag. If Number is true: true if the value is not 0. If Number is false: true if the value is 0.
   -- @usage
   --   local BlueVictory = USERFLAG:New( "VictoryBlue" )
   --   if BlueVictory:Is( 1 ) then
@@ -12922,7 +13139,81 @@ do -- UserFlag
   --   end
   function USERFLAG:Is( Number ) --R2.3
 
-    return trigger.misc.getUserFlag( self.UserFlagName ) == Number
+    local Value = self:Get()
+
+    if type( Number ) == "boolean" then
+      return ( Value ~= 0 ) == Number
+    end
+
+    return Value == Number
+
+  end
+
+  --- Check if the userflag is true, i.e. its value is not 0. Also a negative value like -1 counts as true.
+  -- @param #USERFLAG self
+  -- @return #boolean true if the value of the userflag is not 0.
+  function USERFLAG:IsTrue()
+    return self:Is( true )
+  end
+
+  --- Check if the userflag is false, i.e. its value is 0.
+  -- @param #USERFLAG self
+  -- @return #boolean true if the value of the userflag is 0.
+  function USERFLAG:IsFalse()
+    return self:Is( false )
+  end
+
+  --- Check a value passed to @{#USERFLAG.Set}() or @{#USERFLAG.Add}().
+  -- Numbers are returned unchanged and strings that contain a number are converted. Booleans are accepted only if AllowBoolean is true.
+  -- Any other value is logged as an error and nil is returned.
+  -- @param #USERFLAG self
+  -- @param Value The value to check.
+  -- @param #boolean AllowBoolean If true, true and false are valid values.
+  -- @param #string Method Name of the calling function for the error message.
+  -- @return The valid value or nil.
+  function USERFLAG:_CheckValue( Value, AllowBoolean, Method )
+
+    if type( Value ) == "number" then
+      return Value
+    elseif type( Value ) == "boolean" and AllowBoolean then
+      return Value
+    elseif type( Value ) == "string" and tonumber( Value ) then
+      return tonumber( Value )
+    end
+
+    self:E( string.format( "USERFLAG %s: %s() needs a %s, got %s (%s). The flag is not changed.", tostring( self.UserFlagName ), Method, AllowBoolean and "number or boolean" or "number", tostring( Value ), type( Value ) ) )
+
+    return nil
+  end
+
+  --- Schedule a delayed call of a USERFLAG function and remember it, so that it can be cancelled with @{#USERFLAG.CancelDelayed}().
+  -- @param #USERFLAG self
+  -- @param #number Delay Delay in seconds.
+  -- @param #function Func The function, @{#USERFLAG.Set} or @{#USERFLAG.Add}.
+  -- @param Value The value passed to the function.
+  function USERFLAG:_ScheduleDelayed( Delay, Func, Value )
+
+    self.DelayedCalls = self.DelayedCalls or {}
+    self.DelayedCounter = ( self.DelayedCounter or 0 ) + 1
+
+    local Key = self.DelayedCounter
+
+    self.DelayedCalls[Key] = self:ScheduleOnce( Delay, USERFLAG._RunDelayed, self, Key, Func, Value )
+
+  end
+
+  --- Run a delayed call and forget it.
+  -- @param #USERFLAG self
+  -- @param #number Key Key of the delayed call.
+  -- @param #function Func The function, @{#USERFLAG.Set} or @{#USERFLAG.Add}.
+  -- @param Value The value passed to the function.
+  function USERFLAG:_RunDelayed( Key, Func, Value )
+
+    if self.DelayedCalls then
+      self.DelayedCalls[Key] = nil
+    end
+
+    Func( self, Value )
 
   end
 
@@ -17912,7 +18203,7 @@ ZONE_BASE = {
   ZoneName = "",
   ZoneProbability = 1,
   DrawID=nil,
-  Color={},
+  Color=nil,
   ZoneID=nil,
   Properties={},
   Surface=nil,
@@ -18033,8 +18324,8 @@ end
 
 --- Returns the @{DCS#Vec3} of the zone.
 -- @param #ZONE_BASE self
--- @param DCS#Distance Height The height to add to the land height where the center of the zone is located.
--- @return DCS#Vec3 The Vec3 of the zone.
+-- @param DCS#Distance Height (Optional) The height in meters to add to the land height where the center of the zone is located. Default 0.
+-- @return DCS#Vec3 The Vec3 of the zone at land height plus the given height.
 function ZONE_BASE:GetVec3( Height )
   --self:F2( self.ZoneName )
 
@@ -18042,7 +18333,7 @@ function ZONE_BASE:GetVec3( Height )
 
   local Vec2 = self:GetVec2()
 
-  local Vec3 = { x = Vec2.x, y = Height and Height or land.getHeight( self:GetVec2() ), z = Vec2.y }
+  local Vec3 = { x = Vec2.x, y = land.getHeight( Vec2 ) + Height, z = Vec2.y }
 
   --self:T2( { Vec3 } )
 
@@ -18480,6 +18771,19 @@ end
   self.PartlyInside = state or not ( state == false )
   return self
   end
+
+--- (Internal) Check if a trigger object is in the zone.
+-- With PartlyInside set, a GROUP is inside as soon as any of its units is inside. Otherwise the coordinate of the object is checked.
+-- @param #ZONE_BASE self
+-- @param Wrapper.Controllable#CONTROLLABLE obj The object.
+-- @return #boolean If true, the object is in the zone.
+function ZONE_BASE:_IsTriggerObjectInZone(obj)
+  if self.PartlyInside and obj.ClassName == "GROUP" then
+    return obj:IsAnyInZone(self) and true or false
+  end
+  return self:IsCoordinateInZone(obj:GetCoordinate()) and true or false
+end
+
 --- (Internal) Check the assigned objects for being in/out of the zone
 -- @param #ZONE_BASE self
 -- @param #boolean fromstart If true, do the init of the objects
@@ -18487,72 +18791,67 @@ end
 function ZONE_BASE:_TriggerCheck(fromstart)
   --self:I("_TriggerCheck | FromStart = "..tostring(fromstart))
   local objectset = self.objectset or {}
+
+  -- The trigger state is kept per zone and object name, so that triggers of other zones with the same name do not interfere.
+  if fromstart or not self.TriggerStates then
+    self.TriggerStates = {}
+  end
+
   if fromstart then
     -- just earmark everyone in/out
     for _,_object in pairs(objectset) do
       local obj = _object -- Wrapper.Controllable#CONTROLLABLE
-      if not obj.TriggerInZone then 
-        obj.TriggerInZone = {}
-        obj.TriggerZoneDeadNotification = false 
-      end
-      if obj and obj:IsAlive() and self:IsCoordinateInZone(obj:GetCoordinate()) then
-        obj.TriggerInZone[self.ZoneName] = true
+      local state = { InZone = false, DeadNotification = false }
+      self.TriggerStates[obj:GetName()] = state
+      if obj:IsAlive() and self:_IsTriggerObjectInZone(obj) then
+        state.InZone = true
         self.ObjectsInZone = true
-      else
-        obj.TriggerInZone[self.ZoneName] = false
       end
-      --self:I("Object "..obj:GetName().." is in zone = "..tostring(obj.TriggerInZone[self.ZoneName]))
+      --self:I("Object "..obj:GetName().." is in zone = "..tostring(state.InZone))
     end
   else
     -- Check for changes
     local objcount = 0
     for _,_object in pairs(objectset) do
       local obj = _object -- Wrapper.Controllable#CONTROLLABLE
-      if obj and obj:IsAlive() then
-        if not obj.TriggerInZone then
-          -- has not been tagged previously - wasn't in set!
-          obj.TriggerInZone = {}
-        end
-        if not obj.TriggerInZone[self.ZoneName] then
-          -- has not been tagged previously - wasn't in set!
-          obj.TriggerInZone[self.ZoneName] = false
-        end
+      local ObjectName = obj:GetName()
+      if not self.TriggerStates[ObjectName] then
+        -- has not been tagged previously - wasn't in set!
+        self.TriggerStates[ObjectName] = { InZone = false, DeadNotification = false }
+      end
+      local state = self.TriggerStates[ObjectName]
+      if obj:IsAlive() then
         -- is obj in zone?
-        local inzone
-        if self.PartlyInside and obj.ClassName == "GROUP" then
-            inzone = obj:IsAnyInZone(self)                     -- TRUE if any unit is inside
-        else
-            inzone = self:IsCoordinateInZone(obj:GetCoordinate()) -- original barycentre test
-        end
+        local inzone = self:_IsTriggerObjectInZone(obj)
         --self:I("Object "..obj:GetName().." is in zone: "..tostring(inzone))
-        if inzone and obj.TriggerInZone[self.ZoneName] then
+        if inzone and state.InZone then
           -- just count
           objcount = objcount + 1
           self.ObjectsInZone = true
-          obj.TriggerZoneDeadNotification = false
+          state.DeadNotification = false
         end
-        if inzone and not obj.TriggerInZone[self.ZoneName] then
+        if inzone and not state.InZone then
           -- wasn't in zone before
           --self:I("Newly entered")
           self:__EnteredZone(0.5,obj)
-          obj.TriggerInZone[self.ZoneName] = true
+          state.InZone = true
           objcount = objcount + 1
           self.ObjectsInZone = true
-          obj.TriggerZoneDeadNotification = false
-        elseif (not inzone) and obj.TriggerInZone[self.ZoneName] then
+          state.DeadNotification = false
+        elseif (not inzone) and state.InZone then
           -- has left the zone
           --self:I("Newly left")
           self:__LeftZone(0.5,obj)
-          obj.TriggerInZone[self.ZoneName] = false
+          state.InZone = false
         else
           --self:I("Not left or not entered, or something went wrong!")
         end
       else
         -- object dead
-        if not obj.TriggerZoneDeadNotification == true then
-          obj.TriggerInZone = nil
+        if not state.DeadNotification then
+          state.InZone = false
           self:__ObjectDead(0.5,obj)
-          obj.TriggerZoneDeadNotification = true
+          state.DeadNotification = true
         end
       end
     end
@@ -19376,17 +19675,18 @@ function ZONE_RADIUS:GetRandomClearZoneCoordinate(PosRadius, NumPositions)
 end
 
 --- Returns a random Vec2 location within the zone.
+-- The points are distributed uniformly over the area of the ring between the inner and outer distance from the center.
 -- @param #ZONE_RADIUS self
--- @param #number inner (Optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (Optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0. Values larger than `outer` are limited to `outer`.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
 -- @param #table surfacetypes (Optional) Table of surface types. Can also be a single surface type. We will try max 100 times to find the right type!
 -- @return DCS#Vec2 The random location within the zone.
 function ZONE_RADIUS:GetRandomVec2(inner, outer, surfacetypes)
 
   local Vec2 = self:GetVec2()
-  local _inner = inner or 0
   local _outer = outer or self:GetRadius()
-  
+  local _inner = math.min(inner or 0, _outer)
+
   math.random()
   math.random()
   math.random()
@@ -19395,12 +19695,11 @@ function ZONE_RADIUS:GetRandomVec2(inner, outer, surfacetypes)
     surfacetypes={surfacetypes}
   end
 
+  -- Draw the squared distance uniformly, so that the points are uniform over the area and not clustered at the center.
   local function _getpoint()
-    local point = {}
     local angle = math.random() * math.pi * 2
-    point.x = Vec2.x + math.cos(angle) * math.random(_inner, _outer)
-    point.y = Vec2.y + math.sin(angle) * math.random(_inner, _outer)
-    return point
+    local distance = math.sqrt(_inner * _inner + math.random() * (_outer * _outer - _inner * _inner))
+    return { x = Vec2.x + math.cos(angle) * distance, y = Vec2.y + math.sin(angle) * distance }
   end
 
   local function _checkSurface(point)
@@ -19434,7 +19733,7 @@ end
 --- Returns a @{Core.Point#COORDINATE} object reflecting a random 2D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number outer (optional) Maximal distance from the center of the zone. Default is the radius of the zone.
 -- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
 function ZONE_RADIUS:GetRandomPointVec2( inner, outer )
   --self:F( self.ZoneName, inner, outer )
@@ -19446,26 +19745,23 @@ function ZONE_RADIUS:GetRandomPointVec2( inner, outer )
   return PointVec2
 end
 
---- Returns Returns a random Vec3 location within the zone.
+--- Returns a random Vec3 location at land height within the zone.
 -- @param #ZONE_RADIUS self
--- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
 -- @return DCS#Vec3 The random location within the zone.
 function ZONE_RADIUS:GetRandomVec3( inner, outer )
-  --self:F( self.ZoneName, inner, outer )
 
   local Vec2 = self:GetRandomVec2( inner, outer )
 
-  --self:T3( { x = Vec2.x, y = self.y, z = Vec2.y } )
-
-  return { x = Vec2.x, y = self.y, z = Vec2.y }
+  return { x = Vec2.x, y = land.getHeight( Vec2 ), z = Vec2.y }
 end
 
 
 --- Returns a @{Core.Point#COORDINATE} object reflecting a random 3D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec3 table.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
+-- @param #number outer (optional) Maximal distance from the center of the zone. Default is the radius of the zone.
 -- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
 function ZONE_RADIUS:GetRandomPointVec3( inner, outer )
   --self:F( self.ZoneName, inner, outer )
@@ -19481,7 +19777,7 @@ end
 --- Returns a @{Core.Point#COORDINATE} object reflecting a random 3D location within the zone.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0 m.
--- @param #number outer (Optional) Maximal distance from the outer edge of the zone in meters. Default is the radius of the zone.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
 -- @param #table surfacetypes (Optional) Table of surface types. Can also be a single surface type. We will try max 100 times to find the right type!
 -- @return Core.Point#COORDINATE The random coordinate.
 function ZONE_RADIUS:GetRandomCoordinate(inner, outer, surfacetypes)
@@ -19497,8 +19793,8 @@ end
 -- Does not find statics you might have placed there. **Note** This might be quite CPU intensive, use with care.
 -- @param #ZONE_RADIUS self
 -- @param #number inner (Optional) Minimal distance from the center of the zone in meters. Default is 0m.
--- @param #number outer (Optional) Maximal distance from the outer edge of the zone in meters. Default is the radius of the zone.
--- @param #number distance (Optional) Minimum distance from any building coordinate. Defaults to 100m.
+-- @param #number outer (Optional) Maximal distance from the center of the zone in meters. Default is the radius of the zone.
+-- @param #number distance (Optional) Minimum 2D distance in meters from any building coordinate. Defaults to 100m. The first search also keeps outside the bounding radius of each building. If that fails, a second search uses only the minimum distance.
 -- @param #boolean markbuildings (Optional) Place markers on found buildings (if any).
 -- @param #boolean markfinal (Optional) Place marker on the final coordinate (if any).
 -- @return Core.Point#COORDINATE The random coordinate or `nil` if cannot be found in 1000 iterations.
@@ -19536,7 +19832,8 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
           end
           buildings[#buildings+1] = scenery:GetCoordinate()
           local bradius = scenery:GetBoundingRadius() or dist
-          local bzone = ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,false)
+          -- Helper zone only, it is not registered in the database.
+          local bzone = ZONE_RADIUS:New("Building-"..math.random(1,100000),scenery:GetVec2(),bradius,true)
           buildingzones[#buildingzones+1] = bzone
           --bzone:DrawZone(-1,{1,0,0},Alpha,FillColor,FillAlpha,1,ReadOnly)
          end
@@ -19557,8 +19854,10 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
     found = true
     for _,_coord in pairs (buildingzones) do
       local zone = _coord -- Core.Zone#ZONE_RADIUS
-      -- keep >50m dist from buildings
-      if zone:IsPointVec2InZone(rcoord) then
+      -- Keep outside the bounding radius of the building and at least the minimum distance from it.
+      local zvec2 = zone:GetVec2()
+      local dx, dy = rcoord.x - zvec2.x, rcoord.z - zvec2.y
+      if math.sqrt(dx * dx + dy * dy) < math.max(zone:GetRadius(), dist) then
         found = false
         break
       end
@@ -19573,19 +19872,15 @@ function ZONE_RADIUS:GetRandomCoordinateWithoutBuildings(inner,outer,distance,ma
   end
 
   if not found then
-    -- max 1000 tries
-    local rcoord = nil
-    local found = true
-    local iterations = 0
-
+    -- Fallback: keep a minimum distance to the building coordinates. max 1000 tries
     for i=1,1000 do
       iterations = iterations + 1
       rcoord = self:GetRandomCoordinate(inner,outer)
       found = true
       for _,_coord in pairs (buildings) do
         local coord = _coord -- Core.Point#COORDINATE
-        -- keep >50m dist from buildings
-        if coord:Get3DDistance(rcoord) < dist then
+        -- Keep at least the minimum distance from the building.
+        if coord:Get2DDistance(rcoord) < dist then
           found = false
         end
       end
@@ -19809,29 +20104,6 @@ function ZONE_UNIT:GetVec2()
   return nil
 end
 
---- Returns a random location within the zone.
--- @param #ZONE_UNIT self
--- @return DCS#Vec2 The random location within the zone.
-function ZONE_UNIT:GetRandomVec2()
-  --self:F( self.ZoneName )
-
-  local RandomVec2 = {}
-  --local Vec2 = self.ZoneUNIT:GetVec2()  -- FF: This does not take care of the new offset feature!
-  local Vec2 = self:GetVec2()
-
-  if not Vec2 then
-    Vec2 = self.LastVec2
-  end
-
-  local angle = math.random() * math.pi*2;
-  RandomVec2.x = Vec2.x + math.cos( angle ) * math.random() * self:GetRadius();
-  RandomVec2.y = Vec2.y + math.sin( angle ) * math.random() * self:GetRadius();
-
-  --self:T( { RandomVec2 } )
-
-  return RandomVec2
-end
-
 --- Returns the @{DCS#Vec3} of the ZONE_UNIT.
 -- @param #ZONE_UNIT self
 -- @param DCS#Distance Height The height to add to the land height where the center of the zone is located.
@@ -19919,38 +20191,6 @@ function ZONE_GROUP:UpdateFromGroup(Group)
   return self
 end
 
---- Returns a random location within the zone of the @{Wrapper.Group}.
--- @param #ZONE_GROUP self
--- @return DCS#Vec2 The random location of the zone based on the @{Wrapper.Group} location.
-function ZONE_GROUP:GetRandomVec2()
-  --self:F( self.ZoneName )
-
-  local Point = {}
-  local Vec2 = self._.ZoneGROUP:GetVec2()
-
-  local angle = math.random() * math.pi*2;
-  Point.x = Vec2.x + math.cos( angle ) * math.random() * self:GetRadius();
-  Point.y = Vec2.y + math.sin( angle ) * math.random() * self:GetRadius();
-
-  --self:T( { Point } )
-
-  return Point
-end
-
---- Returns a @{Core.Point#COORDINATE} object reflecting a random 2D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
--- @param #ZONE_GROUP self
--- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
--- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
--- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
-function ZONE_GROUP:GetRandomPointVec2( inner, outer )
-  --self:F( self.ZoneName, inner, outer )
-
-  local PointVec2 = COORDINATE:NewFromVec2( self:GetRandomVec2() )
-
-  --self:T3( { PointVec2 } )
-
-  return PointVec2
-end
 
 
 --- Ported from https://github.com/nielsvaes/CCMOOSE/blob/master/Moose%20Development/Moose/Shapes/Triangle.lua
@@ -20060,16 +20300,17 @@ function _ZONE_TRIANGLE:Draw(Coalition, Color, Alpha, FillColor, FillAlpha, Line
     return self.DrawID
 end
 
---- Draw the triangle
+--- Fill the triangle on the F10 map.
+-- The triangle does not keep the mark ID. The caller manages it, e.g. ZONE_POLYGON_BASE:ReFill().
 -- @param #_ZONE_TRIANGLE self
--- @return #table of draw IDs
+-- @param #number Coalition (Optional) Coalition: All=-1, Neutral=0, Red=1, Blue=2. Default -1=All.
+-- @param #table FillColor RGB fill color table {r, g, b}.
+-- @param #number FillAlpha Fill transparency [0,1].
+-- @param #boolean ReadOnly (Optional) Not used.
+-- @return #number Mark ID of the fill.
 function _ZONE_TRIANGLE:Fill(Coalition, FillColor, FillAlpha, ReadOnly)
     Coalition=Coalition or -1
-    FillColor = FillColor
-    FillAlpha = FillAlpha
-    local newID = self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
-    self.DrawID[#self.DrawID+1] = newID
-    return self.DrawID
+    return self.Coords[1]:MarkupToAllFreeForm({self.Coords[2],self.Coords[3]},Coalition,nil,nil,FillColor,FillAlpha,0,nil)
 end
 
 
@@ -20133,20 +20374,52 @@ function ZONE_POLYGON_BASE:New( ZoneName, PointsArray )
   --self:F( { ZoneName, PointsArray } )
 
   if PointsArray then
+    self:_SetPolygon(PointsArray)
+  end
 
-    self._.Polygon = {}
+  return self
+end
 
-    for i = 1, #PointsArray do
-      self._.Polygon[i] = {}
-      self._.Polygon[i].x = PointsArray[i].x
-      self._.Polygon[i].y = PointsArray[i].y
+--- (Internal) Set the vertices of the polygon and update its triangles and surface area.
+-- Consecutive duplicate points, including a last point equal to the first one, are removed, because they break the triangulation.
+-- @param #ZONE_POLYGON_BASE self
+-- @param #table Points List of the points. Each point is a DCS#Vec2, or a DCS#Vec3 if `IsVec3` is true.
+-- @param #boolean IsVec3 (Optional) If true, the points are DCS#Vec3 and their z coordinate is used.
+-- @return #ZONE_POLYGON_BASE self
+function ZONE_POLYGON_BASE:_SetPolygon(Points, IsVec3)
+
+  local polygon = {}
+
+  for i = 1, #Points do
+    local x = Points[i].x
+    local y = IsVec3 and Points[i].z or Points[i].y
+    local last = polygon[#polygon]
+    if not (last and last.x == x and last.y == y) then
+      polygon[#polygon + 1] = { x = x, y = y }
     end
+  end
 
-    -- triangulate the polygon so we can work with it
-    self._Triangles = self:_Triangulate()
-    -- set the polygon's surface area
-    self.SurfaceArea = self:_CalculateSurfaceArea()
+  -- A closed point list repeats the first point at the end.
+  local first, last = polygon[1], polygon[#polygon]
+  if #polygon > 1 and first.x == last.x and first.y == last.y then
+    polygon[#polygon] = nil
+  end
 
+  self._.Polygon = polygon
+
+  -- Triangulate the polygon so we can work with it and set its surface area.
+  self._Triangles = self:_Triangulate()
+  self.SurfaceArea = self:_CalculateSurfaceArea()
+
+  -- The triangles do not cover the polygon if it is self-intersecting or the triangulation found no ear.
+  local area = 0
+  for i = 1, #polygon do
+    local j = i % #polygon + 1
+    area = area + polygon[i].x * polygon[j].y - polygon[j].x * polygon[i].y
+  end
+  area = math.abs(area) / 2
+  if math.abs(self.SurfaceArea - area) > 1e-6 * area then
+    self:E(string.format("ZONE_POLYGON %s: triangulation covers %.1f of %.1f m2. Check the polygon for crossing edges.", tostring(self.ZoneName), self.SurfaceArea, area))
   end
 
   return self
@@ -20245,20 +20518,7 @@ end
 -- @param #ZONE_POLYGON_BASE.ListVec2 Vec2Array An array of @{DCS#Vec2}, forming a polygon.
 -- @return #ZONE_POLYGON_BASE self
 function ZONE_POLYGON_BASE:UpdateFromVec2(Vec2Array)
-
-  self._.Polygon = {}
-
-  for i=1,#Vec2Array do
-    self._.Polygon[i] = {}
-    self._.Polygon[i].x=Vec2Array[i].x
-    self._.Polygon[i].y=Vec2Array[i].y
-  end
-
-  -- triangulate the polygon so we can work with it
-  self._Triangles = self:_Triangulate()
-  -- set the polygon's surface area
-  self.SurfaceArea = self:_CalculateSurfaceArea()
-  return self
+  return self:_SetPolygon(Vec2Array)
 end
 
 --- Update polygon points with an array of @{DCS#Vec3}.
@@ -20266,20 +20526,7 @@ end
 -- @param #ZONE_POLYGON_BASE.ListVec3 Vec2Array An array of @{DCS#Vec3}, forming a polygon.
 -- @return #ZONE_POLYGON_BASE self
 function ZONE_POLYGON_BASE:UpdateFromVec3(Vec3Array)
-
-  self._.Polygon = {}
-
-  for i=1,#Vec3Array do
-    self._.Polygon[i] = {}
-    self._.Polygon[i].x=Vec3Array[i].x
-    self._.Polygon[i].y=Vec3Array[i].z
-  end
-
-  -- triangulate the polygon so we can work with it
-  self._Triangles = self:_Triangulate()
-  -- set the polygon's surface area
-  self.SurfaceArea = self:_CalculateSurfaceArea()
-  return self
+  return self:_SetPolygon(Vec3Array, true)
 end
 
 --- Calculates the surface area of the polygon. The surface area is the sum of the areas of the triangles that make up the polygon.
@@ -20519,21 +20766,18 @@ function ZONE_POLYGON_BASE:ReFill(Color,Alpha)
   local coalition = self:GetDrawCoalition() or -1
   -- undraw if already filled
   if #self.FillTriangles > 0 then
-    for _, triangle in pairs(self._Triangles) do
-      triangle:UndrawZone()
-    end
-    -- remove mark IDs
+    -- remove the fill marks and their IDs
     for _,_value in pairs(self.FillTriangles) do
+      UTILS.RemoveMark(_value)
       table.remove_by_value(self.DrawID, _value)
     end
-    self.FillTriangles = nil
     self.FillTriangles = {}
   end
-  -- refill
+  -- refill, keeping the fill mark ID of each triangle
   for _,triangle in pairs(self._Triangles) do
-      local draw_ids = triangle:Fill(coalition,color,alpha,nil)
-      self.FillTriangles = draw_ids
-      table.combine(self.DrawID, draw_ids)
+      local newID = triangle:Fill(coalition,color,alpha,nil)
+      self.FillTriangles[#self.FillTriangles+1] = newID
+      self.DrawID[#self.DrawID+1] = newID
   end
   return self
 end
@@ -20606,9 +20850,11 @@ function ZONE_POLYGON_BASE:GetRadius()
 end
 
 --- Get the smallest circular zone encompassing all points of the polygon zone.
+-- Without a name, the circle is an unregistered helper zone with the name of the polygon zone.
+-- It is not registered, because it would replace the polygon zone in running SET_ZONE objects, while the database keeps the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone.
--- @param #boolean DoNotRegisterZone (Optional) If `true`, zone is not registered.
+-- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone. Only a zone with its own name is registered.
+-- @param #boolean DoNotRegisterZone (Optional) If `true`, a zone with its own name is not registered either.
 -- @return #ZONE_RADIUS The circular zone.
 function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName, DoNotRegisterZone)
 
@@ -20616,16 +20862,18 @@ function ZONE_POLYGON_BASE:GetZoneRadius(ZoneName, DoNotRegisterZone)
 
   local radius=self:GetRadius()
 
-  local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName, center, radius, DoNotRegisterZone)
+  local zone=ZONE_RADIUS:New(ZoneName or self.ZoneName, center, radius, DoNotRegisterZone or ZoneName==nil)
 
   return zone
 end
 
 
 --- Get the smallest rectangular zone encompassing all points points of the polygon zone.
+-- Without a name, the rectangle is an unregistered helper zone with the name of the polygon zone.
+-- It is not registered, because it would replace the polygon zone in running SET_ZONE objects, while the database keeps the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone.
--- @param #boolean DoNotRegisterZone (Optional) If `true`, zone is not registered.
+-- @param #string ZoneName (Optional) Name of the zone. Default is the name of the polygon zone. Only a zone with its own name is registered.
+-- @param #boolean DoNotRegisterZone (Optional) If `true`, a zone with its own name is not registered either.
 -- @return #ZONE_POLYGON The rectangular zone.
 function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName, DoNotRegisterZone)
 
@@ -20634,14 +20882,23 @@ function ZONE_POLYGON_BASE:GetZoneQuad(ZoneName, DoNotRegisterZone)
   local vec2={x=vec1.x, y=vec3.y}
   local vec4={x=vec3.x, y=vec1.y}
 
-  local zone=ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, {vec1, vec2, vec3, vec4})
+  local points={vec1, vec2, vec3, vec4}
+
+  local zone=nil --#ZONE_POLYGON
+  if ZoneName and not DoNotRegisterZone then
+    zone=ZONE_POLYGON:NewFromPointsArray(ZoneName, points)
+  else
+    zone=BASE:Inherit(ZONE_POLYGON, ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName, points))
+  end
 
   return zone
 end
 
 --- Remove junk inside the zone. Due to DCS limitations, this works only for rectangular zones. So we get the smallest rectangular zone encompassing all points points of the polygon zone.
 -- @param #ZONE_POLYGON_BASE self
--- @param #number Height (Optional) Height of the box in meters. Default 1000.
+-- The box reaches from `Height` below the lowest to `Height` above the highest land height at the vertices and the center of the zone.
+-- @param #ZONE_POLYGON_BASE self
+-- @param #number Height (Optional) Vertical margin in meters below and above the land height. Default 1000.
 -- @return #number Number of removed objects.
 function ZONE_POLYGON_BASE:RemoveJunk(Height)
 
@@ -20649,17 +20906,23 @@ function ZONE_POLYGON_BASE:RemoveJunk(Height)
 
   local vec2SW, vec2NE=self:GetBoundingVec2()
 
-  local vec3SW={x=vec2SW.x, y=-Height, z=vec2SW.y} --DCS#Vec3
-  local vec3NE={x=vec2NE.x, y= Height, z=vec2NE.y} --DCS#Vec3
+  -- Align the box with the terrain, so that it also covers zones on high ground.
+  local hmin=land.getHeight(self:GetVec2())
+  local hmax=hmin
+  for _,vec2 in pairs(self._.Polygon) do
+    local h=land.getHeight(vec2)
+    hmin=math.min(hmin, h)
+    hmax=math.max(hmax, h)
+  end
 
-  --local coord1=COORDINATE:NewFromVec3(vec3SW):MarkToAll("SW")
-  --local coord1=COORDINATE:NewFromVec3(vec3NE):MarkToAll("NE")
+  local vec3SW={x=vec2SW.x, y=hmin-Height, z=vec2SW.y} --DCS#Vec3
+  local vec3NE={x=vec2NE.x, y=hmax+Height, z=vec2NE.y} --DCS#Vec3
 
   local volume = {
     id = world.VolumeType.BOX,
     params = {
       min=vec3SW,
-      max=vec3SW
+      max=vec3NE
     }
   }
 
@@ -20786,24 +21049,23 @@ end
 function ZONE_POLYGON_BASE:GetRandomVec2()
     -- make sure we assign weights to the triangles based on their surface area, otherwise
     -- we'll be more likely to generate random points in smaller triangles
-    
-    math.random()
-    math.random()
-    math.random()
-    
-    local weights = {}
-    for _, triangle in pairs(self._Triangles) do
-        weights[triangle] = triangle.SurfaceArea / self.SurfaceArea
-    end
 
-    local random_weight = math.random()
-    local accumulated_weight = 0
-    for triangle, weight in pairs(weights) do
-        accumulated_weight = accumulated_weight + weight
-        if accumulated_weight >= random_weight then
+    math.random()
+    math.random()
+    math.random()
+
+    local random_area = math.random() * self.SurfaceArea
+    local accumulated_area = 0
+    for _, triangle in ipairs(self._Triangles) do
+        accumulated_area = accumulated_area + triangle.SurfaceArea
+        if accumulated_area >= random_area then
             return triangle:GetRandomVec2()
         end
     end
+
+    -- Rounding can leave the accumulated area slightly below the random area.
+    local triangle = self._Triangles[#self._Triangles]
+    return triangle and triangle:GetRandomVec2() or nil
 end
 
 --- Return a @{Core.Point#COORDINATE} object representing a random 2D point at landheight within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
@@ -21038,11 +21300,11 @@ end
 --- Constructor to create a ZONE_POLYGON instance, taking the name of a drawing made with the draw tool in the Mission Editor.
 -- @param #ZONE_POLYGON self
 -- @param #string DrawingName The name of the drawing in the Mission Editor
--- @return #ZONE_POLYGON self
+-- @return #ZONE_POLYGON self, or `nil` if the mission has no closed line or polygon drawing with this name.
 function ZONE_POLYGON:NewFromDrawing(DrawingName)
     local points = {}
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    for _, layer in pairs(env.mission.drawings and env.mission.drawings.layers or {}) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == DrawingName then
                 if (object["primitiveType"] == "Line" and object["closed"] == true) or (object["polygonMode"] == "free") then
                     -- points for the drawings are saved in local space, so add the object's map x and y coordinates to get
@@ -21090,6 +21352,12 @@ function ZONE_POLYGON:NewFromDrawing(DrawingName)
             end
         end
     end
+    -- Do not create a zone without geometry, e.g. for a missing drawing or an unsupported drawing type.
+    if #points < 3 then
+        BASE:E(string.format("ZONE_POLYGON: No closed line or polygon drawing with the name %s and at least 3 points found in the mission.", tostring(DrawingName)))
+        return nil
+    end
+
     local self = BASE:Inherit(self, ZONE_POLYGON_BASE:New(DrawingName, points))
     _EVENTDISPATCHER:CreateEventNewZone(self)
     return self
@@ -21649,8 +21917,12 @@ do -- ZONE_ELASTIC
       return {}
     end
 
+    -- The monotone chain needs the points sorted by x and then by y.
     table.sort(pl, function(left,right)
-      return left.x < right.x
+      if left.x ~= right.x then
+        return left.x < right.x
+      end
+      return left.y < right.y
     end)
 
     local h = {}
@@ -21700,7 +21972,6 @@ end
 -- @field #ZONE_OVAL
 ZONE_OVAL = {
     ClassName = "OVAL",
-    ZoneName="",
     MajorAxis = nil,
     MinorAxis = nil,
     Angle = 0,
@@ -21712,9 +21983,9 @@ ZONE_OVAL = {
 -- @param #ZONE_OVAL self
 -- @param #string name Name of the zone.
 -- @param #table vec2 The center point of the oval
--- @param #number major_axis The major axis of the oval
--- @param #number minor_axis The minor axis of the oval
--- @param #number angle The angle of the oval
+-- @param #number major_axis The major semi-axis of the oval in meters. At angle 0 it points north.
+-- @param #number minor_axis The minor semi-axis of the oval in meters.
+-- @param #number angle (Optional) Rotation of the oval in degrees, clockwise from north. Default 0.
 -- @return #ZONE_OVAL The new oval
 function ZONE_OVAL:New(name, vec2, major_axis, minor_axis, angle)
 
@@ -21726,7 +21997,8 @@ function ZONE_OVAL:New(name, vec2, major_axis, minor_axis, angle)
     self.MinorAxis = minor_axis
     self.Angle = angle or 0
 
-    _DATABASE:AddZone(name, self)
+    -- Zone objects are added to the _DATABASE and running SET_ZONE objects.
+    _EVENTDISPATCHER:CreateEventNewZone(self)
 
     return self
 end
@@ -21735,24 +22007,32 @@ end
 --- ported from https://github.com/nielsvaes/CCMOOSE/blob/master/Moose%20Development/Moose/Shapes/Oval.lua
 -- @param #ZONE_OVAL self
 -- @param #string DrawingName The name of the drawing in the Mission Editor
--- @return #ZONE_OVAL self
+-- @return #ZONE_OVAL self, or `nil` if the mission has no oval drawing with this name.
 function ZONE_OVAL:NewFromDrawing(DrawingName)
-    self = BASE:Inherit(self, ZONE_BASE:New(DrawingName))
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if string.find(object["name"], DrawingName, 1, true) then
-                if object["polygonMode"] == "oval" then
-                    self.CenterVec2 = { x = object["mapX"], y = object["mapY"] }
-                    self.MajorAxis = object["r1"]
-                    self.MinorAxis = object["r2"]
-                    self.Angle = object["angle"]
 
-                end
+    -- Find the oval drawing first, so that no zone without geometry is created.
+    local oval = nil
+    for _, layer in pairs(env.mission.drawings and env.mission.drawings.layers or {}) do
+        for _, object in pairs(layer["objects"] or {}) do
+            if object["name"] == DrawingName and object["polygonMode"] == "oval" then
+                oval = object
             end
         end
     end
 
-    _DATABASE:AddZone(DrawingName, self)
+    if not oval then
+        BASE:E(string.format("ZONE_OVAL: No oval drawing with the name %s found in the mission.", tostring(DrawingName)))
+        return nil
+    end
+
+    self = BASE:Inherit(self, ZONE_BASE:New(DrawingName))
+    self.CenterVec2 = { x = oval["mapX"], y = oval["mapY"] }
+    self.MajorAxis = oval["r1"]
+    self.MinorAxis = oval["r2"]
+    self.Angle = oval["angle"] or 0
+
+    -- Zone objects are added to the _DATABASE and running SET_ZONE objects.
+    _EVENTDISPATCHER:CreateEventNewZone(self)
 
     return self
 end
@@ -21773,7 +22053,7 @@ end
 
 --- Gets the angle of the oval.
 -- @param #ZONE_OVAL self
--- @return #number The angle of the oval
+-- @return #number The rotation of the oval in degrees, clockwise from north.
 function ZONE_OVAL:GetAngle()
     return self.Angle
 end
@@ -21787,28 +22067,33 @@ end
 
 --- Checks if a point is contained within the oval.
 -- @param #ZONE_OVAL self
--- @param #table point The point to check
--- @return #boolean True if the point is contained, false otherwise
+-- @param DCS#Vec2 vec2 The point to check.
+-- @return #boolean True if the point is contained, false otherwise.
 function ZONE_OVAL:IsVec2InZone(vec2)
-    local cos, sin = math.cos, math.sin
+    if not vec2 then return false end
+    local angle = math.rad(self.Angle)
+    local cos, sin = math.cos(angle), math.sin(angle)
     local dx = vec2.x - self.CenterVec2.x
     local dy = vec2.y - self.CenterVec2.y
-    local rx = dx * cos(self.Angle) + dy * sin(self.Angle)
-    local ry = -dx * sin(self.Angle) + dy * cos(self.Angle)
+    local rx = dx * cos + dy * sin
+    local ry = -dx * sin + dy * cos
     return rx * rx / (self.MajorAxis * self.MajorAxis) + ry * ry / (self.MinorAxis * self.MinorAxis) <= 1
 end
 
---- Calculates the bounding box of the oval. The bounding box is the smallest rectangle that contains the oval.
+--- Calculates the bounding box of the oval. The bounding box is the smallest axis-aligned rectangle that contains the rotated oval.
 -- @param #ZONE_OVAL self
--- @return #table The bounding box of the oval
+-- @return #ZONE_BASE.BoundingSquare The bounding box of the oval.
 function ZONE_OVAL:GetBoundingSquare()
-    local min_x = self.CenterVec2.x - self.MajorAxis
-    local min_y = self.CenterVec2.y - self.MinorAxis
-    local max_x = self.CenterVec2.x + self.MajorAxis
-    local max_y = self.CenterVec2.y + self.MinorAxis
+    local angle = math.rad(self.Angle)
+    local a, b = self.MajorAxis, self.MinorAxis
+    local half_x = math.sqrt((a * math.cos(angle)) ^ 2 + (b * math.sin(angle)) ^ 2)
+    local half_y = math.sqrt((a * math.sin(angle)) ^ 2 + (b * math.cos(angle)) ^ 2)
 
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        x1 = self.CenterVec2.x - half_x,
+        y1 = self.CenterVec2.y - half_y,
+        x2 = self.CenterVec2.x + half_x,
+        y2 = self.CenterVec2.y + half_y,
     }
 end
 
@@ -21820,11 +22105,12 @@ function ZONE_OVAL:PointsOnEdge(num_points)
     num_points = num_points or 40
     local points = {}
     local dtheta = 2 * math.pi / num_points
+    local angle = math.rad(self.Angle)
 
     for i = 0, num_points - 1 do
         local theta = i * dtheta
-        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(self.Angle) - self.MinorAxis * math.sin(theta) * math.sin(self.Angle)
-        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(self.Angle) + self.MinorAxis * math.sin(theta) * math.cos(self.Angle)
+        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(angle) - self.MinorAxis * math.sin(theta) * math.sin(angle)
+        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(angle) + self.MinorAxis * math.sin(theta) * math.cos(angle)
         table.insert(points, {x = x, y = y})
     end
 
@@ -21861,7 +22147,7 @@ end
 -- @param #ZONE_OVAL self
 -- @return Core.Point#COORDINATE The COORDINATE coordinates.
 function ZONE_OVAL:GetRandomPointVec3()
-    return COORDINATE:NewFromVec3(self:GetRandomVec2())
+    return COORDINATE:NewFromVec2(self:GetRandomVec2())
 end
 
 --- Draw the zone on the F10 map.
@@ -21906,8 +22192,14 @@ function ZONE_OVAL:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, LineT
     -- doesn't seem to fill in the shape for an n-sided polygon
     self:SetFillColor(FillColor, FillAlpha)
 
-    self.DrawPoly = ZONE_POLYGON:NewFromPointsArray(self.ZoneName, self:PointsOnEdge(80))
+    -- Remove a previous drawing, because the drawing polygon is replaced.
+    self:UndrawZone()
+
+    -- The polygon is only used for drawing, so it is not registered as a zone.
+    self.DrawPoly = ZONE_POLYGON_BASE:New(self.ZoneName, self:PointsOnEdge(80))
     self.DrawPoly:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, LineType)
+
+    return self
 end
 
 --- Remove drawing from F10 map
@@ -21999,21 +22291,6 @@ do -- ZONE_AIRBASE
     --self:T( { ZoneVec2 } )
 
     return ZoneVec2
-  end
-
-  --- Returns a @{Core.Point#COORDINATE} object reflecting a random 2D location within the zone. Note that this is actually a @{Core.Point#COORDINATE} type object, and not a simple Vec2 table.
-  -- @param #ZONE_AIRBASE self
-  -- @param #number inner (optional) Minimal distance from the center of the zone. Default is 0.
-  -- @param #number outer (optional) Maximal distance from the outer edge of the zone. Default is the radius of the zone.
-  -- @return Core.Point#COORDINATE The @{Core.Point#COORDINATE} object reflecting the random 3D location within the zone.
-  function ZONE_AIRBASE:GetRandomPointVec2( inner, outer )
-    --self:F( self.ZoneName, inner, outer )
-
-    local PointVec2 = COORDINATE:NewFromVec2( self:GetRandomVec2() )
-
-    --self:T3( { PointVec2 } )
-
-    return PointVec2
   end
 
 end
@@ -22364,6 +22641,8 @@ function DATABASE:New()
   self:HandleEvent( EVENTS.Hit, self.AccountHits )
   self:HandleEvent( EVENTS.NewZone )
   self:HandleEvent( EVENTS.DeleteZone )
+  self:HandleEvent( EVENTS.NewZoneGoal )
+  self:HandleEvent( EVENTS.DeleteZoneGoal )
   --self:HandleEvent( EVENTS.PlayerEnterUnit, self._EventOnPlayerEnterUnit ) -- This is not working anymore!, handling this through the birth event.
   self:HandleEvent( EVENTS.PlayerLeaveUnit, self._EventOnPlayerLeaveUnit )
   -- DCS 2.9.7 Moose own dynamic cargo events
@@ -22867,6 +23146,15 @@ do -- Zones and Pathlines
             for i,_point in pairs(points) do
               local point=_point --DCS#Vec2
               points[i]=UTILS.Vec2Add(point, vec2)
+            end
+
+            -- Include the closing segment if a closed drawing does not already end at its first point.
+            if objectData.closed==true then
+              local first=points[1]
+              local last=points[#points]
+              if first.x~=last.x or first.y~=last.y then
+                table.insert(points, {x=first.x, y=first.y})
+              end
             end
 
             -- Debug output
@@ -24215,13 +24503,57 @@ end
 
 
 --- Handles the OnEventDeleteZone.
+-- Only the entry of the deleted zone is removed, not an entry of another zone with the same name.
+-- A zone with NoDestroy set is kept, like in SET_ZONE.
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA EventData
 function DATABASE:OnEventDeleteZone( EventData )
   self:F2( { EventData } )
 
-  if EventData.Zone then
-    self:DeleteZone( EventData.Zone.ZoneName )
+  local Zone = EventData.Zone
+  if Zone and Zone.ZoneName and not Zone.NoDestroy and self.ZONES[Zone.ZoneName] == Zone then
+    self:DeleteZone( Zone.ZoneName )
+  end
+end
+
+
+--- Handles the OnEventNewZoneGoal event.
+-- An OPSZONE is added to DATABASE.OPSZONES, other zone goals to DATABASE.ZONES_GOAL.
+-- @param #DATABASE self
+-- @param Core.Event#EVENTDATA EventData
+function DATABASE:OnEventNewZoneGoal( EventData )
+  self:F2( { EventData } )
+
+  local ZoneGoal = EventData.ZoneGoal
+  if ZoneGoal then
+    if ZoneGoal.ClassName == "OPSZONE" then
+      self:AddOpsZone( ZoneGoal )
+    elseif ZoneGoal.ZoneName then
+      self:AddZoneGoal( ZoneGoal.ZoneName, ZoneGoal )
+    end
+  end
+end
+
+
+--- Handles the OnEventDeleteZoneGoal event.
+-- An OPSZONE is removed from DATABASE.OPSZONES, other zone goals from DATABASE.ZONES_GOAL.
+-- Only the entry of the deleted object is removed, not an entry of another object with the same name.
+-- A zone goal with NoDestroy set is kept, like in SET_ZONE_GOAL and SET_OPSZONE.
+-- @param #DATABASE self
+-- @param Core.Event#EVENTDATA EventData
+function DATABASE:OnEventDeleteZoneGoal( EventData )
+  self:F2( { EventData } )
+
+  local ZoneGoal = EventData.ZoneGoal
+  if ZoneGoal and not ZoneGoal.NoDestroy then
+    if ZoneGoal.ClassName == "OPSZONE" then
+      local ZoneName = ZoneGoal:GetName()
+      if self.OPSZONES[ZoneName] == ZoneGoal then
+        self:DeleteOpsZone( ZoneName )
+      end
+    elseif ZoneGoal.ZoneName and self.ZONES_GOAL[ZoneGoal.ZoneName] == ZoneGoal then
+      self:DeleteZoneGoal( ZoneGoal.ZoneName )
+    end
   end
 end
 
@@ -24532,10 +24864,25 @@ end
 --
 -- ===
 --
--- Group objects or data of the same type into a collection, which is either:
+-- ## Managing a set
 --
---   * Manually managed using the **:Add...()** or **:Remove...()** methods. The initial SET can be filtered with the **@{#SET_BASE.FilterOnce}()** method.
---   * Dynamically updated when new objects are created or objects are destroyed using the **@{#SET_BASE.FilterStart}()** method.
+-- Use `Add...()` and `Remove...()` to manage entries explicitly. Use @{#SET_BASE.FilterOnce}() to apply the current criteria once.
+-- This example collects groups whose names contain `Transport`.
+--
+--     local transports = SET_GROUP:New():FilterPrefixes("Transport"):FilterOnce()
+--
+-- To keep updating the set, call `FilterStart()` on the concrete class. It adds matching objects from its data source and subscribes to the events supported by that class.
+-- For `SET_GROUP`, `SET_UNIT`, `SET_CLIENT` and `SET_DYNAMICCARGO`, a configured zone filter also checks membership periodically.
+-- With a mission zone named `Transport Area`, check membership every 30 seconds.
+--
+--     local area = ZONE:FindByName("Transport Area")
+--     transports:FilterZones({ area }):FilterOnce()
+--     transports:FilterZoneTimer(30):FilterStart()
+--
+-- Call `FilterStop()` to stop active updates and keep the current members. @{#SET_BASE.FilterClear}() clears the criteria and stops the zone timer while leaving event subscriptions active.
+-- Call `FilterOnce()` to apply changed criteria to the data source immediately. Call `FilterStart()` again to start periodic checks after configuring a new zone filter.
+-- On filter methods that take `Clear`, passing `true` replaces the previous values of that criterion with the supplied values.
+-- `SET_SCENERY:FilterOnce()` filters the entries already collected in the set. Use `SET_SCENERY:New(ZoneSet)` or `SET_SCENERY:NewFromZone(Zone)` to find scenery.
 --
 -- Various types of SET_ classes are available:
 --
@@ -24545,6 +24892,9 @@ end
 --   * @{#SET_CLIENT}: Defines a collection of @{Wrapper.Client}s filtered by filter criteria.
 --   * @{#SET_AIRBASE}: Defines a collection of @{Wrapper.Airbase}s filtered by filter criteria.
 --   * @{#SET_ZONE}: Defines a collection of @{Core.Zone}s filtered by filter criteria.
+--   * @{#SET_ZONE_GOAL}: Defines a collection of @{Functional.ZoneGoal#ZONE_GOAL} objects.
+--   * @{#SET_OPSZONE}: Defines a collection of @{Ops.OpsZone#OPSZONE} objects.
+--   * @{#SET_OPSGROUP}: Defines a collection of @{Ops.OpsGroup#OPSGROUP} objects.
 --   * @{#SET_SCENERY}: Defines a collection of @{Wrapper.Scenery}s added via a filtered @{#SET_ZONE}.
 --   * @{#SET_DYNAMICCARGO}: Defines a collection of @{Wrapper.DynamicCargo}s filtered by filter criteria.
 --
@@ -24555,12 +24905,14 @@ end
 --   * Validate the presence of objects in the SET.
 --   * Trigger events when objects in the SET change a zone presence.
 --
--- ## Notes on `FilterPrefixes()`:  
--- 
--- This filter always looks for a **partial match** somewhere in the given field. LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
--- Have a read through the following to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching).  
--- For example, setting a filter like so `FilterPrefixes("Huey")` is perfectly all right, whilst `FilterPrefixes("UH-1H Al-Assad")` might not be due to the minus signs. A quick fix here is to use a dot (.) 
--- in place of the special character, or escape it with a percentage sign (%), i.e. either `FilterPrefixes("UH.1H Al.Assad")` or `FilterPrefixes("UH%-1H Al%-Assad")` will give you the expected results.
+-- ## Matching names
+--
+-- `FilterPrefixes()` searches for a match anywhere in the name. It uses Lua patterns and escapes hyphens by default.
+-- For example, `FilterPrefixes("UH-1H Al-Assad")` matches names containing that text with the default settings.
+-- Use `FilterSetRegex(true):FilterPrefixes("UH-1H Al-Assad")` to treat every character in the search as literal text.
+-- Use `FilterSetRegex(false, false)` to leave patterns as supplied, for example when providing an explicit `%-`.
+-- Only hyphens are escaped. Other magic characters such as `.`, `%`, `(`, `)`, `[`, `]`, `+`, `*`, `?`, `^` and `$` keep their pattern meaning.
+-- For example, `FilterPrefixes("F.A")` also matches `F-A` and `FXA`. Use `FilterSetRegex(true)` to search for such characters as literal text.
 --
 -- ===
 --
@@ -24582,24 +24934,23 @@ do -- SET_BASE
   -- @field #table List Unused table.
   -- @field Core.Scheduler#SCHEDULER CallScheduler
   -- @field #SET_BASE.Filters Filter Filters
-  -- @field #boolean filterNoRegex If true, FilterPrefix ignores special characters and evaluates plain string. Defaults to false.
-  -- @field #boolean filterReplaceDash If true then if filterNoRegex is false, replace dashes with regex pattern friendly pattern. Defaults to true
+  -- @field #boolean filterNoRegex Whether name filters perform a plain-text search. Defaults to `false`.
+  -- @field #boolean filterReplaceDash Whether to escape hyphens in Lua patterns. Defaults to `true`.
   -- @extends Core.Base#BASE
 
   --- The @{Core.Set#SET_BASE} class defines the core functions that define a collection of objects.
-  -- A SET provides iterators to iterate the SET, but will **temporarily** yield the ForEach iterator loop at defined **"intervals"** to the mail simulator loop.
-  -- In this way, large loops can be done while not blocking the simulator main processing loop.
-  -- The default **"yield interval"** is after 10 objects processed.
-  -- The default **"time interval"** is after 0.001 seconds.
+  -- @{#SET_BASE.ForEach}() and @{#SET_BASE.ForSome}() call their callbacks synchronously.
+  -- The iterator receives the object first, followed by any iterator arguments.
+  -- An optional condition receives its arguments first, followed by the object.
   --
   -- ## Add or remove objects from the SET
   --
   -- Some key core functions are @{Core.Set#SET_BASE.Add} and @{Core.Set#SET_BASE.Remove} to add or remove objects from the SET in your logic.
   --
-  -- ## Define the SET iterator **"yield interval"** and the **"time interval"**
+  -- ## Limit the number of objects evaluated
   --
-  -- Modify the iterator intervals with the @{Core.Set#SET_BASE.SetIteratorIntervals} method.
-  -- You can set the **"yield interval"**, and the **"time interval"**. (See above).
+  -- @{#SET_BASE.SetSomeIteratorLimit}() sets the maximum number of objects evaluated by `ForSome()`.
+  -- Objects that fail the optional condition still count toward the limit.
   --
   -- @field #SET_BASE SET_BASE
   SET_BASE = {
@@ -24631,12 +24982,12 @@ do -- SET_BASE
   -- @field #table Coalition Coalitions
   -- @field #table Prefix Prefixes.
 
-  --- Creates a new SET_BASE object, building a set of units belonging to a coalitions, categories, countries, types or with defined prefix names.
+  --- Creates an empty set.
   -- @param #SET_BASE self
-  -- @return #SET_BASE
+  -- @param #table Database (Optional) Source table keyed by object name. Supply a source table to use `FilterOnce()`.
+  -- @return #SET_BASE The new set.
   -- @usage
-  -- -- Define a new SET_BASE Object. This DBObject will contain a reference to all Group and Unit Templates defined within the ME and the DCSRTE.
-  -- DBObject = SET_BASE:New()
+  -- local set = SET_BASE:New()
   function SET_BASE:New(Database)
 
     -- Inherits from BASE
@@ -24681,11 +25032,11 @@ do -- SET_BASE
     return self
   end
   
-  --- [Internal] Add a functional filter
+  --- Adds a custom filter condition. An object must pass all registered conditions.
   -- @param #SET_BASE self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a CONTROLLABLE object as first argument.
-  -- @param ... Condition function arguments, if any.
-  -- @return #boolean If true, at least one condition is true
+  -- @param #function ConditionFunction Receives the object followed by the optional arguments. Any return value other than `false` or `nil` passes.
+  -- @param ... Optional arguments passed after the object.
+  -- @return #SET_BASE self
   function SET_BASE:FilterFunction(ConditionFunction, ...)
   
     local condition={}
@@ -24702,20 +25053,20 @@ do -- SET_BASE
     return self
   end
     
-  --- [Internal] Check if the condition functions returns true.
+  --- [Internal] Tests the object against all custom filter conditions.
   -- @param #SET_BASE self
-  -- @param Wrapper.Controllable#CONTROLLABLE Object The object to filter for
-  -- @return #boolean If true, if **all** conditions are true
+  -- @param Core.Base#BASE Object The object to test.
+  -- @return #boolean `true` if every condition returned a value other than `false` or `nil`.
   function SET_BASE:_EvalFilterFunctions(Object) 
-    -- All conditions must be true.
+    -- Every condition must return a value other than false or nil.
     for _,_condition in pairs(self.Filter.Functions or {}) do
       local condition=_condition
       -- Call function.
-      if condition.func(Object,unpack(condition.arg)) == false then
+      if not condition.func(Object,unpack(condition.arg)) then
         return false
       end
     end  
-    -- No condition was false.
+    -- Every condition passed.
     return true
   end
   
@@ -24769,33 +25120,34 @@ do -- SET_BASE
   end
 
 
-  --- Compares string for FilterPrefix function.
+  --- [Internal] Finds a name match using the set's pattern options.
   -- @param #SET_BASE self
-  -- @param #string Name The Name of the object.
-  -- @param #string Pattern The pattern that is contained in the Name.
-  -- @param #boolean NoRegex (Optional) If `true`, special characters in the Name are interpreted as plain text and not regular expressions. Default is `self.filterNoregex`. 
-  -- @param #boolean ReplaceDash If `true`, dashes are not used as regex.
-  -- @return #boolean Returns `true`, if the pattern is contained in the name and false otherwise.
+  -- @param #string Name Text to search.
+  -- @param #string Pattern Lua pattern or literal text to find.
+  -- @param #boolean NoRegex (Optional) If `true`, search for literal text. Defaults to `self.filterNoRegex`.
+  -- @param #boolean ReplaceDash (Optional) Escape hyphens when using Lua patterns. Defaults to `self.filterReplaceDash`.
+  -- @return #number The starting index of the first match, or `nil` if there is no match.
   function SET_BASE:_SearchPattern(Name, Pattern, NoRegex, ReplaceDash)
-    NoRegex=NoRegex or self.filterNoRegex
-    ReplaceDash=ReplaceDash or self.filterReplaceDash
+    -- Use nil checks, so that an explicit false is not overridden by the set defaults.
+    if NoRegex == nil then NoRegex = self.filterNoRegex end
+    if ReplaceDash == nil then ReplaceDash = self.filterReplaceDash end
     if ReplaceDash==true and NoRegex ~= true then
-      -- Not sure why "-" is replaced by "%-" ?! - So we can still match group names with a dash in them
-      -- reason is that the string is interpreted as a pattern and "-" is a special character then. For interpreting it as a string, fourth parameter needs to be set to true.
+      -- Treat hyphens in names as literal characters when using Lua patterns.
       Pattern=Pattern:gsub("-", "%%-")
     end
     local contain=string.find(Name, Pattern, 1, NoRegex)
     return contain
   end  
   
-  ---Set Regex Options for FilterPrefix function.
+  --- Configures the search options for `FilterPrefixes()` and other name filters that use these options.
   -- @param #SET_BASE self
-  -- @param #boolean NoRegex If true, switch off Regex pattern matching for FilterPrefixes.
-  -- @param #boolean ReplaceDash If false, switch off dash "-" replacement in strings for FilterPrefixes.
+  -- @param #boolean NoRegex (Optional) If `true`, search for literal text. If omitted, keep the current setting.
+  -- @param #boolean ReplaceDash (Optional) Whether to escape hyphens in Lua patterns. Defaults to `true` on each call.
   -- @return #SET_BASE self
   function SET_BASE:FilterSetRegex(NoRegex,ReplaceDash)
     if NoRegex ~= nil then self.filterNoRegex = NoRegex end
-    self.filterReplaceDash = ReplaceDash or true
+    if ReplaceDash == nil then ReplaceDash = true end
+    self.filterReplaceDash = ReplaceDash
     return self
   end
 
@@ -24875,16 +25227,22 @@ do -- SET_BASE
   -- @param #SET_BASE self
   -- @param #string ObjectName The name of the object.
   -- @param Core.Base#BASE Object The object itself.
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @return #SET_BASE self
   function SET_BASE:Add(ObjectName, Object)
   
     -- Debug info.
     --self:T2({ ObjectName = ObjectName, Object = Object })
     
-    -- Error ahndling
+    -- Error handling
     if not ObjectName or ObjectName == "" then
       self:E("SET_BASE:Add - Invalid ObjectName handed")
       self:E({ObjectName=ObjectName, Object=Object})
+      return self
+    end
+
+    -- Without an object, the name would be in the index but not in the set, e.g. AddUnitsByName() with an unknown name.
+    if Object == nil then
+      self:E("SET_BASE:Add - No object found for name " .. tostring(ObjectName))
       return self
     end
     
@@ -24908,19 +25266,19 @@ do -- SET_BASE
   --- Adds a @{Core.Base#BASE} object in the @{Core.Set#SET_BASE}, using the Object Name as the index.
   -- @param #SET_BASE self
   -- @param Wrapper.Object#OBJECT Object
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @return #SET_BASE self
   function SET_BASE:AddObject(Object)
     --self:F2(Object.ObjectName)
 
     --self:T(Object.UnitName)
     --self:T(Object.ObjectName)
-    self:Add(Object.ObjectName, Object)
+    return self:Add(Object.ObjectName, Object)
 
   end
 
   --- Sort the set by name.
   -- @param #SET_BASE self
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @return #SET_BASE self
   function SET_BASE:SortByName()
   
     local function sort(a, b)
@@ -24928,7 +25286,8 @@ do -- SET_BASE
     end
   
     table.sort(self.Index)
-  
+
+    return self
   end
 
   --- Add a SET to this set.
@@ -24939,78 +25298,95 @@ do -- SET_BASE
     
     if not SetToAdd then return self end
     
-    for _,ObjectB in pairs(SetToAdd.Set) do
-      self:AddObject(ObjectB)
+    -- Use the names of the other set. Not every object has an ObjectName, e.g. zones.
+    for ObjectName,ObjectB in pairs(SetToAdd.Set) do
+      self:Add(ObjectName, ObjectB)
     end
 
     return self
   end
 
+  --- [Internal] Creates a new empty set of the same class as this set, e.g. a SET_GROUP for a SET_GROUP.
+  -- A SET_BASE is created, if the other set has a different class, or if the class is not available as global class table.
+  -- The SET_BASE can hold objects of both sets, e.g. a SET_OPSGROUP:Add() rejects a STATIC.
+  -- @param #SET_BASE self
+  -- @param Core.Set#SET_BASE OtherSet (Optional) The other set, whose objects are added to the new set as well.
+  -- @return #SET_BASE The new empty set.
+  function SET_BASE:_NewSetOfSameClass(OtherSet)
+    if OtherSet and OtherSet.ClassName ~= self.ClassName then
+      return SET_BASE:New()
+    end
+    local SetClass = _G[self.ClassName]
+    if type(SetClass) == "table" and type(SetClass.New) == "function" then
+      return SetClass:New()
+    end
+    return SET_BASE:New()
+  end
 
-  --- Get the *union* of two sets.
+  --- Gets a new set containing the union of the two sets by stored name.
+  -- When a name is present in both sets, the object from SetB takes precedence.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set *B*.
-  -- @return Core.Set#SET_BASE The union set, i.e. contains objects that are in set *A* **or** in set *B*.
+  -- @return Core.Set#SET_BASE The union set, i.e. contains objects that are in set *A* **or** in set *B*. It has the class of both sets, if they have the same class, and is a SET_BASE otherwise.
   function SET_BASE:GetSetUnion(SetB)
 
-    local union = SET_BASE:New()
+    local union = self:_NewSetOfSameClass(SetB)
 
-    for _, ObjectA in pairs(self.Set) do
-      union:AddObject(ObjectA)
-    end
-
-    for _, ObjectB in pairs(SetB.Set) do
-      union:AddObject(ObjectB)
-    end
+    -- Use the names of the sets. Not every object has an ObjectName, e.g. zones.
+    union:AddSet(self)
+    union:AddSet(SetB)
 
     return union
   end
 
-  --- Get the *intersection* of this set, called *A*, and another set.
+  --- Gets a new set containing the entries whose stored names occur in both sets.
+  -- Each entry in the result uses the object from this set.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set other set, called *B*.
-  -- @return Core.Set#SET_BASE A set of objects that is included in set *A* **and** in set *B*.
+  -- @return Core.Set#SET_BASE A set of the same class as this set *A* with the objects that are included in set *A* **and** in set *B*.
   function SET_BASE:GetSetIntersection(SetB)
 
-    local intersection=SET_BASE:New()
+    local intersection=self:_NewSetOfSameClass()
 
-    local union=self:GetSetUnion(SetB)
-
-    for _,Object in pairs(union.Set) do
-      if self:IsIncludeObject(Object) and SetB:IsIncludeObject(Object) then
-        intersection:AddObject(Object)
+    -- Check the membership by name. The filters of the sets do not tell, which objects are in the sets.
+    for ObjectName,Object in pairs(self.Set) do
+      if SetB.Set[ObjectName] then
+        intersection:Add(ObjectName, Object)
       end
     end
 
     return intersection
   end
 
-  --- Get the *complement* of two sets.
+  --- Gets a new set containing the entries of SetB whose stored names are absent from this set.
   -- @param #SET_BASE self
   -- @param Core.Set#SET_BASE SetB Set other set, called *B*.
-  -- @return Core.Set#SET_BASE The set of objects that are in set *B* but **not** in this set *A*.
+  -- @return Core.Set#SET_BASE A set of the same class as set *B* with the objects that are in set *B* but **not** in this set *A*.
   function SET_BASE:GetSetComplement(SetB)
 
-    local complement = self:GetSetUnion(SetB)
-    local intersection = self:GetSetIntersection(SetB)
+    -- The complement only contains objects of set B.
+    local complement = SetB:_NewSetOfSameClass()
 
-    for _,Object in pairs(intersection.Set) do
-        complement:Remove(Object.ObjectName,true)
+    -- Objects of set B, which are not in this set A.
+    for ObjectName,Object in pairs(SetB.Set) do
+      if not self.Set[ObjectName] then
+        complement:Add(ObjectName, Object)
+      end
     end
 
     return complement
   end
 
-  --- Compare two sets.
+  --- Merge the objects of SetB, which pass the filters of SetA, into SetA.
   -- @param #SET_BASE self
-  -- @param Core.Set#SET_BASE SetA First set.
+  -- @param Core.Set#SET_BASE SetA First set. The objects are added to this set.
   -- @param Core.Set#SET_BASE SetB Set to be merged into first set.
-  -- @return Core.Set#SET_BASE The set of objects that are included in SetA and SetB.
+  -- @return Core.Set#SET_BASE SetA, which now also contains the objects of SetB passing the filters of SetA.
   function SET_BASE:CompareSets(SetA, SetB)
 
-    for _, ObjectB in pairs(SetB.Set) do
+    for ObjectName, ObjectB in pairs(SetB.Set) do
       if SetA:IsIncludeObject(ObjectB) then
-        SetA:Add(ObjectB)
+        SetA:Add(ObjectName, ObjectB)
       end
     end
 
@@ -25059,6 +25435,9 @@ do -- SET_BASE
     for _,_ind in pairs(self.Index) do
       tablemax = tablemax + 1
     end
+    if tablemax == 0 then
+      return nil
+    end
     --local tablemax = table.maxn(self.Index)
     local RandomItem = self.Set[self.Index[math.random(1,tablemax)]]
     --self:T3({ RandomItem })
@@ -25074,6 +25453,9 @@ do -- SET_BASE
     for _,_obj in pairs(self.Set) do
       tablemax = tablemax + 1
       sorted[tablemax] = _obj
+    end
+    if tablemax == 0 then
+      return nil
     end
     --local tablemax = table.maxn(self.Index)
     --local RandomItem = self.Set[self.Index[math.random(1,tablemax)]]
@@ -25138,7 +25520,8 @@ do -- SET_BASE
     return ThreatMax
   end
 
-  --- Filters for the defined collection.
+  --- Applies the current filter criteria to the set's source table once.
+  -- Adds matching source entries and removes nonmatching source entries from this set. Leaves manually added entries outside the source table alone.
   -- @param #SET_BASE self
   -- @return #SET_BASE self
   function SET_BASE:FilterOnce()
@@ -25157,13 +25540,20 @@ do -- SET_BASE
     return self
   end
   
-  --- Clear all filters. You still need to apply :FilterOnce()
+  --- Clears all filter criteria and stops the periodic zone filter if it is running.
+  -- Keeps the current set members and event subscriptions. Call `FilterOnce()` to apply the cleared criteria to the source table.
   -- @param #SET_BASE self
   -- @return #SET_BASE self
   function SET_BASE:FilterClear()
   
+    -- Remove the filters completely. An empty table would still count as an active filter that matches nothing.
     for key,value in pairs(self.Filter) do
-      self.Filter[key]={}
+      self.Filter[key]=nil
+    end
+
+    -- Without zone filter, the continuous zone filter of an active filtering would add every database object.
+    if self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      self.ZoneTimer:Stop()
     end
 
     return self
@@ -25324,13 +25714,31 @@ do -- SET_BASE
 
   -- Iterators
 
-  --- Iterate the SET_BASE and derived classes and call an iterator function for the given SET_BASE, providing the Object for each element within the set and optional parameters.
+  --- [Internal] Calls a condition function with its arguments followed by the object.
+  -- @param #function Function The condition function.
+  -- @param #table FunctionArguments (Optional) Arguments passed to the function before the object.
+  -- @param Core.Base#BASE Object The object passed as last argument.
+  -- @return #boolean The result of the condition function.
+  local function _CallConditionFunction(Function, FunctionArguments, Object)
+    local Arguments = {}
+    local n = 0
+    if FunctionArguments then
+      n = FunctionArguments.n or #FunctionArguments
+      for i = 1, n do
+        Arguments[i] = FunctionArguments[i]
+      end
+    end
+    Arguments[n + 1] = Object
+    return Function(unpack(Arguments, 1, n + 1))
+  end
+
+  --- Calls an iterator synchronously for each entry passing the optional condition.
   -- @param #SET_BASE self
-  -- @param #function IteratorFunction The function that will be called.
-  -- @param #table arg Arguments of the IteratorFunction.
-  -- @param #SET_BASE Set (Optional) The set to use. Default self:GetSet().
-  -- @param #function Function (Optional) A function returning a #boolean true/false. Only if true, the IteratorFunction is called.
-  -- @param #table FunctionArguments (Optional) Function arguments.
+  -- @param #function IteratorFunction Receives the object followed by the iterator arguments.
+  -- @param #table arg (Optional) Iterator arguments passed after the object.
+  -- @param #table Set (Optional) Table of objects to iterate. Defaults to `self:GetSet()`.
+  -- @param #function Function (Optional) Condition called with its arguments followed by the object. Only a `true` return value calls the iterator.
+  -- @param #table FunctionArguments (Optional) Condition arguments passed before the object.
   -- @return #SET_BASE self
   function SET_BASE:ForEach(IteratorFunction, arg, Set, Function, FunctionArguments)
     --self:F3(arg)
@@ -25344,7 +25752,7 @@ do -- SET_BASE
         local Object = ObjectData
         --self:T3(Object)
         if Function then
-          if Function(unpack(FunctionArguments or {}), Object) == true then
+          if _CallConditionFunction(Function, FunctionArguments, Object) == true then
             IteratorFunction(Object, unpack(arg))
           end
         else
@@ -25383,9 +25791,14 @@ do -- SET_BASE
     return self
   end
 
-  --- Iterate the SET_BASE and derived classes and call an iterator function for the given SET_BASE, providing the Object for each element within the set and optional parameters.
+  --- Calls an iterator synchronously for matching entries up to the evaluation limit set by `SetSomeIteratorLimit()`.
+  -- If no limit is set, the default is the number of objects in this set.
   -- @param #SET_BASE self
-  -- @param #function IteratorFunction The function that will be called.
+  -- @param #function IteratorFunction Receives the object followed by the iterator arguments.
+  -- @param #table arg (Optional) Iterator arguments passed after the object.
+  -- @param #table Set (Optional) Table of objects to iterate. Defaults to `self:GetSet()`.
+  -- @param #function Function (Optional) Condition called with its arguments followed by the object. Only a `true` return value calls the iterator.
+  -- @param #table FunctionArguments (Optional) Condition arguments passed before the object.
   -- @return #SET_BASE self
   function SET_BASE:ForSome(IteratorFunction, arg, Set, Function, FunctionArguments)
     --self:F3(arg)
@@ -25401,7 +25814,7 @@ do -- SET_BASE
         local Object = ObjectData
         --self:T3(Object)
         if Function then
-          if Function(unpack(FunctionArguments), Object) == true then
+          if _CallConditionFunction(Function, FunctionArguments, Object) == true then
             IteratorFunction(Object, unpack(arg))
           end
         else
@@ -25515,7 +25928,7 @@ do -- SET_BASE
   --- Decides whether an object is **not** in the SET
   -- @param #SET_BASE self
   -- @param #table Object
-  -- @return #SET_BASE self
+  -- @return #boolean `true` if object is not in set and `false` otherwise.
   function SET_BASE:IsNotInSet(Object)
     --self:F3(Object)
     return not self:IsInSet(Object)
@@ -25539,23 +25952,55 @@ do -- SET_BASE
   -- @param #SET_BASE self
   -- @param Core.Zone#ZONE Zone The zone.
   -- @param #boolean Any If `true`, at least one object has to be inside the zone. If `false` or `nil`, all objects need to be in the zone.
-  -- @return #boolean Retruns `true` if objects are in the zone and `false` otherwise.
+  -- @return #boolean Returns `true` if objects are in the zone and `false` otherwise. An empty set returns `false` with `Any` and `true` without.
   function SET_BASE:IsInZone(Zone, Any)
   
     for ObjectName, Object in pairs(self.Set) do
       local object=Object --Wrapper.Positionable#POSITIONABLE
       local inzone=object:IsInZone(Zone)
-      if inzone and Any then
-        -- We want at least one and this one is
+      if Any and inzone then
+        -- We want at least one and this one is.
         return true
-      elseif not inzone then
-        -- We want all but at least one is not
+      elseif not Any and not inzone then
+        -- We want all but this one is not.
         return false
       end
     end    
   
-    return true
+    -- With Any, no object is inside. Without Any, no object is outside.
+    return not Any
   end  
+
+  --- [Internal] Get the center of the bounding box of the objects in the set.
+  -- @param #SET_BASE self
+  -- @param #boolean AliveOnly If `true`, only alive objects are used. Otherwise all objects with a position are used.
+  -- @return DCS#Vec3 Center of the bounding box or `nil` if no object has a position.
+  function SET_BASE:_GetBoundingBoxCenterVec3(AliveOnly)
+
+    local min, max = nil, nil
+
+    for ObjectName, Object in pairs(self.Set) do
+      local vec3 = nil --DCS#Vec3
+      if not AliveOnly or Object:IsAlive() then
+        vec3 = Object:GetVec3()
+      end
+      if vec3 then
+        if min then
+          min = { x = math.min(min.x, vec3.x), y = math.min(min.y, vec3.y), z = math.min(min.z, vec3.z) }
+          max = { x = math.max(max.x, vec3.x), y = math.max(max.y, vec3.y), z = math.max(max.z, vec3.z) }
+        else
+          min = { x = vec3.x, y = vec3.y, z = vec3.z }
+          max = { x = vec3.x, y = vec3.y, z = vec3.z }
+        end
+      end
+    end
+
+    if min then
+      return { x = (min.x + max.x) / 2, y = (min.y + max.y) / 2, z = (min.z + max.z) / 2 }
+    end
+
+    return nil
+  end
 
   --- Flushes the current SET_BASE contents in the log ... (for debugging reasons).
   -- @param #SET_BASE self
@@ -25615,7 +26060,7 @@ do
   --
   -- Create a new SET_GROUP object with the @{#SET_GROUP.New} method:
   --
-  --    * @{#SET_GROUP.New}: Creates a new SET_GROUP object.
+  --    * @{#SET_GROUP.New}() creates a new SET_GROUP object.
   --
   -- ## Add or Remove GROUP(s) from SET_GROUP
   --
@@ -25627,27 +26072,26 @@ do
   -- You can set filter criteria to define the set of groups within the SET_GROUP.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_GROUP.FilterCoalitions}: Builds the SET_GROUP with the groups belonging to the coalition(s).
-  --    * @{#SET_GROUP.FilterCategories}: Builds the SET_GROUP with the groups belonging to the category(ies).
-  --    * @{#SET_GROUP.FilterCountries}: Builds the SET_GROUP with the groups belonging to the country(ies).
-  --    * @{#SET_GROUP.FilterPrefixes}: Builds the SET_GROUP with the groups *containing* the given string in the group name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_GROUP.FilterActive}: Builds the SET_GROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_GROUP.FilterCoalitions}() builds the SET_GROUP with the groups belonging to the coalition(s).
+  --    * @{#SET_GROUP.FilterCategories}() builds the SET_GROUP with the groups belonging to the category(ies).
+  --    * @{#SET_GROUP.FilterCountries}() builds the SET_GROUP with the groups belonging to the country(ies).
+  --    * @{#SET_GROUP.FilterPrefixes}() matches group names.
+  --    * @{#SET_GROUP.FilterActive}() builds the SET_GROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
   --
   -- For the Category Filter, extra methods have been added:
   --
-  --    * @{#SET_GROUP.FilterCategoryAirplane}: Builds the SET_GROUP from airplanes.
-  --    * @{#SET_GROUP.FilterCategoryHelicopter}: Builds the SET_GROUP from helicopters.
-  --    * @{#SET_GROUP.FilterCategoryGround}: Builds the SET_GROUP from ground vehicles or infantry.
-  --    * @{#SET_GROUP.FilterCategoryShip}: Builds the SET_GROUP from ships.
-  --    * @{#SET_GROUP.FilterCategoryStructure}: Builds the SET_GROUP from structures.
-  --    * @{#SET_GROUP.FilterZones}: Builds the SET_GROUP with the groups within a @{Core.Zone#ZONE}.
-  --    * @{#SET_GROUP.FilterFunction}: Builds the SET_GROUP with a custom condition.
+  --    * @{#SET_GROUP.FilterCategoryAirplane}() builds the SET_GROUP from airplanes.
+  --    * @{#SET_GROUP.FilterCategoryHelicopter}() builds the SET_GROUP from helicopters.
+  --    * @{#SET_GROUP.FilterCategoryGround}() builds the SET_GROUP from ground vehicles or infantry.
+  --    * @{#SET_GROUP.FilterCategoryShip}() builds the SET_GROUP from ships.
+  --    * @{#SET_GROUP.FilterCategoryStructure}() builds the SET_GROUP from structures.
+  --    * @{#SET_GROUP.FilterZones}() builds the SET_GROUP with the groups within a @{Core.Zone#ZONE}.
+  --    * @{#SET_GROUP.FilterFunction}() builds the SET_GROUP with a custom condition.
   --
   -- Once the filter criteria have been set for the SET_GROUP, you can start filtering using:
   --
-  --    * @{#SET_GROUP.FilterStart}: Starts the filtering of the groups within the SET_GROUP and add or remove GROUP objects **dynamically**.
-  --    * @{#SET_GROUP.FilterOnce}: Filters of the groups **once**.
+  --    * @{#SET_GROUP.FilterStart}() starts the filtering of the groups within the SET_GROUP and adds or removes GROUP objects **dynamically**.
+  --    * @{#SET_GROUP.FilterOnce}() filters the groups **once**.
   --
   -- ## SET_GROUP iterators
   --
@@ -25655,10 +26099,10 @@ do
   -- The iterator methods will walk the SET_GROUP set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_GROUP:
   --
-  --   * @{#SET_GROUP.ForEachGroup}: Calls a function for each alive group it finds within the SET_GROUP.
-  --   * @{#SET_GROUP.ForEachGroupCompletelyInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence completely in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
-  --   * @{#SET_GROUP.ForEachGroupPartlyInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence partly in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
-  --   * @{#SET_GROUP.ForEachGroupNotInZone}: Iterate the SET_GROUP and call an iterator function for each **alive** GROUP presence not in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
+  --   * @{#SET_GROUP.ForEachGroup}() calls a function for each group in the set.
+  --   * @{#SET_GROUP.ForEachGroupCompletelyInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence completely in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
+  --   * @{#SET_GROUP.ForEachGroupPartlyInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence partly in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
+  --   * @{#SET_GROUP.ForEachGroupNotInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence not in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
   --
   --
   -- ## SET_GROUP trigger events on the GROUP objects.
@@ -25925,7 +26369,7 @@ do
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_GROUP] FilterFunction
   -- @param #SET_GROUP self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a GROUP object as first argument.
+  -- @param #function ConditionFunction Receives the GROUP followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_GROUP self
   -- @usage
@@ -26015,9 +26459,10 @@ do
   -- Possible current countries are those known within DCS world.
   -- @param #SET_GROUP self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_GROUP self
-  function SET_GROUP:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_GROUP:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -26033,9 +26478,10 @@ do
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all groups that **contain** the string.
   -- @param #SET_GROUP self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the group name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_GROUP self
-  function SET_GROUP:FilterPrefixes(Prefixes)
-    if not self.Filter.GroupPrefixes then
+  function SET_GROUP:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.GroupPrefixes then
       self.Filter.GroupPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -26055,9 +26501,12 @@ do
     local Database = _DATABASE.GROUPS
     
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -26066,25 +26515,14 @@ do
     
   end
 
-  --- Builds a set of groups that are active, ie in the mission but not yet activated (false) or actived (true).
-  -- Only the groups that are active will be included within the set.
+  --- Includes only active groups when the activity filter is enabled.
   -- @param #SET_GROUP self
-  -- @param #boolean Active (Optional) Include only active groups to the set.
-  -- Include inactive groups if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_GROUP self
   -- @usage
-  --
-  -- -- Include only active groups to the set.
-  -- GroupSet = SET_GROUP:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- GroupSet = SET_GROUP:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive groups to the set.
-  -- GroupSet = SET_GROUP:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  -- ... logic ...
-  -- GroupSet = SET_GROUP:New():FilterActive(false):FilterCoalition("blue"):FilterOnce()
+  -- local GroupSet = SET_GROUP:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive groups included.
+  -- GroupSet:FilterActive(false):FilterOnce()
   --
   function SET_GROUP:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -26114,7 +26552,8 @@ do
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventOnDeadOrCrash)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -26145,8 +26584,10 @@ do
       self:UnHandleEvent(EVENTS.Crash)
       self:UnHandleEvent(EVENTS.RemoveUnit)
       self:UnHandleEvent(EVENTS.UnitLost)
+      self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
       
-      if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      -- Stop the zone timer independent of Filter.Zones, which FilterClear() removes.
+      if self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
       end
     end
@@ -26766,7 +27207,7 @@ do -- SET_UNIT
   --
   -- Create a new SET_UNIT object with the @{#SET_UNIT.New} method:
   --
-  --    * @{#SET_UNIT.New}: Creates a new SET_UNIT object.
+  --    * @{#SET_UNIT.New}() creates a new SET_UNIT object.
   --
   -- ## 2) Add or Remove UNIT(s) from SET_UNIT
   --
@@ -26778,20 +27219,19 @@ do -- SET_UNIT
   -- You can set filter criteria to define the set of units within the SET_UNIT.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_UNIT.FilterCoalitions}: Builds the SET_UNIT with the units belonging to the coalition(s).
-  --    * @{#SET_UNIT.FilterCategories}: Builds the SET_UNIT with the units belonging to the category(ies).
-  --    * @{#SET_UNIT.FilterTypes}: Builds the SET_UNIT with the units belonging to the unit type(s).
-  --    * @{#SET_UNIT.FilterCountries}: Builds the SET_UNIT with the units belonging to the country(ies).
-  --    * @{#SET_UNIT.FilterPrefixes}: Builds the SET_UNIT with the units sharing the same string(s) in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_UNIT.FilterActive}: Builds the SET_UNIT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
-  --    * @{#SET_UNIT.FilterZones}: Builds the SET_UNIT with the units within a @{Core.Zone#ZONE}.
-  --    * @{#SET_UNIT.FilterFunction}: Builds the SET_UNIT with a custom condition.
+  --    * @{#SET_UNIT.FilterCoalitions}() builds the SET_UNIT with the units belonging to the coalition(s).
+  --    * @{#SET_UNIT.FilterCategories}() builds the SET_UNIT with the units belonging to the category(ies).
+  --    * @{#SET_UNIT.FilterTypes}() builds the SET_UNIT with the units belonging to the unit type(s).
+  --    * @{#SET_UNIT.FilterCountries}() builds the SET_UNIT with the units belonging to the country(ies).
+  --    * @{#SET_UNIT.FilterPrefixes}() matches unit names.
+  --    * @{#SET_UNIT.FilterActive}() builds the SET_UNIT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_UNIT.FilterZones}() builds the SET_UNIT with the units within a @{Core.Zone#ZONE}.
+  --    * @{#SET_UNIT.FilterFunction}() builds the SET_UNIT with a custom condition.
   --    
   -- Once the filter criteria have been set for the SET_UNIT, you can start filtering using:
   --
-  --   * @{#SET_UNIT.FilterStart}: Starts the filtering of the units **dynamically**.
-  --   * @{#SET_UNIT.FilterOnce}: Filters of the units **once**.
+  --   * @{#SET_UNIT.FilterStart}() starts the filtering of the units **dynamically**.
+  --   * @{#SET_UNIT.FilterOnce}() filters the units **once**.
   --
   -- ## 4) SET_UNIT iterators
   --
@@ -26799,16 +27239,16 @@ do -- SET_UNIT
   -- The iterator methods will walk the SET_UNIT set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_UNIT:
   --
-  --   * @{#SET_UNIT.ForEachUnit}: Calls a function for each alive unit it finds within the SET_UNIT.
-  --   * @{#SET_UNIT.ForEachUnitInZone}: Iterate the SET_UNIT and call an iterator function for each **alive** UNIT object presence completely in a @{Core.Zone}, providing the UNIT object and optional parameters to the called function.
-  --   * @{#SET_UNIT.ForEachUnitNotInZone}: Iterate the SET_UNIT and call an iterator function for each **alive** UNIT object presence not in a @{Core.Zone}, providing the UNIT object and optional parameters to the called function.
-  --   * @{#SET_UNIT:ForEachUnitPerThreatLevel}: Iterate the SET_UNIT **sorted *per Threat Level** and call an iterator function for each **alive** UNIT, providing the UNIT and optional parameters
+  --   * @{#SET_UNIT.ForEachUnit}() calls a function for each unit in the set.
+  --   * @{#SET_UNIT.ForEachUnitCompletelyInZone}() calls a function for each unit in the specified zone.
+  --   * @{#SET_UNIT.ForEachUnitNotInZone}() iterates the SET_UNIT and calls an iterator function for each **alive** UNIT object presence not in a @{Core.Zone}, providing the UNIT object and optional parameters to the called function.
+  --   * @{#SET_UNIT.ForEachUnitPerThreatLevel}() calls a function for each unit in the specified threat-level range.
   --
   -- ## 5) SET_UNIT atomic methods
   --
   -- Various methods exist for a SET_UNIT to perform actions or calculations and retrieve results from the SET_UNIT:
   --
-  --   * @{#SET_UNIT.GetTypeNames}(): Retrieve the type names of the @{Wrapper.Unit}s in the SET, delimited by a comma.
+  --   * @{#SET_UNIT.GetTypeNames}() retrieves the type names of the @{Wrapper.Unit}s in the SET, delimited by a comma.
   --
   -- ## 6) SET_UNIT trigger events on the UNIT objects.
   --
@@ -26976,9 +27416,10 @@ do -- SET_UNIT
   -- Possible current categories are plane, helicopter, ground, ship.
   -- @param #SET_UNIT self
   -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_UNIT:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -26994,9 +27435,10 @@ do -- SET_UNIT
   -- Possible current types are those types known within DCS world.
   -- @param #SET_UNIT self
   -- @param #string Types Can take those type strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_UNIT:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -27012,9 +27454,10 @@ do -- SET_UNIT
   -- Possible current countries are those known within DCS world.
   -- @param #SET_UNIT self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_UNIT:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -27030,9 +27473,10 @@ do -- SET_UNIT
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all units that **contain** the string. 
   -- @param #SET_UNIT self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the unit name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterPrefixes(Prefixes)
-    if not self.Filter.UnitPrefixes then
+  function SET_UNIT:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.UnitPrefixes then
       self.Filter.UnitPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -27047,9 +27491,10 @@ do -- SET_UNIT
   --- Builds a set of units in zones.
   -- @param #SET_UNIT self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_UNIT:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -27068,25 +27513,14 @@ do -- SET_UNIT
     return self
   end
   
-  --- Builds a set of units that are only active.
-  -- Only the units that are active will be included within the set.
+  --- Includes only active units when the activity filter is enabled.
   -- @param #SET_UNIT self
-  -- @param #boolean Active (Optional) Include only active units to the set.
-  -- Include inactive units if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_UNIT self
   -- @usage
-  --
-  -- -- Include only active units to the set.
-  -- UnitSet = SET_UNIT:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active units to the set of the blue coalition, and filter one time.
-  -- UnitSet = SET_UNIT:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  --
-  -- -- Include only active units to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive units to the set.
-  -- UnitSet = SET_UNIT:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  -- ... logic ...
-  -- UnitSet = SET_UNIT:New():FilterActive(false):FilterCoalition("blue"):FilterOnce()
+  -- local UnitSet = SET_UNIT:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive units included.
+  -- UnitSet:FilterActive(false):FilterOnce()
   --
   function SET_UNIT:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -27125,7 +27559,8 @@ do -- SET_UNIT
           local grp = unit:GetGroup()
           local gname = grp ~= nil and grp:GetName() or "none"
           for _,_fix in pairs(prefixes or {}) do
-            if string.find(gname,_fix) then
+            -- Use the same pattern matching as the other prefix filters, see FilterSetRegex().
+            if self:_SearchPattern(gname,_fix) then
               outcome = true
               break
             end
@@ -27143,10 +27578,13 @@ do -- SET_UNIT
   -- All the units having a radar of a given type will be included within the set.
   -- @param #SET_UNIT self
   -- @param #table RadarTypes The radar types.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_UNIT self
-  function SET_UNIT:FilterHasRadar(RadarTypes)
+  function SET_UNIT:FilterHasRadar(RadarTypes, Clear)
 
-    self.Filter.RadarTypes = self.Filter.RadarTypes or {}
+    if Clear or not self.Filter.RadarTypes then
+      self.Filter.RadarTypes = {}
+    end
     if type(RadarTypes) ~= "table" then
       RadarTypes = { RadarTypes }
     end
@@ -27191,10 +27629,10 @@ do -- SET_UNIT
 
     local AliveSet = SET_UNIT:New()
 
-    -- Clean the Set before returning with only the alive Groups.
-    for GroupName, GroupObject in pairs(self.Set) do       
-      if GroupObject and GroupObject:IsAlive() then      
-        AliveSet[GroupName] = GroupObject
+    -- Fill the new set with the alive units only.
+    for UnitName, UnitObject in pairs(self.Set) do
+      if UnitObject and UnitObject:IsAlive() then
+        AliveSet:Add(UnitName, UnitObject)
       end
     end
 
@@ -27209,9 +27647,12 @@ do -- SET_UNIT
     local Database = _DATABASE.UNITS
     
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -27241,8 +27682,10 @@ do -- SET_UNIT
       self:UnHandleEvent(EVENTS.Dead)
       self:UnHandleEvent(EVENTS.Crash)
       self:UnHandleEvent(EVENTS.RemoveUnit)
+      self:UnHandleEvent(EVENTS.UnitLost)
       
-      if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      -- Stop the zone timer independent of Filter.Zones, which FilterClear() removes.
+      if self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
       end
     end
@@ -27263,7 +27706,8 @@ do -- SET_UNIT
       self:HandleEvent(EVENTS.RemoveUnit, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -27275,7 +27719,7 @@ do -- SET_UNIT
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_UNIT] FilterFunction
   -- @param #SET_UNIT self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a UNIT object as first argument.
+  -- @param #function ConditionFunction Receives the UNIT followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_UNIT self
   -- @usage
@@ -27394,7 +27838,7 @@ do -- SET_UNIT
   -- @param #SET_UNIT self
   -- @param #number FromThreatLevel The TreatLevel to start the evaluation **From** (this must be a value between 0 and 10).
   -- @param #number ToThreatLevel The TreatLevel to stop the evaluation **To** (this must be a value between 0 and 10).
-  -- @return #SET_UNIT self
+  -- @return #table Array of UNIT objects ordered by threat level. Empty if the set is empty.
   function SET_UNIT:GetSetPerThreatLevel(FromThreatLevel, ToThreatLevel)
     --self:F2(arg)
 
@@ -27428,6 +27872,7 @@ do -- SET_UNIT
       return OrderedPerThreatLevelSet
     end
 
+    return {}
   end
 
 
@@ -27662,23 +28107,20 @@ do -- SET_UNIT
     return Coordinate
   end
 
-  --- Get the maximum velocity of the SET_UNIT.
+  --- Get the maximum velocity of the alive units in the SET_UNIT.
   -- @param #SET_UNIT self
-  -- @return #number The speed in mps in case of moving units.
+  -- @return #number The speed in mps. Zero if no unit is alive or moving.
   function SET_UNIT:GetVelocity()
-
-    local Coordinate = self:GetFirst():GetCoordinate()
 
     local MaxVelocity = 0
 
     for UnitName, UnitData in pairs(self:GetSet()) do
 
       local Unit = UnitData -- Wrapper.Unit#UNIT
-      local Coordinate = Unit:GetCoordinate()
 
-      local Velocity = Coordinate:GetVelocity()
-      if Velocity ~= 0 then
-        MaxVelocity = (MaxVelocity < Velocity) and Velocity or MaxVelocity
+      if Unit:IsAlive() then
+        local Velocity = Unit:GetVelocityMPS()
+        MaxVelocity = math.max(MaxVelocity, Velocity)
       end
     end
 
@@ -27687,22 +28129,19 @@ do -- SET_UNIT
 
   end
 
-  --- Get the average heading of the SET_UNIT.
+  --- Get the common heading of the moving alive units in the SET_UNIT.
   -- @param #SET_UNIT self
-  -- @return #number Heading Heading in degrees and speed in mps in case of moving units.
+  -- @return #number Heading in degrees of the first moving unit, or `nil` if no unit is moving or the headings of the moving units differ by more than 5 degrees.
   function SET_UNIT:GetHeading()
 
     local HeadingSet = nil
-    local MovingCount = 0
 
     for UnitName, UnitData in pairs(self:GetSet()) do
 
       local Unit = UnitData -- Wrapper.Unit#UNIT
-      local Coordinate = Unit:GetCoordinate()
 
-      local Velocity = Coordinate:GetVelocity()
-      if Velocity ~= 0 then
-        local Heading = Coordinate:GetHeading()
+      if Unit:IsAlive() and Unit:GetVelocityMPS() ~= 0 then
+        local Heading = Unit:GetHeading()
         if HeadingSet == nil then
           HeadingSet = Heading
         else
@@ -28024,7 +28463,7 @@ do -- SET_STATIC
   --
   -- Create a new SET_STATIC object with the @{#SET_STATIC.New} method:
   --
-  --    * @{#SET_STATIC.New}: Creates a new SET_STATIC object.
+  --    * @{#SET_STATIC.New}() creates a new SET_STATIC object.
   --
   -- ## Add or Remove STATIC(s) from SET_STATIC
   --
@@ -28036,18 +28475,17 @@ do -- SET_STATIC
   -- You can set filter criteria to define the set of units within the SET_STATIC.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_STATIC.FilterCoalitions}: Builds the SET_STATIC with the units belonging to the coalition(s).
-  --    * @{#SET_STATIC.FilterCategories}: Builds the SET_STATIC with the units belonging to the category(ies).
-  --    * @{#SET_STATIC.FilterTypes}: Builds the SET_STATIC with the units belonging to the unit type(s).
-  --    * @{#SET_STATIC.FilterCountries}: Builds the SET_STATIC with the units belonging to the country(ies).
-  --    * @{#SET_STATIC.FilterPrefixes}: Builds the SET_STATIC with the units containing the same string(s) in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_STATIC.FilterZones}: Builds the SET_STATIC with the units within a @{Core.Zone#ZONE}.
-  --    * @{#SET_STATIC.FilterFunction}: Builds the SET_STATIC with a custom condition.
+  --    * @{#SET_STATIC.FilterCoalitions}() builds the SET_STATIC with the statics belonging to the coalition(s).
+  --    * @{#SET_STATIC.FilterCategories}() builds the SET_STATIC with the statics belonging to the category(ies).
+  --    * @{#SET_STATIC.FilterTypes}() builds the SET_STATIC with the statics belonging to the static type(s).
+  --    * @{#SET_STATIC.FilterCountries}() builds the SET_STATIC with the statics belonging to the country(ies).
+  --    * @{#SET_STATIC.FilterPrefixes}() matches static object names.
+  --    * @{#SET_STATIC.FilterZones}() builds the SET_STATIC with the statics within a @{Core.Zone#ZONE}.
+  --    * @{#SET_STATIC.FilterFunction}() builds the SET_STATIC with a custom condition.
   --    
   -- Once the filter criteria have been set for the SET_STATIC, you can start filtering using:
   --
-  --   * @{#SET_STATIC.FilterStart}: Starts the filtering of the units within the SET_STATIC.
+  --   * @{#SET_STATIC.FilterStart}() starts the filtering of the statics within the SET_STATIC.
   --
   -- ## SET_STATIC iterators
   --
@@ -28055,16 +28493,16 @@ do -- SET_STATIC
   -- The iterator methods will walk the SET_STATIC set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_STATIC:
   --
-  --   * @{#SET_STATIC.ForEachStatic}: Calls a function for each alive unit it finds within the SET_STATIC.
-  --   * @{#SET_STATIC.ForEachStaticCompletelyInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
-  --   * @{#SET_STATIC.ForEachStaticInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
-  --   * @{#SET_STATIC.ForEachStaticNotInZone}: Iterate the SET_STATIC and call an iterator function for each **alive** STATIC presence not in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+  --   * @{#SET_STATIC.ForEachStatic}() calls a function for each static object in the set.
+  --   * @{#SET_STATIC.ForEachStaticCompletelyInZone}() iterates the SET_STATIC and calls an iterator function for each **alive** STATIC presence completely in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+  --   * @{#SET_STATIC.ForEachStaticInZone}() iterates the SET_STATIC and calls an iterator function for each **alive** STATIC presence in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+  --   * @{#SET_STATIC.ForEachStaticNotInZone}() iterates the SET_STATIC and calls an iterator function for each **alive** STATIC presence not in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
   --
   -- ## SET_STATIC atomic methods
   --
   -- Various methods exist for a SET_STATIC to perform actions or calculations and retrieve results from the SET_STATIC:
   --
-  --   * @{#SET_STATIC.GetTypeNames}(): Retrieve the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
+  --   * @{#SET_STATIC.GetTypeNames}() retrieves the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
   --
   -- ===
   -- @field #SET_STATIC SET_STATIC
@@ -28088,7 +28526,8 @@ do -- SET_STATIC
       Categories = {
         plane = Unit.Category.AIRPLANE,
         helicopter = Unit.Category.HELICOPTER,
-        ground = Unit.Category.GROUND_STATIC,
+        -- DCS returns the unit categories in the static description. Ground statics have GROUND_UNIT.
+        ground = Unit.Category.GROUND_UNIT,
         ship = Unit.Category.SHIP,
         structure = Unit.Category.STRUCTURE,
       },
@@ -28198,9 +28637,10 @@ do -- SET_STATIC
    --- Builds a set of statics in zones.
   -- @param #SET_STATIC self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_STATIC:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -28219,13 +28659,14 @@ do -- SET_STATIC
     return self
   end
 
-  --- Builds a set of units out of categories.
-  -- Possible current categories are plane, helicopter, ground, ship.
+  --- Builds a set of statics out of categories.
+  -- Possible current categories are plane, helicopter, ground, ship, structure.
   -- @param #SET_STATIC self
-  -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship".
+  -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship", "structure".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_STATIC:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -28241,9 +28682,10 @@ do -- SET_STATIC
   -- Possible current types are those types known within DCS world.
   -- @param #SET_STATIC self
   -- @param #string Types Can take those type strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_STATIC:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -28258,28 +28700,23 @@ do -- SET_STATIC
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_STATIC] FilterFunction
   -- @param #SET_STATIC self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a STATIC object as first argument.
+  -- @param #function ConditionFunction Receives the STATIC followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_STATIC self
   -- @usage
-  --          -- Image you want to exclude a specific CLIENT from a SET:
-  --          local groundset = SET_STATIC:New():FilterCoalitions("blue"):FilterActive(true):FilterFunction(
-  --          -- The function needs to take a STATIC object as first - and in this case, only - argument.
-  --          function(static)
-  --              local isinclude = true
-  --              if static:GetName() == "Exclude Me" then isinclude = false end
-  --              return isinclude
-  --          end
-  --         ):FilterOnce()
-  --          BASE:I(groundset:Flush())
+  -- local statics = SET_STATIC:New():FilterCoalitions("blue")
+  -- statics:FilterFunction(function(static)
+  --   return static:GetName() ~= "Exclude Me"
+  -- end):FilterOnce()
   
   --- Builds a set of units of defined countries.
   -- Possible current countries are those known within DCS world.
   -- @param #SET_STATIC self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_STATIC:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -28295,9 +28732,10 @@ do -- SET_STATIC
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all statics that **contain** the string. 
   -- @param #SET_STATIC self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the static name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_STATIC self
-  function SET_STATIC:FilterPrefixes(Prefixes)
-    if not self.Filter.StaticPrefixes then
+  function SET_STATIC:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.StaticPrefixes then
       self.Filter.StaticPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -28319,6 +28757,20 @@ do -- SET_STATIC
       self:HandleEvent(EVENTS.Birth, self._EventOnBirth)
       self:HandleEvent(EVENTS.Dead, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
+    end
+
+    return self
+  end
+
+  --- Stops the filtering.
+  -- @param #SET_STATIC self
+  -- @return #SET_STATIC self
+  function SET_STATIC:FilterStop()
+
+    if _DATABASE then
+      self:UnHandleEvent(EVENTS.Birth)
+      self:UnHandleEvent(EVENTS.Dead)
+      self:UnHandleEvent(EVENTS.UnitLost)
     end
 
     return self
@@ -28375,60 +28827,61 @@ do -- SET_STATIC
 
   do -- Is Zone methods
 
-    --- Check if minimal one element of the SET_STATIC is in the Zone.
+    --- Check if at least one alive element of the SET_STATIC is in the Zone.
     -- @param #SET_STATIC self
     -- @param Core.Zone#ZONE Zone The Zone to be tested for.
-    -- @return #boolean
+    -- @return #boolean `true` if at least one alive static is in the zone.
     function SET_STATIC:IsPartiallyInZone(Zone)
 
-      local IsPartiallyInZone = false
-
-      local function EvaluateZone(ZoneStatic)
-
-        local ZoneStaticName = ZoneStatic:GetName()
-        if self:FindStatic(ZoneStaticName) then
-          IsPartiallyInZone = true
-          return false
+      -- POSITIONABLE:IsInZone() works for all zone types and is false for a dead static.
+      for StaticName, Static in pairs(self.Set) do
+        if Static:IsInZone(Zone) then
+          return true
         end
-
-        return true
       end
 
-      return IsPartiallyInZone
+      return false
     end
 
-    --- Check if no element of the SET_STATIC is in the Zone.
+    --- Check if no alive element of the SET_STATIC is in the Zone.
     -- @param #SET_STATIC self
     -- @param Core.Zone#ZONE Zone The Zone to be tested for.
-    -- @return #boolean
+    -- @return #boolean `true` if no alive static is in the zone.
     function SET_STATIC:IsNotInZone(Zone)
-
-      local IsNotInZone = true
-
-      local function EvaluateZone(ZoneStatic)
-
-        local ZoneStaticName = ZoneStatic:GetName()
-        if self:FindStatic(ZoneStaticName) then
-          IsNotInZone = false
-          return false
-        end
-
-        return true
-      end
-
-      Zone:Search(EvaluateZone)
-
-      return IsNotInZone
+      return not self:IsPartiallyInZone(Zone)
     end
 
-    --- Check if minimal one element of the SET_STATIC is in the Zone.
+    --- Iterate the SET_STATIC and call an iterator function for each STATIC in a @{Core.Zone}, providing the STATIC and optional parameters to the called function.
+    -- For compatibility, a call without zone, i.e. with the iterator function as first argument, iterates over all statics like before and logs an error.
     -- @param #SET_STATIC self
-    -- @param #function IteratorFunction The function that will be called when there is an alive STATIC in the SET_STATIC. The function needs to accept a STATIC parameter.
+    -- @param Core.Zone#ZONE ZoneObject The Zone to be tested for.
+    -- @param #function IteratorFunction The function that will be called when there is a STATIC in the zone. The function needs to accept a STATIC parameter.
     -- @return #SET_STATIC self
-    function SET_STATIC:ForEachStaticInZone(IteratorFunction, ...)
+    function SET_STATIC:ForEachStaticInZone(ZoneObject, IteratorFunction, ...)
       --self:F2(arg)
 
-      self:ForEach(IteratorFunction, arg, self:GetSet())
+      -- Old call without zone: the first argument is the iterator function, the others are its arguments.
+      if type(ZoneObject) == "function" then
+        self:E("SET_STATIC:ForEachStaticInZone - No zone given, iterating over all statics. Use ForEachStaticInZone(ZoneObject, IteratorFunction, ...).")
+        local n = arg and arg.n or 0
+        local Arguments = { IteratorFunction }
+        for i = 1, n do
+          Arguments[i + 1] = arg[i]
+        end
+        self:ForEach(ZoneObject, Arguments, self:GetSet())
+        return self
+      end
+
+      self:ForEach(IteratorFunction, arg, self:GetSet(),
+        -- @param Core.Zone#ZONE_BASE ZoneObject
+        -- @param Wrapper.Static#STATIC StaticObject
+        function(ZoneObject, StaticObject)
+          if StaticObject:IsInZone(ZoneObject) then
+            return true
+          else
+            return false
+          end
+        end, { ZoneObject })
 
       return self
     end
@@ -28539,53 +28992,19 @@ do -- SET_STATIC
 
   --- Get the center coordinate of the SET_STATIC.
   -- @param #SET_STATIC self
-  -- @return Core.Point#COORDINATE The center coordinate of all the units in the set, including heading in degrees and speed in mps in case of moving units.
+  -- @return Core.Point#COORDINATE The center of the bounding box of all alive statics with velocity 0, or `nil` if no static is alive.
   function SET_STATIC:GetCoordinate()
 
-    local Coordinate = self:GetFirst():GetCoordinate()
+    -- A dead static has no position.
+    local Vec3 = self:_GetBoundingBoxCenterVec3(true)
 
-    local x1 = Coordinate.x
-    local x2 = Coordinate.x
-    local y1 = Coordinate.y
-    local y2 = Coordinate.y
-    local z1 = Coordinate.z
-    local z2 = Coordinate.z
-    local MaxVelocity = 0
-    local AvgHeading = nil
-    local MovingCount = 0
-
-    for StaticName, StaticData in pairs(self:GetSet()) do
-
-      local Static = StaticData -- Wrapper.Static#STATIC
-      local Coordinate = Static:GetCoordinate()
-
-      x1 = (Coordinate.x < x1) and Coordinate.x or x1
-      x2 = (Coordinate.x > x2) and Coordinate.x or x2
-      y1 = (Coordinate.y < y1) and Coordinate.y or y1
-      y2 = (Coordinate.y > y2) and Coordinate.y or y2
-      z1 = (Coordinate.y < z1) and Coordinate.z or z1
-      z2 = (Coordinate.y > z2) and Coordinate.z or z2
-
-      local Velocity = Coordinate:GetVelocity()
-      if Velocity ~= 0 then
-        MaxVelocity = (MaxVelocity < Velocity) and Velocity or MaxVelocity
-        local Heading = Coordinate:GetHeading()
-        AvgHeading = AvgHeading and (AvgHeading + Heading) or Heading
-        MovingCount = MovingCount + 1
-      end
+    if Vec3 then
+      local Coordinate = COORDINATE:NewFromVec3(Vec3)
+      Coordinate:SetVelocity(0)
+      return Coordinate
     end
 
-    AvgHeading = AvgHeading and (AvgHeading / MovingCount)
-
-    Coordinate.x = (x2 - x1) / 2 + x1
-    Coordinate.y = (y2 - y1) / 2 + y1
-    Coordinate.z = (z2 - z1) / 2 + z1
-    Coordinate:SetHeading(AvgHeading)
-    Coordinate:SetVelocity(MaxVelocity)
-
-    --self:F({ Coordinate = Coordinate })
-    return Coordinate
-
+    return nil
   end
 
   --- Get the maximum velocity of the SET_STATIC.
@@ -28672,9 +29091,12 @@ do -- SET_STATIC
 
     if self.Filter.Categories then
       local MStaticCategory = false
+      -- Some database statics have no DCS object and no description, e.g. the M1 barrage balloon. They match no category.
+      local MStaticDesc = MStatic:GetDesc()
+      local MStaticDescCategory = MStaticDesc and MStaticDesc.category
       for CategoryID, CategoryName in pairs(self.Filter.Categories) do
-        --self:T(3({ "Category:", MStatic:GetDesc().category, self.FilterMeta.Categories[CategoryName], CategoryName })
-        if self.FilterMeta.Categories[CategoryName] and self.FilterMeta.Categories[CategoryName] == MStatic:GetDesc().category then
+        --self:T(3({ "Category:", MStaticDescCategory, self.FilterMeta.Categories[CategoryName], CategoryName })
+        if MStaticDescCategory ~= nil and self.FilterMeta.Categories[CategoryName] == MStaticDescCategory then
           MStaticCategory = true
         end
       end
@@ -28813,7 +29235,7 @@ do -- SET_CLIENT
   --
   -- Create a new SET_CLIENT object with the @{#SET_CLIENT.New} method:
   --
-  --    * @{#SET_CLIENT.New}: Creates a new SET_CLIENT object.
+  --    * @{#SET_CLIENT.New}() creates a new SET_CLIENT object.
   --
   -- ## 2) Add or Remove CLIENT(s) from SET_CLIENT
   --
@@ -28825,20 +29247,19 @@ do -- SET_CLIENT
   -- You can set filter criteria to define the set of clients within the SET_CLIENT.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_CLIENT.FilterCoalitions}: Builds the SET_CLIENT with the clients belonging to the coalition(s).
-  --    * @{#SET_CLIENT.FilterCategories}: Builds the SET_CLIENT with the clients belonging to the category(ies).
-  --    * @{#SET_CLIENT.FilterTypes}: Builds the SET_CLIENT with the clients belonging to the client type(s).
-  --    * @{#SET_CLIENT.FilterCountries}: Builds the SET_CLIENT with the clients belonging to the country(ies).
-  --    * @{#SET_CLIENT.FilterPrefixes}: Builds the SET_CLIENT with the clients containing the same string(s) in their unit/pilot name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_CLIENT.FilterActive}: Builds the SET_CLIENT with the units that are only active. Units that are inactive (late activation) won't be included in the set!
-  --    * @{#SET_CLIENT.FilterZones}: Builds the SET_CLIENT with the clients within a @{Core.Zone#ZONE}.
-  --    * @{#SET_CLIENT.FilterFunction}: Builds the SET_CLIENT with a custom condition.
+  --    * @{#SET_CLIENT.FilterCoalitions}() builds the SET_CLIENT with the clients belonging to the coalition(s).
+  --    * @{#SET_CLIENT.FilterCategories}() builds the SET_CLIENT with the clients belonging to the category(ies).
+  --    * @{#SET_CLIENT.FilterTypes}() builds the SET_CLIENT with the clients belonging to the client type(s).
+  --    * @{#SET_CLIENT.FilterCountries}() builds the SET_CLIENT with the clients belonging to the country(ies).
+  --    * @{#SET_CLIENT.FilterPrefixes}() matches unit names. Use @{#SET_CLIENT.FilterPlayernames}() to match the current player's name.
+  --    * @{#SET_CLIENT.FilterActive}() builds the SET_CLIENT with the clients that are only active. Clients that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_CLIENT.FilterZones}() builds the SET_CLIENT with the clients within a @{Core.Zone#ZONE}.
+  --    * @{#SET_CLIENT.FilterFunction}() builds the SET_CLIENT with a custom condition.
   --    
   -- Once the filter criteria have been set for the SET_CLIENT, you can start filtering using:
   --
-  --   * @{#SET_CLIENT.FilterStart}: Starts the filtering of the clients **dynamically**.
-  --   * @{#SET_CLIENT.FilterOnce}: Filters the clients **once**.
+  --   * @{#SET_CLIENT.FilterStart}() starts the filtering of the clients **dynamically**.
+  --   * @{#SET_CLIENT.FilterOnce}() filters the clients **once**.
   --
   -- ## 4) SET_CLIENT iterators
   --
@@ -28846,7 +29267,7 @@ do -- SET_CLIENT
   -- The iterator methods will walk the SET_CLIENT set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_CLIENT:
   --
-  --   * @{#SET_CLIENT.ForEachClient}: Calls a function for each alive client it finds within the SET_CLIENT.
+  --   * @{#SET_CLIENT.ForEachClient}() calls a function for each client in the set.
   --
   -- ===
   -- @field #SET_CLIENT SET_CLIENT
@@ -28931,14 +29352,24 @@ do -- SET_CLIENT
 
   --- Remove CLIENT(s) from SET_CLIENT.
   -- @param Core.Set#SET_CLIENT self
-  -- @param Wrapper.Client#CLIENT RemoveClientNames A single object or an array of CLIENT objects.
+  -- @param #table RemoveClientNames A single client name or CLIENT object, or an array of client names or CLIENT objects.
   -- @return self
   function SET_CLIENT:RemoveClientsByName(RemoveClientNames)
 
-    local RemoveClientNamesArray = (type(RemoveClientNames) == "table") and RemoveClientNames or { RemoveClientNames }
+    -- A single CLIENT object is a table as well, so check for a class instance first.
+    local RemoveClientNamesArray = RemoveClientNames
+    if type(RemoveClientNames) ~= "table" or RemoveClientNames.ClassName then
+      RemoveClientNamesArray = { RemoveClientNames }
+    end
 
-    for RemoveClientID, RemoveClientName in pairs(RemoveClientNamesArray) do
-      self:Remove(RemoveClientName.ClientName)
+    for RemoveClientID, RemoveClient in pairs(RemoveClientNamesArray) do
+      local RemoveClientName = RemoveClient
+      if type(RemoveClient) == "table" then
+        RemoveClientName = RemoveClient.ClientName
+      end
+      if RemoveClientName then
+        self:Remove(RemoveClientName)
+      end
     end
 
     return self
@@ -28957,9 +29388,10 @@ do -- SET_CLIENT
   --- Builds a set of clients of certain callsigns.
   -- @param #SET_CLIENT self
   -- @param #string Callsigns Can be a single string e.g. "Ford", or a table of strings e.g. {"Uzi","Enfield","Chevy"}. Refers to the callsigns as they can be set in the mission editor.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterCallsigns(Callsigns)
-    if not self.Filter.Callsigns then
+  function SET_CLIENT:FilterCallsigns(Callsigns, Clear)
+    if Clear or not self.Filter.Callsigns then
       self.Filter.Callsigns = {}
     end
     if type(Callsigns) ~= "table" then
@@ -28971,12 +29403,13 @@ do -- SET_CLIENT
     return self
   end
 
-  --- Builds a set of clients of certain playernames.
+  --- Filters clients by matches in the current player's name using the options set by `FilterSetRegex()`.
   -- @param #SET_CLIENT self
-  -- @param #string Playernames Can be a single string e.g. "Apple", or a table of strings e.g. {"Walter","Hermann","Gonzo"}. Useful if you have e.g. a common squadron prefix.
+  -- @param #string Playernames A single search string or a table of search strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterPlayernames(Playernames)
-    if not self.Filter.Playernames then
+  function SET_CLIENT:FilterPlayernames(Playernames, Clear)
+    if Clear or not self.Filter.Playernames then
       self.Filter.Playernames = {}
     end
     if type(Playernames) ~= "table" then
@@ -28998,9 +29431,10 @@ do -- SET_CLIENT
   -- Possible current categories are plane, helicopter, ground, ship.
   -- @param #SET_CLIENT self
   -- @param #string Categories Can take the following values: "plane", "helicopter", "ground", "ship".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_CLIENT:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -29016,9 +29450,10 @@ do -- SET_CLIENT
   -- Possible current types are those types known within DCS world.
   -- @param #SET_CLIENT self
   -- @param #string Types Can take those type strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_CLIENT:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -29034,9 +29469,10 @@ do -- SET_CLIENT
   -- Possible current countries are those known within DCS world.
   -- @param #SET_CLIENT self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_CLIENT:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -29048,13 +29484,13 @@ do -- SET_CLIENT
     return self
   end
 
-  --- Builds a set of CLIENTs that contain the given string in their **unit/pilot** name and **NOT** the group name!
-  -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all clients that **contain** the string. Pattern matching applies.
+  --- Filters clients by matches in the unit name. Use `FilterPlayernames()` to match the current player's name.
   -- @param #SET_CLIENT self
-  -- @param #string Prefixes The string pattern(s) that needs to be contained in the unit/pilot name. Can also be passed as a `#table` of strings.
+  -- @param #string Prefixes A single search string or a table of search strings. Matches can occur anywhere in the unit name.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterPrefixes(Prefixes)
-    if not self.Filter.ClientPrefixes then
+  function SET_CLIENT:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.ClientPrefixes then
       self.Filter.ClientPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -29081,7 +29517,8 @@ do -- SET_CLIENT
           local grp = unit:GetGroup()
           local gname = grp ~= nil and grp:GetName() or "none"
           for _,_fix in pairs(prefixes or {}) do
-            if string.find(gname,_fix) then
+            -- Use the same pattern matching as the other prefix filters, see FilterSetRegex().
+            if self:_SearchPattern(gname,_fix) then
               outcome = true
               break
             end
@@ -29095,25 +29532,14 @@ do -- SET_CLIENT
     return self
   end
 
-  --- Builds a set of clients that are only active.
-  -- Only the clients that are active will be included within the set.
+  --- Includes only clients that are active and alive when the activity filter is enabled.
   -- @param #SET_CLIENT self
-  -- @param #boolean Active (Optional) Include only active clients to the set.
-  -- Include inactive clients if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_CLIENT self
   -- @usage
-  --
-  -- -- Include only active clients to the set.
-  -- ClientSet = SET_CLIENT:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active clients to the set of the blue coalition, and filter one time.
-  -- ClientSet = SET_CLIENT:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  --
-  -- -- Include only active clients to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive clients to the set.
-  -- ClientSet = SET_CLIENT:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  -- ... logic ...
-  -- ClientSet = SET_CLIENT:New():FilterActive(false):FilterCoalition("blue"):FilterOnce()
+  -- local ClientSet = SET_CLIENT:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive clients included.
+  -- ClientSet:FilterActive(false):FilterOnce()
   --
   function SET_CLIENT:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -29141,9 +29567,10 @@ do -- SET_CLIENT
    --- Builds a set of clients in zones.
   -- @param #SET_CLIENT self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_CLIENT self
-  function SET_CLIENT:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_CLIENT:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -29170,9 +29597,12 @@ do -- SET_CLIENT
     local Database = _DATABASE.CLIENTS
     
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -29201,10 +29631,12 @@ do -- SET_CLIENT
       self:UnHandleEvent(EVENTS.Birth)
       self:UnHandleEvent(EVENTS.Dead)
       self:UnHandleEvent(EVENTS.Crash)
-      --self:UnHandleEvent(EVENTS.PlayerEnterUnit)
+      -- PlayerEnterUnit is only handled for CA slots, see HandleCASlots().
+      self:UnHandleEvent(EVENTS.PlayerEnterUnit)
       self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
       
-      if self.Filter.Zones and self.ZoneTimer and self.ZoneTimer:IsRunning() then
+      -- Stop the zone timer independent of Filter.Zones, which FilterClear() removes.
+      if self.ZoneTimer and self.ZoneTimer:IsRunning() then
         self.ZoneTimer:Stop()
       end
     end
@@ -29223,9 +29655,14 @@ do -- SET_CLIENT
       self:HandleEvent(EVENTS.Crash, self._EventOnDeadOrCrash)
       --self:HandleEvent(EVENTS.PlayerEnterUnit, self._EventPlayerEnterUnit)
       self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventPlayerLeaveUnit)
+      if self.HandleCASlotsEnabled then
+        -- Subscribe again after FilterStop(), if CA slots are handled.
+        self:HandleEvent(EVENTS.PlayerEnterUnit, self._EventPlayerEnterUnit)
+      end
       --self:SetEventPriority(1)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -29276,6 +29713,8 @@ do -- SET_CLIENT
   -- @param #SET_CLIENT self
   -- @return #SET_CLIENT self
   function SET_CLIENT:HandleCASlots()
+    -- Remember the CA slot handling, so that FilterStart() subscribes again after FilterStop().
+    self.HandleCASlotsEnabled = true
     self:HandleEvent(EVENTS.PlayerEnterUnit,self._EventPlayerEnterUnit)
     --self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventPlayerLeaveUnit) -- Already set in :FilterStart()
     self:FilterFunction(function(client) if client and client:IsAlive() and client:IsGround() then return true else return false end end)
@@ -29401,7 +29840,7 @@ do -- SET_CLIENT
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_CLIENT] FilterFunction
   -- @param #SET_CLIENT self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a CLIENT object as first argument.
+  -- @param #function ConditionFunction Receives the CLIENT followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_CLIENT self
   -- @usage
@@ -30012,7 +30451,7 @@ do -- SET_AIRBASE
   --
   -- Create a new SET_AIRBASE object with the @{#SET_AIRBASE.New} method:
   --
-  --    * @{#SET_AIRBASE.New}: Creates a new SET_AIRBASE object.
+  --    * @{#SET_AIRBASE.New}() creates a new SET_AIRBASE object.
   --
   -- ## Add or Remove AIRBASEs from SET_AIRBASE
   --
@@ -30024,11 +30463,11 @@ do -- SET_AIRBASE
   -- You can set filter criteria to define the set of clients within the SET_AIRBASE.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_AIRBASE.FilterCoalitions}: Builds the SET_AIRBASE with the airbases belonging to the coalition(s).
+  --    * @{#SET_AIRBASE.FilterCoalitions}() builds the SET_AIRBASE with the airbases belonging to the coalition(s).
   --
   -- Once the filter criteria have been set for the SET_AIRBASE, you can start filtering using:
   --
-  --   * @{#SET_AIRBASE.FilterStart}: Starts the filtering of the airbases within the SET_AIRBASE.
+  --   * @{#SET_AIRBASE.FilterStart}() starts the filtering of the airbases within the SET_AIRBASE.
   --
   -- ## SET_AIRBASE iterators
   --
@@ -30036,7 +30475,7 @@ do -- SET_AIRBASE
   -- The iterator methods will walk the SET_AIRBASE set, and call for each airbase within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_AIRBASE:
   --
-  --   * @{#SET_AIRBASE.ForEachAirbase}: Calls a function for each airbase it finds within the SET_AIRBASE.
+  --   * @{#SET_AIRBASE.ForEachAirbase}() calls a function for each airbase it finds within the SET_AIRBASE.
   --
   -- ===
   -- @field #SET_AIRBASE SET_AIRBASE
@@ -30172,9 +30611,10 @@ do -- SET_AIRBASE
   -- Possible current categories are plane, helicopter, ground, ship.
   -- @param #SET_AIRBASE self
   -- @param #string Categories Can take the following values: "airdrome", "helipad", "ship".
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_AIRBASE self
-  function SET_AIRBASE:FilterCategories(Categories)
-    if not self.Filter.Categories then
+  function SET_AIRBASE:FilterCategories(Categories, Clear)
+    if Clear or not self.Filter.Categories then
       self.Filter.Categories = {}
     end
     if type(Categories) ~= "table" then
@@ -30189,9 +30629,10 @@ do -- SET_AIRBASE
   --- Builds a set of airbase objects in zones.
   -- @param #SET_AIRBASE self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_AIRBASE self
-  function SET_AIRBASE:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_AIRBASE:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -30230,6 +30671,19 @@ do -- SET_AIRBASE
           self:RemoveAirbasesByName(ObjectName)
         end
       end
+    end
+
+    return self
+  end
+
+  --- Stops the filtering.
+  -- @param #SET_AIRBASE self
+  -- @return #SET_AIRBASE self
+  function SET_AIRBASE:FilterStop()
+
+    if _DATABASE then
+      self:UnHandleEvent(EVENTS.BaseCaptured)
+      self:UnHandleEvent(EVENTS.Dead)
     end
 
     return self
@@ -30388,7 +30842,7 @@ do -- SET_ZONE
   --
   -- Create a new SET_ZONE object with the @{#SET_ZONE.New} method:
   --
-  --    * @{#SET_ZONE.New}: Creates a new SET_ZONE object.
+  --    * @{#SET_ZONE.New}() creates a new SET_ZONE object.
   --
   -- ## Add or Remove ZONEs from SET_ZONE
   --
@@ -30400,12 +30854,11 @@ do -- SET_ZONE
   -- You can set filter criteria to build the collection of zones in SET_ZONE.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_ZONE.FilterPrefixes}: Builds the SET_ZONE with the zones having a certain text pattern in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
+  --    * @{#SET_ZONE.FilterPrefixes}() matches zone names.
   --
   -- Once the filter criteria have been set for the SET_ZONE, you can start filtering using:
   --
-  --   * @{#SET_ZONE.FilterStart}: Starts the filtering of the zones within the SET_ZONE.
+  --   * @{#SET_ZONE.FilterStart}() starts the filtering of the zones within the SET_ZONE.
   --
   -- ## SET_ZONE iterators
   --
@@ -30413,7 +30866,7 @@ do -- SET_ZONE
   -- The iterator methods will walk the SET_ZONE set, and call for each airbase within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_ZONE:
   --
-  --   * @{#SET_ZONE.ForEachZone}: Calls a function for each zone it finds within the SET_ZONE.
+  --   * @{#SET_ZONE.ForEachZone}() calls a function for each zone it finds within the SET_ZONE.
   --
   -- ===
   -- @field #SET_ZONE SET_ZONE
@@ -30506,9 +30959,9 @@ do -- SET_ZONE
 
   --- Get a random zone from the set.
   -- @param #SET_ZONE self
-  -- @param #number margin Number of tries to find a zone
+  -- @param #number margin (Optional) Number of tries to find a zone. Default 100.
   -- @return Core.Zone#ZONE_BASE The random Zone.
-  -- @return #nil if no zone in the collection.
+  -- @return #nil if no zone in the collection or no zone was selected within margin tries.
   function SET_ZONE:GetRandomZone(margin)
 
     local margin = margin or 100
@@ -30520,8 +30973,9 @@ do -- SET_ZONE
       -- Loop until a zone has been found.
       -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
+      -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
       local counter = 0
-      while (not ZoneFound) or (counter < margin) do
+      while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
         ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
         counter = counter + 1
@@ -30533,9 +30987,10 @@ do -- SET_ZONE
     return nil
   end
 
-  --- Set a zone probability.
+  --- Sets the zone's probability of being accepted on a draw by `GetRandomZone()`.
   -- @param #SET_ZONE self
-  -- @param #string ZoneName The name of the zone.
+  -- @param #string ZoneName The name of the zone in this set.
+  -- @param #number ZoneProbability (Optional) Probability from `0` to `1`, where `1` is 100%. Defaults to `1`.
   function SET_ZONE:SetZoneProbability(ZoneName, ZoneProbability)
     local Zone = self:FindZone(ZoneName)
     Zone:SetZoneProbability(ZoneProbability)
@@ -30545,9 +31000,10 @@ do -- SET_ZONE
   -- **ATTENTION!** Bad naming convention as this **does not** filter only **prefixes** but all zones that **contain** the string. 
   -- @param #SET_ZONE self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the zone name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_ZONE self
-  function SET_ZONE:FilterPrefixes(Prefixes)
-    if not self.Filter.Prefixes then
+  function SET_ZONE:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.Prefixes then
       self.Filter.Prefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -30705,33 +31161,34 @@ do -- SET_ZONE
   end
 
   --- Handles the OnEventNewZone event for the Set.
+  -- If the DATABASE already holds a zone with the same name, the set uses that zone, like the DATABASE, which keeps the first zone of a name.
   -- @param #SET_ZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE:OnEventNewZone(EventData) -- R2.1
 
     --self:F({ "New Zone", EventData })
 
-    if EventData.Zone then
-      if EventData.Zone and self:IsIncludeObject(EventData.Zone) then
-        self:Add(EventData.Zone.ZoneName, EventData.Zone)
+    local Zone = EventData.Zone
+    if Zone and Zone.ZoneName then
+      -- Use the zone of the DATABASE if the name is already taken, so that the set and the DATABASE hold the same zone.
+      Zone = self.Database[Zone.ZoneName] or Zone
+      if self:IsIncludeObject(Zone) then
+        self:Add(Zone.ZoneName, Zone)
       end
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Handles the DeleteZone event and removes the deleted zone from the set, unless the zone has NoDestroy set.
+  -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
+  -- Only the zone of the set is removed, not another instance with the same name.
   -- @param #SET_ZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE:OnEventDeleteZone(EventData) -- R2.1
     --self:F3({ EventData })
 
-    if EventData.Zone then
-      local Zone = _DATABASE:FindZone(EventData.Zone.ZoneName)
-      if Zone and Zone.ZoneName then
-        if Zone.NoDestroy then
-        else
-          self:Remove(Zone.ZoneName)
-        end
-      end
+    local Zone = EventData.Zone
+    if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName] == Zone then
+      self:Remove(Zone.ZoneName)
     end
   end
 
@@ -30880,24 +31337,40 @@ do -- SET_ZONE
     return self
   end
   
+  --- (Internal) Check if a trigger object is in a zone.
+  -- With PartlyInside set on the zone, a GROUP is inside as soon as any of its units is inside. Otherwise the coordinate of the object is checked.
+  -- @param #SET_ZONE self
+  -- @param Wrapper.Controllable#CONTROLLABLE obj The object.
+  -- @param Core.Zone#ZONE_BASE zone The zone.
+  -- @return #boolean If true, the object is in the zone.
+  function SET_ZONE:_IsTriggerObjectInZone(obj, zone)
+    if zone.PartlyInside and obj.ClassName == "GROUP" then
+      return obj:IsAnyInZone(zone) and true or false
+    end
+    return zone:IsCoordinateInZone(obj:GetCoordinate()) and true or false
+  end
+
   --- (Internal) Check the assigned objects for being in/out of the zone
   -- @param #SET_ZONE self
   -- @param #boolean fromstart If true, do the init of the objects
   -- @return #SET_ZONE self
   function SET_ZONE:_TriggerCheck(fromstart)
     --self:I("_TriggerCheck | FromStart = "..tostring(fromstart))
+
+    -- The in-zone state is kept per set and object name, so that triggers of other sets or zones with the same zone name do not interfere.
+    if fromstart or not self.TriggerInZone then
+      self.TriggerInZone = {}
+    end
+
     if fromstart then
       for _,_object in pairs(self.objectset) do
         local obj = _object -- Wrapper.Controllable#CONTROLLABLE
         if obj and obj:IsAlive() then
+          local TriggerInZone = {}
+          self.TriggerInZone[obj:GetName()] = TriggerInZone
           for _,_zone in pairs(self.Set) do
-            if not obj.TriggerInZone then obj.TriggerInZone = {} end
-            if _zone:IsCoordinateInZone(obj:GetCoordinate()) then
-              obj.TriggerInZone[_zone.ZoneName] = true
-            else
-              obj.TriggerInZone[_zone.ZoneName] = false
-            end
-            --self:I("Object "..obj:GetName().." is in zone = "..tostring(obj.TriggerInZone[_zone.ZoneName]))
+            TriggerInZone[_zone.ZoneName] = self:_IsTriggerObjectInZone(obj, _zone)
+            --self:I("Object "..obj:GetName().." is in zone = "..tostring(TriggerInZone[_zone.ZoneName]))
           end
         end
       end
@@ -30905,34 +31378,31 @@ do -- SET_ZONE
       for _,_object in pairs(self.objectset) do
         local obj = _object -- Wrapper.Controllable#CONTROLLABLE
         if obj and obj:IsAlive() then
+          local ObjectName = obj:GetName()
+          -- Check for pop-up objects
+          if not self.TriggerInZone[ObjectName] then
+            -- has not been tagged previously - wasn't in set!
+            self.TriggerInZone[ObjectName] = {}
+          end
+          local TriggerInZone = self.TriggerInZone[ObjectName]
           for _,_zone in pairs(self.Set) do
-            -- Check for pop-up objects
-            if not obj.TriggerInZone then
+            if not TriggerInZone[_zone.ZoneName] then
               -- has not been tagged previously - wasn't in set! 
-              obj.TriggerInZone = {}
-            end
-            if not obj.TriggerInZone[_zone.ZoneName] then
-              -- has not been tagged previously - wasn't in set! 
-              obj.TriggerInZone[_zone.ZoneName] = false 
+              TriggerInZone[_zone.ZoneName] = false
             end
             -- is obj in this zone?
-            local inzone
-            if _zone.PartlyInside and obj.ClassName == "GROUP" then
-                inzone = obj:IsAnyInZone(_zone)                 -- TRUE as soon as any unit is inside
-            else
-                inzone = _zone:IsCoordinateInZone(obj:GetCoordinate())  -- original centroid test
-            end
+            local inzone = self:_IsTriggerObjectInZone(obj, _zone)
             --self:I("Object "..obj:GetName().." is in zone: "..tostring(inzone))
-            if inzone and not obj.TriggerInZone[_zone.ZoneName] then
+            if inzone and not TriggerInZone[_zone.ZoneName] then
               -- wasn't in zone before
               --self:I("Newly entered")
               self:__EnteredZone(0.5,obj,_zone)
-              obj.TriggerInZone[_zone.ZoneName] = true
-            elseif (not inzone) and obj.TriggerInZone[_zone.ZoneName] then
+              TriggerInZone[_zone.ZoneName] = true
+            elseif (not inzone) and TriggerInZone[_zone.ZoneName] then
               -- has left the zone
               --self:I("Newly left")
               self:__LeftZone(0.5,obj,_zone)
-              obj.TriggerInZone[_zone.ZoneName] = false
+              TriggerInZone[_zone.ZoneName] = false
             else
               --self:I("Not left or not entered, or something went wrong!")
             end
@@ -30966,38 +31436,38 @@ do -- SET_ZONE_GOAL
   -- @type SET_ZONE_GOAL
   -- @extends Core.Set#SET_BASE
 
-  --- Mission designers can use the @{Core.Set#SET_ZONE_GOAL} class to build sets of zones of various types.
+  --- A collection of ZONE_GOAL objects from `DATABASE.ZONES_GOAL`.
+  -- When multiple objects are created with the same name, running and newly started sets both use the first registered instance.
   --
   -- ## SET_ZONE_GOAL constructor
   --
   -- Create a new SET_ZONE_GOAL object with the @{#SET_ZONE_GOAL.New} method:
   --
-  --    * @{#SET_ZONE_GOAL.New}: Creates a new SET_ZONE_GOAL object.
+  --    * @{#SET_ZONE_GOAL.New}() creates a new SET_ZONE_GOAL object.
   --
   -- ## Add or Remove ZONEs from SET_ZONE_GOAL
   --
-  -- ZONEs can be added and removed using the @{Core.Set#SET_ZONE_GOAL.AddZonesByName} and @{Core.Set#SET_ZONE_GOAL.RemoveZonesByName} respectively.
-  -- These methods take a single ZONE name or an array of ZONE names to be added or removed from SET_ZONE_GOAL.
+  -- Add a ZONE_GOAL object with @{Core.Set#SET_ZONE_GOAL.AddZone}().
+  -- Remove one or more entries by name with @{Core.Set#SET_ZONE_GOAL.RemoveZonesByName}().
   --
   -- ## SET_ZONE_GOAL filter criteria
   --
   -- You can set filter criteria to build the collection of zones in SET_ZONE_GOAL.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_ZONE_GOAL.FilterPrefixes}: Builds the SET_ZONE_GOAL with the zones having a certain text pattern in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
+  --    * @{#SET_ZONE_GOAL.FilterPrefixes}() matches zone goal names.
   --
-  -- Once the filter criteria have been set for the SET_ZONE_GOAL, you can start filtering using:
+  -- `FilterStart()` reads registered zone goals and listens for zone-goal creation and deletion events.
   --
-  --   * @{#SET_ZONE_GOAL.FilterStart}: Starts the filtering of the zones within the SET_ZONE_GOAL.
+  --   * @{#SET_ZONE_GOAL.FilterStart}() starts the filtering of the zones within the SET_ZONE_GOAL.
   --
   -- ## SET_ZONE_GOAL iterators
   --
   -- Once the filters have been defined and the SET_ZONE_GOAL has been built, you can iterate the SET_ZONE_GOAL with the available iterator methods.
-  -- The iterator methods will walk the SET_ZONE_GOAL set, and call for each airbase within the set a function that you provide.
+  -- Pass a callback to process each ZONE_GOAL object in the set.
   -- The following iterator methods are currently available within the SET_ZONE_GOAL:
   --
-  --   * @{#SET_ZONE_GOAL.ForEachZone}: Calls a function for each zone it finds within the SET_ZONE_GOAL.
+  --   * @{#SET_ZONE_GOAL.ForEachZone}() calls a function for each zone it finds within the SET_ZONE_GOAL.
   --
   -- ===
   -- @field #SET_ZONE_GOAL SET_ZONE_GOAL
@@ -31062,10 +31532,12 @@ do -- SET_ZONE_GOAL
 
   --- Get a random zone from the set.
   -- @param #SET_ZONE_GOAL self
+  -- @param #number margin (Optional) Number of tries to find a zone. Default 100.
   -- @return Core.Zone#ZONE_BASE The random Zone.
-  -- @return #nil if no zone in the collection.
-  function SET_ZONE_GOAL:GetRandomZone()
+  -- @return #nil if no zone in the collection or no zone was selected within margin tries.
+  function SET_ZONE_GOAL:GetRandomZone(margin)
 
+    local margin = margin or 100
     if self:Count() ~= 0 then
 
       local Index = self.Index
@@ -31074,9 +31546,12 @@ do -- SET_ZONE_GOAL
       -- Loop until a zone has been found.
       -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
-      while not ZoneFound do
+      -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
+      local counter = 0
+      while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
         ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+        counter = counter + 1
       end
 
       return ZoneFound
@@ -31085,9 +31560,10 @@ do -- SET_ZONE_GOAL
     return nil
   end
 
-  --- Set a zone probability.
+  --- Sets the zone goal's probability of being accepted on a draw by `GetRandomZone()`.
   -- @param #SET_ZONE_GOAL self
-  -- @param #string ZoneName The name of the zone.
+  -- @param #string ZoneName The name of the zone goal in this set.
+  -- @param #number ZoneProbability (Optional) Probability from `0` to `1`, where `1` is 100%. Defaults to `1`.
   function SET_ZONE_GOAL:SetZoneProbability(ZoneName, ZoneProbability)
     local Zone = self:FindZone(ZoneName)
     Zone:SetZoneProbability(ZoneProbability)
@@ -31097,9 +31573,10 @@ do -- SET_ZONE_GOAL
   -- **ATTENTION!** Bad naming convention as this **does not** filter only **prefixes** but all zones that **contain** the string. 
   -- @param #SET_ZONE_GOAL self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the zone name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_ZONE_GOAL self
-  function SET_ZONE_GOAL:FilterPrefixes(Prefixes)
-    if not self.Filter.Prefixes then
+  function SET_ZONE_GOAL:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.Prefixes then
       self.Filter.Prefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -31213,37 +31690,33 @@ do -- SET_ZONE_GOAL
     return MZoneInclude
   end
 
-  --- Handles the OnEventNewZone event for the Set.
+  --- Handles the NewZoneGoal event for the Set.
+  -- If several zone goals have the same name, the set takes the instance the DATABASE holds, which is the first one.
+  -- So a running set and a set started later contain the same object.
   -- @param #SET_ZONE_GOAL self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE_GOAL:OnEventNewZoneGoal(EventData)
 
-    -- Debug info.
-    --self:T(({ "New Zone Capture Coalition", EventData })
-    --self:T(({ "Zone Capture Coalition", EventData.ZoneGoal })
-
-    if EventData.ZoneGoal then
-      if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal) then
-        --self:T(({ "Adding Zone Capture Coalition", EventData.ZoneGoal.ZoneName, EventData.ZoneGoal })
-        self:Add(EventData.ZoneGoal.ZoneName, EventData.ZoneGoal)
+    local ZoneGoal = EventData.ZoneGoal
+    if ZoneGoal and ZoneGoal.ZoneName then
+      ZoneGoal = self.Database[ZoneGoal.ZoneName] or ZoneGoal
+      if self:IsIncludeObject(ZoneGoal) then
+        self:Add(ZoneGoal.ZoneName, ZoneGoal)
       end
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Handles the DeleteZoneGoal event and removes the deleted zone from the set, unless the zone has NoDestroy set.
+  -- The zone is taken from the event, because the DATABASE has already removed it when this handler runs.
+  -- Only the zone goal of the set is removed, not another instance with the same name.
   -- @param #SET_ZONE_GOAL self
   -- @param Core.Event#EVENTDATA EventData
   function SET_ZONE_GOAL:OnEventDeleteZoneGoal(EventData) -- R2.1
     --self:F3({ EventData })
 
-    if EventData.ZoneGoal then
-      local Zone = _DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-      if Zone and Zone.ZoneName then
-        if Zone.NoDestroy then
-        else
-          self:Remove(Zone.ZoneName)
-        end
-      end
+    local Zone = EventData.ZoneGoal
+    if Zone and Zone.ZoneName and not Zone.NoDestroy and self.Set[Zone.ZoneName] == Zone then
+      self:Remove(Zone.ZoneName)
     end
   end
 
@@ -31274,38 +31747,40 @@ do -- SET_OPSZONE
   -- @type SET_OPSZONE
   -- @extends Core.Set#SET_BASE
 
-  --- Mission designers can use the @{Core.Set#SET_OPSZONE} class to build sets of zones of various types.
+  --- A collection of OPSZONE objects from `DATABASE.OPSZONES`.
+  -- When multiple OPSZONE objects are created with the same name, `DATABASE.OPSZONES` keeps the first one, so `FilterOnce()` and `FilterStart()` use the first instance.
   --
   -- ## SET_OPSZONE constructor
   --
   -- Create a new SET_OPSZONE object with the @{#SET_OPSZONE.New} method:
   --
-  --    * @{#SET_OPSZONE.New}: Creates a new SET_OPSZONE object.
+  --    * @{#SET_OPSZONE.New}() creates a new SET_OPSZONE object.
   --
   -- ## Add or Remove ZONEs from SET_OPSZONE
   --
-  -- ZONEs can be added and removed using the @{Core.Set#SET_OPSZONE.AddZonesByName} and @{Core.Set#SET_OPSZONE.RemoveZonesByName} respectively.
-  -- These methods take a single ZONE name or an array of ZONE names to be added or removed from SET_OPSZONE.
+  -- Add an OPSZONE object with @{Core.Set#SET_OPSZONE.AddZone}().
+  -- Remove one or more entries by name with @{Core.Set#SET_OPSZONE.RemoveZonesByName}().
   --
   -- ## SET_OPSZONE filter criteria
   --
   -- You can set filter criteria to build the collection of zones in SET_OPSZONE.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_OPSZONE.FilterPrefixes}: Builds the SET_OPSZONE with the zones having a certain text pattern in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
+  --    * @{#SET_OPSZONE.FilterPrefixes}() matches OPSZONE names.
   --
-  -- Once the filter criteria have been set for the SET_OPSZONE, you can start filtering using:
+  -- `FilterStart()` reads registered OPSZONE objects and processes zone-goal events carrying an OPSZONE.
+  -- `OPSZONE:New()` registers the OPSZONE in the DATABASE but raises no such event. An OPSZONE created after `FilterStart()` is therefore not added automatically.
+  -- Add it with @{#SET_OPSZONE.AddZone}() or call @{#SET_OPSZONE.FilterOnce}() again.
   --
-  --   * @{#SET_OPSZONE.FilterStart}: Starts the filtering of the zones within the SET_OPSZONE.
+  --   * @{#SET_OPSZONE.FilterStart}() starts the filtering of the zones within the SET_OPSZONE.
   --
   -- ## SET_OPSZONE iterators
   --
   -- Once the filters have been defined and the SET_OPSZONE has been built, you can iterate the SET_OPSZONE with the available iterator methods.
-  -- The iterator methods will walk the SET_OPSZONE set, and call for each airbase within the set a function that you provide.
+  -- Pass a callback to process each OPSZONE object in the set.
   -- The following iterator methods are currently available within the SET_OPSZONE:
   --
-  --   * @{#SET_OPSZONE.ForEachZone}: Calls a function for each zone it finds within the SET_OPSZONE.
+  --   * @{#SET_OPSZONE.ForEachZone}() calls a function for each zone it finds within the SET_OPSZONE.
   --
   -- ===
   -- @field #SET_OPSZONE SET_OPSZONE
@@ -31389,20 +31864,29 @@ do -- SET_OPSZONE
 
   --- Get a random zone from the set.
   -- @param #SET_OPSZONE self
+  -- @param #number margin (Optional) Number of tries to find a zone. Default 100.
   -- @return Ops.OpsZone#OPSZONE The random Zone.
-  function SET_OPSZONE:GetRandomZone()
+  -- @return #nil if no zone in the collection or no zone was selected within margin tries.
+  function SET_OPSZONE:GetRandomZone(margin)
 
+    local margin = margin or 100
     if self:Count() ~= 0 then
 
       local Index = self.Index
       local ZoneFound = nil -- Core.Zone#ZONE_BASE
 
       -- Loop until a zone has been found.
-      -- The :GetZoneMaybe() call will evaluate the probability for the zone to be selected.
+      -- The probability belongs to the zone of the OPSZONE. Its :GetZoneMaybe() call evaluates the probability for the zone to be selected.
       -- If the zone is not selected, then nil is returned by :GetZoneMaybe() and the loop continues!
-      while not ZoneFound do
+      -- Stop after margin tries, so that zones with a low or zero probability cannot block the loop.
+      local counter = 0
+      while (not ZoneFound) and (counter < margin) do
         local ZoneRandom = math.random(1, #Index)
-        ZoneFound = self.Set[Index[ZoneRandom]]:GetZoneMaybe()
+        local OpsZone = self.Set[Index[ZoneRandom]] --Ops.OpsZone#OPSZONE
+        if OpsZone:GetZone():GetZoneMaybe() then
+          ZoneFound = OpsZone
+        end
+        counter = counter + 1
       end
 
       return ZoneFound
@@ -31411,13 +31895,14 @@ do -- SET_OPSZONE
     return nil
   end
 
-  --- Set a zone probability.
+  --- Set a zone probability. The probability is set for the zone of the OPSZONE.
   -- @param #SET_OPSZONE self
   -- @param #string ZoneName The name of the zone.
-  -- @param #number Probability The probability in percent.
+  -- @param #number Probability The probability between 0 and 1. 0 = 0% and 1 = 100% probability.
+  -- @return #SET_OPSZONE self
   function SET_OPSZONE:SetZoneProbability(ZoneName, Probability)
-    local Zone = self:FindZone(ZoneName)
-    Zone:SetZoneProbability(Probability)
+    local OpsZone = self:FindZone(ZoneName) --Ops.OpsZone#OPSZONE
+    OpsZone:GetZone():SetZoneProbability(Probability)
     return self
   end
 
@@ -31425,10 +31910,11 @@ do -- SET_OPSZONE
   -- **ATTENTION!** Bad naming convention as this **does not** filter only **prefixes** but all zones that **contain** the string. 
   -- @param #SET_OPSZONE self
   -- @param #string Prefixes The string pattern(s) that needs to be contained in the zone name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_OPSZONE self
-  function SET_OPSZONE:FilterPrefixes(Prefixes)
+  function SET_OPSZONE:FilterPrefixes(Prefixes, Clear)
   
-    if not self.Filter.Prefixes then
+    if Clear or not self.Filter.Prefixes then
       self.Filter.Prefixes = {}
     end
     
@@ -31470,9 +31956,8 @@ do -- SET_OPSZONE
   -- @return #SET_OPSZONE self
   function SET_OPSZONE:FilterClear()
   
-    local parent=self:GetParent(self, SET_OPSZONE) --#SET_BASE
-
-    parent:FilterClear()
+    -- Clear the filters of this set instance.
+    SET_BASE.FilterClear(self)
 
     return self
   end  
@@ -31609,36 +32094,35 @@ do -- SET_OPSZONE
     return MZoneInclude
   end
 
-  --- Handles the OnEventNewZone event for the Set.
+  --- Handles the NewZoneGoal event for the Set.
+  -- Only OPSZONE objects are added. Other zone goals, for example a ZONE_CAPTURE_COALITION with the same name, are ignored.
+  -- If several OPSZONEs have the same name, the set takes the instance the DATABASE holds, which is the first one.
   -- @param #SET_OPSZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_OPSZONE:OnEventNewZoneGoal(EventData)
 
-    -- Debug info.
-    --self:T(({ "New Zone Capture Coalition", EventData })
-    --self:T(({ "Zone Capture Coalition", EventData.ZoneGoal })
-
-    if EventData.ZoneGoal then
-      if EventData.ZoneGoal and self:IsIncludeObject(EventData.ZoneGoal) then
-        --self:T(({ "Adding Zone Capture Coalition", EventData.ZoneGoal.ZoneName, EventData.ZoneGoal })
-        self:Add(EventData.ZoneGoal.ZoneName, EventData.ZoneGoal)
+    local OpsZone = EventData.ZoneGoal
+    if OpsZone and OpsZone.ClassName == "OPSZONE" then
+      local ZoneName = OpsZone:GetName()
+      OpsZone = self.Database[ZoneName] or OpsZone
+      if self:IsIncludeObject(OpsZone) then
+        self:Add(ZoneName, OpsZone)
       end
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Handles the DeleteZoneGoal event and removes the deleted OPSZONE from the set, unless the zone has NoDestroy set.
+  -- Only the OPSZONE object of the set is removed. Other zone goals with the same name are ignored.
   -- @param #SET_OPSZONE self
   -- @param Core.Event#EVENTDATA EventData
   function SET_OPSZONE:OnEventDeleteZoneGoal(EventData) -- R2.1
     --self:F3({ EventData })
 
-    if EventData.ZoneGoal then
-      local Zone = _DATABASE:FindZone(EventData.ZoneGoal.ZoneName)
-      if Zone and Zone.ZoneName then
-        if Zone.NoDestroy then
-        else
-          self:Remove(Zone.ZoneName)
-        end
+    local OpsZone = EventData.ZoneGoal
+    if OpsZone and OpsZone.ClassName == "OPSZONE" and not OpsZone.NoDestroy then
+      local ZoneName = OpsZone:GetName()
+      if self.Set[ZoneName] == OpsZone then
+        self:Remove(ZoneName)
       end
     end
   end
@@ -31732,7 +32216,7 @@ do -- SET_OPSGROUP
   --
   -- Create a new SET_OPSGROUP object with the @{#SET_OPSGROUP.New} method:
   --
-  --    * @{#SET_OPSGROUP.New}: Creates a new SET_OPSGROUP object.
+  --    * @{#SET_OPSGROUP.New}() creates a new SET_OPSGROUP object.
   --
   -- ## Add or Remove GROUP(s) from SET_OPSGROUP
   --
@@ -31744,25 +32228,24 @@ do -- SET_OPSGROUP
   -- You can set filter criteria to define the set of groups within the SET_OPSGROUP.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_OPSGROUP.FilterCoalitions}: Builds the SET_OPSGROUP with the groups belonging to the coalition(s).
-  --    * @{#SET_OPSGROUP.FilterCategories}: Builds the SET_OPSGROUP with the groups belonging to the category(ies).
-  --    * @{#SET_OPSGROUP.FilterCountries}: Builds the SET_OPSGROUP with the groups belonging to the country(ies).
-  --    * @{#SET_OPSGROUP.FilterPrefixes}: Builds the SET_OPSGROUP with the groups *containing* the given string in the group name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_OPSGROUP.FilterActive}: Builds the SET_OPSGROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
+  --    * @{#SET_OPSGROUP.FilterCoalitions}() builds the SET_OPSGROUP with the groups belonging to the coalition(s).
+  --    * @{#SET_OPSGROUP.FilterCategories}() builds the SET_OPSGROUP with the groups belonging to the category(ies).
+  --    * @{#SET_OPSGROUP.FilterCountries}() builds the SET_OPSGROUP with the groups belonging to the country(ies).
+  --    * @{#SET_OPSGROUP.FilterPrefixes}() matches group names.
+  --    * @{#SET_OPSGROUP.FilterActive}() builds the SET_OPSGROUP with the groups that are only active. Groups that are inactive (late activation) won't be included in the set!
   --
   -- For the Category Filter, extra methods have been added:
   --
-  --    * @{#SET_OPSGROUP.FilterCategoryAirplane}: Builds the SET_OPSGROUP from airplanes.
-  --    * @{#SET_OPSGROUP.FilterCategoryHelicopter}: Builds the SET_OPSGROUP from helicopters.
-  --    * @{#SET_OPSGROUP.FilterCategoryGround}: Builds the SET_OPSGROUP from ground vehicles or infantry.
-  --    * @{#SET_OPSGROUP.FilterCategoryShip}: Builds the SET_OPSGROUP from ships.
+  --    * @{#SET_OPSGROUP.FilterCategoryAirplane}() builds the SET_OPSGROUP from airplanes.
+  --    * @{#SET_OPSGROUP.FilterCategoryHelicopter}() builds the SET_OPSGROUP from helicopters.
+  --    * @{#SET_OPSGROUP.FilterCategoryGround}() builds the SET_OPSGROUP from ground vehicles or infantry.
+  --    * @{#SET_OPSGROUP.FilterCategoryShip}() builds the SET_OPSGROUP from ships.
   --
   --
   -- Once the filter criteria have been set for the SET_OPSGROUP, you can start filtering using:
   --
-  --    * @{#SET_OPSGROUP.FilterStart}: Starts the filtering of the groups within the SET_OPSGROUP and add or remove GROUP objects **dynamically**.
-  --    * @{#SET_OPSGROUP.FilterOnce}: Filters of the groups **once**.
+  --    * @{#SET_OPSGROUP.FilterStart}() starts the filtering of the groups within the SET_OPSGROUP and adds or removes GROUP objects **dynamically**.
+  --    * @{#SET_OPSGROUP.FilterOnce}() filters the groups **once**.
   --
   --
   -- ## SET_OPSGROUP iterators
@@ -31771,7 +32254,7 @@ do -- SET_OPSGROUP
   -- The iterator methods will walk the SET_OPSGROUP set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_OPSGROUP:
   --
-  --   * @{#SET_OPSGROUP.ForEachGroup}: Calls a function for each alive group it finds within the SET_OPSGROUP.
+  --   * @{#SET_OPSGROUP.ForEachGroup}() calls a function for each OPS group in the set.
   --
   -- ## SET_OPSGROUP trigger events on the GROUP objects.
   --
@@ -31856,13 +32339,20 @@ do -- SET_OPSGROUP
     return AliveSet.Set or {}
   end
   
-  --- Adds a @{Core.Base#BASE} object in the @{Core.Set#SET_BASE}, using a given ObjectName as the index.
-  -- @param #SET_BASE self
+  --- Adds a GROUP or OPSGROUP object in the @{Core.Set#SET_OPSGROUP}, using a given ObjectName as the index.
+  -- A GROUP is converted to an OPSGROUP.
+  -- @param #SET_OPSGROUP self
   -- @param #string ObjectName The name of the object.
-  -- @param Core.Base#BASE Object The object itself.
-  -- @return Core.Base#BASE The added BASE Object.
+  -- @param Core.Base#BASE Object The GROUP or OPSGROUP object.
+  -- @return #SET_OPSGROUP self
   function SET_OPSGROUP:Add(ObjectName, Object)
     --self:T(({ ObjectName = ObjectName, Object = Object })
+
+    -- Without an object, e.g. AddGroupsByName() with an unknown name, there is nothing to add.
+    if Object == nil then
+      self:E("SET_OPSGROUP:Add - No object found for name " .. tostring(ObjectName))
+      return self
+    end
 
     -- Ensure that the existing element is removed from the Set before a new one is inserted to the Set
     if self.Set[ObjectName] then
@@ -31898,6 +32388,11 @@ do -- SET_OPSGROUP
     else
       env.error("ERROR: Object must be a GROUP or OPSGROUP!")
     end
+
+    -- No OPSGROUP could be created.
+    if object == nil then
+      return self
+    end
     
     -- Add object to set.
     self.Set[ObjectName]=object
@@ -31907,6 +32402,8 @@ do -- SET_OPSGROUP
 
     -- Trigger Added event.
     self:Added(ObjectName, object)
+
+    return self
   end
   
   --- Adds a @{Core.Base#BASE} object in the @{Core.Set#SET_BASE}, using the Object Name as the index.
@@ -32149,25 +32646,14 @@ do -- SET_OPSGROUP
     return self
   end
 
-  --- Builds a set of groups that are only active.
-  -- Only the groups that are active will be included within the set.
+  --- Includes only active groups when the activity filter is enabled.
   -- @param #SET_OPSGROUP self
-  -- @param #boolean Active (optional) Include only active groups to the set.
-  -- Include inactive groups if you provide false.
+  -- @param #boolean Active (Optional) Enable the activity filter. Defaults to `true`. Passing `false` disables this criterion.
   -- @return #SET_OPSGROUP self
   -- @usage
-  --
-  -- -- Include only active groups to the set.
-  -- GroupSet = SET_OPSGROUP:New():FilterActive():FilterStart()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- GroupSet = SET_OPSGROUP:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  --
-  -- -- Include only active groups to the set of the blue coalition, and filter one time.
-  -- -- Later, reset to include back inactive groups to the set.
-  -- GroupSet = SET_OPSGROUP:New():FilterActive():FilterCoalition("blue"):FilterOnce()
-  -- ... logic ...
-  -- GroupSet = SET_OPSGROUP:New():FilterActive(false):FilterCoalition("blue"):FilterOnce()
+  -- local GroupSet = SET_OPSGROUP:New():FilterCoalitions("blue"):FilterActive():FilterOnce()
+  -- -- Reapply the coalition filter with inactive groups included.
+  -- GroupSet:FilterActive(false):FilterOnce()
   --
   function SET_OPSGROUP:FilterActive(Active)
     Active = Active or not (Active == false)
@@ -32188,6 +32674,22 @@ do -- SET_OPSGROUP
       self:HandleEvent(EVENTS.Crash, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.RemoveUnit, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
+    end
+
+    return self
+  end
+
+  --- Stops the filtering.
+  -- @param #SET_OPSGROUP self
+  -- @return #SET_OPSGROUP self
+  function SET_OPSGROUP:FilterStop()
+
+    if _DATABASE then
+      self:UnHandleEvent(EVENTS.Birth)
+      self:UnHandleEvent(EVENTS.Dead)
+      self:UnHandleEvent(EVENTS.Crash)
+      self:UnHandleEvent(EVENTS.RemoveUnit)
+      self:UnHandleEvent(EVENTS.UnitLost)
     end
 
     return self
@@ -32395,7 +32897,7 @@ do -- SET_SCENERY
   --
   -- Create a new SET_SCENERY object with the @{#SET_SCENERY.New} method:
   --
-  --    * @{#SET_SCENERY.New}: Creates a new SET_SCENERY object.
+  --    * @{#SET_SCENERY.New}() creates a new SET_SCENERY object.
   --
   -- ## Add or Remove SCENERY(s) from SET_SCENERY
   --
@@ -32412,7 +32914,7 @@ do -- SET_SCENERY
   -- The iterator methods will walk the SET_SCENERY set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET_SCENERY:
   --
-  --   * @{#SET_SCENERY.ForEachScenery}: Calls a function for each alive object it finds within the SET_SCENERY.
+  --   * @{#SET_SCENERY.ForEachScenery}() calls a function for each alive object it finds within the SET_SCENERY.
   --
   -- ## SET_SCENERY atomic methods
   --
@@ -32526,9 +33028,10 @@ do -- SET_SCENERY
    --- Builds a set of scenery objects in zones.
   -- @param #SET_SCENERY self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_SCENERY self
-  function SET_SCENERY:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_SCENERY:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -32552,9 +33055,10 @@ do -- SET_SCENERY
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all scenery that **contain** the string. 
   -- @param #SET_SCENERY self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the scenery name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_SCENERY self
-  function SET_SCENERY:FilterPrefixes(Prefixes)
-    if not self.Filter.SceneryPrefixes then
+  function SET_SCENERY:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.SceneryPrefixes then
       self.Filter.SceneryPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -32570,9 +33074,10 @@ do -- SET_SCENERY
   --- Builds a set of SCENERYs that **contain** an exact match of the "ROLE" property.
   -- @param #SET_SCENERY self
   -- @param #string Role The string pattern(s) that needs to exactly match the scenery "ROLE" property from the ME quad-zone properties. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_SCENERY self
-  function SET_SCENERY:FilterRoles(Role)
-    if not self.Filter.SceneryRoles then
+  function SET_SCENERY:FilterRoles(Role, Clear)
+    if Clear or not self.Filter.SceneryRoles then
       self.Filter.SceneryRoles = {}
     end
     if type(Role) ~= "table" then
@@ -32637,48 +33142,17 @@ do -- SET_SCENERY
 
   --- Get the center coordinate of the SET_SCENERY.
   -- @param #SET_SCENERY self
-  -- @return Core.Point#COORDINATE The center coordinate of all the objects in the set.
+  -- @return Core.Point#COORDINATE A new coordinate at the center of the bounding box of all objects in the set, or `nil` if the set is empty.
   function SET_SCENERY:GetCoordinate()
-    --[[
-    local Coordinate = COORDINATE:New({0,0,0})
 
-    local Item = self:GetRandomSurely()
-    
-    if Item then
-      Coordinate:GetCoordinate()
-    end
-    --]]
-    
-    local Coordinate = self:GetFirst():GetCoordinate()
-    
-    local x1 = Coordinate.x
-    local x2 = Coordinate.x
-    local y1 = Coordinate.y
-    local y2 = Coordinate.y
-    local z1 = Coordinate.z
-    local z2 = Coordinate.z
+    -- Use the positions of all objects. Some scenery objects always have 0 life points and a destroyed object keeps its position.
+    local Vec3 = self:_GetBoundingBoxCenterVec3(false)
 
-    for SceneryName, SceneryData in pairs(self:GetSet()) do
-
-      local Scenery = SceneryData -- Wrapper.Scenery#SCENERY
-      local Coordinate = Scenery:GetCoordinate()
-
-      x1 = (Coordinate.x < x1) and Coordinate.x or x1
-      x2 = (Coordinate.x > x2) and Coordinate.x or x2
-      y1 = (Coordinate.y < y1) and Coordinate.y or y1
-      y2 = (Coordinate.y > y2) and Coordinate.y or y2
-      z1 = (Coordinate.y < z1) and Coordinate.z or z1
-      z2 = (Coordinate.y > z2) and Coordinate.z or z2
-
+    if Vec3 then
+      return COORDINATE:NewFromVec3(Vec3)
     end
 
-    Coordinate.x = (x2 - x1) / 2 + x1
-    Coordinate.y = (y2 - y1) / 2 + y1
-    Coordinate.z = (z2 - z1) / 2 + z1
-
-    --self:F({ Coordinate = Coordinate })
-    return Coordinate
-
+    return nil
   end
 
   --- [Internal] Determine if an object is to be included in the SET
@@ -32694,9 +33168,9 @@ do -- SET_SCENERY
       local MSceneryName = MScenery:GetName()
       
       -- Filter Prefixes
-      if self.Filter.Prefixes then
+      if self.Filter.SceneryPrefixes then
         local MSceneryPrefix = false
-        for ZonePrefixId, ZonePrefix in pairs(self.Filter.Prefixes) do
+        for ZonePrefixId, ZonePrefix in pairs(self.Filter.SceneryPrefixes) do
           if self:_SearchPattern(MSceneryName, ZonePrefix, self.filterNoRegex, self.filterReplaceDash) then
             MSceneryPrefix = true
           end
@@ -32741,18 +33215,24 @@ do -- SET_SCENERY
     return MSceneryInclude
   end
   
-  --- Filters for the defined collection.
+  --- Applies the current criteria to the scenery already collected in this set.
+  -- Removes entries that do not match. Use `New(ZoneSet)` or `NewFromZone(Zone)` to find scenery.
   -- @param #SET_SCENERY self
   -- @return #SET_SCENERY self
   function SET_SCENERY:FilterOnce()
 
+    -- Collect the objects to remove first. Removing them while iterating over the same set with pairs() is undefined.
+    -- Objects passing the filters are already in the set, so they are not added again.
+    local RemoveNames = {}
     for ObjectName, Object in pairs(self:GetSet()) do
       --self:T((ObjectName)
-      if self:IsIncludeObject(Object) then
-        self:Add(ObjectName, Object)
-      else
-        self:Remove(ObjectName, true)
+      if not self:IsIncludeObject(Object) then
+        table.insert(RemoveNames, ObjectName)
       end
+    end
+
+    for _, ObjectName in ipairs(RemoveNames) do
+      self:Remove(ObjectName, true)
     end
 
     return self --FilteredSet
@@ -32792,11 +33272,14 @@ do -- SET_SCENERY
   -- of the last life value if life exceeds life0 ata any point.
   -- Thus we will get a smooth percentage decrease, if you use this e.g. as success criteria for a bombing task.
   -- @param #SET_SCENERY self
-  -- @return #number LifePoints
+  -- @return #number LifePoints, 0 if the set is empty or has no initial life points.
   function SET_SCENERY:GetRelativeLife()
     local life = self:GetLife()
     local life0 = self:GetLife0()
     --self:T(2(string.format("Set Lifepoints: %d life0 | %d life",life0,life))
+    if life0 <= 0 then
+      return 0
+    end
     local rlife = math.floor((life / life0) * 100)
     return rlife
   end
@@ -32842,30 +33325,29 @@ do -- SET_DYNAMICCARGO
   --
   -- Create a new SET_DYNAMICCARGO object with the @{#SET_DYNAMICCARGO.New} method:
   --
-  --    * @{#SET_DYNAMICCARGO.New}: Creates a new SET_DYNAMICCARGO object.
+  --    * @{#SET_DYNAMICCARGO.New}() creates a new SET_DYNAMICCARGO object.
   --
   -- ## SET_DYNAMICCARGO filter criteria
   --
   -- You can set filter criteria to define the set of objects within the SET_DYNAMICCARGO.
   -- Filter criteria are defined by:
   --
-  --    * @{#SET_DYNAMICCARGO.FilterCoalitions}: Builds the SET_DYNAMICCARGO with the objects belonging to the coalition(s).
-  --    * @{#SET_DYNAMICCARGO.FilterTypes}: Builds the SET_DYNAMICCARGO with the cargos belonging to the statiy type name(s).
-  --    * @{#SET_DYNAMICCARGO.FilterCountries}: Builds the SET_DYNAMICCARGO with the objects belonging to the country(ies).
-  --    * @{#SET_DYNAMICCARGO.FilterNamePatterns}, @{#SET_DYNAMICCARGO.FilterPrefixes}: Builds the SET_DYNAMICCARGO with the cargo containing the same string(s) in their name. **Attention!** LUA regular expression apply here, so special characters in names like minus, dot, hash (#) etc might lead to unexpected results. 
-  -- Have a read through here to understand the application of regular expressions: [LUA regular expressions](https://riptutorial.com/lua/example/20315/lua-pattern-matching)
-  --    * @{#SET_DYNAMICCARGO.FilterZones}: Builds the SET_DYNAMICCARGO with the cargo within a @{Core.Zone#ZONE}.
-  --    * @{#SET_DYNAMICCARGO.FilterFunction}: Builds the SET_DYNAMICCARGO with a custom condition.
-  --    * @{#SET_DYNAMICCARGO.FilterCurrentOwner}: Builds the SET_DYNAMICCARGO with a specific owner name.
-  --    * @{#SET_DYNAMICCARGO.FilterIsLoaded}: Builds the SET_DYNAMICCARGO which is in state LOADED.
-  --    * @{#SET_DYNAMICCARGO.FilterIsNew}: Builds the SET_DYNAMICCARGO with is in state NEW.
-  --    * @{#SET_DYNAMICCARGO.FilterIsUnloaded}: Builds the SET_DYNAMICCARGO with is in state UNLOADED.
+  --    * @{#SET_DYNAMICCARGO.FilterCoalitions}() builds the SET_DYNAMICCARGO with the objects belonging to the coalition(s).
+  --    * @{#SET_DYNAMICCARGO.FilterTypes}() filters cargo by type name.
+  --    * @{#SET_DYNAMICCARGO.FilterCountries}() builds the SET_DYNAMICCARGO with the objects belonging to the country(ies).
+  --    * @{#SET_DYNAMICCARGO.FilterNamePattern}() and @{#SET_DYNAMICCARGO.FilterPrefixes}() match cargo names.
+  --    * @{#SET_DYNAMICCARGO.FilterZones}() builds the SET_DYNAMICCARGO with the cargo within a @{Core.Zone#ZONE}.
+  --    * @{#SET_DYNAMICCARGO.FilterFunction}() builds the SET_DYNAMICCARGO with a custom condition.
+  --    * @{#SET_DYNAMICCARGO.FilterCurrentOwner}() builds the SET_DYNAMICCARGO with a specific owner name.
+  --    * @{#SET_DYNAMICCARGO.FilterIsLoaded}() builds the SET_DYNAMICCARGO with the cargo in state LOADED.
+  --    * @{#SET_DYNAMICCARGO.FilterIsNew}() builds the SET_DYNAMICCARGO with the cargo in state NEW.
+  --    * @{#SET_DYNAMICCARGO.FilterIsUnloaded}() builds the SET_DYNAMICCARGO with the cargo in state UNLOADED.
   --    
   -- Once the filter criteria have been set for the SET\_DYNAMICCARGO, you can start and stop filtering using:
   --
-  --   * @{#SET_DYNAMICCARGO.FilterStart}: Starts the continous filtering of the objects within the SET_DYNAMICCARGO.
-  --   * @{#SET_DYNAMICCARGO.FilterStop}: Stops the continous filtering of the objects within the SET_DYNAMICCARGO.
-  --   * @{#SET_DYNAMICCARGO.FilterOnce}: Filters once for the objects within the SET_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.FilterStart}() starts the continuous filtering of the objects within the SET_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.FilterStop}() stops the continuous filtering of the objects within the SET_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.FilterOnce}() filters once for the objects within the SET_DYNAMICCARGO.
   --
   -- ## SET_DYNAMICCARGO iterators
   --
@@ -32873,15 +33355,15 @@ do -- SET_DYNAMICCARGO
   -- The iterator methods will walk the SET\_DYNAMICCARGO set, and call for each element within the set a function that you provide.
   -- The following iterator methods are currently available within the SET\_DYNAMICCARGO:
   --
-  --   * @{#SET_DYNAMICCARGO.ForEach}: Calls a function for each alive dynamic cargo it finds within the SET\_DYNAMICCARGO.
+  --   * @{#SET_DYNAMICCARGO.ForEach}() calls a function for each alive dynamic cargo it finds within the SET\_DYNAMICCARGO.
   --
   -- ## SET_DYNAMICCARGO atomic methods
   --
   -- Various methods exist for a SET_DYNAMICCARGO to perform actions or calculations and retrieve results from the SET\_DYNAMICCARGO:
   --
-  --   * @{#SET_DYNAMICCARGO.GetOwnerClientObjects}(): Retrieve the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
-  --   * @{#SET_DYNAMICCARGO.GetOwnerNames}(): Retrieve the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.
-  --   * @{#SET_DYNAMICCARGO.GetStorageObjects}(): Retrieve the type names of the @{Wrapper.Static}s in the SET, delimited by a comma.  
+  --   * @{#SET_DYNAMICCARGO.GetOwnerNames}() gets the distinct player names of current cargo owners.
+  --   * @{#SET_DYNAMICCARGO.GetOwnerClientObjects}() gets client objects keyed by the owner's player name.
+  --   * @{#SET_DYNAMICCARGO.GetStorageObjects}() gets storage objects keyed by cargo name.
   -- 
   -- ===
   -- @field #SET_DYNAMICCARGO SET_DYNAMICCARGO
@@ -33016,9 +33498,10 @@ do -- SET_DYNAMICCARGO
   --- Builds a set of dynamic cargo of defined dynamic cargo type names.
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Types Can take those type name strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterTypes(Types)
-    if not self.Filter.Types then
+  function SET_DYNAMICCARGO:FilterTypes(Types, Clear)
+    if Clear or not self.Filter.Types then
       self.Filter.Types = {}
     end
     if type(Types) ~= "table" then
@@ -33033,7 +33516,7 @@ do -- SET_DYNAMICCARGO
   --- [User] Add a custom condition function.
   -- @function [parent=#SET_DYNAMICCARGO] FilterFunction
   -- @param #SET_DYNAMICCARGO self
-  -- @param #function ConditionFunction If this function returns `true`, the object is added to the SET. The function needs to take a DYNAMICCARGO object as first argument.
+  -- @param #function ConditionFunction Receives the DYNAMICCARGO followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Condition function arguments if any.
   -- @return #SET_DYNAMICCARGO self
   -- @usage
@@ -33052,9 +33535,10 @@ do -- SET_DYNAMICCARGO
   -- Possible current countries are those known within DCS world.
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Countries Can take those country strings known within DCS world.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterCountries(Countries)
-    if not self.Filter.Countries then
+  function SET_DYNAMICCARGO:FilterCountries(Countries, Clear)
+    if Clear or not self.Filter.Countries then
       self.Filter.Countries = {}
     end
     if type(Countries) ~= "table" then
@@ -33070,9 +33554,10 @@ do -- SET_DYNAMICCARGO
   -- **Attention!** Bad naming convention as this **does not** filter only **prefixes** but all names that **contain** the string. LUA Regex applies.
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Prefixes The string pattern(s) that need to be contained in the dynamic cargo name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterPrefixes(Prefixes)
-    if not self.Filter.StaticPrefixes then
+  function SET_DYNAMICCARGO:FilterPrefixes(Prefixes, Clear)
+    if Clear or not self.Filter.StaticPrefixes then
       self.Filter.StaticPrefixes = {}
     end
     if type(Prefixes) ~= "table" then
@@ -33088,9 +33573,10 @@ do -- SET_DYNAMICCARGO
   -- **Attention!** LUA Regex applies!
   -- @param #SET_DYNAMICCARGO self
   -- @param #string Patterns The string pattern(s) that need to be contained in the dynamic cargo name. Can also be passed as a `#table` of strings.
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterNamePattern(Patterns)
-    return self:FilterPrefixes(Patterns)
+  function SET_DYNAMICCARGO:FilterNamePattern(Patterns, Clear)
+    return self:FilterPrefixes(Patterns, Clear)
   end
    
   --- Builds a set of DYNAMICCARGOs that are in state DYNAMICCARGO.State.LOADED (i.e. is on board of a Chinook).
@@ -33161,9 +33647,10 @@ do -- SET_DYNAMICCARGO
   --- Builds a set of dynamic cargo in zones.
   -- @param #SET_DYNAMICCARGO self
   -- @param #table Zones Table of Core.Zone#ZONE Zone objects, or a Core.Set#SET_ZONE
+  -- @param #boolean Clear (Optional) If `true`, clear any previously defined values of this filter.
   -- @return #SET_DYNAMICCARGO self
-  function SET_DYNAMICCARGO:FilterZones(Zones)
-    if not self.Filter.Zones then
+  function SET_DYNAMICCARGO:FilterZones(Zones, Clear)
+    if Clear or not self.Filter.Zones then
       self.Filter.Zones = {}
     end
     local zones = {}
@@ -33190,7 +33677,8 @@ do -- SET_DYNAMICCARGO
       self:HandleEvent(EVENTS.NewDynamicCargo, self._EventHandlerDCAdd)
       self:HandleEvent(EVENTS.DynamicCargoRemoved, self._EventHandlerDCRemove)
       if self.Filter.Zones then
-        self.ZoneTimer = TIMER:New(self._ContinousZoneFilter,self)
+        -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
+        self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
         local timing = self.ZoneTimerInterval or 30
         self.ZoneTimer:Start(timing,timing)
       end
@@ -33221,9 +33709,12 @@ do -- SET_DYNAMICCARGO
   function SET_DYNAMICCARGO:_ContinousZoneFilter()   
     local Database = _DATABASE.DYNAMICCARGO  
     for ObjectName, Object in pairs(Database) do
-      if self:IsIncludeObject(Object) and self:IsNotInSet(Object) then
+      -- Look up the set by name. IsInSet() searches the whole set for every object.
+      local IsInclude = self:IsIncludeObject(Object)
+      local IsInSet = self.Set[ObjectName] ~= nil
+      if IsInclude and not IsInSet then
         self:Add(ObjectName, Object)
-      elseif (not self:IsIncludeObject(Object)) and self:IsInSet(Object) then
+      elseif (not IsInclude) and IsInSet then
         self:Remove(ObjectName)
       end
     end
@@ -33248,15 +33739,13 @@ do -- SET_DYNAMICCARGO
     return self
   end
   
-   --- Handles the remove event for dynamic cargo set.
+  --- Handles the remove event for dynamic cargo set.
   -- @param #SET_DYNAMICCARGO self
   -- @param Core.Event#EVENTDATA Event
   function SET_DYNAMICCARGO:_EventHandlerDCRemove(Event)
-    if Event.IniDCSUnitName then
-      local ObjectName, Object = self:FindInDatabase(Event)
-      if ObjectName then
-        self:Remove(ObjectName)
-      end
+    -- The removed cargo may no longer have a DCS object. The event always carries the cargo name.
+    if Event.IniDynamicCargoName then
+      self:Remove(Event.IniDynamicCargoName)
     end
     
     return self
@@ -33267,9 +33756,9 @@ do -- SET_DYNAMICCARGO
   -- @param #SET_DYNAMICCARGO self
   -- @param Core.Event#EVENTDATA Event
   -- @return #string The name of the DYNAMICCARGO
-  -- @return Wrapper.DynamicCargo#DYNAMICCARGO The DYNAMICCARGO object
+  -- @return Wrapper.DynamicCargo#DYNAMICCARGO The DYNAMICCARGO object or `nil` if it is not in the database.
   function SET_DYNAMICCARGO:FindInDatabase(Event)
-    return Event.IniDCSUnitName, self.Set[Event.IniDCSUnitName]
+    return Event.IniDynamicCargoName, self.Database[Event.IniDynamicCargoName]
   end
   
   --- Set filter timer interval for FilterZones if using active filtering with FilterStart().
@@ -33296,39 +33785,39 @@ do -- SET_DYNAMICCARGO
     return self
   end
   
-  --- Returns a list of current owners (playernames) indexed by playername from the SET.
+  --- Gets the distinct player names of the current cargo owners.
   -- @param #SET_DYNAMICCARGO self
-  -- @return #list<#string> Ownerlist
+  -- @return #map<#string,#string> A map from each player name to itself.
   function SET_DYNAMICCARGO:GetOwnerNames()
     local owners = {}
     self:ForEach(
       function(cargo)
         if cargo and cargo.Owner then
-          table.insert(owners, cargo.Owner, cargo.Owner)
+          owners[cargo.Owner] = cargo.Owner
         end
       end
   )  
     return owners
   end
   
-  --- Returns a list of @{Wrapper.Storage#STORAGE} objects from the SET indexed by cargo name.
+  --- Gets the storage objects associated with the cargo.
   -- @param #SET_DYNAMICCARGO self
-  -- @return #list<Wrapper.Storage#STORAGE> Storagelist
+  -- @return #map<#string,Wrapper.Storage#STORAGE> A map from cargo name to storage object.
   function SET_DYNAMICCARGO:GetStorageObjects()
     local owners = {}
     self:ForEach(
       function(cargo)
         if cargo and cargo.warehouse then
-          table.insert(owners, cargo.StaticName, cargo.warehouse)
+          owners[cargo.StaticName] = cargo.warehouse
         end
       end
   )  
     return owners
   end
   
-  --- Returns a list of current owners (Wrapper.Client#CLIENT objects) indexed by playername from the SET.
+  --- Gets the clients found for the current cargo owners.
   -- @param #SET_DYNAMICCARGO self
-  -- @return #list<#string> Ownerlist
+  -- @return #map<#string,Wrapper.Client#CLIENT> A map from player name to client. Only owners with a matching client are included.
   function SET_DYNAMICCARGO:GetOwnerClientObjects()
     local owners = {}
     self:ForEach(
@@ -33336,7 +33825,7 @@ do -- SET_DYNAMICCARGO
         if cargo and cargo.Owner then
           local client = CLIENT:FindByPlayerName(cargo.Owner)
           if client then
-            table.insert(owners, cargo.Owner, client)
+            owners[cargo.Owner] = client
           end
         end
       end
@@ -33793,7 +34282,7 @@ do -- COORDINATE
 
     -- Adjust height
     if altitude==nil then
-      _coord.y=self:GetLandHeight()
+      _coord.y=_coord:GetLandHeight()
     else
       _coord.y=altitude
     end
@@ -34740,11 +35229,12 @@ do -- COORDINATE
     return self
   end
 
-  --- Return the altitude (height) of the land at the COORDINATE.
+  --- Return the stored altitude of the COORDINATE above sea level.
+  -- Use @{#COORDINATE.GetLandHeight}() for the terrain elevation.
   -- @param #COORDINATE self
-  -- @return #number The land altitude.
+  -- @return #number Stored altitude in meters, including zero or negative values.
   function COORDINATE:GetAlt()
-    return self.y ~= 0 or land.getHeight( { x = self.x, y = self.z } )
+    return self.y
   end
 
   --- Set the altitude of the COORDINATE.
@@ -34756,12 +35246,12 @@ do -- COORDINATE
     return self
   end
 
-  --- Add to the current land height an altitude.
+  --- Set the altitude to the terrain elevation plus an offset.
   -- @param #COORDINATE self
-  -- @param #number Altitude The Altitude to add. If nothing (nil) is given, then the current land altitude is set.
+  -- @param #number Altitude (Optional) Offset above ground in meters. Default 0, which sets the land height.
   -- @return #COORDINATE
   function COORDINATE:AddAlt( Altitude )
-    self.y = land.getHeight( { x = self.x, y = self.z } ) + Altitude or 0
+    self.y = land.getHeight( { x = self.x, y = self.z } ) + ( Altitude or 0 )
     return self
   end
 
@@ -40151,7 +40641,7 @@ function SPAWN:NewFromTemplate( SpawnTemplate, SpawnTemplatePrefix, SpawnAliasPr
      --return nil
   --end
   if SpawnTemplatePrefix == nil or SpawnTemplatePrefix == "" then
-    BASE:I( "ERROR: in function NewFromTemplate, required parameter SpawnTemplatePrefix is not set" )
+    BASE:E( "ERROR: in function NewFromTemplate, required parameter SpawnTemplatePrefix is not set" )
     return nil
   end
 
@@ -40432,8 +40922,9 @@ function SPAWN:InitSTN(Octal)
     self:E("WARNING - STN "..tostring(Octal).." is not valid!")
     return self
   end
-  if _DATABASE.STNS[num] ~= nil then
-    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for ".._DATABASE.STNS[Octal])
+  -- FIX: _DATABASE.STNS is keyed by octal, not by decimal num
+  if _DATABASE.STNS[tonumber(Octal)] ~= nil then
+    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.STNS[tonumber(Octal)]))
   end
   return self
 end
@@ -40450,8 +40941,9 @@ function SPAWN:InitSADL(Octal)
     self:E("WARNING - SADL "..tostring(Octal).." is not valid!")
     return self
   end
-  if _DATABASE.SADL[num] ~= nil then
-    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for ".._DATABASE.SADL[Octal])
+  -- FIX: _DATABASE.SADL is keyed by octal, not by decimal num
+  if _DATABASE.SADL[tonumber(Octal)] ~= nil then
+    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.SADL[tonumber(Octal)]))
   end
   return self
 end
@@ -40852,17 +41344,42 @@ end
 -- @param #SPAWN self
 -- @param #number ID ID of the callsign enumerator, e.g. CALLSIGN.Tanker.Texaco - - resulting in e.g. Texaco-2-1
 -- @param #string Name Name of this callsign as it cannot be determined from the ID because of the dependency on the task type of the plane, and the plane type. E.g. "Texaco"
--- @param #number Minor Minor number, i.e. the unit number within the group, e.g 2 - resulting in e.g. Texaco-2-1
--- @param #number Major Major number, i.e. the group number of this name, e.g. 1 - resulting in e.g. Texaco-2-1
+-- @param #number Minor Minor number, i.e. the unit number within the group (callsign[3]), e.g. 1 - resulting in e.g. Texaco-2-1
+-- @param #number Major Major number, i.e. the group/flight number of this name (callsign[2]), e.g. 2 - resulting in e.g. Texaco-2-1
 -- @return #SPAWN self
 function SPAWN:InitCallSign(ID,Name,Minor,Major)
   local Name = Name or "Enfield"
   self.SpawnInitCallSign = true
-  self.SpawnInitCallSignID = ID or 1 
+  self.SpawnInitCallSignID = ID or 1
   self.SpawnInitCallSignMinor = Minor or 1
-  self.SpawnInitCallSignMajor = Major or 1 
+  self.SpawnInitCallSignMajor = Major or 1
   self.SpawnInitCallSignName=string.lower(Name):gsub("^%l", string.upper)
+  -- FIX: Groups may already have been prepared by an earlier Init call (e.g. InitLimit calls _Prepare()).
+  -- Apply the callsign to those templates as well, so the call order does not matter.
+  for _, SpawnGroup in pairs( self.SpawnGroups or {} ) do
+    if SpawnGroup.SpawnTemplate and not SpawnGroup.Spawned then
+      self:_ApplyInitCallSign( SpawnGroup.SpawnTemplate )
+    end
+  end
   return self
+end
+
+--- [Internal] Apply the blue callsign set by InitCallSign to a group template.
+-- @param #SPAWN self
+-- @param #table SpawnTemplate The group template.
+function SPAWN:_ApplyInitCallSign( SpawnTemplate )
+  for UnitID = 1, #SpawnTemplate.units do
+    local Callsign = SpawnTemplate.units[UnitID].callsign
+    if Callsign and type( Callsign ) ~= "number" then
+      local name = string.format( "%s%d%d", self.SpawnInitCallSignName, self.SpawnInitCallSignMajor, self.SpawnInitCallSignMinor )
+      Callsign[1] = self.SpawnInitCallSignID
+      Callsign[2] = self.SpawnInitCallSignMajor -- flight number
+      Callsign[3] = self.SpawnInitCallSignMinor -- unit number
+      Callsign["name"] = name
+      Callsign[4] = name
+      self:T( { "InitCallSign applied", SpawnTemplate.name, Callsign } )
+    end
+  end
 end
 
 --- [RED AIR only!] This method sets a specific callsign for a spawned group. 
@@ -40872,7 +41389,8 @@ end
 function SPAWN:InitCallSignRed(ID)
   self.SpawnInitCallSign = true
   self.SpawnInitCallSignID = ID or 100
-  self.SpawnInitCallSignRED = true 
+  self.SpawnInitCallSignRED = true
+  return self -- FIX: was missing, broke method chaining
 end
 
 --- This method sets a spawn position for the group that is different from the location of the template.
@@ -43144,7 +43662,7 @@ function SPAWN:_GetTemplate( SpawnTemplatePrefix )
   -- SpawnTemplate.SpawnCategoryID = self:_GetGroupCategoryID( SpawnTemplatePrefix )
   -- SpawnTemplate.SpawnCountryID = self:_GetGroupCountryID( SpawnTemplatePrefix )
 
-  self:T3( { SpawnTemplate } )
+  self:T( { SpawnTemplate } )
   return SpawnTemplate
 end
 
@@ -43162,7 +43680,7 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
 
   local SpawnTemplate
   if self.TweakedTemplate ~= nil and self.TweakedTemplate == true then
-    BASE:I( "WARNING: You are using a tweaked template." )
+    self:T( "WARNING: You are using a tweaked template." ) -- was BASE:I on every spawn
     SpawnTemplate = self.SpawnTemplate
     if self.MooseNameing == true then
       SpawnTemplate.name = self:SpawnGroupName( SpawnIndex )
@@ -43267,9 +43785,10 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
       end
       for UnitID = 1, #SpawnTemplate.units do
         SpawnTemplate.units[UnitID].callsign[1] = callsignnr
-        SpawnTemplate.units[UnitID].callsign[2] = UnitID
-        SpawnTemplate.units[UnitID].callsign[3] = "1"
-        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname)..tostring(UnitID).."1"
+        -- FIX: [2] = flight number, [3] = unit number (were swapped)
+        SpawnTemplate.units[UnitID].callsign[2] = 1
+        SpawnTemplate.units[UnitID].callsign[3] = UnitID
+        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname).."1"..tostring(UnitID)
         -- UTILS.PrintTableToLog(SpawnTemplate.units[UnitID].callsign,1) 
       end         
     else
@@ -43280,37 +43799,30 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
     end
   end
   
-  if self.SpawnInitCallSign then
+  if self.SpawnInitCallSign == true then
     if self.SpawnInitCallSignRED == true then
       for UnitID = 1, #SpawnTemplate.units do
         SpawnTemplate.units[UnitID].callsign = self.SpawnInitCallSignID
         self.SpawnInitCallSignID = self.SpawnInitCallSignID + 1
       end
     else
-      for UnitID = 1, #SpawnTemplate.units do
-        local Callsign = SpawnTemplate.units[UnitID].callsign
-        if Callsign and type( Callsign ) ~= "number" then
-          SpawnTemplate.units[UnitID].callsign[1] = self.SpawnInitCallSignID 
-          SpawnTemplate.units[UnitID].callsign[2] = self.SpawnInitCallSignMinor
-          SpawnTemplate.units[UnitID].callsign[3] = self.SpawnInitCallSignMajor
-          SpawnTemplate.units[UnitID].callsign["name"] = string.format("%s%d%d",self.SpawnInitCallSignName,self.SpawnInitCallSignMinor,self.SpawnInitCallSignMajor)
-          --UTILS.PrintTableToLog(SpawnTemplate.units[UnitID].callsign,1)
-        end
-      end
+      self:_ApplyInitCallSign( SpawnTemplate )
     end
   end
   
   for UnitID = 1, #SpawnTemplate.units do
     local Callsign = SpawnTemplate.units[UnitID].callsign
     if Callsign then
-      if type( Callsign ) ~= "number" and not self.SpawnInitCallSign then -- blue callsign
-        -- UTILS.PrintTableToLog(Callsign,1)
-        Callsign[2] = ((SpawnIndex - 1) % 10) + 1
-        local CallsignName = SpawnTemplate.units[UnitID].callsign["name"] -- #string
-        CallsignName = string.match(CallsignName,"^(%a+)") -- 2.8 - only the part w/o numbers
-        local CallsignLen = CallsignName:len()
-        SpawnTemplate.units[UnitID].callsign[2] = UnitID
-        SpawnTemplate.units[UnitID].callsign["name"] = CallsignName:sub( 1, CallsignLen ) .. SpawnTemplate.units[UnitID].callsign[2] .. SpawnTemplate.units[UnitID].callsign[3]
+      if type( Callsign ) ~= "number" and self.SpawnInitCallSign ~= true then -- blue callsign
+        -- FIX: previously callsign[2] (flight number) was first set from SpawnIndex and then
+        -- overwritten with UnitID, so single-unit groups always ended up as <Name>11.
+        -- Keep the flight number [2] from the ME template, set the unit number [3] per unit.
+        local CallsignName = string.match( Callsign["name"] or "", "^(%a+)" ) -- 2.8 - only the part w/o numbers
+        Callsign[2] = Callsign[2] or 1
+        Callsign[3] = UnitID
+        if CallsignName then
+          Callsign["name"] = CallsignName .. Callsign[2] .. Callsign[3]
+        end
       elseif type( Callsign ) == "number" and self.SpawnInitCallSignRED ~= true then
         SpawnTemplate.units[UnitID].callsign = Callsign + SpawnIndex
       end
@@ -43333,8 +43845,8 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           -- 5 digit octal with leading 0
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16
-            local num = UTILS.OctalToDecimal(octal)
-            if _DATABASE.STNS[num] ~= nil or UnitID > 1 then -- STN taken or next unit
+            -- FIX: _DATABASE.STNS is keyed by octal, not by decimal
+            if _DATABASE.STNS[tonumber(octal)] ~= nil or UnitID > 1 then -- STN taken or next unit
               octal = _DATABASE:GetNextSTN(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16 = string.format("%05d",octal)
@@ -43356,10 +43868,10 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
         else
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
-            local num = UTILS.OctalToDecimal(octal)
-            self.SpawnInitSADL = num -- we arrived here seeing that self.SpawnInitSADL == nil, but now that we have a SADL (num), we also need to set it to self.SpawnInitSADL in case
-                                     -- we need to get the next SADL from _DATABASE, or else UTILS.OctalToDecimal() will fail in GetNextSADL
-            if  _DATABASE.SADL[num] ~= nil or UnitID > 1 then -- SADL taken or next unit
+            -- We arrived here with self.SpawnInitSADL == nil; set it so GetNextSADL has a start value.
+            -- FIX: store the octal value (as InitSADL does), not the decimal one, and look up by octal.
+            self.SpawnInitSADL = tonumber(octal)
+            if  _DATABASE.SADL[tonumber(octal)] ~= nil or UnitID > 1 then -- SADL taken or next unit
               octal = _DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN = string.format("%04d",octal)
@@ -43896,8 +44408,7 @@ function SPAWN:_SpawnCleanUpScheduler()
 
   return true -- Repeat
 
-end
---- **Core** - Spawn statics.
+end--- **Core** - Spawn statics.
 --
 -- ===
 --
@@ -43908,7 +44419,9 @@ end
 --   * Spawn new statics from a given type.
 --   * Spawn with a custom heading and location.
 --   * Spawn within a zone.
---   * Spawn statics linked to units, .e.g on aircraft carriers.
+--   * Spawn statics linked to units, e.g. on aircraft carriers.
+--   * Spawn cargo statics with resources such as weapons and fuel.
+--   * Spawn FARPs.
 --
 -- ===
 --
@@ -43934,7 +44447,7 @@ end
 -- @image Core_Spawnstatic.JPG
 
 --- @type SPAWNSTATIC
--- @field #string SpawnTemplatePrefix Name of the template group.
+-- @field #string SpawnTemplatePrefix Prefix used to generate automatic static names.
 -- @field #number CountryID Country ID.
 -- @field #number CoalitionID Coalition ID.
 -- @field #number CategoryID Category ID.
@@ -43947,24 +44460,30 @@ end
 -- @field #string InitStaticLivery Livery for aircraft.
 -- @field #string InitStaticShape Shape of the static.
 -- @field #string InitStaticType Type of the static.
--- @field #string InitStaticCategory Categrory of the static.
--- @field #string InitStaticName Name of the static.
+-- @field #string InitStaticCategory Category of the static.
 -- @field Core.Point#COORDINATE InitStaticCoordinate Coordinate where to spawn the static.
 -- @field #boolean InitStaticDead Set static to be dead if true.
 -- @field #boolean InitStaticCargo If true, static can act as cargo.
 -- @field #number InitStaticCargoMass Mass of cargo in kg.
+-- @field #SPAWNSTATIC.TemplateData TemplateStaticUnit Unit template used for spawning. Init values are written into it at each spawn.
+-- @field #boolean InitFarp If true, the static is spawned as FARP.
+-- @field #boolean SpawnHiddenOnMap If set, the static is hidden (`true`) or shown (`false`) on the map.
+-- @field #boolean SpawnHiddenOnMFD If true, the static is hidden on MFDs.
+-- @field #boolean SpawnHiddenOnPlanner If true, the static is hidden in the planner.
+-- @field #function SpawnFunctionHook Callback called after each successful spawn.
+-- @field #boolean ValidateAndRepositionStatic If true, the spawn position is moved to a clear ground location.
 -- @extends Core.Base#BASE
 
 
 --- Allows to spawn dynamically new @{Wrapper.Static}s into your mission.
 --
--- Through creating a copy of an existing static object template as defined in the Mission Editor (ME), SPAWNSTATIC can retireve the properties of the defined static object template (like type, category etc),
+-- Through creating a copy of an existing static object template as defined in the Mission Editor (ME), SPAWNSTATIC can retrieve the properties of the defined static object template (like type, category etc),
 -- and "copy" these properties to create a new static object and place it at the desired coordinate.
 --
--- New spawned @{Wrapper.Static}s get **the same name** as the name of the template Static, or gets the given name when a new name is provided at the Spawn method.
--- By default, spawned @{Wrapper.Static}s will follow a naming convention at run-time:
+-- An explicit `NewName` applies to a single spawn. Otherwise each SPAWNSTATIC instance appends its own counter to the prefix, as in `Tent#00001`.
+-- The prefix defaults to the template name or to the static type when using @{#SPAWNSTATIC.NewFromType}(). Use @{#SPAWNSTATIC.InitNamePrefix}() to set it.
 --
---   * Spawned @{Wrapper.Static}s will have the name _StaticName_#_nnn_, where _StaticName_ is the name of the **Template Static**, and _nnn_ is a **counter from 0 to 99999**.
+-- DCS replaces an existing static when a new one is spawned with the same name. @{Wrapper.Static#STATIC.SpawnAt}() uses this to respawn a static at a new position.
 --
 -- # SPAWNSTATIC Constructors
 --
@@ -43973,39 +44492,88 @@ end
 -- ## Use another Static
 --
 -- A new SPAWNSTATIC object can be created using another static by the @{#SPAWNSTATIC.NewFromStatic}() function. All parameters such as position, heading, country will be initialized
--- from the static.
+-- from the template of the static. This works for statics placed in the ME and for statics spawned by SPAWNSTATIC, because their templates are registered as well.
 --
 -- ## From a Template
 --
 -- A SPAWNSTATIC object can also be created from a template table using the @{#SPAWNSTATIC.NewFromTemplate}(SpawnTemplate, CountryID) function. All parameters are taken from the template.
+-- The template is a static unit template (see @{#SPAWNSTATIC.TemplateData}) with at least the fields `name`, `type` and `category`.
 --
 -- ## From a Type
 --
 -- A very basic method is to create a SPAWNSTATIC object by just giving the type of the static. All parameters must be initialized from the InitXYZ functions described below. Otherwise default values
--- are used. For example, if no spawn coordinate is given, the static will be created at the origin of the map.
+-- are used. If no spawn coordinate is given, the static will be created at the origin of the map with heading 0.
 --
 -- # Setting Parameters
 --
 -- Parameters such as the spawn position, heading, country etc. can be set via :Init*XYZ* functions. Note that these functions must be given before the actual spawn command!
+-- The values stay set and apply to all later spawns of the same SPAWNSTATIC object.
 --
---   * @{#SPAWNSTATIC.InitCoordinate}(Coordinate) Sets the coordinate where the static is spawned. Statics are always spawnd on the ground.
+--   * @{#SPAWNSTATIC.InitCoordinate}(Coordinate) sets the default spawn position.
 --   * @{#SPAWNSTATIC.InitHeading}(Heading) sets the orientation of the static.
 --   * @{#SPAWNSTATIC.InitLivery}(LiveryName) sets the livery of the static. Not all statics support this.
 --   * @{#SPAWNSTATIC.InitType}(StaticType) sets the type of the static.
---   * @{#SPAWNSTATIC.InitShape}(StaticType) sets the shape of the static. Not all statics have this parameter.
+--   * @{#SPAWNSTATIC.InitShape}(StaticShape) sets the shape of the static. Not all statics have this parameter.
 --   * @{#SPAWNSTATIC.InitNamePrefix}(NamePrefix) sets the name prefix of the spawned statics.
 --   * @{#SPAWNSTATIC.InitCountry}(CountryID) sets the country and therefore the coalition of the spawned statics.
 --   * @{#SPAWNSTATIC.InitLinkToUnit}(Unit, OffsetX, OffsetY, OffsetAngle) links the static to a unit, e.g. to an aircraft carrier.
+--   * @{#SPAWNSTATIC.InitDead}(IsDead) spawns the static as dead (destroyed).
+--   * @{#SPAWNSTATIC.InitHiddenOnMap}(OnOff), @{#SPAWNSTATIC.InitHiddenOnMFD}() and @{#SPAWNSTATIC.InitHiddenOnPlanner}() hide the static on the map, on MFDs or in the planner.
+--   * @{#SPAWNSTATIC.InitFARP}(CallsignID, Frequency, Modulation, DynamicSpawns, DynamicHotStarts) spawns the static as FARP with the given callsign and radio.
+--   * @{#SPAWNSTATIC.InitValidateAndRepositionStatic}(OnOff, MaxRadius) moves the spawn position to a clear ground location nearby if necessary.
+--   * @{#SPAWNSTATIC.OnSpawnStatic}(SpawnCallBackFunction, ...) calls a function after each successful spawn.
+--
+-- ## Cargo
+--
+--   * @{#SPAWNSTATIC.InitCargo}(IsCargo) makes the static a cargo that can be sling loaded.
+--   * @{#SPAWNSTATIC.InitCargoMass}(Mass) sets the cargo mass in kg.
+--   * @{#SPAWNSTATIC.AddCargoResource}(Type, Name, Amount, CombinedWeight) adds weapons, liquids or aircraft to the cargo payload.
+--   * @{#SPAWNSTATIC.ResetCargoResources}() clears the cargo payload, e.g. when the template already contains resources.
 --
 -- # Spawning the Statics
 --
--- Once the SPAWNSTATIC object is created and parameters are initialized, the spawn command can be given. There are different methods where some can be used to directly set parameters
--- such as position and heading.
+-- The spawn methods accept an optional heading in degrees and an optional name. A supplied heading remains configured for later spawns.
+-- When no heading has been configured, spawning uses the template heading.
 --
---   * @{#SPAWNSTATIC.Spawn}(Heading, NewName) spawns the static with the set parameters. Optionally, heading and name can be given. The name **must be unique**!
---   * @{#SPAWNSTATIC.SpawnFromCoordinate}(Coordinate, Heading, NewName) spawn the static at the given coordinate. Optionally, heading and name can be given. The name **must be unique**!
---   * @{#SPAWNSTATIC.SpawnFromPointVec2}(PointVec2, Heading, NewName) spawns the static at a COORDINATE coordinate. Optionally, heading and name can be given. The name **must be unique**!
---   * @{#SPAWNSTATIC.SpawnFromZone}(Zone, Heading, NewName) spawns the static at the center of a @{Core.Zone}. Optionally, heading and name can be given. The name **must be unique**!
+--   * @{#SPAWNSTATIC.Spawn}(Heading, NewName) spawns the static using the configured position or the template position.
+--   * @{#SPAWNSTATIC.SpawnFromCoordinate}(Coordinate, Heading, NewName) spawns the static at the supplied coordinate and stores that position for later spawns.
+--   * @{#SPAWNSTATIC.SpawnFromPointVec2}(PointVec2, Heading, NewName) uses the horizontal position and sets the altitude to terrain height.
+--   * @{#SPAWNSTATIC.SpawnFromZone}(Zone, Heading, NewName) spawns the static at the center of a @{Core.Zone}.
+--
+-- All spawn methods return the @{Wrapper.Static#STATIC} object, or `nil` if DCS did not spawn the static. In this case, an error is written to the log.
+--
+-- Each SPAWNSTATIC object counts its automatic names itself. Two SPAWNSTATIC objects with the same prefix both create `Prefix#00001`, so the second static
+-- replaces the first one. Use @{#SPAWNSTATIC.InitNamePrefix}() to give each object its own prefix, or create the SPAWNSTATIC object once and reuse it.
+--
+-- # Examples
+--
+-- ## Copy a static from the mission editor
+--
+--     local spawner = SPAWNSTATIC:NewFromStatic("Tent ME")
+--     local tent = spawner:SpawnFromZone(ZONE:FindByName("Camp"), 90)  -- Name "Tent ME#00001".
+--
+-- ## Spawn a static by type at a coordinate
+--
+--     local spawner = SPAWNSTATIC:NewFromType("Hangar A", "Fortifications", country.id.USA):InitNamePrefix("Hangar")
+--     local hangar = spawner:SpawnFromCoordinate(coordinate, 270)     -- Name "Hangar#00001".
+--
+-- ## Spawn a cargo with resources
+--
+--     local spawner = SPAWNSTATIC:NewFromType("ammo_cargo", "Cargos", country.id.USA)
+--     spawner:AddCargoResource(STORAGE.Type.WEAPONS, ENUMS.Storage.weapons.bombs.Mk_82, 10)
+--     spawner:AddCargoResource(STORAGE.Type.LIQUIDS, STORAGE.LiquidName.JETFUEL, 2, 2500)
+--     local cargo = spawner:SpawnFromCoordinate(coordinate, 0, "Ammo Cargo 1")
+--
+-- ## Spawn a FARP
+--
+--     local spawner = SPAWNSTATIC:NewFromType("FARP", "Heliports", country.id.USA):InitFARP(2, 129.5, radio.modulation.AM)
+--     local farp = spawner:SpawnFromCoordinate(coordinate, 0, "FARP North")
+--
+-- ## Place a static on a carrier deck
+--
+--     local carrier = UNIT:FindByName("CVN-75")
+--     local spawner = SPAWNSTATIC:NewFromType("FA-18C_hornet", "Planes", country.id.USA):InitLinkToUnit(carrier, -50, 20, 90)
+--     spawner:Spawn(0, "Deck Hornet 1")
 --
 -- @field #SPAWNSTATIC SPAWNSTATIC
 --
@@ -44019,21 +44587,30 @@ SPAWNSTATIC = {
 -- @field #string name Name of the static.
 -- @field #string type Type of the static.
 -- @field #string category Category of the static.
--- @field #number x X-coordinate of the static.
--- @field #number y Y-coordinate of teh static.
+-- @field #string shape_name (Optional) Shape of the static.
+-- @field #number x X-coordinate of the static in meters.
+-- @field #number y Y-coordinate of the static in meters (the z-coordinate of a Vec3).
+-- @field #number alt (Optional) Altitude in meters.
 -- @field #number heading Heading in rad.
 -- @field #boolean dead Static is dead if true.
 -- @field #string livery_id Livery name.
 -- @field #number unitId Unit ID.
 -- @field #number groupId Group ID.
--- @field #table offsets Offset parameters when linked to a unit.
+-- @field #number linkUnit (Optional) ID of the unit the static is linked to.
+-- @field #boolean linkOffset (Optional) If true, `offsets` are used relative to the linked unit.
+-- @field #table offsets Offset parameters when linked to a unit: `x` and `y` in meters, `angle` in rad.
 -- @field #number mass Cargo mass in kg.
 -- @field #boolean canCargo Static can be a cargo.
+-- @field #table resourcePayload (Optional) Cargo resources: `weapons`, `aircrafts` and the liquids `jet_fuel`, `gasoline`, `methanol_mixture` and `diesel`.
+-- @field #boolean hidden (Optional) If true, the static is hidden on the map.
+-- @field #boolean hiddenOnMFD (Optional) If true, the static is hidden on MFDs.
+-- @field #boolean hiddenOnPlanner (Optional) If true, the static is hidden in the planner.
 
 --- Creates the main object to spawn a @{Wrapper.Static} defined in the mission editor (ME).
+-- Statics spawned by SPAWNSTATIC can be used as well. Raises a Lua error if no static template with this name exists.
 -- @param #SPAWNSTATIC self
 -- @param #string SpawnTemplateName Name of the static object in the ME. Each new static will have the name starting with this prefix.
--- @param DCS#country.id SpawnCountryID (Optional) The ID of the country.
+-- @param DCS#country.id SpawnCountryID (Optional) The ID of the country. Default is the country of the template.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:NewFromStatic(SpawnTemplateName, SpawnCountryID)
 
@@ -44060,7 +44637,7 @@ end
 
 --- Creates the main object to spawn a @{Wrapper.Static} given a template table.
 -- @param #SPAWNSTATIC self
--- @param #table SpawnTemplate Template used for spawning.
+-- @param #SPAWNSTATIC.TemplateData SpawnTemplate Static unit template used for spawning. It needs at least `name`, `type` and `category`. The `name` is used as name prefix. The table is copied.
 -- @param DCS#country.id CountryID (Optional) The ID of the country. Default `country.id.USA`.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:NewFromTemplate(SpawnTemplate, CountryID)
@@ -44075,10 +44652,11 @@ function SPAWNSTATIC:NewFromTemplate(SpawnTemplate, CountryID)
 end
 
 --- Creates the main object to spawn a @{Wrapper.Static} from a given type.
--- NOTE that you have to init many other parameters as spawn coordinate etc.
+-- NOTE that you have to init many other parameters as spawn coordinate etc. Without them, the static is spawned at the origin of the map with heading 0.
+-- The type is used as name prefix.
 -- @param #SPAWNSTATIC self
--- @param #string StaticType Type of the static.
--- @param #string StaticCategory Category of the static, e.g. "Planes".
+-- @param #string StaticType Type of the static, e.g. "Hangar A".
+-- @param #string StaticCategory Category of the static, e.g. "Fortifications", "Cargos", "Heliports" or "Planes".
 -- @param DCS#country.id CountryID (Optional) The ID of the country. Default `country.id.USA`.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:NewFromType(StaticType, StaticCategory, CountryID)
@@ -44097,10 +44675,9 @@ function SPAWNSTATIC:NewFromType(StaticType, StaticCategory, CountryID)
   return self
 end
 
---- (Internal/Cargo) Init the resource table for STATIC object that should be spawned containing storage objects.
--- NOTE that you have to init many other parameters as the resources.
+--- Initialize the resource payload and mark the static as cargo.
 -- @param #SPAWNSTATIC self
--- @param #number CombinedWeight (Optional) The weight this cargo object should have (some have fixed weights!), defaults to 1kg.
+-- @param #number CombinedWeight (Optional) Cargo mass in kilograms. Defaults to the configured cargo mass or 1 kg if none is configured.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:_InitResourceTable(CombinedWeight)
   if not self.TemplateStaticUnit.resourcePayload then
@@ -44114,45 +44691,51 @@ function SPAWNSTATIC:_InitResourceTable(CombinedWeight)
     }
   end
   self:InitCargo(true)
-  self:InitCargoMass(CombinedWeight or 1)
+  self:InitCargoMass(CombinedWeight or self.InitStaticCargoMass or 1)
   return self
 end
 
---- (User/Cargo) Add to resource table for STATIC object that should be spawned containing storage objects. Inits the object table if necessary and sets it to be cargo for helicopters.
+--- Set the amount of an item or liquid in the static's cargo payload.
+-- The first call initializes a missing payload and marks the static as cargo. Repeated calls for the same item or liquid replace its amount and preserve the other entries.
 -- @param #SPAWNSTATIC self
 -- @param #string Type Type of cargo. Known types are: STORAGE.Type.WEAPONS, STORAGE.Type.LIQUIDS, STORAGE.Type.AIRCRAFT. Liquids are fuel.
 -- @param #string Name Name of the cargo type. Liquids can be STORAGE.LiquidName.JETFUEL, STORAGE.LiquidName.GASOLINE, STORAGE.LiquidName.MW50 and STORAGE.LiquidName.DIESEL. The currently available weapon items are available in the `ENUMS.Storage.weapons`, e.g. `ENUMS.Storage.weapons.bombs.Mk_82Y`. Aircraft go by their typename.
--- @param #number Amount of tons (liquids) or number (everything else) to add.
--- @param #number CombinedWeight Combined weight to be set to this static cargo object. NOTE - some static cargo objects have fixed weights!
+-- @param #number Amount Amount in tons for liquids, or a count for other items.
+-- @param #number CombinedWeight (Optional) Cargo mass override in kilograms. If omitted, the configured mass is kept. A new payload defaults to 1 kg when no mass is configured. Some DCS cargo objects have a fixed mass.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:AddCargoResource(Type,Name,Amount,CombinedWeight)
   if not self.TemplateStaticUnit.resourcePayload then
     self:_InitResourceTable(CombinedWeight)
   end
+
+  -- Add the item. Items of the same type that were added before are kept.
+  local payload = self.TemplateStaticUnit.resourcePayload
   if Type == STORAGE.Type.LIQUIDS and type(Name) == "string" then
-    self.TemplateStaticUnit.resourcePayload[Name] = Amount
+    payload[Name] = Amount
   else
-  self.TemplateStaticUnit.resourcePayload[Type] = {
-    [Name] = {
-      ["amount"] = Amount,
-      }
-  }
+    payload[Type] = payload[Type] or {}
+    payload[Type][Name] = { ["amount"] = Amount }
   end
-  UTILS.PrintTableToLog(self.TemplateStaticUnit)
+
+  if CombinedWeight then
+    self:InitCargoMass(CombinedWeight)
+  end
+
+  self:T2({resourcePayload=payload})
   return self
 end
 
---- (User/Cargo) Resets resource table to zero for STATIC object that should be spawned containing storage objects. Inits the object table if necessary and sets it to be cargo for helicopters.
--- Handy if you spawn from cargo statics which have resources already set.
+--- Clear all cargo resources and mark the static as cargo.
+-- The configured cargo mass is kept. If none is configured, the mass defaults to 1 kg.
 -- @param #SPAWNSTATIC self
--- @return #SPAWNSTATIC self 
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:ResetCargoResources()
   self.TemplateStaticUnit.resourcePayload = nil
   self:_InitResourceTable()
   return self
 end
 
---- Initialize heading of the spawned static.
+--- Initialize coordinate of the spawned static.
 -- @param #SPAWNSTATIC self
 -- @param Core.Point#COORDINATE Coordinate Position where the static is spawned.
 -- @return #SPAWNSTATIC self
@@ -44199,11 +44782,12 @@ end
 
 --- Initialize parameters for spawning FARPs.
 -- @param #SPAWNSTATIC self
+-- The FARP is spawned as a group with `coalition.addGroup()`. Because DCS does not create a BIRTH event for it, SPAWNSTATIC creates one so that the airbase is registered.
 -- @param #number CallsignID (Optional) Callsign ID. Default 1 (="London").
 -- @param #number Frequency (Optional) Frequency in MHz. Default 127.5 MHz.
--- @param #number Modulation (Optional) Modulation 0=AM, 1=FM. Defaults to 0
--- @param #boolean DynamicSpawns If true, allow Dynamic Spawns
--- @param #boolean DynamicHotStarts If true, and DynamicSpawns is true, then allow Dynamic Spawns with hot starts.
+-- @param #number Modulation (Optional) Modulation 0=AM, 1=FM. Default 0.
+-- @param #boolean DynamicSpawns (Optional) If true, allow dynamic spawns.
+-- @param #boolean DynamicHotStarts (Optional) If true and DynamicSpawns is true, allow dynamic spawns with hot starts.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitFARP(CallsignID, Frequency, Modulation, DynamicSpawns,DynamicHotStarts)
   self.InitFarp=true
@@ -44234,25 +44818,25 @@ function SPAWNSTATIC:InitCargo(IsCargo)
 end
 
 --- Hide the static on the map view (visible to game master slots!).
--- @param #SPAWN self
--- @param #boolean OnOff Defaults to true
--- @return #SPAWN The SPAWN object
+-- @param #SPAWNSTATIC self
+-- @param #boolean OnOff (Optional) If `false`, the static is shown on the map, even if the template hides it. Default `true`.
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnMap(OnOff)
-  self.SpawnHiddenOnMap = OnOff == false and false or true
+  self.SpawnHiddenOnMap = OnOff ~= false
   return self
 end
 
 --- Hide the static on MFDs (visible to game master slots!).
--- @param #SPAWN self
--- @return #SPAWN The SPAWN object
+-- @param #SPAWNSTATIC self
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnMFD()
   self.SpawnHiddenOnMFD = true
   return self
 end
 
 --- Hide the static on planner (visible to game master slots!).
--- @param #SPAWN self
--- @return #SPAWN The SPAWN object
+-- @param #SPAWNSTATIC self
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnPlanner()
   self.SpawnHiddenOnPlanner = true
   return self
@@ -44267,30 +44851,31 @@ function SPAWNSTATIC:InitDead(IsDead)
   return self
 end
 
---- Initialize country of the spawned static. This determines the category.
+--- Initialize country of the spawned static. This determines the coalition.
 -- @param #SPAWNSTATIC self
--- @param #string CountryID The country ID, e.g. country.id.USA.
+-- @param DCS#country.id CountryID The country ID, e.g. country.id.USA.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitCountry(CountryID)
   self.CountryID=CountryID
   return self
 end
 
---- Initialize name prefix statics get. This will be appended by "#0001", "#0002" etc.
+--- Initialize name prefix statics get. This will be appended by "#00001", "#00002" etc.
 -- @param #SPAWNSTATIC self
--- @param #string NamePrefix Name prefix of statics spawned. Will append #0001, etc to the name.
+-- @param #string NamePrefix Name prefix of statics spawned. Will append #00001, etc to the name.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitNamePrefix(NamePrefix)
   self.SpawnTemplatePrefix=NamePrefix
   return self
 end
 
---- Init link to a unit.
+--- Init link to a unit, e.g. to place a static on the deck of a ship. The static moves with the unit.
+-- The unit must exist when the static is spawned.
 -- @param #SPAWNSTATIC self
 -- @param Wrapper.Unit#UNIT Unit The unit to which the static is linked.
--- @param #number OffsetX Offset in X.
--- @param #number OffsetY Offset in Y.
--- @param #number OffsetAngle Offset angle in degrees.
+-- @param #number OffsetX (Optional) Offset in meters along the x-axis of the unit. Default 0.
+-- @param #number OffsetY (Optional) Offset in meters along the y-axis of the unit. Default 0.
+-- @param #number OffsetAngle (Optional) Heading offset to the unit in degrees. Default 0.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitLinkToUnit(Unit, OffsetX, OffsetY, OffsetAngle)
 
@@ -44303,12 +44888,13 @@ function SPAWNSTATIC:InitLinkToUnit(Unit, OffsetX, OffsetY, OffsetAngle)
 end
 
 --- Uses Disposition and other fallback logic to find a better and valid ground spawn position.
---- NOTE: This is not a spawn randomizer.
---- It will try to a find clear ground location avoiding trees, water, roads, runways, map scenery, other statics and other units in the area.
---- Uses the initial position if it's a valid location.
+-- NOTE: This is not a spawn randomizer.
+-- It will try to find a clear ground location avoiding trees, water, roads, runways, map scenery, other statics and other units in the area.
+-- Uses the initial position if it's a valid location.
+-- To measure the static, a temporary static of the same type is spawned and destroyed before each spawn.
 -- @param #SPAWNSTATIC self
 -- @param #boolean OnOff Enable/disable the feature.
--- @param #number MaxRadius (Optional) Max radius to search for a valid ground location in meters. Default is 10 times the max radius of the static.
+-- @param #number MaxRadius (Optional) Max radius to search for a valid ground location in meters. Default is 5 times the bounding radius of the static, but at least 100 m.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitValidateAndRepositionStatic(OnOff, MaxRadius)
     self.ValidateAndRepositionStatic = OnOff
@@ -44316,12 +44902,11 @@ function SPAWNSTATIC:InitValidateAndRepositionStatic(OnOff, MaxRadius)
     return self
 end
 
---- Allows to place a CallFunction hook when a new static spawns.
--- The provided method will be called when a new group is spawned, including its given parameters.
--- The first parameter of the SpawnFunction is the @{Wrapper.Static#STATIC} that was spawned.
+--- Register a callback that runs about 0.3 seconds after a successful spawn.
+-- The callback receives the spawned @{Wrapper.Static#STATIC} as its first argument.
 -- @param #SPAWNSTATIC self
--- @param #function SpawnCallBackFunction The function to be called when a group spawns.
--- @param SpawnFunctionArguments A random amount of arguments to be provided to the function when the group spawns.
+-- @param #function SpawnCallBackFunction Callback to call after a successful spawn, or `nil` to clear it.
+-- @param ... (Optional) Additional arguments passed after the spawned static.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:OnSpawnStatic( SpawnCallBackFunction, ... )
   self:F( "OnSpawnStatic" )
@@ -44337,34 +44922,29 @@ end
 
 --- Spawn a new STATIC object.
 -- @param #SPAWNSTATIC self
--- @param #number Heading (Optional) The heading of the static, which is a number in degrees from 0 to 360. Default is the heading of the template.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The static spawned.
+-- @param #number Heading (Optional) Heading in degrees. Defaults to the last heading set on this spawner, or the template heading if none has been set.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn. Default is the name prefix with a running number.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:Spawn(Heading, NewName)
 
   if Heading then
     self.InitStaticHeading=Heading
   end
 
-  if NewName then
-    self.InitStaticName=NewName
-  end
-
-  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID)
+  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID, NewName)
 
 end
 
---- Creates a new @{Wrapper.Static} from a COORDINATE.
+--- Spawn a static at the terrain height of the coordinate's horizontal position.
 -- @param #SPAWNSTATIC self
--- @param Core.Point#COORDINATE PointVec2 The 2D coordinate where to spawn the static.
--- @param #number Heading The heading of the static, which is a number in degrees from 0 to 360.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The static spawned.
+-- @param Core.Point#COORDINATE PointVec2 Coordinate whose horizontal position is used.
+-- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:SpawnFromPointVec2(PointVec2, Heading, NewName)
 
-  local vec2={x=PointVec2:GetX(), y=PointVec2:GetY()}
-
-  local Coordinate=COORDINATE:NewFromVec2(vec2)
+  -- Spawn on the ground at the 2D position.
+  local Coordinate=COORDINATE:NewFromVec2(PointVec2:GetVec2())
 
   return self:SpawnFromCoordinate(Coordinate, Heading, NewName)
 end
@@ -44373,9 +44953,9 @@ end
 --- Creates a new @{Wrapper.Static} from a COORDINATE.
 -- @param #SPAWNSTATIC self
 -- @param Core.Point#COORDINATE Coordinate The 3D coordinate where to spawn the static.
--- @param #number Heading (Optional) Heading The heading of the static in degrees. Default is 0 degrees.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The spawned STATIC object.
+-- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
+-- @return Wrapper.Static#STATIC The spawned STATIC object or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:SpawnFromCoordinate(Coordinate, Heading, NewName)
 
   -- Set up coordinate.
@@ -44385,20 +44965,16 @@ function SPAWNSTATIC:SpawnFromCoordinate(Coordinate, Heading, NewName)
     self.InitStaticHeading=Heading
   end
 
-  if NewName then
-    self.InitStaticName=NewName
-  end
-
-  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID)
+  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID, NewName)
 end
 
 
 --- Creates a new @{Wrapper.Static} from a @{Core.Zone}.
 -- @param #SPAWNSTATIC self
 -- @param Core.Zone#ZONE_BASE Zone The Zone where to spawn the static.
--- @param #number Heading (Optional)The heading of the static in degrees. Default is the heading of the template.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The static spawned.
+-- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:SpawnFromZone(Zone, Heading, NewName)
 
   -- Spawn the new static at the center of the zone.
@@ -44412,8 +44988,9 @@ end
 -- @param #SPAWNSTATIC self
 -- @param #SPAWNSTATIC.TemplateData Template Spawn unit template.
 -- @param #number CountryID The country ID.
--- @return Wrapper.Static#STATIC The static spawned.
-function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
+-- @param #string NewName (Optional) Name of the new static. Default is the name prefix with a running number.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
+function SPAWNSTATIC:_SpawnStatic(Template, CountryID, NewName)
 
   Template=Template or {}
 
@@ -44466,7 +45043,7 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
       Template.hiddenOnMFD=true
     end
 
-    if self.SpawnHiddenOnMap then
+    if self.SpawnHiddenOnMap ~= nil then
       Template.hidden=self.SpawnHiddenOnMap
     end
 
@@ -44490,7 +45067,7 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
   self.SpawnIndex = self.SpawnIndex + 1
 
   -- Name of the spawned static.
-  Template.name = self.InitStaticName or string.format("%s#%05d", self.SpawnTemplatePrefix, self.SpawnIndex)
+  Template.name = NewName or string.format("%s#%05d", self.SpawnTemplatePrefix, self.SpawnIndex)
 
   -- Add static to the game.
   local Static=nil  --DCS#StaticObject
@@ -44529,7 +45106,12 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
     -- ED's dirty way to spawn FARPS.
     Static=coalition.addGroup(CountryID, -1, TemplateGroup)
     --Static=coalition.addStaticObject(CountryID, Template)
-    
+
+    if not Static then
+      self:E(string.format("ERROR: DCS FARP \"%s\" could not be spawned!", tostring(Template.name)))
+      return nil
+    end
+
     -- Currently DCS 2.8 does not trigger birth events if FARPS are spawned!
     -- We create such an event. The airbase is registered in Core.Event
     local Event = {
@@ -44555,7 +45137,9 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
         env.error(string.format("FF error did NOT get static from StaticObject.getByName"))
       end ]]      
     else
-      self:E(string.format("ERROR: DCS static object \"%s\" is nil!", tostring(Template.name)))
+      -- Do not register a static that does not exist.
+      self:E(string.format("ERROR: DCS static object \"%s\" could not be spawned!", tostring(Template.name)))
+      return nil
     end
   end
   
@@ -44605,11 +45189,16 @@ end
 -- @field #number tid Timer ID returned by the DCS API function.
 -- @field #number uid Unique ID of the timer.
 -- @field #function func Timer function.
--- @field #table para Parameters passed to the timer function.
--- @field #number Tstart Relative start time in seconds.
--- @field #number Tstop Relative stop time in seconds.
+-- @field #table para Parameters passed to the timer function, with their count in `n`.
+-- @field #function call Calls the timer function with its parameters.
+-- @field #number Tstart Mission time of the first function call in seconds.
+-- @field #number Tstop Mission time in seconds after which the function is not called any more. `nil` if there is no stop time.
+-- @field #number Tnext Mission time of the pending function call in seconds.
+-- @field #boolean stopPending If `true`, the pending call only ends the run at the stop time.
 -- @field #number dT Time interval between function calls in seconds.
--- @field #number ncalls Counter of function calls.
+-- @field #number ncalls Counter of function calls in the current run.
+-- @field #number generation Number of the current run. Increased by every start.
+-- @field #number nativeToken Number of the current native timer. Increased by every scheduling, so older native timers are ignored.
 -- @field #number ncallsMax Max number of function calls. If reached, timer is stopped.
 -- @field #boolean isrunning If `true`, timer is running. Else it was not started yet or was stopped.
 -- @extends Core.Base#BASE
@@ -44630,7 +45219,13 @@ end
 -- 
 --     local mytimer=TIMER:New(myfunction, a, b)
 --     
--- The first parameter *func* is the function that is called followed by the necessary comma separeted parameters that are passed to that function.
+-- The first parameter *func* is the function that is called followed by the necessary comma separated parameters that are passed to that function.
+-- All parameters are passed, including `nil` values. The function receives only these parameters, neither the timer nor the current time.
+-- Its return value is ignored. Unlike @{Core.Scheduler#SCHEDULER}, returning `false` does not stop the timer.
+--
+-- To call a method of an object, pass the method and the object as first parameter
+--
+--     self.timerStatus=TIMER:New(self._Status, self)
 -- 
 -- ## Starting the Timer
 -- 
@@ -44640,9 +45235,11 @@ end
 --     
 -- where
 -- 
--- * *Tstart* is the relative start time in seconds. In the example, the first function call happens after 5 sec.
+-- * *Tstart* is the delay in seconds until the first function call. In the example, the first function call happens after 5 sec.
 -- * *dT* is the time interval between function calls in seconds. Above, the function is called once per second.
--- * *Duration* is the duration in seconds after which the timer is stopped. This is relative to the start time. Here, the timer will run for 20 seconds.
+-- * *Duration* is the duration in seconds after which the timer is stopped. This is relative to the first function call.
+--   A call that falls exactly on the end is still made. In the example, the function is called at 5, 6, ..., 25 seconds, i.e. 21 times.
+--   The timer runs until the end of the duration, even if no function call is due until then.
 --  
 -- Note that
 -- 
@@ -44654,24 +45251,53 @@ end
 -- 
 --     mytimer:Start(3)            -- Will call the function once after 3 seconds.
 --     mytimer:Start(nil, 0.5)     -- Will call right now and then every 0.5 sec until all eternity.
---     mytimer:Start(nil, 2.0, 20) -- Will call right now and then every 2.0 sec for 20 sec.
---     mytimer:Start(1.0, nil, 10) -- Does not make sense as the function is only called once anyway. 
+--     mytimer:Start(nil, 2.0, 20) -- Will call right now and then every 2.0 sec for 20 sec, i.e. 11 times.
+--     mytimer:Start(1.0, nil, 10) -- Does not make sense as the function is only called once anyway.
+--
+-- The interval *dT* is at least one millisecond. DCS calls scheduled functions at most once per millisecond of mission time, so smaller intervals are not possible.
+--
+-- Calling @{#TIMER.Start} on a running timer replaces the current run. The new run starts with its own duration and call counter.
+-- The timer can also be restarted from within its function.
+--
+-- The @{#TIMER.StartIf}(*Condition*, *Tstart*, *dT*, *Duration*) function starts the timer only if *Condition* is `true`, e.g. for debug output.
+--
+-- ## Changing the Interval
+--
+-- The interval can be changed with the @{#TIMER.SetTimeInterval}(*dT*) function, also while the timer is running.
+-- The new interval applies after the next function call.
+--
+--     mytimer:SetTimeInterval(5)
 --
 -- ## Stopping the Timer
 --
 -- The timer can be stopped manually by the @{#TIMER.Stop}(*Delay*) function
--- 
+--
 --     mytimer:Stop()
 --
--- If the optional paramter *Delay* is specified, the timer is stopped after *delay* seconds.
--- 
+-- If the optional parameter *Delay* is specified, the timer is stopped after *Delay* seconds. No function call happens after that time.
+-- Until then, the timer keeps running, even if no function call is due before that time.
+--
+-- The timer can also be stopped from within its function. The function needs access to the timer for that, e.g.
+--
+--     local mytimer
+--     mytimer=TIMER:New(function()
+--       if MyMissionIsDone() then
+--         mytimer:Stop()
+--       end
+--     end)
+--     mytimer:Start(1, 10)
+--
+-- The @{#TIMER.IsRunning}() function returns `true` while the timer is started and not stopped.
+--
+-- If the function raises an error, the error is written to the DCS log together with the timer id and a traceback, and the timer is stopped.
+--
 -- ## Limit Function Calls
--- 
--- The timer can be stopped after a certain amount of function calles with the @{#TIMER.SetMaxFunctionCalls}(*Nmax*) function
+--
+-- The timer can be stopped after a certain amount of function calls with the @{#TIMER.SetMaxFunctionCalls}(*Nmax*) function
 -- 
 --     mytimer:SetMaxFunctionCalls(20)
 --
--- where *Nmax* is the number of calls after which the timer is stopped, here 20.
+-- where *Nmax* is the number of calls after which the timer is stopped, here 20. The calls are counted per run. Passing `nil` removes the limit.
 -- 
 -- For example,
 -- 
@@ -44691,7 +45317,7 @@ _TIMERID=0
 
 --- TIMER class version.
 -- @field #string version
-TIMER.version="0.2.0"
+TIMER.version="0.3.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -44707,8 +45333,8 @@ TIMER.version="0.2.0"
 
 --- Create a new TIMER object.
 -- @param #TIMER self
--- @param #function Function The function to call.
--- @param ... Parameters passed to the function if any.
+-- @param #function Function The function to call. Its return value is ignored.
+-- @param ... Parameters passed to the function if any, including `nil` values.
 -- @return #TIMER self
 function TIMER:New(Function, ...)
 
@@ -44718,8 +45344,13 @@ function TIMER:New(Function, ...)
   -- Function to call.
   self.func=Function
   
-  -- Function arguments.
-  self.para=arg or {}
+  -- Function arguments, including trailing nil values.
+  self.para={ n=select("#", ...), ... }
+
+  -- Protected call of the function with its arguments. Created once to avoid a closure per call.
+  self.call=function()
+    return self.func(unpack(self.para, 1, self.para.n))
+  end
   
   -- Number of function calls.
   self.ncalls=0
@@ -44739,13 +45370,24 @@ function TIMER:New(Function, ...)
   return self
 end
 
---- Start TIMER object.
+--- Start TIMER object. A running timer is stopped first, and the new run starts with a reset call counter and stop time.
 -- @param #TIMER self
--- @param #number Tstart Relative start time in seconds.
--- @param #number dT Interval between function calls in seconds. If not specified `nil`, the function is called only once.
+-- @param #number Tstart (Optional) Delay in seconds until the first function call. Default and minimum is one millisecond.
+-- @param #number dT Interval between function calls in seconds, at least one millisecond. If not specified `nil`, the function is called only once.
 -- @param #number Duration Time in seconds for how long the timer is running. If not specified `nil`, the timer runs forever or until stopped manually by the `TIMER:Stop()` function.
 -- @return #TIMER self
 function TIMER:Start(Tstart, dT, Duration)
+
+  -- A TIMER owns only one native timer at a time.
+  if self.tid then
+    self:Stop()
+  end
+
+  -- Count the calls of this run only.
+  self.ncalls=0
+
+  -- Identify this run. A restart from within the function is detected by it.
+  self.generation=(self.generation or 0)+1
 
   -- Current time.
   local Tnow=timer.getTime()
@@ -44754,19 +45396,20 @@ function TIMER:Start(Tstart, dT, Duration)
   self.Tstart=Tstart and Tnow+math.max(Tstart, 0.001) or Tnow+0.001  -- one millisecond delay if Tstart=nil
   
   -- Set time interval.
-  self.dT=dT
-  
-  -- Stop time.
-  if Duration then
-    self.Tstop=self.Tstart+Duration
-  end
-  
-  -- Call DCS timer function.
-  self.tid=timer.scheduleFunction(self._Function, self, self.Tstart)
-  
-  -- Set log id.
-  self.lid=string.format("TIMER UID=%d/%d | ", self.uid, self.tid)
-  
+  self:SetTimeInterval(dT)
+
+  -- Stop time. Do not carry a previous duration or delayed stop into the new run.
+  self.Tstop=Duration and self.Tstart+Duration or nil
+
+  -- Scheduled time of the pending call.
+  self.Tnext=self.Tstart
+
+  -- The pending call is a regular function call, not only the end of the run at the stop time.
+  self.stopPending=false
+
+  -- Call DCS timer function. This also sets the log id.
+  self:_Schedule(self.Tstart)
+
   -- Is now running.
   self.isrunning=true
   
@@ -44779,8 +45422,8 @@ end
 --- Start TIMER object if a condition is met. Useful for e.g. debugging.
 -- @param #TIMER self
 -- @param #boolean Condition Must be true for the TIMER to start
--- @param #number Tstart Relative start time in seconds.
--- @param #number dT Interval between function calls in seconds. If not specified `nil`, the function is called only once.
+-- @param #number Tstart (Optional) Delay in seconds until the first function call. Default and minimum is one millisecond.
+-- @param #number dT Interval between function calls in seconds, at least one millisecond. If not specified `nil`, the function is called only once.
 -- @param #number Duration Time in seconds for how long the timer is running. If not specified `nil`, the timer runs forever or until stopped manually by the `TIMER:Stop()` function.
 -- @return #TIMER self
 function TIMER:StartIf(Condition,Tstart, dT, Duration)
@@ -44792,14 +45435,27 @@ end
 
 --- Stop the timer by removing the timer function.
 -- @param #TIMER self
--- @param #number Delay (Optional) Delay in seconds, before the timer is stopped.
+-- @param #number Delay (Optional) Delay in seconds, before the timer is stopped. No function call happens after this time.
 -- @return #TIMER self
 function TIMER:Stop(Delay)
 
   if Delay and Delay>0 then
-  
+
     self.Tstop=timer.getTime()+Delay
-    
+
+    -- The run keeps one native timer. It is due at the next regular call or, if that call is after the stop time, at the stop time.
+    if self.isrunning and self.tid then
+      if self:_IsAfterStop(self.Tnext) then
+        self:T(self.lid..string.format("Delayed stop at %.3f before next call at %.3f", self.Tstop, self.Tnext))
+        self.stopPending=true
+        self:_Reschedule(self.Tstop)
+      elseif self.stopPending then
+        self:T(self.lid..string.format("Delayed stop moved to %.3f after next call at %.3f", self.Tstop, self.Tnext))
+        self.stopPending=false
+        self:_Reschedule(self.Tnext)
+      end
+    end
+
   else
 
     if self.tid then
@@ -44821,7 +45477,8 @@ function TIMER:Stop(Delay)
         self:E(self.lid..string.format("WARNING: Could not remove timer function! isrunning=%s", tostring(self.isrunning)))
       end
       
-      -- Not running any more.
+      -- Not running any more. Do not retain an obsolete native timer ID.
+      self.tid=nil
       self.isrunning=false
 
     end
@@ -44831,9 +45488,9 @@ function TIMER:Stop(Delay)
   return self
 end
 
---- Set max number of function calls. When the function has been called this many times, the TIMER is stopped.
+--- Set max number of function calls. When the function has been called this many times in the current run, the TIMER is stopped.
 -- @param #TIMER self
--- @param #number Nmax Set number of max function calls.
+-- @param #number Nmax Max number of function calls per run. If `nil`, there is no limit.
 -- @return #TIMER self
 function TIMER:SetMaxFunctionCalls(Nmax)
   self.ncallsMax=Nmax
@@ -44842,10 +45499,10 @@ end
 
 --- Set time interval. Can also be set when the timer is already running and is applied after the next function call.
 -- @param #TIMER self
--- @param #number dT Time interval in seconds.
+-- @param #number dT Time interval in seconds. Values below one millisecond are raised to one millisecond. If `nil`, the function is called only once.
 -- @return #TIMER self
 function TIMER:SetTimeInterval(dT)
-  self.dT=dT
+  self.dT=dT and math.max(dT, 0.001) or nil
   return self
 end
 
@@ -44856,14 +45513,90 @@ function TIMER:IsRunning()
   return self.isrunning
 end
 
+--- Error handler for the timer function. Adds a traceback if the debug library is available.
+-- @param #string message Error message.
+-- @return #string Error message with traceback.
+function TIMER._ErrorHandler(message)
+  if BASE.Debug and BASE.Debug.traceback then
+    return BASE.Debug.traceback(tostring(message), 2)
+  end
+  return tostring(message)
+end
+
+--- Schedule the native timer of this TIMER and set the log id.
+-- A native timer may survive a failed removal, so only the most recently scheduled native timer may enter.
+-- @param #TIMER self
+-- @param #number time Mission time in seconds.
+function TIMER:_Schedule(time)
+  local token=(self.nativeToken or 0)+1
+  self.nativeToken=token
+  local function run(owner, t)
+    if owner.nativeToken~=token or not owner.isrunning then
+      return nil
+    end
+    return owner:_Function(t)
+  end
+  self.tid=timer.scheduleFunction(run, self, time)
+  self.lid=string.format("TIMER UID=%d/%d | ", self.uid, self.tid)
+end
+
+--- Move the native timer of the running run to a new time.
+-- @param #TIMER self
+-- @param #number time Mission time in seconds.
+function TIMER:_Reschedule(time)
+  pcall(timer.removeFunction, self.tid)
+  self:_Schedule(time)
+end
+
+--- Check if a time is after the stop time. A tolerance of 10 microseconds absorbs floating point errors of sums like 1+10*0.1.
+-- It is far below the one millisecond resolution of the DCS scheduler, so a call that DCS rounds up past the stop time is rejected.
+-- @param #TIMER self
+-- @param #number time Mission time in seconds.
+-- @return #boolean If `true`, there is a stop time and the time is after it.
+function TIMER:_IsAfterStop(time)
+  return self.Tstop~=nil and time>self.Tstop+0.00001
+end
+
 --- Call timer function.
 -- @param #TIMER self
--- @param #number time DCS model time in seconds.
+-- @param #number time DCS model time in seconds. DCS rounds scheduled times up to the next millisecond.
 -- @return #number Time when the function is called again or `nil` if the timer is stopped.
 function TIMER:_Function(time)
 
-  -- Call function.
-  self.func(unpack(self.para))
+  -- This call only ends the run at the stop time.
+  if self.stopPending then
+    self:T(self.lid..string.format("Stop time %.3f reached ==> Stopping timer after %d function calls", self.Tstop or time, self.ncalls))
+    self:Stop()
+    return nil
+  end
+
+  -- A delayed stop may fall before this call, which was scheduled earlier. Use the actual call time.
+  if self:_IsAfterStop(time) then
+    self:T(self.lid..string.format("Stop time %.3f before call at %.3f ==> Stopping timer after %d function calls", self.Tstop, time, self.ncalls))
+    self:Stop()
+    return nil
+  end
+
+  -- Call function. It may stop or restart this TIMER, so keep the log data of this run.
+  local generation=self.generation
+  local lid=self.lid
+  local ncalls=self.ncalls
+
+  local ok, message=xpcall(self.call, TIMER._ErrorHandler)
+
+  -- Log the error for the run that failed and stop that run. A run started by the function keeps running.
+  if not ok then
+    env.error(lid..string.format("ERROR in timer function after %d completed calls: %s", ncalls, tostring(message)))
+    if self.generation==generation and self.isrunning then
+      self:Stop()
+    end
+    return nil
+  end
+
+  -- A stopped or replaced run must not continue or be rescheduled.
+  if self.generation~=generation or not self.isrunning then
+    return nil
+  end
   
   -- Increase number of calls.
   self.ncalls=self.ncalls+1
@@ -44877,13 +45610,20 @@ function TIMER:_Function(time)
     -- No next time.
     self:T(self.lid..string.format("No next time as dT=nil ==> Stopping timer after %d function calls", self.ncalls))
     stopme=true
-  elseif self.Tstop and Tnext>self.Tstop then
-    -- Stop time passed.
-    self:T(self.lid..string.format("Stop time passed %.3f > %.3f ==> Stopping timer after %d function calls", Tnext, self.Tstop, self.ncalls))
-    stopme=true
   elseif self.ncallsMax and self.ncalls>=self.ncallsMax then
     -- Number of max function calls reached.
     self:T(self.lid..string.format("Max function calls Nmax=%d reached ==> Stopping timer after %d function calls", self.ncallsMax, self.ncalls))
+    stopme=true
+  elseif self:_IsAfterStop(Tnext) then
+    if self.Tstop>time+0.00001 then
+      -- The next call is after the stop time. Keep running until the stop time and end the run there.
+      self:T(self.lid..string.format("Next call %.3f after stop time %.3f ==> Stopping timer at the stop time after %d function calls", Tnext, self.Tstop, self.ncalls))
+      self.stopPending=true
+      self.Tnext=Tnext
+      return self.Tstop
+    end
+    -- Stop time reached.
+    self:T(self.lid..string.format("Stop time passed %.3f > %.3f ==> Stopping timer after %d function calls", Tnext, self.Tstop, self.ncalls))
     stopme=true
   end
   
@@ -44893,6 +45633,7 @@ function TIMER:_Function(time)
     return nil
   else
     -- Call again in Tnext seconds.
+    self.Tnext=Tnext
     return Tnext
   end
 end
@@ -45987,9 +46728,8 @@ end
 --
 -- **Main Features:**
 --
---    * Path from A to B
---    * Arbitrary number of points
---    * Automatically from lines drawtool
+--    * Build a path from an ordered list of points or a Mission Editor line drawing.
+--    * Measure the path and display its segments and points on the F10 map.
 --
 -- ===
 --
@@ -46005,7 +46745,7 @@ end
 -- @field #string ClassName Name of the class.
 -- @field #string lid Class id string for output to DCS log file.
 -- @field #string name Name of the path line.
--- @field #table points List of 3D points defining the path.
+-- @field #table points Ordered list of @{#PATHLINE.Point} records defining the path.
 -- @extends Core.Base#BASE
 
 --- *The shortest distance between two points is a straight line.* -- Archimedes
@@ -46014,30 +46754,23 @@ end
 --
 -- # The PATHLINE Concept
 -- 
--- List of points defining a path from A to B. The pathline can consist of multiple points. Each point holds the information of its position, the surface type, the land height
--- and the water depth (if over sea).
--- 
--- Line drawings created in the mission editor are automatically registered as pathlines and stored in the MOOSE database.
--- They can be accessed with the @{#PATHLINE.FindByName) function.
--- 
+-- A pathline is a sequence of points connected by straight segments. Each point stores its 2D and 3D positions, surface type, surface height, and water depth.
+--
 -- # Constructor
--- 
--- The @{PATHLINE.New) function creates a new PATHLINE object. This does not hold any points. Points can be added with the @{#PATHLINE.AddPointFromVec2} and @{#PATHLINE.AddPointFromVec3}
--- 
--- For a given table of 2D or 3D positions, a new PATHLINE object can be created with the @{#PATHLINE.NewFromVec2Array} or @{#PATHLINE.NewFromVec3Array}, respectively.
--- 
+--
+-- Use @{#PATHLINE.New}() for an empty path and @{#PATHLINE.AddPointFromVec2}() or @{#PATHLINE.AddPointFromVec3}() to append points.
+-- Use @{#PATHLINE.NewFromVec2Array}() or @{#PATHLINE.NewFromVec3Array}() to create a path from an existing array of positions.
+--
 -- # Line Drawings
--- 
--- The most convenient way to create a pathline is the draw panel feature in the DCS mission editor. You can select "Line" and then "Segments", "Segment" or "Free" to draw your lines.
--- These line drawings are then automatically added to the MOOSE database as PATHLINE objects and can be retrieved with the @{#PATHLINE.FindByName) function, where the name is the one
--- you specify in the draw panel.
--- 
--- # Mark on F10 map
--- 
--- The points of the PATHLINE can be marked on the F10 map with the @{#PATHLINE.MarkPoints}(`true`) function. The mark points contain information of the surface type, land height and 
--- water depth.
--- 
--- To remove the marks, use @{#PATHLINE.MarkPoints}(`false`).
+--
+-- In the Mission Editor Draw panel, select **Line** and choose **Segments**, **Segment**, or **Free**.
+-- MOOSE registers drawings with at least two points. Use @{#PATHLINE.FindByName}() with the name assigned in the Draw panel.
+-- For a closed drawing, MOOSE repeats the first point at the end if needed, so drawing and measuring the path include the closing segment.
+--
+-- # F10 Map
+--
+-- Use @{#PATHLINE.DrawLine}() to draw or replace the path's line segments and @{#PATHLINE.UnDrawLine}() to remove them.
+-- Use @{#PATHLINE.MarkPoints}() to label points with their surface type, surface height, and water depth. Pass `false` to remove those labels.
 --
 -- @field #PATHLINE
 PATHLINE = {
@@ -46046,12 +46779,12 @@ PATHLINE = {
   points         =    {},
 }
 
---- Point of line.
+--- Point on the pathline.
 -- @type PATHLINE.Point
 -- @field DCS#Vec3 vec3 3D position.
 -- @field DCS#Vec2 vec2 2D position.
 -- @field #number surfaceType Surface type.
--- @field #number landHeight Land height in meters.
+-- @field #number landHeight Surface height in meters.
 -- @field #number depth Water depth in meters.
 -- @field #number markerID Marker ID.
 -- @field #number lineID Line marker ID.
@@ -46071,26 +46804,29 @@ PATHLINE.version="0.2.0"
 -- Constructor
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Create a new PATHLINE object. Points need to be added later.
+--- Create an empty pathline.
 -- @param #PATHLINE self
--- @param #string Name Name of the path.
+-- @param #string Name (Optional) Path name. Defaults to `"Unknown Path"`.
 -- @return #PATHLINE self
 function PATHLINE:New(Name)
 
-  -- Inherit everything from INTEL class.
+  -- Inherit everything from BASE class.
   local self=BASE:Inherit(self, BASE:New()) --#PATHLINE
   
   self.name=Name or "Unknown Path"
 
-  self.lid=string.format("PATHLINE %s | ", Name)
+  self.lid=string.format("PATHLINE %s | ", self.name)
+
+  -- Start without points, also if New is called on an existing pathline.
+  self.points={}
 
   return self
 end
 
---- Create a new PATHLINE object from a given list of 2D points.
+--- Create a pathline from a list of 2D points. The altitude of each point is taken from the terrain.
 -- @param #PATHLINE self
--- @param #string Name Name of the pathline.
--- @param #table Vec2Array List of DCS#Vec2 points.
+-- @param #string Name (Optional) Path name. Pass `nil` to use `"Unknown Path"`.
+-- @param #table Vec2Array Ordered array of DCS#Vec2 positions.
 -- @return #PATHLINE self
 function PATHLINE:NewFromVec2Array(Name, Vec2Array)
 
@@ -46103,10 +46839,10 @@ function PATHLINE:NewFromVec2Array(Name, Vec2Array)
   return self
 end
 
---- Create a new PATHLINE object from a given list of 3D points.
+--- Create a pathline from a list of 3D points, preserving their altitudes.
 -- @param #PATHLINE self
--- @param #string Name Name of the pathline.
--- @param #table Vec3Array List of DCS#Vec3 points.
+-- @param #string Name (Optional) Path name. Pass `nil` to use `"Unknown Path"`.
+-- @param #table Vec3Array Ordered array of DCS#Vec3 positions.
 -- @return #PATHLINE self
 function PATHLINE:NewFromVec3Array(Name, Vec3Array)
 
@@ -46123,10 +46859,10 @@ end
 -- User functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Find a pathline in the database.
+--- Look up a registered pathline by name.
 -- @param #PATHLINE self
 -- @param #string Name The name of the pathline.
--- @return #PATHLINE self
+-- @return #PATHLINE The registered pathline, or `nil` if the name was not found.
 function PATHLINE:FindByName(Name)
   local pathline = _DATABASE:FindPathline(Name)
   return pathline
@@ -46153,7 +46889,7 @@ end
 
 --- Add a point to the path from a given 3D position.
 -- @param #PATHLINE self
--- @param DCS#Vec3 Vec3 The 3D vector (x,y) to add.
+-- @param DCS#Vec3 Vec3 The 3D vector (x,y,z) to add.
 -- @return #PATHLINE self
 function PATHLINE:AddPointFromVec3(Vec3)
 
@@ -46183,21 +46919,21 @@ function PATHLINE:GetNumberOfPoints()
   return N
 end
 
---- Get points of pathline. Not that points are tables, that contain more information as just the 2D or 3D position but also the surface type etc.
+--- Return the path's stored point records, including positions and surface data.
 -- @param #PATHLINE self
--- @return #list <#PATHLINE.Point> List of points.
+-- @return #list<#PATHLINE.Point> Point records in path order.
 function PATHLINE:GetPoints()  
   return self.points
 end
 
---- Get 3D points of pathline.
+--- Get the 3D positions in path order.
 -- @param #PATHLINE self
--- @return <DCS#Vec3> List of DCS#Vec3 points.
+-- @return #list<DCS#Vec3> List of stored 3D positions.
 function PATHLINE:GetPoints3D()
 
   local vecs={}
   
-  for _,_point in pairs(self.points) do
+  for _,_point in ipairs(self.points) do
     local point=_point --#PATHLINE.Point
     table.insert(vecs, point.vec3)
   end
@@ -46205,14 +46941,14 @@ function PATHLINE:GetPoints3D()
   return vecs
 end
 
---- Get 2D points of pathline.
+--- Get the 2D positions in path order.
 -- @param #PATHLINE self
--- @return <DCS#Vec2> List of DCS#Vec2 points.
+-- @return #list<DCS#Vec2> List of stored 2D positions.
 function PATHLINE:GetPoints2D()
 
   local vecs={}
   
-  for _,_point in pairs(self.points) do
+  for _,_point in ipairs(self.points) do
     local point=_point --#PATHLINE.Point
     table.insert(vecs, point.vec2)
   end
@@ -46220,14 +46956,14 @@ function PATHLINE:GetPoints2D()
   return vecs
 end
 
---- Get COORDINATES of pathline. Note that COORDINATE objects are created when calling this function. That does involve deep copy calls and can have an impact on performance if done too often.
+--- Create a COORDINATE for each point in path order.
 -- @param #PATHLINE self
--- @return <Core.Point#COORDINATE> List of COORDINATES points.
+-- @return #list<Core.Point#COORDINATE> List of newly created coordinates.
 function PATHLINE:GetCoordinates()
 
   local vecs={}
   
-  for _,_point in pairs(self.points) do
+  for _,_point in ipairs(self.points) do
     local point=_point --#PATHLINE.Point
     local coord=COORDINATE:NewFromVec3(point.vec3)
     table.insert(vecs,coord)
@@ -46238,8 +46974,8 @@ end
 
 --- Get the n-th point of the pathline.
 -- @param #PATHLINE self
--- @param #number n (optional) The index of the point. Default is the first point.
--- @return #PATHLINE.Point Point.
+-- @param #number n (Optional) One-based point index. Defaults to `1`.
+-- @return #PATHLINE.Point The point record, or `nil` if no point exists at that index.
 function PATHLINE:GetPointFromIndex(n)
 
   local N=self:GetNumberOfPoints()
@@ -46259,8 +46995,8 @@ end
 
 --- Get the 3D position of the n-th point.
 -- @param #PATHLINE self
--- @param #number n The n-th point.
--- @return DCS#Vec3 Position in 3D.
+-- @param #number n (Optional) One-based point index. Defaults to `1`.
+-- @return DCS#Vec3 The 3D position, or `nil` if no point exists at that index.
 function PATHLINE:GetPoint3DFromIndex(n)
 
   local point=self:GetPointFromIndex(n)
@@ -46274,8 +47010,8 @@ end
 
 --- Get the 2D position of the n-th point.
 -- @param #PATHLINE self
--- @param #number n The n-th point.
--- @return DCS#Vec2 Position in 3D.
+-- @param #number n (Optional) One-based point index. Defaults to `1`.
+-- @return DCS#Vec2 The 2D position, or `nil` if no point exists at that index.
 function PATHLINE:GetPoint2DFromIndex(n)
 
   local point=self:GetPointFromIndex(n)
@@ -46287,10 +47023,10 @@ function PATHLINE:GetPoint2DFromIndex(n)
   return nil
 end
 
---- Calculate the length of the line.
+--- Calculate the sum of the distances between consecutive points.
 -- @param #PATHLINE self
--- @param #boolean Project2D Calculate 2D distance between points.
--- @return #number Length in meters.
+-- @param #boolean Project2D (Optional) If `true`, use horizontal distances. Defaults to 3D distances.
+-- @return #number Path length in meters, or `0` for a path with fewer than two points.
 function PATHLINE:GetLength(Project2D)
   local l=0
 
@@ -46312,17 +47048,18 @@ function PATHLINE:GetLength(Project2D)
 end
 
 
---- Mark points on F10 map.
+--- Draw, replace, or remove this path's point markers on the F10 map.
 -- @param #PATHLINE self
--- @param #boolean Switch If `true` or nil, set marks. If `false`, remove marks.
+-- @param #boolean Switch (Optional) Draw or replace point markers when `true`. Remove them when `false`. Defaults to `true`.
 -- @return #PATHLINE self
 function PATHLINE:MarkPoints(Switch)
-  for i,_point in pairs(self.points) do
+  for i,_point in ipairs(self.points) do
     local point=_point --#PATHLINE.Point
     if Switch==false then
       
       if point.markerID then
         UTILS.RemoveMark(point.markerID)
+        point.markerID=nil
       end
       
     else
@@ -46335,18 +47072,20 @@ function PATHLINE:MarkPoints(Switch)
       
       local text=string.format("Pathline %s: Point #%d\nSurface Type=%d\nHeight=%.1f m\nDepth=%.1f m", self.name, i, point.surfaceType, point.landHeight, point.depth)
       
-      trigger.action.markToAll(point.markerID, text, point.vec3, "")
+      trigger.action.markToAll(point.markerID, text, point.vec3, false, "")
     
     end
   end
   return self
 end
 
---- Draw line on F10 map.
+--- Draw this path on the F10 map and replace its existing line segments.
+-- Segments already scheduled for removal by @{#PATHLINE.UnDrawLine}() remain visible until their delay expires.
+-- Point markers are managed separately by @{#PATHLINE.MarkPoints}().
 -- @param #PATHLINE self
--- @param #number Recipient Recipent of the line: -1=All.
--- @param #table Color (optional) Color as RGB table plus alpha value. Default {1, 0, 0, 1.0}.
--- @param #number LineType (optional) Line type: 1=Solid (default).
+-- @param #number Recipient (Optional) Coalition that can see the lines. Defaults to `-1` for all coalitions.
+-- @param #table Color (Optional) RGB color with an alpha value. Defaults to `{1, 0, 0, 1.0}`.
+-- @param #number LineType (Optional) Line style. Defaults to `1` for a solid line.
 -- @return #PATHLINE self
 function PATHLINE:DrawLine(Recipient, Color, LineType)
   
@@ -46355,7 +47094,9 @@ function PATHLINE:DrawLine(Recipient, Color, LineType)
   Color= Color or {1,0,0, 1.0}
   LineType=LineType or 1
   local ReadOnly=false
-  
+
+  -- Remove lines drawn earlier, so they do not remain on the map without a reference.
+  self:UnDrawLine()
 
   local np=#self.points
 
@@ -46372,19 +47113,18 @@ function PATHLINE:DrawLine(Recipient, Color, LineType)
   return self
 end
 
---- Remove line on F10 map.
+--- Remove this path's line segments from the F10 map.
+-- Delayed removal applies to the segments tracked at the time of this call. Redrawing creates new segments with their own IDs.
 -- @param #PATHLINE self
--- @param #number Delay Delay in seconds before line is removed.
+-- @param #number Delay (Optional) Seconds to wait before removing these segments. Defaults to immediate removal.
 -- @return #PATHLINE self
 function PATHLINE:UnDrawLine(Delay)
-  
 
-  local np=#self.points
-
-  for _,_point in pairs(self.points) do
+  for _,_point in ipairs(self.points) do
     local p=_point   --#PATHLINE.Point
     if p.lineID then
       UTILS.RemoveMark(p.lineID, Delay)
+      p.lineID=nil
     end    
   end
 
@@ -46396,7 +47136,7 @@ end
 -- Private functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Get 3D points of pathline.
+--- Create a point of the pathline.
 -- @param #PATHLINE self
 -- @param DCS#Vec3 Vec Position vector. Can also be a DCS#Vec2 in which case the altitude at landheight is taken.
 -- @return #PATHLINE.Point
@@ -47367,22 +48107,22 @@ end
 --
 -- **Main Features:**
 --
---    * Easy vector algebra function
---    * Redefinition of `+`, `-`, `*`, `/`, `%` operators to be compatible with vectors
---    * Interface to DCS API functions
---    * Reduced confusion of DCS coordinate system
---    * Better performance than related classes (COORDINATE, POINT_VEC)
--- 
+--    * Create vectors from components, DCS vectors, polar and spherical coordinates, or latitude and longitude
+--    * Vector algebra with the `+`, `-`, `*`, `/`, unary `-` and `==` operators
+--    * Interface to DCS API functions for land, atmosphere, effects and F10 map markings
+--    * Hides the differences between the DCS 2D and 3D coordinate conventions
+--    * Lightweight compared to COORDINATE
+--
 -- ===
 --
 -- ## Example Missions:
 --
 -- Demo missions can be found on [github](https://github.com/FlightControl-Master/MOOSE_MISSIONS/tree/develop/Core%20-%20Vector).
--- 
+--
 -- ===
 --
 -- ### Author: **funkyfranky**
--- 
+--
 -- ===
 -- @module Core.Vector
 -- @image CORE_Vector.png
@@ -47392,8 +48132,9 @@ end
 -- @type VECTOR
 -- @field #string ClassName Name of the class.
 -- @field #number verbose Verbosity of output.
+-- @field #number uid Unique ID of this vector instance. Used, for example, for the names of smoke effects.
 -- @field #number x Component pointing North if > 0 and South if < 0.
--- @field #number y Component pointing up if >0 and down if < 0. This describes the altitude above main sea level.
+-- @field #number y Component pointing up if > 0 and down if < 0. This describes the altitude above mean sea level.
 -- @field #number z Component pointing East if > 0 and West if < 0.
 
 --- *Mathematics knows no races or geographic boundaries; for mathematics, the cultural world is one country.* --David Hilbert
@@ -47402,93 +48143,142 @@ end
 --
 -- # The VECTOR Concept
 --
--- The VECTOR class has a great concept!
--- 
--- https://github.com/automattf/vector.lua/blob/master/vector.lua
--- 
+-- A VECTOR is a 3D vector in the DCS coordinate system. It can describe a position, for example of a unit, or a direction or velocity,
+-- for example the wind. VECTOR instances are plain Lua tables with `x`, `y` and `z` fields and a metatable, which makes them cheap to create
+-- and lets you combine them with the usual arithmetic operators.
+--
 -- # The DCS Coordinate System
--- 
--- DCS has a rather unconventional way to define the coordinate system. The definition even depends whether you work with a 2D vector or a 3D vector.
--- The good think is, that you usually do not need to worry about this unless you directly call the DCS API functions. Plus, this class tries to
--- hide the differences between 2D and 3D conventions as good as possible with internal if-cases.
--- 
--- Still, it is important to unterstand the differences. So let us explain:
--- 
--- Usually, we draw a coordinate system in 2D and label the horizonal axis (pointing right) as the x-axis. The vertical axis (poining up on a piece of paper)
--- 
--- ## 3D
--- 
--- The x-axis points North. The z-axis points East. The y-axis points upwards and defines the altitue with respect to the mean sea level.
--- 
--- ## 2D
--- 
--- The x-axis points North (just like in the 3D) case. The y-axis points East.
--- 
+--
+-- DCS uses different conventions for 2D and 3D vectors. You only need to care about this when you call DCS API functions directly or pass
+-- plain DCS tables to VECTOR methods. A VECTOR itself is always 3D.
+--
+-- ## 3D (DCS#Vec3)
+--
+-- The x-axis points North. The z-axis points East. The y-axis points up and gives the altitude above mean sea level.
+--
+-- ## 2D (DCS#Vec2)
+--
+-- The x-axis points North, as in 3D. The y-axis points East, so it corresponds to the z-axis in 3D. There is no altitude.
+--
+-- Most methods accept a DCS#Vec2, a DCS#Vec3, a COORDINATE or a VECTOR as argument and detect a 2D table by its missing `z` field.
+-- When a DCS#Vec2 is converted to a VECTOR, its altitude is 0. Methods that need a 3D point for DCS, such as @{#VECTOR.IsVisible} or
+-- @{#VECTOR.GetProfile}, use the land height for a DCS#Vec2. @{#VECTOR.GetVec2} and @{#VECTOR.GetVec3} convert back to plain DCS tables.
+--
 -- # Constructors
--- 
--- There are different ways to create a new instance of a VECTOR. All methods start with `New`.
--- 
+--
+-- All constructors start with `New` and return a new instance.
+--
 -- ## From Components
--- 
+--
+-- @{#VECTOR.New} takes the components directly. With three arguments, they are `x` (North), `y` (altitude) and `z` (East).
+-- With two arguments, the second one is the East component and the altitude is 0.
+--
+--     local a=VECTOR:New(1000, 500, 2000)  -- 1000 m North, 2000 m East, 500 m altitude.
+--     local b=VECTOR:New(1000, 2000)       -- Same horizontal position at altitude 0.
+--
 -- ## From 2D or 3D Vectors
--- 
+--
+-- @{#VECTOR.NewFromVec} copies the position of a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR.
+-- @{#VECTOR.NewDirectionalVector} returns the vector pointing from one given position to another.
+--
+--     local v=VECTOR:NewFromVec(trigger.misc.getZone("Target").point)
+--
 -- ## From Polar Coordinates
--- 
+--
+-- @{#VECTOR.NewFromPolar} creates a horizontal vector from a distance and a heading in degrees (0 = North, 90 = East).
+--
+--     local east=VECTOR:NewFromPolar(1000, 90)  -- x=0, y=0, z=1000
+--
 -- ## From Spherical Coordinates
--- 
--- 
+--
+-- @{#VECTOR.NewFromSpherical} takes a distance, the angle from the upward y-axis and a heading, all angles in degrees.
+--
+--     local north=VECTOR:NewFromSpherical(1000, 90, 0)  -- Horizontal, x=1000, y=0, z=0
+--     local up=VECTOR:NewFromSpherical(1000, 0, 0)      -- Straight up, y=1000
+--
+-- ## From Latitude and Longitude
+--
+-- @{#VECTOR.NewFromLLDD} takes decimal degrees, @{#VECTOR.NewFromLLDMS} takes DMS strings. Without an altitude, both use the land height.
+--
+--     local v1=VECTOR:NewFromLLDD(41.93, 41.86)
+--     local v2=VECTOR:NewFromLLDMS([[41° 55' 48"N]], [[41° 51' 36"E]], 1000)
+--
 -- # Operators
--- 
--- ## Addition [MATH] `+`
--- 
--- ## Subtraction [MATH] `-`
--- 
--- ## Multiplication [MATH] `*`
--- 
--- ## Devision [MATH] `/`
--- 
--- ## Modulo [MATH] `%`
--- 
--- 
+--
+-- All operators return a new VECTOR and leave their operands unchanged. `+` and `-` only accept two VECTOR instances. To add or subtract
+-- a plain DCS#Vec2, DCS#Vec3 or COORDINATE, use @{#VECTOR.AddVec} or @{#VECTOR.SubVec}, which change the vector in place.
+--
+-- ## Addition and Subtraction `+`, `-`
+--
+--     local c=a+b  -- c.x=a.x+b.x, c.y=a.y+b.y, c.z=a.z+b.z
+--     local d=a-b  -- Directional vector from b to a.
+--
+-- ## Multiplication `*`
+--
+-- A vector times a number scales the vector. Two vectors are multiplied **component by component**. This is neither the dot product
+-- (@{#VECTOR.Dot}) nor the cross product (@{#VECTOR.Rot}).
+--
+--     local c=2*a   -- or a*2
+--     local d=a*b   -- d.x=a.x*b.x, d.y=a.y*b.y, d.z=a.z*b.z
+--
+-- ## Division `/`
+--
+-- A vector divided by a number scales the vector. Two vectors are divided component by component.
+--
+--     local c=a/2
+--
+-- ## Negation and Comparison `-`, `==`
+--
+-- Unary `-` reverses the direction. `==` is `true` if all components are exactly equal. For computed positions, compare the distance
+-- from @{#VECTOR.GetDistance} with a tolerance instead.
+--
+-- # Vector Algebra and Geometry
+--
+-- * Length and direction: @{#VECTOR.GetLength}, @{#VECTOR.SetLength}, @{#VECTOR.Normalize}, @{#VECTOR.GetHeading}
+-- * Relations to another vector: @{#VECTOR.GetDistance}, @{#VECTOR.GetDirectionalVectorTo}, @{#VECTOR.GetDirectionalVectorFrom},
+--   @{#VECTOR.GetHeadingTo}, @{#VECTOR.GetHeadingFrom}, @{#VECTOR.GetHeadingDelta}, @{#VECTOR.GetIntermediateVector}
+-- * Products: @{#VECTOR.Dot}, @{#VECTOR.Rot}
+-- * Changing the vector: @{#VECTOR.SetX}, @{#VECTOR.SetY}, @{#VECTOR.SetZ}, @{#VECTOR.AddVec}, @{#VECTOR.SubVec}, @{#VECTOR.Replace},
+--   @{#VECTOR.Translate}, @{#VECTOR.Rotate2D}, @{#VECTOR.Copy}
+--
+-- Methods that change the vector return `self`, so calls can be chained:
+--
+--     local v=VECTOR:NewFromVec(zone.point):SetY():Translate(500, 45)
+--
 -- # DCS API Interface
--- 
--- This class offers easy and convenient ways to access all vector related DCS API functions.
--- 
+--
 -- ## Land and Surface
--- 
+--
+-- @{#VECTOR.GetSurfaceHeight}, @{#VECTOR.GetSurfaceHeightAndDepth}, @{#VECTOR.GetSurfaceType}, @{#VECTOR.GetSurfaceTypeName},
+-- @{#VECTOR.IsVisible}, @{#VECTOR.GetProfile}, @{#VECTOR.GetInterceptPoint}, @{#VECTOR.GetClosestRoad}, @{#VECTOR.GetClosestRailroad},
+-- @{#VECTOR.GetPathOnRoad}
+--
 -- ## Atmosphere
--- 
+--
+-- @{#VECTOR.GetWindVector}, @{#VECTOR.GetTemperatureAndPressure}
+--
 -- ## Effects and Actions
--- 
+--
+-- @{#VECTOR.Smoke}, @{#VECTOR.SmokeAndFire}, @{#VECTOR.StopSmoke}, @{#VECTOR.IlluminationBomb}, @{#VECTOR.Explosion}, @{#VECTOR.Flare}
+--
 -- ## Map Markings
--- 
+--
+-- @{#VECTOR.Mark}, @{#VECTOR.ArrowTo}
+--
 -- ## Coordinates
--- 
--- # Inferface to other MOOSE Classes
--- 
--- Of course, this class is interfaced with other MOOSE classes in the sense that you can obtain and work with VECTOR instances from MOOSE objects, from which a position or direction
--- vector can be derived.
--- 
--- ## GROUP
--- 
--- ## UNIT
--- 
--- ## STATIC
--- 
--- ## SCENERY
--- 
--- ## ZONE
--- 
--- # Examples
--- 
--- A new `VECTOR` object can be created with the @{#VECTOR.New} function.
--- Here we create two vectors, a and b, and add them to create a new vector c. 
--- 
---     local a=VECTOR:New(1, 0)
---     local b=VECTOR:New(0, 1)
---     local c=a+b
---     
--- This is how it works.
+--
+-- @{#VECTOR.GetLatitudeLongitude}, @{#VECTOR.GetMGRS}, @{#VECTOR.ToStringMGRS}, @{#VECTOR.GetCoordinate}
+--
+-- # Interface to other MOOSE Classes
+--
+-- Several MOOSE classes provide their position or direction as VECTOR:
+--
+-- * @{Wrapper.Positionable#POSITIONABLE.GetVector}: Position of a UNIT, STATIC or other positionable object.
+-- * @{Wrapper.Positionable#POSITIONABLE.GetVelocityVector}: Velocity in m/s.
+-- * @{Wrapper.Positionable#POSITIONABLE.GetOrientationVectors}: Orientation as three unit vectors.
+-- * SCENERY objects store their position in the field `Vector`.
+--
+-- For other objects, such as zones or groups, create the vector from their DCS#Vec2 or DCS#Vec3 with @{#VECTOR.NewFromVec}.
 --
 -- @field #VECTOR
 VECTOR = {
@@ -47512,8 +48302,6 @@ VECTOR.__index = VECTOR
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- TODO: 3D rotation
--- DONE: Markers
--- TODO: Documentation
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Constructor
@@ -47521,13 +48309,13 @@ VECTOR.__index = VECTOR
 
 --- Create a new VECTOR class instance from given cartesian coordinates `x`, `y` and `z`, where `z` is optional.
 -- **Note** that whether the `z` component is passed or nil has great impact on the interpretation of the `y` component.
--- If `z` is not given (`nil`), then `y` is used as `z` (the coordinate pointing East) because we always constuct a 3D vector.
+-- If `z` is not given (`nil`), then `y` is used as `z` (the coordinate pointing East) and the altitude is set to 0, because we always construct a 3D vector.
 -- If `z` is given (not `nil`), then `y` is used as coordinate pointing up (out of plane) as for all 3D DCS vectors.
 -- @param #VECTOR self
 -- @param #number x Component of vector along x-axis (pointing North in both 2D and 3D).
 -- @param #number y Component of vector along y-axis (pointing East in 2D and Up in 3D).
 -- @param #number z (Optional) Component of the z-axis (pointing East in 3D).
--- @return #VECTOR self
+-- @return #VECTOR A new vector.
 function VECTOR:New(x, y, z)
 
   if z==nil then
@@ -47546,8 +48334,8 @@ end
 
 --- Create a new VECTOR class instance from given 2D or 3D vector object.
 -- @param #VECTOR self
--- @param DCS#Vec3 Vec Vector object with `x`, `y` and optionally `z` components. Can be a DCS#Vec2, DCS#Vec3, `COORDINATE`, `VECTOR` object.
--- @return #VECTOR self
+-- @param DCS#Vec3 Vec Vector object with `x`, `y` and optionally `z` components. Can be a DCS#Vec2, DCS#Vec3, `COORDINATE` or `VECTOR` object. A DCS#Vec2 gets altitude 0.
+-- @return #VECTOR A new vector.
 function VECTOR:NewFromVec(Vec)
 
   -- The :New function takes care whether this is a 2D or 3D vector.
@@ -47556,59 +48344,42 @@ function VECTOR:NewFromVec(Vec)
   return vector
 end
 
---- Create a new VECTOR class instance from polar coordinates (r, phi).
+--- Create a horizontal VECTOR from polar coordinates.
 -- @param #VECTOR self
--- @param #number r Distance.
--- @param #number phi Angle in Degrees. Note that 0° corresponds to North, 90° East etc.
--- @return #VECTOR self
+-- @param #number r Distance from the origin in meters.
+-- @param #number phi Heading in degrees. North is 0 (+x), east is 90 (+z).
+-- @return #VECTOR A new vector with zero altitude.
 function VECTOR:NewFromPolar(r, phi)
 
-  -- Convert deg to rad.
-  local Phi=math.rad(phi)
+  local heading=math.rad(phi)
+  local x=r*math.cos(heading)
+  local z=r*math.sin(heading)
 
-  -- Polar coordinates. What we want in DCS is:
-  -- North: Phi=0   ==> x= 1, y= 0
-  -- East : Phi=90  ==> x= 0, y= 1
-  -- South: Phi=180 ==> x=-1, y= 0
-  -- West : Phi=270 ==> x= 0, y=-1
-  
-  -- sin(0)=0 sin(90)=1, sin(180)=0, sin(270)=-1 ==> y
-  -- cos(0)=1 cos(90)=0, cos(180)=-1, cos(270)=0 ==> x
-  
-  local x=r*math.cos(phi)
-  local y=r*math.sin(phi)
-  
-  -- Create new vector. As z is nil, the 2D character is taken care of.
-  local v=VECTOR:New(x, y)
-   
-  return self
+  return VECTOR:New(x, 0, z)
 end
 
---- Create a new VECTOR class instance from spherical coordinates (r, theta, phi).
+--- Create a VECTOR from spherical coordinates in the DCS coordinate system.
 -- @param #VECTOR self
--- @param #number r Distance in meters with r>=0.
--- @param #number theta Polar angle in Degrees measured from a fixed polar axis or zenith direction. This angle is in [0°, 180°].
--- @param #number phi Azimuthal angle in Degrees. This angle is in [0°, 360°).
--- @return #VECTOR self
+-- @param #number r Non-negative distance from the origin in meters.
+-- @param #number theta Angle from the upward y-axis in degrees, from 0 to 180.
+-- @param #number phi Heading in degrees in [0, 360). North is 0 (+x), east is 90 (+z).
+-- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromSpherical(r, theta, phi)
 
-  local sinPhi=math.sin(math.rad(phi))
-  local cosPhi=math.cos(math.rad(phi))
-  local sinTheta=math.sin(math.rad(theta))
-  local cosTheta=math.cos(math.rad(theta))
+  local polarAngle=math.rad(theta)
+  local heading=math.rad(phi)
 
-  --TODO: Check x,y,z convention for DCS.
-  local x=r*sinTheta*cosPhi
-  local y=r*sinTheta*sinPhi
-  local z=r*cosTheta
-  
-  local v=VECTOR:New(x, y, z)
-   
-  return self
+  local horizontalDistance=r*math.sin(polarAngle)
+  local x=horizontalDistance*math.cos(heading)
+  local y=r*math.cos(polarAngle)
+  local z=horizontalDistance*math.sin(heading)
+
+  return VECTOR:New(x, y, z)
 end
 
 --- Get the directional vector that points from a given vector `a` to another given vector `b`.
--- The vector is `c=-a+b=b-a`.
+-- The vector is `c=-a+b=b-a`. If either vector is a DCS#Vec2, the result is horizontal (`y=0`),
+-- as with @{#VECTOR.GetDirectionalVectorTo}.
 -- @param #VECTOR self
 -- @param #VECTOR a Vector a. This can also be given as any table with x, y and z components (z optional).
 -- @param #VECTOR b Vector b. This can also be given as any table with x, y and z components (z optional).
@@ -47616,71 +48387,45 @@ end
 function VECTOR:NewDirectionalVector(a, b)
 
   local x=b.x-a.x
-  local y
-  local z
-    
+
   if a.z and b.z then
-    -- Both given vectors are 3D
-    y=b.y-a.y
-    z=b.z-a.z
-  elseif b.z then
-    -- a is 2D and b is 3D
-    y=b.y-0
-    z=b.z-a.y
-  elseif a.z then
-    -- a is 3D and b is 2D
-    y=0-a.y
-    z=b.y-a.z
-  else
-    -- a is 2D and b is 2D
-    y=b.y-a.y
-    z=nil --We leave z=nil, so the New function takes care of the 2D character.
+    -- Both given vectors are 3D.
+    return VECTOR:New(x, b.y-a.y, b.z-a.z)
   end
-  
-  local c=VECTOR:New(x, y, z)
-   
-  return c
+
+  -- At least one vector is 2D, which has no altitude. The east coordinate is z in 3D and y in 2D.
+  return VECTOR:New(x, (b.z or b.y)-(a.z or a.y))
 end
 
 
---- Creates a new VECTOR instance from given the latitude and longitude in decimal degrees (DD).
+--- Create a new VECTOR from latitude and longitude in decimal degrees (DD).
 -- @param #VECTOR self
 -- @param #number Latitude Latitude in decimal degrees.
 -- @param #number Longitude Longitude in decimal degrees.
 -- @param #number Altitude (Optional) Altitude in meters. Default is the land height at the 2D position.
--- @return #VECTOR self
+-- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromLLDD(Latitude, Longitude, Altitude)
 
-  -- Returns a point from latitude and longitude in the vec3 format.
   local vec3=coord.LLtoLO(Latitude, Longitude)
+  local vector=VECTOR:NewFromVec(vec3)
 
-  -- Convert vec3 to coordinate object.
-  self=VECTOR:NewFromVec(vec3)
-  
-  -- Adjust height
-  if Altitude then
-    self.y=Altitude
-  end
-
-  return self
+  return vector:SetY(Altitude)
 end
 
---- Creates a new VECTOR instance from given latitude and longitude in degrees, minutes and seconds (DMS).
--- **Note** that latitude and longitude are passed as strings and the characters `°`, `'` and `"` are important.
+--- Create a new VECTOR from latitude and longitude in degrees, minutes, and seconds (DMS).
+-- Use a leading sign or a trailing hemisphere letter for direction. See @{Utilities.Utils#UTILS.LLDMSstringToDD} for the format.
 -- @param #VECTOR self
--- @param #string Latitude Latitude in DMS as string, e.g. "`42° 24' 14.3"`".
--- @param #string Longitude Longitude in DMS as string, e.g. "`42° 24' 14.3"`".
+-- @param #string Latitude Latitude in DMS, for example `42° 24' 14.3"N`.
+-- @param #string Longitude Longitude in DMS, for example `30° 15' 00"E`.
 -- @param #number Altitude (Optional) Altitude in meters. Default is the land height at the coordinate.
--- @return #VECTOR
+-- @return #VECTOR A new vector at the requested position.
 function VECTOR:NewFromLLDMS(Latitude, Longitude, Altitude)
 
-  local lat=UTILS.LLDMSstringToDD(Latitude)
-  local lon=UTILS.LLDMSstringToDD(Longitude)
-  
-  self=VECTOR:NewFromLLDD(lat, lon, Altitude)
+  local latitude=UTILS.LLDMSstringToDD(Latitude)
+  local longitude=UTILS.LLDMSstringToDD(Longitude)
 
-  return self
-end  
+  return VECTOR:NewFromLLDD(latitude, longitude, Altitude)
+end
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- User Functions
@@ -47688,7 +48433,7 @@ end
 
 --- Get 2D vector as simple table.
 -- @param #VECTOR self
--- @return DCS#Vec2 2D array {x, y}.
+-- @return DCS#Vec2 New table `{x=x, y=z}`. In 2D, `y` points East.
 function VECTOR:GetVec2()
 
   local vec={x=self.x, y=self.z}
@@ -47698,8 +48443,8 @@ end
 
 --- Get 3D vector as simple table.
 -- @param #VECTOR self
--- @param #boolean OnSurface If `true`, the `y` component is set the land height [m] of the 2D position.
--- @return DCS#Vec3 3D array {x=x, y=y, z=z}.
+-- @param #boolean OnSurface (Optional) If `true`, the `y` component is set to the land height [m] at the 2D position.
+-- @return DCS#Vec3 New table `{x=x, y=y, z=z}`.
 function VECTOR:GetVec3(OnSurface)
 
   local x=self.x
@@ -47713,7 +48458,7 @@ end
 
 --- Get a COORDINATE object.
 -- @param #VECTOR self
--- @param #boolean OnSurface If `true`, the `y` component is set the land height [m] of the 2D position.
+-- @param #boolean OnSurface (Optional) If `true`, the altitude is set to the land height [m] at the 2D position.
 -- @return Core.Point#COORDINATE The COORDINATE object.
 function VECTOR:GetCoordinate(OnSurface)
 
@@ -47726,8 +48471,8 @@ end
 
 --- Get the distance from this vector to another vector.
 -- @param #VECTOR self
--- @param #VECTOR Vector Vector to which the distance is requested.
--- @param #boolean Only2D If `true`, calculate only the projected 2D distance. 
+-- @param #VECTOR Vector Vector to which the distance is requested. Also accepts a DCS#Vec2, DCS#Vec3 or COORDINATE. A DCS#Vec2 always gives the 2D distance.
+-- @param #boolean Only2D (Optional) If `true`, calculate only the projected 2D distance.
 -- @return #number Distance in meters.
 function VECTOR:GetDistance(Vector, Only2D)
 
@@ -47755,7 +48500,7 @@ end
 --- Get the directional vector that points from this VECTOR to another VECTOR `a`.
 -- @param #VECTOR self
 -- @param #VECTOR a Vector `a`. This can also be given as any table with `x`, `y` and `z` components, where `z` is optional.
--- @return #VECTOR Directional vector from this vector to `a`.
+-- @return #VECTOR Directional vector from this vector to `a`. Horizontal (`y=0`) if `a` is a DCS#Vec2.
 function VECTOR:GetDirectionalVectorTo(a)
 
   local x=a.x-self.x
@@ -47780,7 +48525,7 @@ end
 --- Get the directional vector that points from another VECTOR `a` to this VECTOR.
 -- @param #VECTOR self
 -- @param #VECTOR a Vector a. This can also be given as any table with x,y and z components (z optional).
--- @return #VECTOR Directional vector from self to a.
+-- @return #VECTOR Directional vector from `a` to this vector. Horizontal (`y=0`) if `a` is a DCS#Vec2.
 function VECTOR:GetDirectionalVectorFrom(a)
   
   local x=self.x-a.x
@@ -47821,25 +48566,16 @@ end
 -- * 270° = West.
 -- 
 -- @param #VECTOR self
--- @param #boolean To360 If `true` or `nil`, adjust heading to [0,360) range. If `false`, headings not in this range can occur.
+-- @param #boolean To360 If `true` or `nil`, adjust heading to [0,360) range. If `false`, the heading is in (-180,180].
 -- @return #number Heading in degrees.
 function VECTOR:GetHeading(To360)
 
-  -- Get heading.
-  local heading=math.atan2(self.z, self.x)
-  
-  -- Convert to degrees.
-  heading=math.deg(heading)
-  
-  
+  -- Heading in degrees in (-180,180].
+  local heading=math.deg(math.atan2(self.z, self.x))
+
   if To360==nil or To360==true then
     -- Adjust heading so it is in [0,360).
     heading=UTILS.AdjustHeading360(heading)
-  else
-    -- Just make sure 360 is returned a 0.
-    if heading==360.0 then
-      heading=0.0
-    end  
   end
 
   return heading
@@ -47847,11 +48583,11 @@ end
 
 --- Get the heading from this vector to another given vector.
 -- @param #VECTOR self
--- @param #VECTOR Vector Vector to which the heading is requested.
--- @return #number Heading from this vector to the other vector in degrees.
+-- @param #VECTOR Vector Vector to which the heading is requested. Also accepts a DCS#Vec2, DCS#Vec3 or COORDINATE.
+-- @return #number Heading from this vector to the other vector in degrees in [0,360).
 function VECTOR:GetHeadingTo(Vector)
 
-  -- Get directional vector from given vector to this vector.
+  -- Get directional vector from this vector to the given vector.
   local a=self:GetDirectionalVectorTo(Vector)
   
   -- Get heading of directional vector.
@@ -47865,8 +48601,8 @@ end
 
 --- Get the heading from a given vector to this vector.
 -- @param #VECTOR self
--- @param #VECTOR Vector Vector from which the heading is requested.
--- @return #number Heading from the other vector to this vector in degrees.
+-- @param #VECTOR Vector Vector from which the heading is requested. Also accepts a DCS#Vec2, DCS#Vec3 or COORDINATE.
+-- @return #number Heading from the other vector to this vector in degrees in [0,360).
 function VECTOR:GetHeadingFrom(Vector)
 
   -- Get directional vector from given vector to this vector.
@@ -47901,7 +48637,7 @@ end
 -- `MGRS = {UTMZone = string, MGRSDigraph = string, Easting = number, Northing = number}`
 -- 
 -- @param #VECTOR self
--- @return #table MGRS table with `UTMZone`, `MGRSDiGraph`, `Easting` and `Northing` keys.
+-- @return #table MGRS table with `UTMZone`, `MGRSDigraph`, `Easting` and `Northing` keys.
 function VECTOR:GetMGRS()
 
   local lat, long=self:GetLatitudeLongitude()
@@ -47921,59 +48657,40 @@ function VECTOR:GetMGRS()
   return mgrs
 end
 
---- Get the difference of the heading of this vector w.
--- 
--- **Example 1:**
--- This vector has a heading of 90° (pointing East) and the other vector has a heading of 225° (pointing South-West),
--- we would optain a delta of 225°-90°=135°.
--- 
--- **Example 2:**
--- This vector has a heading of 180 (pointing South) and the other vector has a heading of 90° (pointing East),
--- we would optain a delta of 90°-180°=-90°.
--- 
+--- Get the shortest signed heading change from this vector to another vector.
+-- Positive values turn clockwise. A half-turn returns -180 degrees.
 -- @param #VECTOR self
--- @param #VECTOR Vector Vector to which the heading is requested.
--- @return #number Heading from this vector to the other vector in degrees.
+-- @param #VECTOR Vector The vector giving the target heading.
+-- @return #number Heading change in degrees in the range [-180, 180).
 function VECTOR:GetHeadingDelta(Vector)
 
-  local h1=self:GetHeading(false)
-  
-  local h2=Vector:GetHeading(false)
+  local fromHeading=self:GetHeading(false)
+  local toHeading=Vector:GetHeading(false)
+  local delta=toHeading-fromHeading
 
-  local delta=h2-h1
-  
-  return delta
+  return (delta+180)%360-180
 end
 
---- Return an intermediate VECTOR between this and another given vector.
+--- Interpolate from this vector to the destination.
+-- With a Vec2 destination, the result uses this vector's altitude.
 -- @param #VECTOR self
--- @param #VECTOR Vector The destination vector.
--- @param #number Fraction (Optional) The fraction (0,1) where the new vector is created. Default 0.5, *i.e.* in the middle.
--- @return #VECTOR Vector between this and the other vector.
+-- @param #VECTOR Vector The destination vector. Also accepts a DCS#Vec2 or DCS#Vec3.
+-- @param #number Fraction (Optional) Fraction along the segment from 0 to 1. Defaults to 0.5.
+-- @return #VECTOR A new vector at the interpolated position.
 function VECTOR:GetIntermediateVector(Vector, Fraction)
 
-  local f=Fraction or 0.5
+  local fraction=Fraction or 0.5
+  local offset=self:GetDirectionalVectorTo(Vector)*fraction
 
-  -- Get the directional vector to the given Vector.
-  local vec=self:GetDirectionalVectorTo(Vector)
-  
-  -- Get the length of the vector.
-  local length=vec:GetLength()
-  
-  -- Set/scale the length.
-  vec:SetLength(f*length)
- 
-  -- Get to the desired position.
-  vec=self+vec
-  
-  return vec
+  return self+offset
 end
 
 
 
---- Set length/norm/magnitude of this vector.
+--- Set length/norm/magnitude of this vector. A zero vector stays zero.
 -- @param #VECTOR self
 -- @param #number Length Desired length of vector.
+-- @return #VECTOR self
 function VECTOR:SetLength(Length)
 
   -- Normalize this vector to a length of 1.
@@ -47997,7 +48714,7 @@ function VECTOR:SetX(x)
   return self
 end
 
---- Set y-component of vector. The y-axis points to the upwards and describes the altitude above mean sea level.
+--- Set y-component of vector. The y-axis points upwards and describes the altitude above mean sea level.
 -- @param #VECTOR self
 -- @param #number y (Optional) Value of y. Default land/surface height at this point.
 -- @return #VECTOR self
@@ -48020,8 +48737,8 @@ function VECTOR:SetZ(z)
 end
 
 
---- Add a vector to this. This function works for DCS#Vec2, DCS#Vec3, VECTOR, COORDINATE objects.
--- Note that if you want to add a VECTOR, you can also simply use the `+` operator.
+--- Add a vector to this vector in place. This function works for DCS#Vec2, DCS#Vec3, VECTOR and COORDINATE objects.
+-- A DCS#Vec2 leaves the altitude unchanged. To get a new vector from two VECTORs, use the `+` operator.
 -- @param #VECTOR self
 -- @param DCS#Vec3 Vec Vector to add. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
 -- @return #VECTOR self
@@ -48040,11 +48757,10 @@ function VECTOR:AddVec(Vec)
   return self
 end
 
---- Subtract a vector from this one. This function works for DCS#Vec2, DCS#Vec3, VECTOR, COORDINATE objects.
--- 
--- **Note** that if you want to add a VECTOR, you can also simply use the `-` operator.
+--- Subtract a vector from this vector in place. This function works for DCS#Vec2, DCS#Vec3, VECTOR and COORDINATE objects.
+-- A DCS#Vec2 leaves the altitude unchanged. To get a new vector from two VECTORs, use the `-` operator.
 -- @param #VECTOR self
--- @param DCS#Vec3 Vec Vector to substract. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
+-- @param DCS#Vec3 Vec Vector to subtract. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
 -- @return #VECTOR self
 function VECTOR:SubVec(Vec)
 
@@ -48061,7 +48777,8 @@ function VECTOR:SubVec(Vec)
   return self
 end
 
---- Calculate the dot product of this VECTOR with another vector. This function works for DCS#Vec2, DCS#Vec3, VECTOR, COORDINATE objects.
+--- Calculate the dot product of this VECTOR with another vector. This function works for DCS#Vec2, DCS#Vec3, VECTOR and COORDINATE objects.
+-- A DCS#Vec2 only uses the horizontal components.
 -- @param #VECTOR self
 -- @param DCS#Vec3 Vec The other vector. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
 -- @return #number Dot product Sum_i(a[i]*b[i]). Note that this is a **scalar** and not a vector any more!
@@ -48078,26 +48795,27 @@ function VECTOR:Dot(Vec)
   return dot
 end
 
---- Calculate the rotation or cross product of this VECTOR with another vector. This function works for DCS#Vec2, DCS#Vec3, VECTOR, COORDINATE objects.
+--- Calculate the cross product of this VECTOR with another vector.
 -- @param #VECTOR self
--- @param DCS#Vec3 Vec The other vector. Can also be a DCS#Vec2, DCS#Vec3, COORDINATE or VECTOR object.
--- @return #VECTOR The cross product vector.
+-- @param DCS#Vec3 Vec The right-hand operand. Also accepts a DCS#Vec2, VECTOR, or COORDINATE.
+-- @return #VECTOR The cross product as a new vector. Both operands are unchanged.
 function VECTOR:Rot(Vec)
 
-  -- TODO:
-  local dot=self.x*Vec.x
-  if Vec.z then
-    dot=dot+self.y*Vec.y+self.z*Vec.z
-  else
-    -- Vec is 2D ==> we take its y-component for z.
-    dot=dot+self.z*Vec.y
+  local vx, vy, vz=Vec.x, Vec.y, Vec.z
+  if vz==nil then
+    -- Map a DCS Vec2 to the x-z plane at zero altitude.
+    vy, vz=0, vy
   end
-   
-  return dot
+
+  local x=self.y*vz-self.z*vy
+  local y=self.z*vx-self.x*vz
+  local z=self.x*vy-self.y*vx
+
+  return VECTOR:New(x, y, z)
 end
 
 
---- Get a clone (deep copy) of this vector.
+--- Get a copy of this vector. The copy gets its own `uid`.
 -- @param #VECTOR self
 -- @return #VECTOR Copy of the vector.
 function VECTOR:Copy()
@@ -48107,11 +48825,11 @@ function VECTOR:Copy()
   return c
 end
 
---- Replace this vector with another one.
--- If the given vector is 2D, we 
+--- Replace the components of this vector with those of another one.
+-- If the given vector is a DCS#Vec2, only the horizontal components are replaced unless `Project2D` is set.
 -- @param #VECTOR self
--- @param #VECTOR Vector The vector that is used to replace this vector.
--- @param #boolean Project2D If `true` and the given vector is 2D, we project the updated vector to 2D (`y=0`). Otherwise, we leave `y` untouched.
+-- @param #VECTOR Vector The vector that is used to replace this vector. Also accepts a DCS#Vec2, DCS#Vec3 or COORDINATE.
+-- @param #boolean Project2D (Optional) If `true` and the given vector is 2D, the altitude is set to 0. Otherwise, `y` stays unchanged.
 -- @return #VECTOR self updated
 function VECTOR:Replace(Vector, Project2D)
   
@@ -48132,7 +48850,7 @@ function VECTOR:Replace(Vector, Project2D)
   return self
 end
 
---- Normalize this vector, so that has a length of 1.
+--- Normalize this vector so that it has a length of 1. A zero vector stays zero.
 -- @param #VECTOR self
 -- @return #VECTOR self
 function VECTOR:Normalize()
@@ -48146,12 +48864,12 @@ function VECTOR:Normalize()
   return self
 end
 
---- Translate the vector by a given distance and angle.
+--- Translate the vector horizontally by a given distance and heading. The altitude `y` stays unchanged.
 -- @param #VECTOR self
 -- @param #number Distance (Optional) Distance in meters. Default 1000 meters.
 -- @param #number Heading (Optional) Heading angle in degrees. Default 0° = North.
--- @param #boolean Copy Create a copy of the VECTOR so the original stays unchanged.
--- @return #VECTOR The translated vector or a copy of it.
+-- @param #boolean Copy (Optional) If `true`, translate a copy and leave this vector unchanged.
+-- @return #VECTOR This vector or the translated copy.
 function VECTOR:Translate(Distance, Heading, Copy)
 
   -- Set default distance if not passed.
@@ -48170,11 +48888,11 @@ function VECTOR:Translate(Distance, Heading, Copy)
   return vector
 end
 
---- Rotate the VECTOR clockwise in the 2D (x,z) plane.
+--- Rotate the VECTOR clockwise (seen from above) in the horizontal (x,z) plane. The altitude `y` stays unchanged.
 -- @param #VECTOR self
--- @param #number Angle (Optional) Rotation angle in degrees). Default 0.
--- @param #boolean Copy Create a copy of the VECTOR so the original stays unchanged.
--- @return #VECTOR The translated vector or a copy of it.
+-- @param #number Angle (Optional) Rotation angle in degrees. Default 0.
+-- @param #boolean Copy (Optional) If `true`, rotate a copy and leave this vector unchanged.
+-- @return #VECTOR This vector or the rotated copy.
 function VECTOR:Rotate2D(Angle, Copy)
 
   -- Angle in rad.
@@ -48207,18 +48925,14 @@ end
 
 --- Provides an MGRS string.
 -- @param #VECTOR self
--- @param Core.Settings#SETTINGS Settings (Optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
+-- @param Core.Settings#SETTINGS Settings (Optional) Settings providing `MGRS_Accuracy`. Default is the global `_SETTINGS`.
 -- @return #string The MGRS text.
 function VECTOR:ToStringMGRS(Settings)
 
   -- Get Accuracy.
   local MGRS_Accuracy = Settings and Settings.MGRS_Accuracy or _SETTINGS.MGRS_Accuracy
-  
-  local lat, lon = coord.LOtoLL( self:GetVec3() )
-  
-  local MGRS = coord.LLtoMGRS( lat, lon )
-  
-  local text="MGRS " .. UTILS.tostringMGRS( MGRS, MGRS_Accuracy )
+
+  local text="MGRS " .. UTILS.tostringMGRS( self:GetMGRS(), MGRS_Accuracy )
   
   return text
 end
@@ -48247,23 +48961,17 @@ function VECTOR:GetSurfaceType()
 end
 
 
---- Get the name of surface type at the vector.
--- 
--- * LAND = 1
--- * SHALLOW_WATER = 2
--- * WATER = 3
--- * ROAD = 4
--- * RUNWAY = 5
--- 
+--- Get the name of the surface type at the vector.
+-- The name is the key in `land.SurfaceType`: `LAND`, `SHALLOW_WATER`, `WATER`, `ROAD` or `RUNWAY`.
 -- @param #VECTOR self
--- @return #string Surface type name
+-- @return #string Surface type name, or `"unknown"` if DCS returns a type not listed in `land.SurfaceType`.
 function VECTOR:GetSurfaceTypeName()
 
   local vec2=self:GetVec2()
   
   local s=land.getSurfaceType(vec2)
   
-  for name,id in land.SurfaceType() do
+  for name,id in pairs(land.SurfaceType) do
     if id==s then
       return name
     end
@@ -48274,22 +48982,24 @@ end
 
 --- Check if a given vector has line of sight with this vector.
 -- @param #VECTOR self
--- @param #VECTOR Vec The other vector.
--- @return #number Surface Type
+-- @param #VECTOR Vec The other vector. Also accepts a DCS#Vec3 or COORDINATE. A DCS#Vec2 uses the terrain height.
+-- @return #boolean True if there is line of sight between the vectors.
 function VECTOR:IsVisible(Vec)
 
-  local vec1=self:GetVec3()
-  
-  local vec2={x=Vec.x, Vec.y, Vec.z}
-  
-  local los=land.isVisible(vec1, vec2)
+  local origin=self:GetVec3()
 
-  return los
+  local target={x=Vec.x, y=Vec.y, z=Vec.z}
+  if Vec.z==nil then
+    -- Place the horizontal Vec2 target at its terrain height.
+    target={x=Vec.x, y=land.getHeight(Vec), z=Vec.y}
+  end
+
+  return land.isVisible(origin, target)
 end
 
---- Get a vector on the closest road.
+--- Get the closest point on a road.
 -- @param #VECTOR self
--- @return #VECTOR Closest vector to a road.
+-- @return #VECTOR Closest point on a road with altitude 0, or nil if DCS returns no point.
 function VECTOR:GetClosestRoad()
 
   local vec2=self:GetVec2()
@@ -48304,9 +49014,9 @@ function VECTOR:GetClosestRoad()
   return road
 end
 
---- Get a vector on the closest railroad.
+--- Get the closest point on a railroad.
 -- @param #VECTOR self
--- @return #VECTOR Closest vector to a railroad.
+-- @return #VECTOR Closest point on a railroad with altitude 0, or nil if DCS returns no point.
 function VECTOR:GetClosestRailroad()
 
   local vec2=self:GetVec2()
@@ -48322,16 +49032,27 @@ function VECTOR:GetClosestRailroad()
 end
 
 
---- Get the path on road from this vector to a given other vector.
+--- Get the path on roads from this vector to a given other vector.
 -- @param #VECTOR self
--- @param #VECTOR Vec The destination vector.
--- @return Core.Pathline#PATHLINE Pathline with points on road.
+-- @param #VECTOR Vec The destination vector. Also accepts a DCS#Vec2, DCS#Vec3 or any MOOSE object with a `GetVec2` method, such as a COORDINATE, ZONE or UNIT.
+-- @return Core.Pathline#PATHLINE Pathline with points on road, or nil if no path is found or the destination has no position.
 function VECTOR:GetPathOnRoad(Vec)
 
   local vec1=self:GetVec2()
-  local vec2=Vec:GetVec2()
-  
-  local vec2points=land.findPathOnRoads("roads", vec1.x , vec1.y, vec2.x, vec2.y)
+
+  local destination
+  if Vec.GetVec2 then
+    -- MOOSE objects such as ZONE, UNIT or COORDINATE.
+    destination=Vec:GetVec2()
+  else
+    -- Plain DCS tables. The east coordinate is z in 3D and y in 2D.
+    destination={x=Vec.x, y=Vec.z or Vec.y}
+  end
+  if destination==nil then
+    return nil
+  end
+
+  local vec2points=land.findPathOnRoads("roads", vec1.x, vec1.y, destination.x, destination.y)
   
   local path=nil  
   if vec2points then    
@@ -48342,37 +49063,40 @@ function VECTOR:GetPathOnRoad(Vec)
 end
 
 
---- Get profile of the land between the two passed points.
+--- Get the terrain profile from this vector to the destination.
 -- @param #VECTOR self
--- @param #VECTOR Vec3 The 3D destination vector. If a 2D vector is passed, `y` is set to the land height.
--- @return Core.Pathline#PATHLINE Pathline with points of the profile.
-function VECTOR:GetProfile(Vec3)
+-- @param DCS#Vec3 Destination The destination as a Vec3 or VECTOR. A DCS#Vec2 uses the terrain height.
+-- @return Core.Pathline#PATHLINE The profile as a pathline, or nil if no profile is available.
+function VECTOR:GetProfile(Destination)
 
-  local vec3=self:GetVec3()
-
-  -- Get profile
-  local vec3s=land.profile(vec3, Vec3)
-
-  local profile=nil
-  if vec3s then
-  
-    profile=PATHLINE:NewFromVec3Array("Profile", vec3s)
-  
+  local origin=self:GetVec3()
+  local target=Destination
+  if Destination.z==nil then
+    -- Place the horizontal Vec2 destination at its terrain height.
+    target={x=Destination.x, y=land.getHeight(Destination), z=Destination.y}
   end
 
-  return profile
+  local points=land.profile(origin, target)
+  if points then
+    return PATHLINE:NewFromVec3Array("Profile", points)
+  end
+
+  return nil
 end
 
---- Returns an intercept point at which a ray drawn from the this vector in the passed normalized direction for a specified distance.
+--- Returns the point where a ray from this vector in the given direction intercepts the terrain within a specified distance.
 -- @param #VECTOR self
--- @param DCS#Vec3 DirectionVector Directional vector.
--- @param #number Distance (Optional) Distance in meters. Default 1000 m.
+-- @param DCS#Vec3 DirectionVector Directional vector of any length. It is normalized before it is passed to DCS and stays unchanged.
+-- @param #number Distance (Optional) Maximum ray length in meters. Default 1000 m.
 -- @return #VECTOR Intercept vector. Can be `nil` if no intercept point is found.
 function VECTOR:GetInterceptPoint(DirectionVector, Distance)
 
   local vec3=self:GetVec3()
 
-  local ip3=land.getIP(vec3, DirectionVector, Distance or 1000) --DCS#Vec3
+  -- DCS expects a normalized direction.
+  local direction=VECTOR:NewFromVec(DirectionVector):Normalize():GetVec3()
+
+  local ip3=land.getIP(vec3, direction, Distance or 1000) --DCS#Vec3
   
   local ipvector=nil
   
@@ -48383,9 +49107,9 @@ function VECTOR:GetInterceptPoint(DirectionVector, Distance)
   return ipvector
 end
 
---- Returns the distance from sea level at this vector.
+--- Returns the land height at the 2D position of this vector.
 -- @param #VECTOR self
--- @return #number Distance above sea leavel in meters.
+-- @return #number Height above mean sea level in meters.
 function VECTOR:GetSurfaceHeight()
 
   local vec2=self:GetVec2()
@@ -48396,10 +49120,10 @@ function VECTOR:GetSurfaceHeight()
 end
 
 
---- Returns the distance from sea level at this vector.
+--- Returns the surface height and the water depth at the 2D position of this vector.
 -- @param #VECTOR self
--- @return #number Heigh above sea leavel in meters.
--- @return #number Depth (positive) at this point in meters.
+-- @return #number Surface height above mean sea level in meters.
+-- @return #number Water depth (positive) at this point in meters.
 function VECTOR:GetSurfaceHeightAndDepth()
 
   local vec2=self:GetVec2()
@@ -48409,9 +49133,9 @@ function VECTOR:GetSurfaceHeightAndDepth()
   return h,d
 end
 
---- Returns a velocity vector of the wind at this vector. Turbolences can be optionally be included.
+--- Returns the wind velocity vector at this vector. Turbulence can optionally be included.
 -- @param #VECTOR self
--- @param #boolean WithTurbulence If `true`, return wind including turbulence.
+-- @param #boolean WithTurbulence (Optional) If `true`, return wind including turbulence.
 -- @return #VECTOR Velocity 3D vector [m/s] the wind is blowing to.
 function VECTOR:GetWindVector(WithTurbulence)
 
@@ -48425,16 +49149,16 @@ function VECTOR:GetWindVector(WithTurbulence)
     wind=atmosphere.getWind(vec3)
   end
   
-  local vector=VECTOR:New(wind)
+  local vector=VECTOR:NewFromVec(wind)
 
   return vector
 end
 
---- Returns a temperature and pressure at this vector.
+--- Returns the temperature and pressure at this vector.
 -- @param #VECTOR self
--- @return #number Temperatur in Kelvin.
+-- @return #number Temperature in Kelvin.
 -- @return #number Pressure in Pascals.
-function VECTOR:GetTemperaturAndPressure()
+function VECTOR:GetTemperatureAndPressure()
 
   local vec3=self:GetVec3()
 
@@ -48443,19 +49167,34 @@ function VECTOR:GetTemperaturAndPressure()
   return t,p
 end
 
+--- Returns the temperature and pressure at this vector.
+-- Kept for compatibility. Use @{#VECTOR.GetTemperatureAndPressure} instead.
+-- @param #VECTOR self
+-- @return #number Temperature in Kelvin.
+-- @return #number Pressure in Pascals.
+function VECTOR:GetTemperaturAndPressure()
+  return self:GetTemperatureAndPressure()
+end
+
+local smokeEffectId=0
+
+local function nextSmokeEffectName(effect, vectorId)
+  smokeEffectId=smokeEffectId+1
+  return string.format("Vector-%s-%d-%d", effect, vectorId, smokeEffectId)
+end
+
 --- Creates a smoke at this vector.
 -- @param #VECTOR self
--- @param #number Color (Optional) Color of the smoke: 0=Green, 1=Red, 2=White, 3=Orange, 4=Blue. Default 0.
--- @param #number Duration (Optional) Duration of the smoke in seconds. Default nil.
--- @return #string Name of the smoke object. Can be used to stop it. 
+-- @param #number Color (Optional) Color of the smoke, see `SMOKECOLOR`: 0=Green, 1=Red, 2=White, 3=Orange, 4=Blue. Default 0.
+-- @param #number Duration (Optional) Duration of the smoke in seconds. Default: no automatic stop.
+-- @return #string Unique name of this smoke effect. Pass it to StopSmoke to stop the effect.
 function VECTOR:Smoke(Color, Duration)
 
   local vec3=self:GetVec3()
   
   Color=Color or 0
 
-  -- Create a name for the smoke object
-  local name=string.format("Vector-Smoke-%d", self.uid)
+  local name=nextSmokeEffectName("Smoke", self.uid)
   
   -- Create smoke at this position
   trigger.action.smoke(vec3, Color, name)
@@ -48482,8 +49221,8 @@ end
 -- @param #VECTOR self
 -- @param #number Preset (Optional) Preset of smoke. Default `BIGSMOKEPRESET.LargeSmokeAndFire`.
 -- @param #number Density (Optional) Density between [0,1]. Default 0.5.
--- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
--- @return #string Name of the smoke. Can be used to stop it. 
+-- @param #number Duration (Optional) Duration of the smoke and fire in seconds. Default: no automatic stop.
+-- @return #string Unique name of this smoke and fire effect. Pass it to StopSmoke to stop the effect.
 function VECTOR:SmokeAndFire(Preset, Density, Duration)
 
   Preset=Preset or BIGSMOKEPRESET.LargeSmokeAndFire
@@ -48491,8 +49230,7 @@ function VECTOR:SmokeAndFire(Preset, Density, Duration)
 
   local vec3=self:GetVec3()
   
-  -- Get a name of this smoke & fire object
-  local name=string.format("Vector-Fire-%d", self.uid)
+  local name=nextSmokeEffectName("Fire", self.uid)
 
   trigger.action.effectSmokeBig(vec3, Preset, Density, name)
   
@@ -48505,8 +49243,8 @@ end
 
 --- Stop smoke or fire effect.
 -- @param #VECTOR self
--- @param #string Name Name of the smoke object.
--- @param #number Delay Delay in seconds before the smoke is stopped.
+-- @param #string Name Name of the effect as returned by @{#VECTOR.Smoke} or @{#VECTOR.SmokeAndFire}.
+-- @param #number Delay (Optional) Delay in seconds before the effect is stopped. Default: stop immediately.
 -- @return #VECTOR self
 function VECTOR:StopSmoke(Name, Delay)
 
@@ -48524,10 +49262,10 @@ function VECTOR:StopSmoke(Name, Delay)
 end
 
 
---- Creates an illumination bomb at the specified point.
+--- Creates an illumination bomb at this vector.
 -- @param #VECTOR self
 -- @param #number Power (Optional) The power in Candela (cd). Should be between 1 and 1000000. Default 1000 cd.
--- @param #number Altitude (Optional) Altitude [m] at which the illumination bomb is created.
+-- @param #number Altitude (Optional) Altitude [m] at which the illumination bomb is created. Default is the altitude of this vector.
 -- @return #VECTOR self
 function VECTOR:IlluminationBomb(Power, Altitude)
 
@@ -48543,7 +49281,7 @@ function VECTOR:IlluminationBomb(Power, Altitude)
   return self
 end
 
---- Creates an explosion at a given point at the specified power.
+--- Creates an explosion at this vector with the specified power.
 -- @param #VECTOR self
 -- @param #number Power (Optional) The power in kg TNT. Default 100 kg.
 -- @return #VECTOR self
@@ -48556,9 +49294,9 @@ function VECTOR:Explosion(Power)
   return self
 end
 
---- Creates a signal flare at the given point in the specified color. The flare will be launched in the direction of the azimuth angle.
+--- Creates a signal flare at this vector in the specified color. The flare will be launched in the direction of the azimuth angle.
 -- @param #VECTOR self
--- @param #number Color (Optional) Color of flare. Default Green.
+-- @param #number Color (Optional) Color of the flare, see `FLARECOLOR`: 0=Green, 1=Red, 2=White, 3=Yellow. Default 0.
 -- @param #number Azimuth (Optional) Azimuth angle in degrees. Default 0.
 -- @return #VECTOR self
 function VECTOR:Flare(Color, Azimuth)
@@ -48571,9 +49309,10 @@ function VECTOR:Flare(Color, Azimuth)
 end
 
 
---- Creates a arrow from this VECTOR to another vector on the F10 map.
+--- Creates an arrow on the F10 map from this vector to the given vector.
+-- DCS draws the arrowhead at the first point passed to `trigger.action.arrowToAll`, so the given vector is passed first, as in @{Core.Point#COORDINATE.ArrowToAll}.
 -- @param #VECTOR self
--- @param #VECTOR Vector The vector defining the endpoint.
+-- @param #VECTOR Vector The vector the arrow points to.
 -- @param #number Coalition (Optional) Coalition Id: -1=All, 0=Neutral, 1=Red, 2=Blue. Default -1.
 -- @param #table Color (Optional) RGB color with alpha {r, g, b, alpha}. Default {1, 0, 0, 0.7}.
 -- @param #table FillColor (Optional) RGB color with alpha {r, g, b, alpha}. Default {1, 0, 0, 0.5}.
@@ -48601,28 +49340,30 @@ end
 
 --- Create mark on F10 map.
 -- @param #VECTOR self
--- @param #string MarkText Free format text that shows the marking clarification.
+-- @param #string MarkText Free format text of the mark.
 -- @param #number Recipient (Optional) Recipient of the mark: -1=All (default), 0=Neutral, 1=Red, 2=Blue. Can also be a `GROUP` object.
 -- @param #boolean ReadOnly (Optional) Mark is readonly and cannot be removed by users. Default false.
--- @return #number Mark ID.
+-- @return #number Mark ID, or nil if the recipient is unknown.
 function VECTOR:Mark(MarkText, Recipient, ReadOnly)
 
   Recipient=Recipient or -1
 
   if type(Recipient)=="number" then
-  
+
+    local sides={[0]=coalition.side.NEUTRAL, [1]=coalition.side.RED, [2]=coalition.side.BLUE}
+    if Recipient~=-1 and sides[Recipient]==nil then
+      env.error(string.format("VECTOR.Mark: Unknown recipient %s. Expected -1, 0, 1, 2 or a GROUP.", tostring(Recipient)))
+      return nil
+    end
+
     local MarkID = UTILS.GetMarkID()
-  
+
     if Recipient==-1 then
       trigger.action.markToAll(MarkID, MarkText, self:GetVec3(), ReadOnly, "")
-    elseif Recipient==0 then
-      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), coalition.side.NEUTRAL, ReadOnly, "")
-    elseif Recipient==1 then
-      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), coalition.side.RED, ReadOnly, "")
-    elseif Recipient==2 then
-      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), coalition.side.BLUE, ReadOnly, "")
+    else
+      trigger.action.markToCoalition(MarkID, MarkText, self:GetVec3(), sides[Recipient], ReadOnly, "")
     end
-  
+
     return MarkID
       
   elseif type(Recipient)=="table" then
@@ -48679,10 +49420,11 @@ function VECTOR.__sub(a,b)
 end
 
 
---- Meta function to multiplicate vector by another vector or a scalar.
+--- Meta function to multiply a vector by a scalar or, component by component, by another vector.
+-- This is not the dot product, see @{#VECTOR.Dot}.
 -- @param #VECTOR a Vector a. Can also be a #number.
 -- @param #VECTOR b Vector b. Can also be a #number.
--- @return #VECTOR Returns a new VECTOR c with c[i]=a[i]*b[i] for i=x,y,z.
+-- @return #VECTOR Returns a new VECTOR c with c[i]=s*v[i] for a scalar or c[i]=a[i]*b[i] for two vectors, for i=x,y,z.
 function VECTOR.__mul(a, b)
 
   local c=nil --#VECTOR
@@ -48719,6 +49461,7 @@ end
 
 --- Meta function to make vectors negative.
 -- @param #VECTOR v Vector v.
+-- @return #VECTOR Returns a new VECTOR c with c[i]=-v[i] for i=x,y,z.
 function VECTOR.__unm(v)
   local c=VECTOR:New(-v.x, -v.y, -v.z)
   return c
@@ -48727,7 +49470,7 @@ end
 --- Meta function to check if two vectors are equal.
 -- @param #VECTOR a Vector a.
 -- @param #VECTOR b Vector b.
--- @return #boolean If `true`, both vectors are equal
+-- @return #boolean If `true`, all components are exactly equal. Use @{#VECTOR.GetDistance} with a tolerance for computed positions.
 function VECTOR.__eq(a, b)
   return a.x==b.x and a.y==b.y and a.z==b.z
 end
@@ -75547,7 +76290,7 @@ function SEAD:New( SEADGroupPrefixes, Padding )
   self:AddTransition("*",             "ManageEvasion",                "*")
   self:AddTransition("*",             "CalculateHitZone",             "*")
   
-  self:I("*** SEAD - Started Version 0.5.0")
+  self:I("*** SEAD - Started Version 0.5.1")
   return self
 end
 
@@ -75667,7 +76410,61 @@ function SEAD:_GetDistance(_point1, _point2)
   end
 end
 
---- (Internal) Calculate hit zone of an AGM-88
+--- [INTERNAL] Predict the impact range of an ARM/glide weapon fired without target data. Shared with SHORAD.
+-- AGM-88 (default) and AGM-45: ballistic estimate, corrected by height and **capped at the maximum range** of the weapon
+-- (before, the AGM-45 with 12km max range was predicted at ~37km from 5000m). AGM-154: glide, range = height x GlideRatio, capped.
+-- @param #string WeaponName DCS weapon type name.
+-- @param #number Height Release height in meters.
+-- @param #number GlideRatio (Optional) Glide ratio for AGM-154, defaults to SEAD.GlideRatio.
+-- @return #number Ropt Predicted range in meters.
+-- @return #number Velocity Weapon velocity in m/s.
+-- @return #number ZoneRadius Radius of the search zones around the predicted points, 20km or half the max range for short range weapons.
+function SEAD.PredictHitRange(WeaponName,Height,GlideRatio)
+  local name = WeaponName or ""
+  local wpndata = SEAD.HarmData["AGM_88"]
+  local isglide = false
+  if string.find(name,"AGM_154",1,true) then
+    wpndata = SEAD.HarmData["AGM_154"]
+    isglide = true
+  elseif string.find(name,"AGM_45",1,true) then -- was "45", i.e. any name containing 45
+    wpndata = SEAD.HarmData["AGM_45"]
+  end
+  local mheight = Height or 0
+  local maxrange = wpndata[1] * 1000
+  local mveloc = math.floor(wpndata[2] * 340.29)
+  local Ropt
+  if isglide then
+    -- Glide weapon (JSOW): no ballistic flight path, range roughly proportional to release height.
+    Ropt = mheight * (GlideRatio or SEAD.GlideRatio)
+  else
+    local c1 = (2*mheight*9.81)/(mveloc^2)
+    local c2 = (mveloc^2) / 9.81
+    Ropt = c2 * math.sqrt(c1+1)
+    if mheight <= 5000 then
+      Ropt = Ropt * 0.72
+    elseif mheight <= 7500 then
+      Ropt = Ropt * 0.82
+    elseif mheight <= 10000 then
+      Ropt = Ropt * 0.87
+    elseif mheight <= 12500 then
+      Ropt = Ropt * 0.98
+    end
+  end
+  Ropt = math.min(Ropt, maxrange)
+  local zoneradius = math.min(20000, maxrange * 0.5)
+  return Ropt, mveloc, zoneradius
+end
+
+--- [INTERNAL] Delay in seconds before the hit zone of a weapon without target data is calculated. The weapon needs some time to
+-- settle on its course; the AGM-45 (12km, ~18s flight time) was already gone after the former fixed 20 seconds.
+-- @param #string WeaponName DCS weapon type name.
+-- @return #number Delay in seconds.
+function SEAD.HitZoneDelay(WeaponName)
+  if string.find(WeaponName or "","AGM_45",1,true) then return 3 end
+  return 20
+end
+
+--- (Internal) Calculate hit zone of an AGM-88, AGM-45 or AGM-154 fired without target data
 -- @param #SEAD self
 -- @param #table SEADWeapon DCS.Weapon object
 -- @param Core.Point#COORDINATE pos0 Position of the plane when it fired
@@ -75690,46 +76487,19 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
     end   
     wph=math.deg(wph)
     
-    -- velocity
-    local wpndata = SEAD.HarmData["AGM_88"]
-    local isglide = false
-    if string.find(SEADWeaponName,"154",1,true) then
-      wpndata = SEAD.HarmData["AGM_154"]
-      isglide = true
-    end
-    if string.find(SEADWeaponName,"45",1,true) then
-      wpndata = SEAD.HarmData["AGM_45"]
-    end
-    local mveloc = math.floor(wpndata[2] * 340.29)
-    local Ropt
-    if isglide then
-      -- Glide weapon (JSOW): no ballistic flight path, range roughly proportional to release height, capped by max range.
-      Ropt = math.min(mheight * self.GlideRatio, wpndata[1] * 1000)
-    else
-      local c1 = (2*mheight*9.81)/(mveloc^2)
-      local c2 = (mveloc^2) / 9.81
-      Ropt = c2 * math.sqrt(c1+1)
-      if height <= 5000 then
-        Ropt = Ropt * 0.72
-      elseif height <= 7500 then
-        Ropt = Ropt * 0.82
-      elseif height <= 10000 then
-        Ropt = Ropt * 0.87
-      elseif height <= 12500 then
-        Ropt = Ropt * 0.98
-      end
-    end
+    -- predicted range (capped at max range), velocity, search zone radius
+    local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
     local WeaponWrapper = WEAPON:New(SEADWeapon)
     -- look at a couple of zones across the trajectory - only ahead of the launch point
     for n=1,3 do
-      local dist = Ropt - ((n-1)*20000)
+      local dist = Ropt - ((n-1)*zoneradius)
       local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
       if predpos then
 
-        local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000,true)
-        
+        local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
+
         if self.debug then
-          predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%ddeg | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
+          predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
           targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
         end  
         
@@ -75741,7 +76511,8 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
           if tgtgrp and tgtgrp:IsAlive() then
             _targetgroup = tgtgrp
             _targetgroupname = tgtgrp:GetName() -- group name
-            _targetskill = tgtgrp:GetUnit(1):GetSkill()
+            local unit = tgtgrp:GetFirstUnitAlive() -- unit #1 can be dead
+            _targetskill = unit and unit:GetSkill() or "Random"
             self:T("*** Found Target = ".. _targetgroupname)
             self:ManageEvasion(_targetskill,_targetgroup,pos0,SEADWeaponName,SEADGroup, 20, WeaponWrapper)
           end
@@ -76071,7 +76842,7 @@ function SEAD:HandleEventShot( EventData )
         self:T("**** Tracking AGM-45/88/154 with no target data.")
         local pos0 = SEADPlane:GetCoordinate()
         local fheight = SEADPlane:GetHeight()
-        self:__CalculateHitZone(20,SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
+        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
       end
       return self
     end
@@ -77629,7 +78400,7 @@ function ATC_GROUND:_AirbaseMonitor()
               if IsOnGround then
                 local Taxi = Client:GetState( self, "Taxi" )
                 self:T( Taxi )
-                if Taxi == false then
+                if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
                                   Velocity:ToString() , 20, "ATC" )
@@ -78090,7 +78861,7 @@ function ATC_GROUND_UNIVERSAL:_AirbaseMonitor()
               if IsOnGround then
                 
                 self:T( Taxi )
-                if Taxi == false then
+                if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
                                   Velocity:ToString() , 20, "ATC" )
@@ -93804,10 +94575,10 @@ function RANGE:_AddF10Commands( _unitName )
         local _StrPits = MENU_GROUP_COMMAND:New( group, "Strafe Pits", _infoPath, self._DisplayStrafePits, self, _unitName ):Refresh()
       end
     else
-      self:E( self.lid .. "Could not find group or group ID in AddF10Menu() function. Unit name: " .. _unitName or "N/A")
+      self:E( self.lid .. "Could not find group or group ID in AddF10Menu() function. Unit name: " .. tostring(_unitName or "N/A"))
     end
   else
-    self:E( self.lid .. "Player unit does not exist in AddF10Menu() function. Unit name: " .. _unitName or "N/A")
+    self:E( self.lid .. "Player unit does not exist in AddF10Menu() function. Unit name: " .. tostring(_unitName or "N/A"))
   end
 
 end
@@ -100132,18 +100903,17 @@ function ARTY:_Markertext(text)
       local _flon = "%d+:%d+:%d+%s*[W,E]"
       local _lat=keyphrase:match(_flat)
       local _lon=keyphrase:match(_flon)
-      self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS", _lat,_lon))
+      self:T2(self.lid..string.format("Key LLDMS: lat=%s, long=%s  format=DMS", tostring(_lat), tostring(_lon)))
 
       if _lat and _lon then
 
         -- Convert DMS string to DD numbers format.
-        local _latitude, _longitude=self:_LLDMS2DD(_lat, _lon)
+        local _latitude=UTILS.LLDMSstringToDD(_lat)
+        local _longitude=UTILS.LLDMSstringToDD(_lon)
         self:T2(self.lid..string.format("Key LLDMS: lat=%.3f, long=%.3f  format=DD", _latitude,_longitude))
 
         -- Convert LL to coordinate object.
-        if _latitude and _longitude then
-          assignment.coord=COORDINATE:NewFromLLDD(_latitude,_longitude)
-        end
+        assignment.coord=COORDINATE:NewFromLLDD(_latitude,_longitude)
 
       end
     end
@@ -100956,66 +101726,6 @@ function ARTY:_MoveInfo(move)
   self:F3(move)
   local _clock=self:_SecondsToClock(move.time)
   return string.format("%s: time=%s, speed=%d, onroad=%s, cancel=%s", move.name, _clock, move.speed, tostring(move.onroad), tostring(move.cancel))
-end
-
---- Convert Latitude and Lontigude from DMS to DD.
--- @param #ARTY self
--- @param #string l1 Latitude or longitude as string in the format DD:MM:SS N/S/W/E
--- @param #string l2 Latitude or longitude as string in the format DD:MM:SS N/S/W/E
--- @return #number Latitude in decimal degree format.
--- @return #number Longitude in decimal degree format.
-function ARTY:_LLDMS2DD(l1,l2)
-  self:F2(l1,l2)
-
-  -- Make an array of lat and long.
-  local _latlong={l1,l2}
-
-  local _latitude=nil
-  local _longitude=nil
-
-  for _,ll in pairs(_latlong) do
-
-    -- Format is expected as "DD:MM:SS" or "D:M:S".
-    local _format = "%d+:%d+:%d+"
-    local _ldms=ll:match(_format)
-
-    if _ldms then
-
-      -- Split DMS to degrees, minutes and seconds.
-      local _dms=self:_split(_ldms, ":")
-      local _deg=tonumber(_dms[1])
-      local _min=tonumber(_dms[2])
-      local _sec=tonumber(_dms[3])
-
-      -- Convert DMS to DD.
-      local function DMS2DD(d,m,s)
-       return d+m/60+s/3600
-      end
-
-      -- Detect with hemisphere is meant.
-      if ll:match("N") then
-        _latitude=DMS2DD(_deg,_min,_sec)
-      elseif ll:match("S") then
-        _latitude=-DMS2DD(_deg,_min,_sec)
-      elseif ll:match("W") then
-        _longitude=-DMS2DD(_deg,_min,_sec)
-      elseif ll:match("E") then
-        _longitude=DMS2DD(_deg,_min,_sec)
-      end
-
-      -- Debug text.
-      local text=string.format("DMS %02d Deg %02d min %02d sec",_deg,_min,_sec)
-      self:T2(self.lid..text)
-
-    end
-  end
-
-  -- Debug text.
-  local text=string.format("\nLatitude  %s", tostring(_latitude))
-  text=text..string.format("\nLongitude %s", tostring(_longitude))
-  self:T2(self.lid..text)
-
-  return _latitude,_longitude
 end
 
 --- Convert time in seconds to hours, minutes and seconds.
@@ -120409,13 +121119,13 @@ end
 -- 
 -- ===
 -- 
--- ### Author : **applevangelist **
--- 
+-- ### Author : **applevangelist**
+--
 -- @module Functional.Shorad
 -- @image Functional.Shorad.jpg
 --
 -- Date: Nov 2021
--- Last Update: Jan 2026
+-- Last Update: Dec 2026
 
 -------------------------------------------------------------------------
 --- **SHORAD** class, extends Core.Base#BASE
@@ -120443,8 +121153,11 @@ end
 -- @field #number maxscootdist Max distance of the next zone
 -- @field #boolean scootrandomcoord If true, use a random coordinate in the zone and not the center
 -- @field #string scootformation Formation to take for scooting, e.g. "Vee" or "Cone" 
--- @field #boolean SmokeDecoy = false,
--- @field #number SmokeDecoyColor = SMOKECOLOR.White  
+-- @field #boolean SmokeDecoy Throw smoke decoys when activated, default false.
+-- @field #number SmokeDecoyColor Smoke color, default SMOKECOLOR.White.
+-- @field #number StaticTargetRadius Weapons targeting a static count as shot at the nearest SAM/SHORAD group within this radius (m), default 3000.
+-- @field #number GlideRatio AGM-154 without target data: assumed range = release height x this ratio, default 10.
+-- @field #string version Version string.
 -- @extends Core.Base#BASE
 
 
@@ -120486,10 +121199,27 @@ end
 --  * myshorad:SetActiveTimer(seconds)
 --  * myshorad:SetDefenseRadius(meters)
 --  * myshorad:AddScootZones(ZoneSet,Number,Random,Formation)
+--  * myshorad:SetUsingEmOnOff(switch)
+--
+-- ## How it works
+--
+--  * At start, all SHORAD groups go to sleep: emissions off (alarm state red), or alarm state green with `SetUsingEmOnOff(false)`.
+--  * An enemy HARM or AG missile (detected with a probability between `DefenseLowProb` and `DefenseHighProb`) aimed at a protected SAM or a
+--    SHORAD group wakes up all SHORAD groups within `Radius` around the target for `ActiveTimer` seconds (randomized 75-100%).
+--    Further wake-up calls restart this timer. AGM-88, AGM-45 and AGM-154 shots without target data (e.g. range known mode) are
+--    handled with a predicted hit zone, same calculation as @{Functional.Sead#SEAD}.
+--  * A SHORAD group that is itself the target evades (goes dark and relocates) **only** if a callback object (e.g. MANTIS via `AddCallBack()`)
+--    allows the suppression; without a callback it wakes up and fights. Groups without a working radar (MANTIS ammo data) never evade.
+--  * A weapon aimed at a static object counts as shot at the nearest SAM/SHORAD group within `StaticTargetRadius` (3000m).
+--  * Sleeping or evading groups have the group property `SHORAD_ACTIVE` = false, awake groups true (used by SEAD and MANTIS).
+--  * Groups spawned after `New()` are not put to sleep automatically.
 --
 -- @field #SHORAD
 SHORAD = {
   ClassName = "SHORAD",
+  version = "0.3.7",
+  StaticTargetRadius = 3000, -- a weapon targeting a static object is treated as shot at the nearest SAM/SHORAD group within this radius (m), same as SEAD
+  GlideRatio = 10, -- AGM-154 without target data: assumed range = release height x this ratio, same as SEAD
   name = "MyShorad",
   debug = false,
   Prefixes = "",
@@ -120560,19 +121290,24 @@ do
   -- @param #string Coalition Coalition, i.e. "blue", "red", or "neutral"
   -- @param #boolean UseEmOnOff Use Emissions On/Off rather than Alarm State Red/Green (default: use Emissions switch)
   -- @param #boolean SmokeDecoy (Optional) Throw smoke decoy when getting activated. Defaults to false.
-  -- @param #number SmokeDecoyColor (Optional) SMOLECOLOR to use. Defaults to SMOLECOLOR.White
+  -- @param #number SmokeDecoyColor (Optional) SMOKECOLOR to use. Defaults to SMOKECOLOR.White
   -- @return #SHORAD self
-  function SHORAD:New(Name, ShoradPrefix, Samset, Radius, ActiveTimer, Coalition, UseEmOnOff, SmokeDecoy, SmokeDecoyColor) 
+  function SHORAD:New(Name, ShoradPrefix, Samset, Radius, ActiveTimer, Coalition, UseEmOnOff, SmokeDecoy, SmokeDecoyColor)
     local self = BASE:Inherit( self, FSM:New() )
     self:T({Name, ShoradPrefix, Samset, Radius, ActiveTimer, Coalition})
-    
+
+    -- Defaults first: before, the set was built with nil prefix/coalition, i.e. it contained ALL ground groups of all coalitions,
+    -- and their emissions were switched off by _InitState().
+    if type(Coalition) == "number" then Coalition = UTILS.GetCoalitionName(Coalition) end
+    Coalition = string.lower(Coalition or "blue") -- "Red" did not match the lower case names in _CheckCoalition()
+    ShoradPrefix = ShoradPrefix or "SAM SHORAD"
+
     local GroupSet = SET_GROUP:New():FilterPrefixes(ShoradPrefix):FilterCoalitions(Coalition):FilterCategoryGround():FilterStart()
 
     self.name = Name or "MyShorad"
-    self.Prefixes = ShoradPrefix or "SAM SHORAD"
+    self.Prefixes = ShoradPrefix
     self.Radius = Radius or 20000
-    if type(Coalition) == "number" then Coalition = string.lower(UTILS.GetCoalitionName(Coalition)) end
-    self.Coalition = Coalition or "blue"
+    self.Coalition = Coalition
     self.Samset = Samset or GroupSet
     self.ActiveTimer = ActiveTimer or 600
     self.ActiveGroups = {}
@@ -120590,7 +121325,7 @@ do
       self.SmokeDecoyColor = SmokeDecoyColor or SMOKECOLOR.White
     end
     
-    self:I("*** SHORAD - Started Version 0.3.6")
+    self:I("*** SHORAD - Started Version "..SHORAD.version)
     -- Set the string id for output to DCS.log file.
     self.lid=string.format("SHORAD %s | ", self.name)
     self:_InitState()
@@ -120684,23 +121419,22 @@ do
   
   --- Switch defense for HARMs
   -- @param #SHORAD self
-  -- @param #boolean onoff
-  -- @return #SHORAD self 
+  -- @param #boolean onoff (Optional) false switches the defense off, defaults to true.
+  -- @return #SHORAD self
   function SHORAD:SwitchHARMDefense(onoff)
     self:T( { onoff } )
-    local onoff = onoff or true
-    self.DefendHarms = onoff
+    -- was `onoff or true`, i.e. false became true and the defense could not be switched off
+    self.DefendHarms = (onoff ~= false)
     return self
   end
-  
+
   --- Switch defense for AGMs
   -- @param #SHORAD self
-  -- @param #boolean onoff
-  -- @return #SHORAD self 
+  -- @param #boolean onoff (Optional) false switches the defense off, defaults to true.
+  -- @return #SHORAD self
   function SHORAD:SwitchAGMDefense(onoff)
     self:T( { onoff } )
-    local onoff = onoff or true
-    self.DefendMavs = onoff
+    self.DefendMavs = (onoff ~= false)
     return self
   end
   
@@ -120752,13 +121486,22 @@ do
     return self
   end
   
-  --- Set using Emission on/off instead of changing alarm state
+  --- Set using Emission on/off instead of changing alarm state. Re-initializes all (sleeping) SHORAD groups.
   -- @param #SHORAD self
-  -- @param #boolean switch Decide if we are changing alarm state or AI state
-  -- @return #SHORAD self 
+  -- @param #boolean switch If true, use emission on/off (alarm state stays red), else alarm state red/green.
+  -- @return #SHORAD self
   function SHORAD:SetUsingEmOnOff(switch)
   self:T(self.lid .. " SetUsingEmOnOff")
-    self.UseEmOnOff = switch or false
+    local new = switch or false
+    if new ~= self.UseEmOnOff then
+      self.UseEmOnOff = new
+      -- Before, groups initialized with emission OFF stayed silent forever after switching to alarm state mode
+      -- (WakeUp then only sets alarm red, it does not switch emissions on).
+      for _,_group in pairs(self.Groupset:GetAliveSet()) do
+        if new == false then _group:EnableEmission(true) end
+      end
+      self:_InitState()
+    end
     return self
   end
   
@@ -120823,18 +121566,9 @@ do
   -- @return #boolean Returns true for a match, else false
   function SHORAD:_CheckShotAtShorad(TargetGroupName)
     self:T(self.lid .. " _CheckShotAtShorad")
-    local tgtgrp = TargetGroupName
-    local shorad = self.Groupset
-    local shoradset = shorad:GetAliveSet() --#table
-    local returnname = false
-    --local TDiff = 1
-    for _,_groups in pairs (shoradset) do
-      local groupname = _groups:GetName()
-      if string.find(groupname, tgtgrp, 1, true) then
-        returnname = true
-      end
-    end
-    return returnname  
+    -- Exact name match. Before: substring match, i.e. a target "SAM-1" also matched a SHORAD group "SAM-1 SHORAD".
+    local grp = self.Groupset:FindGroup(TargetGroupName)
+    return (grp ~= nil and grp:IsAlive()) and true or false
   end
   
   --- Check if the missile is aimed at a SAM site
@@ -120843,20 +121577,9 @@ do
   -- @return #boolean Returns true for a match, else false
   function SHORAD:_CheckShotAtSams(TargetGroupName)
     self:T(self.lid .. " _CheckShotAtSams")
-    local tgtgrp = TargetGroupName
-    local shorad = self.Samset
-    --local shoradset = shorad:GetAliveSet() --#table
-    local shoradset = shorad:GetSet() --#table
-    local returnname = false
-    for _,_groups in pairs (shoradset) do
-      local groupname = _groups:GetName()
-      if string.find(groupname, tgtgrp, 1, true) then
-        if _groups:IsSAM() then
-          returnname = true
-        end
-      end
-    end
-    return returnname
+    -- Exact name match, see _CheckShotAtShorad()
+    local grp = self.Samset:FindGroup(TargetGroupName)
+    return (grp ~= nil and grp:IsSAM()) and true or false
   end
   
   --- Set an object to call back when going evasive.
@@ -120883,11 +121606,12 @@ do
           if unit and unit:IsAlive() then
             local coordinate = unit:GetCoordinate()
             if coordinate then
+              -- Duration/Name were undefined globals (nil), now explicit: default duration, no name
               coordinate:SwitchSmokeOffsetOn()
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,1,20)
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,180,20)
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,270,20)
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,90,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,1,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,180,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,270,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,90,20)
             end
           end
         end
@@ -120933,12 +121657,21 @@ do
     --self:T({TargetGroup, Radius, ActiveTimer, TargetCat})
     
     local TDiff = 4
-    
+
+    -- stop a running sleep timer of a group
+    local function StopTimer(groupname)
+      local active = self.ActiveGroups[groupname]
+      if active and active.Timer then
+        active.Timer:Stop()
+      end
+      self.ActiveGroups[groupname] = nil
+    end
+
     -- local function to switch off shorad again
     local function SleepShorad(group)
       if group and group:IsAlive() then
         local groupname = group:GetName()
-        self.ActiveGroups[groupname] = nil
+        self.ActiveGroups[groupname] = nil -- called by its own timer, no need to stop it
         if self.UseEmOnOff then
           group:EnableEmission(false)
         else
@@ -120970,17 +121703,19 @@ do
       _group:OptionAlarmStateRed()
       _group:SetProperty("SHORAD_ACTIVE",true)
       self:_SmokeUnits(_group)
-      if self.ActiveGroups[groupname] == nil then -- no timer yet for this group
-        self.ActiveGroups[groupname] = { Timing = ActiveTimer }
-        local endtime = timer.getTime() + (ActiveTimer * math.random(75,100) / 100 ) -- randomize wakeup a bit
-        self.ActiveGroups[groupname].Timer = TIMER:New(SleepShorad,_group):Start(endtime)
-        --Shoot and Scoot
-        if self.shootandscoot then
-          self:__ShootAndScoot(TDiff,_group)
-          TDiff=TDiff+1
-        end
+      local firstwake = (self.ActiveGroups[groupname] == nil)
+      -- (Re-)start the sleep timer. Before, a wake-up call for an active group did not extend its timer, i.e. under continued
+      -- attack (or MANTIS wake-up calls every cycle) the group went to sleep after the first ActiveTimer anyway.
+      -- Note: TIMER:Start() takes a delay in seconds - the old code passed timer.getTime() + ActiveTimer, i.e. the absolute mission time.
+      StopTimer(groupname)
+      local ontime = ActiveTimer * math.random(75,100) / 100 -- randomize sleep time a bit
+      self.ActiveGroups[groupname] = { Timing = ActiveTimer, Timer = TIMER:New(SleepShorad,_group):Start(ontime) }
+      --Shoot and Scoot, only on the first wake-up
+      if firstwake and self.shootandscoot then
+        self:__ShootAndScoot(TDiff,_group)
+        TDiff=TDiff+1
       end
-    end   
+    end
     
     local function EvadeShorad(_group)
       if _group and _group:IsAlive() then
@@ -120991,7 +121726,10 @@ do
           _group:EnableEmission(false)
         end
         _group:OptionAlarmStateGreen()
-        self.ActiveGroups[groupname] = nil
+        -- Back to the sleeping state. Before, the sleep timer kept running (it later switched the group off in the middle of a
+        -- new wake-up) and SHORAD_ACTIVE stayed true, so MANTIS treated the group as active SHORAD and never managed it again.
+        StopTimer(groupname)
+        _group:SetProperty("SHORAD_ACTIVE",false)
         local text = string.format("Shot at SHORAD %s! Evading!", groupname)
         self:T(text)
         local m = MESSAGE:New(text,10,"SHORAD"):ToAllIf(self.debug)
@@ -121008,16 +121746,23 @@ do
     local targetcat = TargetCat or Object.Category.UNIT
     local targetgroup = TargetGroup
     local targetvec2 = nil
+    -- Unknown or dead targets crashed here before (nil:GetVec2()).
     if targetcat == Object.Category.UNIT then
-      targetvec2 = GROUP:FindByName(targetgroup):GetVec2()
+      local grp = GROUP:FindByName(targetgroup)
+      targetvec2 = grp and grp:GetVec2() or nil
     elseif targetcat == Object.Category.STATIC then
-      targetvec2 = STATIC:FindByName(targetgroup,false):GetVec2()
+      local static = STATIC:FindByName(targetgroup,false)
+      targetvec2 = static and static:GetVec2() or nil
     else
-      local samset = self.Samset
-      local sam = samset:GetRandom()
-      targetvec2 = sam:GetVec2()
+      local sam = self.Samset:GetRandom()
+      targetvec2 = sam and sam:GetVec2() or nil
     end
-    local targetzone = ZONE_RADIUS:New("Shorad",targetvec2,Radius)  -- create a defense zone to check
+    if not targetvec2 then
+      self:T(self.lid.."WakeUpShorad - no position for target "..tostring(targetgroup))
+      return self
+    end
+    local targetzone = ZONE_RADIUS:New("Shorad",targetvec2,Radius or self.Radius,true)  -- create a defense zone to check, not registered in the database
+    ActiveTimer = ActiveTimer or self.ActiveTimer
     local groupset = self.Groupset --Core.Set#SET_GROUP
     local shoradset = groupset:GetAliveSet() --#table
     
@@ -121040,8 +121785,10 @@ do
           end
           if allow == true then
             if TargetedShot and ammo then
-              local targetskill = _group:GetUnit(1):GetSkill()
-              if targetskill == "Random" then
+              -- unit #1 can be dead (crash), skill can be unknown (crash on SEAD.TargetSkill[nil])
+              local unit = _group:GetFirstUnitAlive()
+              local targetskill = unit and unit:GetSkill() or "Random"
+              if targetskill == "Random" or SEAD.TargetSkill[targetskill] == nil then
                 local skills = { "Average", "Good", "High", "Excellent" }
                 targetskill = skills[math.random(1,4)]
               end
@@ -121061,72 +121808,61 @@ do
     return self
   end
   
-  --- (Internal) Calculate hit zone of an AGM-88
+  --- (Internal) Calculate hit zone of an AGM-88, AGM-45 or AGM-154 fired without target data. Uses the same prediction as SEAD.
   -- @param #SHORAD self
   -- @param #table SEADWeapon DCS.Weapon object
   -- @param Core.Point#COORDINATE pos0 Position of the plane when it fired
   -- @param #number height Height when the missile was fired
   -- @param Wrapper.Group#GROUP SEADGroup Attacker group
-  -- @return #SHORAD self 
-  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup)
-    self:T("**** Calculating hit zone")
-    if SEADWeapon and SEADWeapon:isExist() then
-      --local pos = SEADWeapon:getPoint()
-      
+  -- @param #string SEADWeaponName (Optional) Weapon type name, defaults to AGM-88 data.
+  -- @return #SHORAD self
+  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName)
+    self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
+    if SEADWeapon and SEADWeapon:isExist() and pos0 and height then
+
       -- postion and height
       local position = SEADWeapon:getPosition()
       local mheight = height
       -- heading
-      local wph = math.atan2(position.x.z, position.x.x)      
+      local wph = math.atan2(position.x.z, position.x.x)
       if wph < 0 then
         wph=wph+2*math.pi
-      end   
-      wph=math.deg(wph)
-      
-      -- velocity
-      local wpndata = SEAD.HarmData["AGM_88"]
-      local mveloc = math.floor(wpndata[2] * 340.29)
-      local c1 = (2*mheight*9.81)/(mveloc^2)
-      local c2 = (mveloc^2) / 9.81
-      local Ropt = c2 * math.sqrt(c1+1) 
-      if height <= 5000 then
-        Ropt = Ropt * 0.72
-      elseif height <= 7500 then
-        Ropt = Ropt * 0.82  
-      elseif height <= 10000 then
-        Ropt = Ropt * 0.87
-      elseif height <= 12500 then
-        Ropt = Ropt * 0.98
       end
-      
-      -- look at a couple of zones across the trajectory
+      wph=math.deg(wph)
+
+      -- Predicted range, velocity and zone radius - shared with SEAD. Before: always AGM-88 data and no cap at the max range.
+      local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
+
+      -- look at a couple of zones across the trajectory, only ahead of the launch point
+      -- Before: the nearest SHORAD to a RANDOM point in the zone was taken, without checking that it is inside the zone at all,
+      -- i.e. a SHORAD 200km away could be "shot at". The same group could also be triggered up to three times.
+      local done = {}
       for n=1,3 do
-        local dist = Ropt - ((n-1)*20000)
-        local predpos= pos0:Translate(dist,wph)
+        local dist = Ropt - ((n-1)*zoneradius)
+        local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
         if predpos then
-    
-          local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000)
-          
+
           if self.debug then
-            predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%ddeg | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
+            local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
+            predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
             targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
-          end  
-          
-          local seadset = self.Groupset
-          local tgtcoord = targetzone:GetRandomPointVec2()
-          local tgtgrp = seadset:FindNearestGroupFromPointVec2(tgtcoord)
-          local _targetgroup = nil
-          local _targetgroupname = "none"
-          local _targetskill = "Random"
-          if tgtgrp and tgtgrp:IsAlive() then
-            _targetgroup = tgtgrp
-            _targetgroupname = tgtgrp:GetName() -- group name
-            _targetskill = tgtgrp:GetUnit(1):GetSkill()
-            self:T("*** Found Target = ".. _targetgroupname)
-            self:WakeUpShorad(_targetgroupname, self.Radius, self.ActiveTimer, Object.Category.UNIT,true)
+          end
+
+          -- nearest SHORAD (evades or wakes up) and nearest protected SAM (SHORADs around it wake up) inside the zone
+          for _,set in pairs({self.Groupset, self.Samset}) do
+            local tgtgrp = set:FindNearestGroupFromPointVec2(predpos)
+            if tgtgrp and tgtgrp:IsAlive() then
+              local name = tgtgrp:GetName()
+              local tcoord = tgtgrp:GetCoordinate()
+              if (not done[name]) and tcoord and tcoord:Get2DDistance(predpos) <= zoneradius then
+                done[name] = true
+                self:T("*** Found Target = ".. name)
+                self:WakeUpShorad(name, self.Radius, self.ActiveTimer, Object.Category.UNIT, true)
+              end
+            end
           end
         end
-      end     
+      end
     end
     return self
   end
@@ -121145,21 +121881,25 @@ do
     local maxdist = self.maxscootdist or 3000
     if Shorad and Shorad:IsAlive() then
       local NowCoord = Shorad:GetCoordinate()
+      if not (NowCoord and self.SkateZones) then return self end
+      -- Collect all zones in range and take the SkateNumber CLOSEST ones (as documented). Before, the first ones found in
+      -- (random) table order were taken, and the random pick was skewed (first and last zone half as likely).
       for _,_zone in pairs(self.SkateZones.Set) do
         local zone = _zone -- Core.Zone#ZONE_RADIUS
         local dist = NowCoord:Get2DDistance(zone:GetCoordinate())
         if dist >= mindist and dist <= maxdist then
-          possibleZones[#possibleZones+1] = zone
-          if #possibleZones == self.SkateNumber then break end
+          possibleZones[#possibleZones+1] = { zone = zone, dist = dist }
         end
       end
-      if #possibleZones > 0 and Shorad:GetVelocityKMH() < 2 then
-        local rand = math.floor(math.random(1,#possibleZones*1000)/1000+0.5)
-        if rand == 0 then rand = 1 end
+      table.sort(possibleZones, function(a,b) return a.dist < b.dist end)
+      local n = math.min(#possibleZones, self.SkateNumber or 3)
+      if n > 0 and Shorad:GetVelocityKMH() < 2 then
+        local rand = math.random(1,n)
         self:T(self.lid .. " ShootAndScoot to zone "..rand)
-        local ToCoordinate = possibleZones[rand]:GetCoordinate()
+        local tozone = possibleZones[rand].zone
+        local ToCoordinate = tozone:GetCoordinate()
         if self.scootrandomcoord then
-          ToCoordinate = possibleZones[rand]:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND,land.SurfaceType.ROAD})         
+          ToCoordinate = tozone:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND,land.SurfaceType.ROAD})
         end
         local formation = self.scootformation or "Cone"
         Shorad:RouteGroundTo(ToCoordinate,20,formation,1)
@@ -121194,15 +121934,18 @@ do
       --
       if (self:_CheckHarms(ShootingWeaponName) or self:_CheckMavs(ShootingWeaponName)) and IsDetected then
         -- get target data
-        local targetdata = EventData.Weapon:getTarget() -- Identify target
-        -- Is there target data?
-        if not targetdata or self.debug then 
-          if string.find(ShootingWeaponName,"AGM_88",1,true) then
-            self:T("**** Tracking AGM-88 with no target data.")
-            local pos0 = EventData.IniUnit:GetCoordinate()
-            local fheight = EventData.IniUnit:GetHeight()
-            self:__CalculateHitZone(20,ShootingWeapon,pos0,fheight,EventData.IniGroup)
-          end  
+        local targetdata = ShootingWeapon and ShootingWeapon:getTarget() or nil -- Identify target
+        -- AGM-88, AGM-45 or AGM-154 without target data (e.g. range known mode): predict the hit zone, like SEAD.
+        -- Before: AGM-88 only, and debug mode also took this path for ALL shots and returned, i.e. the normal path never ran.
+        local ishitzone = string.find(ShootingWeaponName,"AGM_88",1,true) or string.find(ShootingWeaponName,"AGM_45",1,true)
+                          or string.find(ShootingWeaponName,"AGM_154",1,true)
+        if (not targetdata or self.debug) and ishitzone and EventData.IniUnit then
+          self:T("**** Tracking "..ShootingWeaponName.." with no target data.")
+          local pos0 = EventData.IniUnit:GetCoordinate()
+          local fheight = EventData.IniUnit:GetHeight()
+          self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName)
+        end
+        if not targetdata then
           return self
         end
         
@@ -121213,17 +121956,18 @@ do
         if targetcat == Object.Category.UNIT then -- UNIT
           targetunit = UNIT:Find(targetdata)
         elseif targetcat == Object.Category.STATIC then  -- STATIC
+          -- Static target (e.g. a static radar of a SAM site): take the nearest SAM or SHORAD group, but only if it is close.
+          -- Before, any static anywhere on the map (bunker, building) made the nearest SAM/SHORAD the target, regardless of distance.
           local tgtcoord = COORDINATE:NewFromVec3(targetdata:getPoint())
           local sam = self.Samset:FindNearestGroupFromPointVec2(tgtcoord)
           local shorad = self.Groupset:FindNearestGroupFromPointVec2(tgtcoord)
+          local samDistance = sam and sam:GetCoordinate() and tgtcoord:Get2DDistance(sam:GetCoordinate()) or math.huge
+          local shoradDistance = shorad and shorad:GetCoordinate() and tgtcoord:Get2DDistance(shorad:GetCoordinate()) or math.huge
+          local maxdist = self.StaticTargetRadius or 3000
 
-          targetunit = shorad or sam
-          if sam and shorad then
-            local samDistance = tgtcoord:Get2DDistance(sam:GetCoordinate())
-            local shoradDistance = tgtcoord:Get2DDistance(shorad:GetCoordinate())
-            if samDistance < shoradDistance then
-              targetunit = sam
-            end
+          targetunit = nil
+          if samDistance <= maxdist or shoradDistance <= maxdist then
+            targetunit = (samDistance < shoradDistance) and sam or shorad
           end
           if targetunit then
             targetcat = Object.Category.UNIT
@@ -121289,7 +122033,7 @@ end
 -- ===
 -- 
 -- ### Author: **Applevangelist**
--- Last Update July 2025
+-- Last Update December 2026
 --
 -- ===
 -- @module Functional.AICSAR
@@ -121326,6 +122070,8 @@ end
 -- @field #number Delay In case of UseEventEject wait this long until we spawn a landed pilot.
 -- @field #boolean UseRescueZone If true, use a rescue zone and not the max distance to FARP/MASH
 -- @field Core.Zone#ZONE_RADIUS RescueZone Use this zone as operational area for the AICSAR instance.
+-- @field #number HeloDespawnDelay Seconds a returned helo stays on the ground at the FARP before it is despawned. Default 60.
+-- @field #number HeloHomeRadius Radius in meters around the FARP in which a returned helo counts as "home". Default 1000.
 -- @extends Core.Fsm#FSM
 
 
@@ -121360,12 +122106,39 @@ end
 --  
 --            my_aicsar.maxdistance -- maximum operational distance in meters. Defaults to 50NM or 92.6km
 --            my_aicsar.rescuezoneradius -- landing zone around downed pilot. Defaults to 200m
---            my_aicsar.autoonoff -- stop operations when human helicopter pilots are around. Defaults to true.
---            my_aicsar.verbose -- text messages to own coalition about ongoing operations. Defaults to true.
+--            my_aicsar.autoonoff -- stop operations when human helicopter pilots of the own coalition are around. Defaults to true.
+--            my_aicsar.verbose -- text messages to own coalition about ongoing operations. Defaults to false.
 --            my_aicsar.limithelos -- limit available number of helos going on mission (defaults to true)
 --            my_aicsar.helonumber -- number of helos available (default: 3)
---            my_aicsar.verbose -- boolean, set to `true`for message output on-screen
--- 
+--            my_aicsar:SetUsingRescueZone(ZONE:New("CSAR Area")) -- use a zone as area of operation instead of maxdistance
+--            my_aicsar.UseEventEject = true -- workaround if the LandingAfterEjection event does not fire, see below
+--            my_aicsar:SetHeloDespawn(60,1000) -- despawn returned helos 60 s after landing within 1000 m of the FARP (defaults)
+--
+-- ## Mission flow
+--
+--  1. A pilot of the own coalition lands with the parachute (event LandingAfterEjection). If within reach (maxdistance from the FARP,
+--     or inside the rescue zone), a pilot group from the pilot template is spawned at the landing position and the parachutist object removed.
+--  2. A helicopter is spawned at the FARP (FLIGHTGROUP + OPSTRANSPORT), flies to the pilot, lands within rescuezoneradius, picks up the pilot
+--     (FSM event "PilotPickedUp"), flies to the MASH zone and unloads (FSM event "PilotUnloaded", then "PilotRescued").
+--  3. The helicopter returns to the FARP. Once its job is done and it is on the ground within `HeloHomeRadius` of the FARP, it is despawned
+--     after `HeloDespawnDelay` seconds (default 60), so returned helos do not block the helipads. See `AICSAR:SetHeloDespawn()`.
+--  4. Helicopter destroyed: "HeloDown". If the pilot was on board, "PilotKIA", otherwise a new helicopter is sent.
+--     Pilot killed while waiting: "PilotKIA", the helicopter returns to base.
+--  5. At most `helonumber` helicopters at the same time (if `limithelos`); further pilots wait in the queue and are served
+--     as soon as a helicopter is free (checked every 30 seconds).
+--
+-- ## Workaround: UseEventEject
+--
+-- If the LandingAfterEjection event does not fire in your DCS version, set `my_aicsar.UseEventEject = true`. The ejection event is used
+-- instead: the parachutist object is removed and a pilot is spawned at the ejection position (on the ground) after `my_aicsar.Delay` seconds
+-- (default 300).
+--
+-- ## Pilot names
+--
+-- The player name passed with "PilotRescued" is taken from a first-in-first-out store of ejected *player* pilots of the own coalition.
+-- With several player pilots down at the same time the order of ejection and rescue may differ, so the name is a best guess.
+-- AI pilots are reported as "John Doe".
+--
 -- ## Radio output options
 -- 
 -- Radio messages, soundfile names and (for SRS) lengths are defined in three enumerators, so you can customize, localize messages and soundfiles to your liking:
@@ -121460,7 +122233,7 @@ end
 -- @field #AICSAR
 AICSAR = {
   ClassName = "AICSAR",
-  version = "0.1.18",
+  version = "0.1.19",
   lid = "",
   coalition = coalition.side.BLUE,
   template = "",
@@ -121507,6 +122280,8 @@ AICSAR = {
   Delay = 100,
   UseRescueZone = false,
   RescueZone = nil,
+  HeloDespawnDelay = 60,
+  HeloHomeRadius = 1000,
 }
 
 -- TODO Messages
@@ -121618,7 +122393,15 @@ function AICSAR:New(Alias,Coalition,Pilottemplate,Helotemplate,FARP,MASHZone,Hel
   self.helotemplate = Helotemplate
   self.farp = FARP
   self.farpzone = MASHZone
-  self.playerset = SET_CLIENT:New():FilterActive(true):FilterCategories("helicopter"):FilterStart()
+  if not (Pilottemplate and Helotemplate and FARP and MASHZone) then
+    self:E(string.format("AICSAR %s: Pilottemplate, Helotemplate, FARP and MASHZone are required - rescue operations will fail!",tostring(self.alias)))
+  end
+  -- Human helicopter pilots of the OWN coalition only (autoonoff).
+  self.playerset = SET_CLIENT:New():FilterActive(true):FilterCategories("helicopter")
+  if self.coalitiontxt then
+    self.playerset:FilterCoalitions(self.coalitiontxt)
+  end
+  self.playerset:FilterStart()
   self.UseEventEject = false
   self.Delay = 300
   
@@ -121642,6 +122425,10 @@ function AICSAR:New(Alias,Coalition,Pilottemplate,Helotemplate,FARP,MASHZone,Hel
   self.DCSRadioQueue = nil
   
   self.MGRS_Accuracy = 2
+
+  -- returned helos: despawn after this many seconds on the ground within this radius of the FARP
+  self.HeloDespawnDelay = 60
+  self.HeloHomeRadius = 1000
   
   -- limit number of available helos at the same time
   self.limithelos = true
@@ -121777,7 +122564,7 @@ function AICSAR:InitLocalization()
   self:T(self.lid .. "InitLocalization")
   -- English standard localization
   self.gettext=TEXTANDSOUND:New(self.ClassName, "en")
-  self.gettext:AddEntry("en","INITIALOK",AICSAR.Messages.EN.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.INITIALOK)
+  self.gettext:AddEntry("en","INITIALOK",AICSAR.Messages.EN.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.EN.INITIALOK)
   self.gettext:AddEntry("en","INITIALNOTOK",AICSAR.Messages.EN.INITIALNOTOK,AICSAR.RadioMessages.EN.INITIALNOTOK,AICSAR.RadioLength.EN.INITIALNOTOK)
   self.gettext:AddEntry("en","HELODOWN",AICSAR.Messages.EN.HELODOWN,AICSAR.RadioMessages.EN.HELODOWN,AICSAR.RadioLength.EN.HELODOWN)
   self.gettext:AddEntry("en","PILOTDOWN",AICSAR.Messages.EN.PILOTDOWN,AICSAR.RadioMessages.EN.PILOTDOWN,AICSAR.RadioLength.EN.PILOTDOWN)
@@ -121785,7 +122572,7 @@ function AICSAR:InitLocalization()
   self.gettext:AddEntry("en","PILOTKIA",AICSAR.Messages.EN.PILOTKIA,AICSAR.RadioMessages.EN.PILOTKIA,AICSAR.RadioLength.EN.PILOTKIA)
   self.gettext:AddEntry("en","PILOTRESCUED",AICSAR.Messages.EN.PILOTRESCUED,AICSAR.RadioMessages.EN.PILOTRESCUED,AICSAR.RadioLength.EN.PILOTRESCUED)
   -- German localization - we keep the sound files English
-  self.gettext:AddEntry("de","INITIALOK",AICSAR.Messages.DE.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.INITIALOK)
+  self.gettext:AddEntry("de","INITIALOK",AICSAR.Messages.DE.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.EN.INITIALOK)
   self.gettext:AddEntry("de","INITIALNOTOK",AICSAR.Messages.DE.INITIALNOTOK,AICSAR.RadioMessages.EN.INITIALNOTOK,AICSAR.RadioLength.EN.INITIALNOTOK)
   self.gettext:AddEntry("de","HELODOWN",AICSAR.Messages.DE.HELODOWN,AICSAR.RadioMessages.EN.HELODOWN,AICSAR.RadioLength.EN.HELODOWN)
   self.gettext:AddEntry("de","PILOTDOWN",AICSAR.Messages.DE.PILOTDOWN,AICSAR.RadioMessages.EN.PILOTDOWN,AICSAR.RadioLength.EN.PILOTDOWN)
@@ -121793,6 +122580,19 @@ function AICSAR:InitLocalization()
   self.gettext:AddEntry("de","PILOTKIA",AICSAR.Messages.DE.PILOTKIA,AICSAR.RadioMessages.EN.PILOTKIA,AICSAR.RadioLength.EN.PILOTKIA)
   self.gettext:AddEntry("de","PILOTRESCUED",AICSAR.Messages.DE.PILOTRESCUED,AICSAR.RadioMessages.EN.PILOTRESCUED,AICSAR.RadioLength.EN.PILOTRESCUED)
   self.locale = "en"
+  return self
+end
+
+--- [User] Set when returned helos are despawned. A helo whose job is done (pilot unloaded or transport cancelled) and that is
+-- on the ground within `Radius` meters of the FARP is despawned after `Delay` seconds, so it does not block the helipad.
+-- @param #AICSAR self
+-- @param #number Delay (Optional) Seconds on the ground before despawn. Default 60.
+-- @param #number Radius (Optional) Radius around the FARP in meters that counts as "home". Default 1000.
+-- @return #AICSAR self
+function AICSAR:SetHeloDespawn(Delay,Radius)
+  self:T(self.lid .. "SetHeloDespawn")
+  self.HeloDespawnDelay = Delay or 60
+  self.HeloHomeRadius = Radius or 1000
   return self
 end
 
@@ -121812,7 +122612,8 @@ end
 -- @param #string Path Path to your SRS Server External Audio Component, e.g. "C:\\\\Program Files\\\\DCS-SimpleRadio-Standalone\\\\ExternalAudio"
 -- @param #number Frequency (Optional) Defaults to 243 (guard)
 -- @param #number Modulation (Optional) Radio modulation. Defaults to radio.modulation.AM
--- @param #string SoundPath (Optional) Where to find the audio files. Defaults to nil, i.e. add messages via "Sound to..." in the Mission Editor.
+-- @param #string SoundPath (Optional) Where to find the audio files. Defaults to the extracted mission folder %TMP%\\DCS\\Mission\\l10n\\DEFAULT
+-- (i.e. add messages via "Sound to..." in the Mission Editor). If the `os` library is sanitized in MissionScripting.lua, pass the path explicitly.
 -- @param #number Port (Optional) Port of the SRS, defaults to 5002.
 -- @return #AICSAR self
 function AICSAR:SetSRSRadio(OnOff,Path,Frequency,Modulation,SoundPath,Port)
@@ -121821,15 +122622,20 @@ function AICSAR:SetSRSRadio(OnOff,Path,Frequency,Modulation,SoundPath,Port)
   self.SRSTTSRadio = false
   self.SRSFrequency = Frequency or 243
   self.SRSPath = Path or MSRS.path or "C:\\Program Files\\DCS-SimpleRadio-Standalone\\ExternalAudio"
-  self.SRS:SetLabel("ACSR")
-  self.SRS:SetCoalition(self.coalition)
   self.SRSModulation = Modulation or radio.modulation.AM
-  local soundpath = os.getenv('TMP') .. "\\DCS\\Mission\\l10n\\DEFAULT" -- defaults to "l10n/DEFAULT/", i.e. add messages by "Sound to..." in the ME
+  -- Default sound path: the mission is extracted to %TMP%\DCS\Mission. "os" is not available if sanitized.
+  local soundpath = "l10n/DEFAULT/"
+  if os and os.getenv and os.getenv('TMP') then
+    soundpath = os.getenv('TMP') .. "\\DCS\\Mission\\l10n\\DEFAULT"
+  end
   self.SRSSoundPath = SoundPath or soundpath
   self.SRSPort = Port or MSRS.port or 5002
   if OnOff then
-    self.SRS = MSRS:New(Path,Frequency,Modulation)
+    -- Create the MSRS object first, then configure it (was configured before it existed).
+    self.SRS = MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
     self.SRS:SetPort(self.SRSPort)
+    self.SRS:SetLabel("ACSR")
+    self.SRS:SetCoalition(self.coalition)
   end
   return self
 end
@@ -121845,8 +122651,8 @@ end
 -- @param #string Voice (Optional) The voice to be used.
 -- @param #string Culture (Optional) The culture to be used, defaults to "en-GB"
 -- @param #string Gender (Optional)  The gender to be used, defaults to "male"
--- @param #string GoogleCredentials (Optional) Path to google credentials
--- @param #string Provider (Optional) TTS Provider to be used.
+-- @param #string GoogleCredentials (Optional) Path to the google credentials json file. Switches the provider to Google if no Provider is given.
+-- @param #string Provider (Optional) TTS Provider to be used, e.g. MSRS.Provider.GOOGLE. For Google with DCS-gRPC set the API key via `my_aicsar.SRS:SetProviderOptionsGoogle(Credentials, Key)`.
 -- @param #string Speaker (Optional) Use a specific speaker for a voice if Piper is used as provider (only Hound-TTS backend).
 -- @return #AICSAR self
 function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Culture,Gender,GoogleCredentials,Provider,Speaker)
@@ -121858,7 +122664,8 @@ function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Cultur
   self.SRSModulation = Modulation or radio.modulation.AM
   self.SRSPort = Port or MSRS.port or 5002
   if OnOff then
-    self.SRS = MSRS:New(self.SRSPath,Frequency,Modulation)
+    -- use the defaulted values (raw parameters can be nil)
+    self.SRS = MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
     self.SRS:SetPort(self.SRSPort)
     self.SRS:SetCoalition(self.coalition)
     self.SRS:SetLabel("ACSR")
@@ -121868,14 +122675,19 @@ function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Cultur
     end
     self.SRS:SetCulture(Culture)
     self.SRS:SetGender(Gender)
-    if GoogleCredentials and not Provider then
-      self.SRS:SetProviderOptionsGoogle(GoogleCredentials,GoogleCredentials)
-      self.SRS:SetProvider(MSRS.Provider.GOOGLE)
-      self.SRSGoogle = true
+    if GoogleCredentials then
+      -- second parameter is the API key (DCS-gRPC only), not the credentials file
+      self.SRS:SetProviderOptionsGoogle(GoogleCredentials)
+      if not Provider then
+        self.SRS:SetProvider(MSRS.Provider.GOOGLE)
+        self.SRSGoogle = true
+      end
     end
     if Provider then
       self.SRS:SetProvider(Provider)
+      self.SRSGoogle = (Provider == MSRS.Provider.GOOGLE)
     end
+    self.SRSProvider = Provider or (GoogleCredentials and MSRS.Provider.GOOGLE) or nil
     self.SRSQ = MSRSQUEUE:New(self.alias)
   end
   return self
@@ -121891,9 +122703,13 @@ end
 -- @return #AICSAR self
 function AICSAR:SetPilotTTSVoice(Voice,Culture,Gender,Speaker)
  self:T(self.lid .. "SetPilotTTSVoice")
+ if not self.SRS then
+  self:E(self.lid.."SetPilotTTSVoice: call SetSRSTTSRadio() first!")
+  return self
+ end
  self.SRSPilotVoice = true
  self.SRSPilot = MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
- self.SRSPilot:SetCoalition(self.coalition)
+ self:_CopySRSSettings(self.SRSPilot)
  self.SRSPilot:SetVoice(Voice)
  if Speaker then
   self.SRSPilot:SetSpeakerPiper(Speaker)
@@ -121901,10 +122717,27 @@ function AICSAR:SetPilotTTSVoice(Voice,Culture,Gender,Speaker)
  self.SRSPilot:SetCulture(Culture or "en-US")
  self.SRSPilot:SetGender(Gender or "male")
  self.SRSPilot:SetLabel("PILOT")
+ return self
+end
+
+--- [Internal] Copy port, coalition, backend and provider settings of the main SRS object to an additional voice.
+-- @param #AICSAR self
+-- @param Sound.SRS#MSRS Msrs The additional MSRS object.
+-- @return #AICSAR self
+function AICSAR:_CopySRSSettings(Msrs)
+ Msrs:SetPort(self.SRSPort)
+ Msrs:SetCoalition(self.coalition)
+ if self.SRS.backend then
+  Msrs:SetBackend(self.SRS.backend)
+ end
  if self.SRSGoogle then
   local poptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE) -- Sound.SRS#MSRS.ProviderOptions
-  self.SRSPilot:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
-  self.SRSPilot:SetProvider(MSRS.Provider.GOOGLE)
+  if poptions then
+   Msrs:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
+  end
+  Msrs:SetProvider(MSRS.Provider.GOOGLE)
+ elseif self.SRSProvider then
+  Msrs:SetProvider(self.SRSProvider)
  end
  return self
 end
@@ -121919,21 +122752,20 @@ end
 -- @return #AICSAR self
 function AICSAR:SetOperatorTTSVoice(Voice,Culture,Gender,Speaker)
  self:T(self.lid .. "SetOperatorTTSVoice")
+ if not self.SRS then
+  self:E(self.lid.."SetOperatorTTSVoice: call SetSRSTTSRadio() first!")
+  return self
+ end
  self.SRSOperatorVoice = true
  self.SRSOperator = MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
- self.SRSOperator:SetCoalition(self.coalition)
+ self:_CopySRSSettings(self.SRSOperator)
  self.SRSOperator:SetVoice(Voice)
-if Speaker then
+ if Speaker then
   self.SRSOperator:SetSpeakerPiper(Speaker)
  end
  self.SRSOperator:SetCulture(Culture or "en-GB")
  self.SRSOperator:SetGender(Gender or "female")
  self.SRSOperator:SetLabel("RESCUE")
- if self.SRSGoogle then
-  local poptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE) -- Sound.SRS#MSRS.ProviderOptions
-  self.SRSOperator:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
-  self.SRSOperator:SetProvider(MSRS.Provider.GOOGLE)
- end
  return self
 end
 
@@ -121942,7 +122774,7 @@ end
 -- @param #boolean OnOff Switch on (true) or off (false).
 -- @param #number Frequency(Optional)  Defaults to 243 (guard).
 -- @param #number Modulation (Optional) Radio modulation. Defaults to radio.modulation.AM.
--- @param Wrapper.Group#GROUP Group The group to use as sending station.
+-- @param Wrapper.Group#GROUP Group The group to use as sending station (required when switching on).
 -- @return #AICSAR self
 function AICSAR:SetDCSRadio(OnOff,Frequency,Modulation,Group)
   self:T(self.lid .. "SetDCSRadio")
@@ -121951,8 +122783,13 @@ function AICSAR:SetDCSRadio(OnOff,Frequency,Modulation,Group)
   self.DCSFrequency = Frequency or 243
   self.DCSModulation = Modulation or radio.modulation.AM
   self.DCSRadioGroup = Group
+  if self.DCSRadio and not Group then
+    self:E(self.lid.."SetDCSRadio: a sending GROUP is required - DCS radio stays off!")
+    self.DCSRadio = false
+  end
   if self.DCSRadio then
-    self.DCSRadioQueue = RADIOQUEUE:New(Frequency,Modulation,"AI-CSAR")
+    -- use the defaulted values (raw parameters can be nil)
+    self.DCSRadioQueue = RADIOQUEUE:New(self.DCSFrequency,self.DCSModulation,"AI-CSAR")
     self.DCSRadioQueue:Start(5,5)
     self.DCSRadioQueue:SetRadioPower(1000)
     self.DCSRadioQueue:SetSenderCoordinate(Group:GetCoordinate())
@@ -121983,18 +122820,28 @@ end
 -- @return #AICSAR self
 function AICSAR:_EjectEventHandler(EventData)
   local _event = EventData -- Core.Event#EVENTDATA
-  if _event.IniPlayerName then
+  if not _event.initiator then return self end
+  local _coalition = _event.IniCoalition
+  if not _coalition or _coalition == 0 then
+    -- fallback as before: coalition of the initiator's country
+    local ok, c = pcall(function() return coalition.getCountryCoalition(_event.initiator:getCountry()) end)
+    if ok then _coalition = c end
+  end
+  -- Remember player names of the OWN coalition only (other coalitions would shift the name store).
+  if _event.IniPlayerName and _coalition == self.coalition then
     self.PilotStore:Push(_event.IniPlayerName)
     self:T(self.lid.."Pilot Ejected: ".._event.IniPlayerName)
-    if self.UseEventEject then
-      -- get position and spawn in a template pilot
-      local _LandingPos = COORDINATE:NewFromVec3(_event.initiator:getPosition().p)
-      local _country = _event.initiator:getCountry()
-      local _coalition = coalition.getCountryCoalition( _country )
-      --local data = UTILS.DeepCopy(EventData)
-      Unit.destroy(_event.initiator) -- shagrat remove static Pilot model
-      self:ScheduleOnce(self.Delay,self._DelayedSpawnPilot,self,_LandingPos,_coalition)
+  end
+  -- Workaround mode: use the ejection instead of LandingAfterEjection, for players AND AI pilots.
+  if self.UseEventEject and _coalition == self.coalition then
+    -- get position and spawn in a template pilot
+    local _LandingPos = COORDINATE:NewFromVec3(_event.initiator:getPosition().p)
+    -- Remove the ejected pilot object (event target), NOT the aircraft (initiator) - destroying the aircraft
+    -- would suppress its crash/kill events (scoring etc.).
+    if _event.target then
+      pcall(function() _event.target:destroy() end)
     end
+    self:ScheduleOnce(self.Delay,self._DelayedSpawnPilot,self,_LandingPos,_coalition)
   end
   return self
 end
@@ -122005,6 +122852,11 @@ end
 -- @param #number _coalition Coalition side
 -- @return #AICSAR self
 function AICSAR:_DelayedSpawnPilot(_LandingPos,_coalition)
+
+  -- autorescue on off? (same rule as for LandingAfterEjection)
+  if self.autoonoff and self.playerset:CountAlive() > 0 then
+    return self
+  end
 
   local distancetofarp = _LandingPos:Get2DDistance(self.farp:GetCoordinate())
   if self.UseRescueZone == true and self.RescueZone ~= nil then
@@ -122076,9 +122928,11 @@ function AICSAR:_DelayedSpawnPilot(_LandingPos,_coalition)
 end
 
 --- [Internal] Catch the landing after ejection and spawn a pilot in situ.
+-- Ignored while human helicopter pilots of the own coalition are alive (autoonoff) and in UseEventEject mode
+-- (the ejection handler takes over then).
 -- @param #AICSAR self
 -- @param Core.Event#EVENTDATA EventData
--- @param #boolean FromEject
+-- @param #boolean FromEject (Internal) Not set by the event dispatcher.
 -- @return #AICSAR self
 function AICSAR:_EventHandler(EventData, FromEject)
   self:T(self.lid .. "OnEventLandingAfterEjection ID=" .. EventData.id)
@@ -122191,7 +123045,8 @@ function AICSAR:_GetFlight()
   return nhelo
 end
 
---- [Internal] Create a new rescue mission
+--- [Internal] Create a new rescue mission: spawn a helo at the FARP and assign an OPSTRANSPORT
+-- (pickup zone = rescuezoneradius around the pilot, deploy zone = MASH zone).
 -- @param #AICSAR self
 -- @param Wrapper.Group#GROUP Pilot The pilot to be rescued.
 -- @param #number Index Index number of this pilot
@@ -122217,10 +123072,13 @@ function AICSAR:_InitMission(Pilot,Index)
   
   -- Cargo transport assignment to first Huey group.
   helo:AddOpsTransport(opstransport)
+  helo.AICSARTransport = opstransport -- to cancel it if the pilot is lost before pickup
   
   -- callback functions
   local function AICPickedUp(Helo,Cargo,Index)
-    self:__PilotPickedUp(2,Helo,Cargo,Index)   
+    -- mark at once (the event below is delayed): the pilot group is despawned while boarding
+    Helo.AICSARLoading = true
+    self:__PilotPickedUp(2,Helo,Cargo,Index)
   end
   
   local function AICHeloDead(Helo,Index)
@@ -122236,16 +123094,31 @@ function AICSAR:_InitMission(Pilot,Index)
     helo:__LoadingDone(5)  
   end
   
-  function helo:OnAfterDead(From,Event,To)
+  -- "Destroyed" = all units killed. "Dead" would also fire on the regular despawn below and
+  -- report a false "CSAR Helo Down!" after every successful mission.
+  function helo:OnAfterDestroyed(From,Event,To)
     AICHeloDead(helo,Index)
   end
-  
+
   function helo:OnAfterUnloaded(From,Event,To,OpsGroupCargo)
+    helo.AICSARDone = true -- job done, from now on the helo may be despawned at home
     AICHeloUnloaded(helo,OpsGroupCargo)
     helo:__UnloadingDone(5)
   end
-  
+
+  -- Back on the ground: despawn if the job is done and the helo is at its home FARP.
+  -- (Also covered every 30 s by _CheckHelos(), e.g. if the MASH is at the FARP and the helo never takes off again.)
+  local aicsar = self
+  function helo:OnAfterLanded(From,Event,To,airbase)
+    aicsar:_DespawnIfHome(helo)
+  end
+
+  -- NOTE: the regular return (RTB) calls FLIGHTGROUP:_LandAtAirbase() internally and does NOT trigger the
+  -- "LandAtAirbase" FSM event. This handler only applies if the event is triggered explicitly.
+  -- Dead helos are removed from the helo list by _CheckHelos().
   function helo:OnAfterLandAtAirbase(From,Event,To,airbase)
+    helo.AICSARDespawning = true
+    helo.OnAfterDestroyed = nil
     helo:Despawn(2)
   end
   
@@ -122287,7 +123160,27 @@ function AICSAR:SetDefaultAltitude(Feet)
   return self
 end
 
---- [Internal] Check helo queue 
+--- [Internal] Despawn a helo whose job is done (pilot unloaded or transport cancelled) once it is on the ground
+-- within `HeloHomeRadius` of the FARP. Despawn after `HeloDespawnDelay` seconds, without a "HeloDown" message.
+-- @param #AICSAR self
+-- @param Ops.FlightGroup#FLIGHTGROUP helo The helo.
+-- @return #boolean True if the despawn was scheduled.
+function AICSAR:_DespawnIfHome(helo)
+  if not helo or helo.AICSARDespawning or not helo.AICSARDone then return false end
+  if not helo:IsAlive() then return false end
+  local grp = helo:GetGroup()
+  if not (grp and grp:AllOnGround()) then return false end
+  local pos = helo:GetCoordinate()
+  if not (pos and self.farp) or pos:Get2DDistance(self.farp:GetCoordinate()) > (self.HeloHomeRadius or 1000) then return false end
+  helo.AICSARDespawning = true
+  helo.OnAfterDestroyed = nil -- the despawn is not a loss
+  helo:Despawn(self.HeloDespawnDelay or 60)
+  self:T(self.lid..string.format("Helo %s back at %s, despawn in %d s",helo:GetName(),self.farp:GetName(),self.HeloDespawnDelay or 60))
+  return true
+end
+
+--- [Internal] Check helo queue. Despawns returned helos at the FARP (see `_DespawnIfHome`), handles "Arrived" helos
+-- and removes dead/despawned helos, so that they no longer count against `helonumber`.
 -- @param #AICSAR self
 -- @return #AICSAR self
 function AICSAR:_CheckHelos()
@@ -122298,11 +123191,20 @@ function AICSAR:_CheckHelos()
       local state = helo:GetState()
       local name = helo:GetName()
       self:T("Helo group "..name.." in state "..state)
-      if state == "Arrived" then
-        --helo:__Stop(5)
-        helo.OnAfterDead = nil
-        helo:Despawn(35)
+      if helo:IsDead() then
+        -- despawned (or destroyed, then HeloDown handled it already).
+        -- Before, despawned helos stayed in the list and blocked new missions once helonumber was reached.
         self.helos[_index] = nil
+      elseif state == "Arrived" then
+        -- parked with engines off at the FARP
+        if not helo.AICSARDespawning then
+          helo.AICSARDespawning = true
+          helo.OnAfterDestroyed = nil
+          helo:Despawn(self.HeloDespawnDelay or 60)
+        end
+      else
+        -- on the ground at home without "Arrived" (e.g. FARP pad without parking spot, or MASH at the FARP)
+        self:_DespawnIfHome(helo)
       end
     else
       self.helos[_index] = nil
@@ -122323,29 +123225,41 @@ function AICSAR:_CountHelos()
   return count
 end
 
---- [Internal] Check pilot queue for next mission
+--- [Internal] Check pilot queue: detect rescued and killed pilots, update states and start the next mission
+-- (at most one new mission per call, respecting `helonumber`). Called on PilotDown, PilotUnloaded and every status cycle.
 -- @param #AICSAR self
--- @param Ops.OpsGroup#OPSGROUP OpsGroup
+-- @param Ops.OpsGroup#OPSGROUP OpsGroup (Optional) The unloaded cargo group, if called after unloading.
 -- @return #AICSAR self
 function AICSAR:_CheckQueue(OpsGroup)
   self:T(self.lid .. "_CheckQueue")
   for _index, _pilot in pairs(self.pilotqueue) do
-    local classname = _pilot.ClassName and _pilot.ClassName or "NONE"
-    local name = _pilot.GroupName and _pilot.GroupName or "NONE"
     local playername = "John Doe"
     local helocount = self:_CountHelos()
-    --self:T("Looking at " .. classname .. " " .. name)
     -- find one w/o mission
     if _pilot and _pilot.ClassName and _pilot.ClassName == "GROUP" then
      local flightgroup = self.helos[_index] -- Ops.FlightGroup#FLIGHTGROUP
-     -- rescued?
-     if self:_CheckInMashZone(_pilot) then
-      self:T("Pilot" .. _pilot.GroupName .. " rescued!")
-      if OpsGroup then
-        --OpsGroup:Despawn(10)
-      else 
-        _pilot:Destroy(true,10)
+     -- Pilot killed while waiting for / before boarding the helo? While boarding and in transport the
+     -- pilot group is despawned by OPSTRANSPORT, so those states are excluded.
+     local boarding = (_pilot.AICSAR and _pilot.AICSAR.Boarded) or (flightgroup and flightgroup.AICSARLoading)
+     if not _pilot:IsAlive() and not boarding then
+      self:T(self.lid.."Pilot " .. tostring(_pilot.GroupName) .. " lost before pickup")
+      self.pilotqueue[_index] = nil
+      if flightgroup and flightgroup:IsAlive() then
+        -- nothing to pick up any more: cancel the transport, the helo returns to its home base (FARP)
+        flightgroup.AICSARDone = true
+        if flightgroup.AICSARTransport then
+          flightgroup.AICSARTransport:Cancel()
+        else
+          flightgroup:__RTB(2,self.farp)
+        end
       end
+      self:__PilotKIA(2)
+     -- rescued?
+     elseif self:_CheckInMashZone(_pilot) then
+      self:T("Pilot" .. _pilot.GroupName .. " rescued!")
+      -- remove the rescued pilot without a dead/crash event (was: Destroy(true), i.e. reported as killed;
+      -- and after unloading the pilot was never removed)
+      _pilot:Destroy(nil,30)
       self.pilotqueue[_index] = nil
       self.rescued[_index] = true
       if self.PilotStore:Count() > 0 then
@@ -122356,6 +123270,7 @@ function AICSAR:_CheckQueue(OpsGroup)
         flightgroup.AICSARReserved = false
       end
      end -- end rescued
+     if self.pilotqueue[_index] then
       -- has no mission assigned?
       if not _pilot.AICSAR then
         -- helo available?
@@ -122376,6 +123291,7 @@ function AICSAR:_CheckQueue(OpsGroup)
        end
        --self:T("Flight for " .. _pilot.GroupName .. " in state " .. state)
       end -- end has mission
+     end -- end still in queue
     end -- end if pilot
   end -- end loop
   return self
@@ -122405,8 +123321,10 @@ end
 -- @return #AICSAR self
 function AICSAR:onafterStatus(From, Event, To)
   self:T({From, Event, To})
-  --self:_CheckQueue()
   self:_CheckHelos()
+  -- Serve waiting pilots as soon as a helo is free again (before: only on PilotDown/PilotUnloaded,
+  -- so pilots queued behind the helo limit could wait forever).
+  self:_CheckQueue()
   self:__Status(30)
   return self
 end
@@ -122420,6 +123338,7 @@ end
 function AICSAR:onafterStop(From, Event, To)
   self:T({From, Event, To})
   self:UnHandleEvent(EVENTS.LandingAfterEjection)
+  self:UnHandleEvent(EVENTS.Ejection)
   if self.DCSRadioQueue then
     self.DCSRadioQueue:Stop()
   end
@@ -122503,9 +123422,19 @@ function AICSAR:onafterPilotKIA(From, Event, To)
   elseif self.DCSRadio then
     self:DCSRadioBroadcast(Soundfile,Soundlength,text)
   elseif self.SRSTTSRadio then
-      self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
-    end
+    self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
+  end
   return self
+end
+
+--- [Internal] The MSRS object for operator messages: the operator voice if set, else the main SRS voice.
+-- @param #AICSAR self
+-- @return Sound.SRS#MSRS
+function AICSAR:_OperatorVoice()
+  if self.SRSOperatorVoice and self.SRSOperator then
+    return self.SRSOperator
+  end
+  return self.SRS
 end
 
 --- [Internal] onafterHeloDown
@@ -122550,20 +123479,24 @@ function AICSAR:onafterHeloDown(From, Event, To, Helo, Index)
       end
     end
   end
-  -- find pilot
-  if findex > 0  and not self.rescued[findex] then
-    local pilot = self.pilotqueue[findex]
+  -- the destroyed helo no longer counts against helonumber
+  if findex > 0 then
     self.helos[findex] = nil
-    if pilot.AICSAR.Boarded then
+  end
+  -- find pilot
+  local pilot = (findex > 0) and self.pilotqueue[findex] or nil
+  if pilot and not self.rescued[findex] then
+    if (pilot.AICSAR and pilot.AICSAR.Boarded) or Helo.AICSARLoading then
       self:T("Helo Down: Found DEAD Pilot ID " .. findex .. " with name " .. pilot:GetName())
-      -- pilot also dead
+      -- pilot was on board: also dead
       self:__PilotKIA(2)
       self.pilotqueue[findex] = nil
-    else
+    elseif pilot:IsAlive() then
       -- initiate new mission
       self:T("Helo Down: Found ALIVE Pilot ID " .. findex .. " with name " .. pilot:GetName())
       self:_InitMission(pilot,findex)
     end
+    -- pilot neither on board nor alive: handled by _CheckQueue()
   end
   return self
 end
@@ -122588,7 +123521,7 @@ function AICSAR:onafterPilotRescued(From, Event, To, PilotName)
   elseif self.DCSRadio then
     self:DCSRadioBroadcast(Soundfile,Soundlength,text)
   elseif self.SRSTTSRadio then
-      self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+    self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
   end
   return self
 end
@@ -122629,7 +123562,7 @@ function AICSAR:onafterPilotPickedUp(From, Event, To, Helo, CargoTable, Index)
   elseif self.DCSRadio then
     self:DCSRadioBroadcast(Soundfile,Soundlength,text)
   elseif self.SRSTTSRadio then
-    self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+    self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
   end
   local findex = 0
   local fhname = Helo:GetName()
@@ -122647,8 +123580,8 @@ function AICSAR:onafterPilotPickedUp(From, Event, To, Helo, CargoTable, Index)
     end
   end
   -- find pilot
-  if findex > 0  then
-    local pilot = self.pilotqueue[findex]
+  local pilot = (findex > 0) and self.pilotqueue[findex] or nil
+  if pilot and pilot.AICSAR then
     self:T("Boarded: Found Pilot ID " .. findex .. " with name " .. pilot:GetName())
     pilot.AICSAR.Boarded = true -- mark as boarded
   end
@@ -122677,7 +123610,7 @@ end
 -- @module Functional.AmmoTruck
 -- @image Artillery.JPG
 --
--- Last update: July 2023
+-- Last update: December 2026
 
 -------------------------------------------------------------------------
 --- **AMMOTRUCK** class, extends Core.Fsm#FSM
@@ -122729,16 +123662,28 @@ end
 --            local ammotruck = AMMOTRUCK:New(truckset,ariset,coalition.side.BLUE,"Logistics",ZONE:FindByName("HomeZone") 
 --            
 -- ## 2 Options and their default values
--- 
---            ammotruck.ammothreshold = 5 -- send a truck when down to this many rounds
---            ammotruck.remunidist = 20000 -- 20km - send trucks max this far from home
+--
+--            ammotruck.ammothreshold = 5 -- send a truck when down to this many rounds (rockets + missiles + artillery shells)
+--            ammotruck.remunidist = 20000 -- 20km - send a truck only to artillery max this far from the truck's current position
 --            ammotruck.unloadtime = 600 -- 10 minutes - min time to unload ammunition
---            ammotruck.waitingtime = 1800 -- 30 mintes - wait max this long until remunition is done
+--            ammotruck.waitingtime = 1800 -- 30 minutes - artillery waits max this long for its truck before it requests a new one;
+--                                         -- also the max time a truck stays unloading if the artillery does not get re-armed
 --            ammotruck.monitor = -60 -- 1 minute - AMMOTRUCK checks run every one minute
 --            ammotruck.routeonroad = true -- Trucks will **try** to drive on roads
 --            ammotruck.usearmygroup = false -- If true, will make use of ARMYGROUP in the background (if used in DEV branch)
---            ammotruck.reloads = 5 -- Maxn re-arms a truck can do before he needs to go home and restock. Set to -1 for unlimited
--- 
+--            ammotruck.reloads = 5 -- Max re-arms a truck can do before he needs to go home and restock. Set to -1 for unlimited
+--
+-- ## 2a Flow
+--
+--  1. Every `monitor` seconds the ammo of all artillery groups is checked. Artillery at or below `ammothreshold` requests a truck.
+--  2. An idle truck (or a returning truck with reloads left) within `remunidist` is sent to the artillery ("RouteTruck").
+--     A truck that does not move for two checks is routed again.
+--  3. Within 150 m of the artillery the truck has arrived ("TruckArrived"), then unloads ("TruckUnloading", cosmetic ammo crates
+--     are placed behind it). DCS re-arms the artillery because the truck is close.
+--  4. After at least `unloadtime` and once the artillery is above `ammothreshold` - or at the latest after `waitingtime` - the truck
+--     returns home ("TruckReturning") and is idle again when inside the home zone ("TruckHome", reloads refilled).
+--  5. Artillery or truck destroyed: the other side is released (truck returns home / artillery may request a new truck).
+--
 -- ## 3 FSM Events to shape mission
 -- 
 -- Truck has been sent off:
@@ -122775,7 +123720,7 @@ end
 AMMOTRUCK = {
   ClassName = "AMMOTRUCK",
   lid = "",
-  version = "0.0.12",
+  version = "0.0.13",
   alias = "",
   debug = false,
   trucklist = {},
@@ -122855,9 +123800,13 @@ function AMMOTRUCK:New(Truckset,Targetset,Coalition,Alias,Homezone)
   self.waitingtime = 1800
   self.usearmygroup = false
   self.hasarmygroup = false
-  
+
   -- Log id.
-  self.lid=string.format("AMMOTRUCK %s | %s | ", self.version, self.alias)
+  self.lid=string.format("AMMOTRUCK %s | %s | ", self.version, tostring(self.alias))
+
+  if not (Truckset and Targetset and Homezone) then
+    self:E(self.lid.."Truckset, Targetset and Homezone are required - AMMOTRUCK will not work!")
+  end
   
   self:SetStartState("Stopped")
   self:AddTransition("Stopped",     "Start",               "Running")
@@ -122911,14 +123860,14 @@ function AMMOTRUCK:New(Truckset,Targetset,Coalition,Alias,Homezone)
   -- @param #string To To state.
   -- @param #AMMOTRUCK.data Truck
   
-    --- On after "RouteTruck" event.
-  -- @function [parent=#AMMOTRUCK] OnAfterRouteTruck
+    --- On after "TruckArrived" event. Truck is within 150 m of the artillery.
+  -- @function [parent=#AMMOTRUCK] OnAfterTruckArrived
   -- @param #AMMOTRUCK self
   -- @param #string From From state.
   -- @param #string Event Event.
   -- @param #string To To state.
   -- @param #AMMOTRUCK.data Truck
-  
+
     --- On after "TruckHome" event.
   -- @function [parent=#AMMOTRUCK] OnAfterTruckHome
   -- @param #AMMOTRUCK self
@@ -122930,31 +123879,38 @@ function AMMOTRUCK:New(Truckset,Targetset,Coalition,Alias,Homezone)
   return self
 end
 
----
+--- [Internal] Check trucks on their way to the artillery: arrival (150 m), target lost, and trucks that do not move.
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckDrivingTrucks(dataset)
   self:T(self.lid .. " CheckDrivingTrucks")
-  local data = dataset 
+  local data = dataset
   for _,_data in pairs (data) do
     local truck = _data -- #AMMOTRUCK.data
     -- see if we arrived at destination
     local coord = truck.group:GetCoordinate()
     local tgtcoord = truck.targetcoordinate
     local dist = coord:Get2DDistance(tgtcoord)
-    if dist <= 150 then
+    if not (truck.targetgroup and truck.targetgroup:IsAlive()) then
+      -- artillery destroyed while the truck was on its way: go home
+      self:T(self.lid..truck.name.." target lost, returning")
+      truck.statusquo = AMMOTRUCK.State.RETURNING
+      truck.timestamp = timer.getAbsTime()
+      self:__TruckReturning(1,truck)
+    elseif dist <= 150 then
       -- arrived
       truck.statusquo = AMMOTRUCK.State.ARRIVED
       truck.timestamp = timer.getAbsTime()
       truck.coordinate = coord
       self:__TruckArrived(1,truck)
     end
-    -- still driving?
+    -- still driving? (arrived trucks stand still - do not re-route them)
     local Tnow = timer.getAbsTime()
-    if Tnow - truck.timestamp > 30 then
+    if truck.statusquo == AMMOTRUCK.State.DRIVING and Tnow - truck.timestamp > 30 then
       local group = truck.group
-      if self.usearmygroup then
+      -- hasarmygroup, not usearmygroup: only then truck.group is an ARMYGROUP (usearmygroup without ARMYGROUP available => plain GROUP)
+      if self.hasarmygroup then
         group = truck.group:GetGroup()
       end
       local currspeed = group:GetVelocityKMH()
@@ -122974,25 +123930,27 @@ function AMMOTRUCK:CheckDrivingTrucks(dataset)
         truck.lastspeed = currspeed
         truck.timestamp = timer.getAbsTime()
       end
-      self:I({truck=truck.group:GetName(),currspeed=currspeed,lastspeed=truck.lastspeed})
+      self:T({truck=truck.group:GetName(),currspeed=currspeed,lastspeed=truck.lastspeed})
     end
   end
   return self
 end
 
----
+--- Get the relevant ammo count of an artillery group: rockets + missiles + artillery shells
+-- (plain shells are not counted, they include machine gun ammo).
 -- @param #AMMOTRUCK self
 -- @param Wrapper.Group#GROUP Group
--- @return #AMMOTRUCK self 
+-- @return #number Ammo count, 0 if the group is gone.
 function AMMOTRUCK:GetAmmoStatus(Group)
+  if not (Group and Group:IsAlive()) then return 0 end
   local ammotot, shells, rockets, bombs, missiles, narti = Group:GetAmmunition()
-  return rockets+missiles+narti
+  return (rockets or 0)+(missiles or 0)+(narti or 0)
 end
 
----
+--- [Internal] Check artillery waiting for its truck: after `waitingtime` request a new truck (or go idle if re-armed meanwhile).
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckWaitingTargets(dataset)
   self:T(self.lid .. " CheckWaitingTargets")
   local data = dataset 
@@ -123013,22 +123971,18 @@ function AMMOTRUCK:CheckWaitingTargets(dataset)
   return self
 end
 
----
+--- [Internal] Check returning trucks: inside the home zone => idle again, reloads refilled.
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckReturningTrucks(dataset)
   self:T(self.lid .. " CheckReturningTrucks")
   local data = dataset
-  local tgtcoord = self.homezone:GetCoordinate()
-  local radius = self.homezone:GetRadius()
   for _,_data in pairs (data) do
     local truck = _data -- #AMMOTRUCK.data
-    -- see if we arrived at destination
+    -- see if we arrived at destination (works for any zone type, polygon zones included)
     local coord = truck.group:GetCoordinate()
-    local dist = coord:Get2DDistance(tgtcoord)
-    self:T({name=truck.name,radius=radius,distance=dist})
-    if dist <= radius then
+    if coord and self.homezone:IsCoordinateInZone(coord) then
       -- arrived
       truck.statusquo = AMMOTRUCK.State.IDLE
       truck.timestamp = timer.getAbsTime()
@@ -123040,7 +123994,7 @@ function AMMOTRUCK:CheckReturningTrucks(dataset)
   return self
 end
 
----
+--- Find the data entry of an artillery group.
 -- @param #AMMOTRUCK self
 -- @param #string name Artillery group name to find
 -- @return #AMMOTRUCK.data Data
@@ -123058,7 +124012,7 @@ function AMMOTRUCK:FindTarget(name)
   return data
 end
 
----
+--- Find the data entry of a truck.
 -- @param #AMMOTRUCK self
 -- @param #string name Truck group name to find
 -- @return #AMMOTRUCK.data Data
@@ -123076,10 +124030,10 @@ function AMMOTRUCK:FindTruck(name)
   return data
 end
 
----
+--- [Internal] Arrived trucks start unloading, their artillery is set to reloading.
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckArrivedTrucks(dataset)
   self:T(self.lid .. " CheckArrivedTrucks")
   local data = dataset 
@@ -123099,20 +124053,23 @@ function AMMOTRUCK:CheckArrivedTrucks(dataset)
   return self
 end
 
----
+--- [Internal] Check unloading trucks: return home after `unloadtime` once the artillery is re-armed, at the latest after
+-- `waitingtime` (e.g. truck type cannot re-arm this artillery) or at once if the artillery is gone.
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckUnloadingTrucks(dataset)
   self:T(self.lid .. " CheckUnloadingTrucks")
-  local data = dataset 
+  local data = dataset
   for _,_data in pairs (data) do
     -- check timestamp
     local truck = _data -- #AMMOTRUCK.data
     local Tnow = timer.getAbsTime()
     local Tpassed = Tnow - truck.timestamp
+    local targetalive = truck.targetgroup and truck.targetgroup:IsAlive()
     local hasammo = self:GetAmmoStatus(truck.targetgroup)
-    if Tpassed > self.unloadtime and hasammo > self.ammothreshold then
+    -- Before, a truck waited forever if the artillery was destroyed or never got above the threshold.
+    if (not targetalive) or (Tpassed > self.unloadtime and hasammo > self.ammothreshold) or Tpassed > self.waitingtime then
       truck.statusquo = AMMOTRUCK.State.RETURNING
       truck.timestamp = timer.getAbsTime()
       self:__TruckReturning(2,truck)
@@ -123127,9 +124084,9 @@ function AMMOTRUCK:CheckUnloadingTrucks(dataset)
   return self
 end
 
----
+--- [Internal] Remove dead artillery from the list, add new artillery from the target set.
 -- @param #AMMOTRUCK self
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckTargetsAlive()
   self:T(self.lid .. " CheckTargetsAlive")
   local arilist = self.targetlist
@@ -123163,9 +124120,9 @@ function AMMOTRUCK:CheckTargetsAlive()
   return self
 end
 
----
+--- [Internal] Remove dead trucks (releasing their artillery), add new trucks from the truck set.
 -- @param #AMMOTRUCK self
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckTrucksAlive()
   self:T(self.lid .. " CheckTrucksAlive")
   local trucklist = self.trucklist
@@ -123235,12 +124192,23 @@ function AMMOTRUCK:onafterStart(From, Event, To)
   return self
 end
 
----
+--- [Internal] onbeforeMonitor: no monitoring once stopped (Monitor is a "*" transition and would keep running).
 -- @param #AMMOTRUCK self
 -- @param #string From
 -- @param #string Event
 -- @param #string To
--- @return #AMMOTRUCK self 
+-- @return #boolean
+function AMMOTRUCK:onbeforeMonitor(From, Event, To)
+  if self:Is("Stopped") then return false end
+  return true
+end
+
+--- [Internal] onafterMonitor: main loop - update ammo states, sort trucks by state, match idle trucks to artillery and run the checks.
+-- @param #AMMOTRUCK self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:onafterMonitor(From, Event, To)
   self:T({From, Event, To})
   self:CheckTargetsAlive()
@@ -123253,7 +124221,8 @@ function AMMOTRUCK:onafterMonitor(From, Event, To)
     local data = _ari -- #AMMOTRUCK.data
     if data.group and data.group:IsAlive() then
       data.ammo = self:GetAmmoStatus(data.group)
-      data.timestamp = timer.getAbsTime()
+      -- NOTE: do not touch data.timestamp here - it marks the start of the current state (e.g. WAITING).
+      -- Overwriting it every cycle meant the waiting timeout in CheckWaitingTargets() never expired.
       local text = string.format("Ari %s | Ammo %d | State %s",data.name,data.ammo,data.statusquo)
       self:T(text)
       if data.ammo <= self.ammothreshold and (data.statusquo == AMMOTRUCK.State.IDLE or data.statusquo == AMMOTRUCK.State.OUTOFAMMO) then
@@ -123292,13 +124261,15 @@ function AMMOTRUCK:onafterMonitor(From, Event, To)
           unloadingtrucks[#unloadingtrucks+1] = data
         elseif data.statusquo == AMMOTRUCK.State.RETURNING then
           returningtrucks[#returningtrucks+1] = data
-        if data.reloads > 0 or data.reloads == -1 then
-          idletrucks[#idletrucks+1] = data
-          found = true
-        end         
+          -- a returning truck with reloads left can be sent to the next artillery directly
+          if data.reloads > 0 or data.reloads == -1 then
+            idletrucks[#idletrucks+1] = data
+            found = true
+          end
         end
     else
-      self.truckset[data.name] = nil
+      -- was self.truckset[...] = nil, i.e. a field written into the SET object instead of the truck list
+      self.trucklist[data.name] = nil
     end
   end
   -- see if we can/need route one
@@ -123316,6 +124287,8 @@ function AMMOTRUCK:onafterMonitor(From, Event, To)
         if distance <= self.remunidist and aridata.statusquo == AMMOTRUCK.State.OUTOFAMMO and n <= #idletrucks then
           n = n + 1
           aridata.statusquo = AMMOTRUCK.State.REQUESTED
+          -- mark the truck at once: RouteTruck is delayed by n*5 s and could otherwise be assigned twice
+          truckdata.statusquo = AMMOTRUCK.State.REQUESTED
           self:__RouteTruck(n*5,truckdata,aridata)
           break
         end
@@ -123365,7 +124338,13 @@ function AMMOTRUCK:onafterRouteTruck(From, Event, To, Truckdata, Aridata)
   local truckdata = Truckdata -- #AMMOTRUCK.data
   local aridata = Aridata -- #AMMOTRUCK.data
   local tgtgrp = aridata.group
-  local tgtzone = ZONE_GROUP:New(aridata.name,tgtgrp,30)
+  if not (tgtgrp and tgtgrp:IsAlive()) then
+    -- artillery lost between matching and routing: release the truck
+    if truckdata.statusquo == AMMOTRUCK.State.REQUESTED then truckdata.statusquo = AMMOTRUCK.State.IDLE end
+    return self
+  end
+  -- temporary zone 15..30 m around the artillery, not registered in the database
+  local tgtzone = ZONE_RADIUS:New(aridata.name,tgtgrp:GetVec2(),30,true)
   local tgtcoord = tgtzone:GetRandomCoordinate(15)
   if self.hasarmygroup then
     local mission = AUFTRAG:NewONGUARD(tgtcoord)
@@ -123380,6 +124359,8 @@ function AMMOTRUCK:onafterRouteTruck(From, Event, To, Truckdata, Aridata)
     truckdata.group:RouteGroundTo(tgtcoord,30)
   end
   truckdata.statusquo = AMMOTRUCK.State.DRIVING
+  truckdata.timestamp = timer.getAbsTime() -- start of the drive (stuck detection)
+  truckdata.lastspeed = nil
   truckdata.targetgroup = tgtgrp
   truckdata.targetname = aridata.name
   truckdata.targetcoordinate = tgtcoord
@@ -123388,19 +124369,21 @@ function AMMOTRUCK:onafterRouteTruck(From, Event, To, Truckdata, Aridata)
   return self
 end
 
----
+--- [Internal] onafterTruckUnloading: place 5 cosmetic ammo crates behind the truck (removed after `waitingtime`)
+-- and count down the truck's reloads. The actual re-arming is done by DCS because the truck is close to the artillery.
 -- @param #AMMOTRUCK self
 -- @param #string From
 -- @param #string Event
 -- @param #string To
 -- @param #AMMOTRUCK.data Truckdata
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
  function AMMOTRUCK:onafterTruckUnloading(From, Event, To, Truckdata)
    local m = MESSAGE:New("Truck "..Truckdata.name.." unloading!",15,"AmmoTruck"):ToCoalitionIf(self.coalition,self.debug)
    local truck = Truckdata -- Functional.AmmoTruck#AMMOTRUCK.data
    local coord = truck.group:GetCoordinate()
-   local heading = truck.group:GetHeading()
-   heading = heading < 180 and (360-heading) or (heading - 180)
+   local heading = truck.group:GetHeading() or 0
+   -- crates behind the truck: reverse heading (was 360-heading for headings < 180, i.e. mirrored, not reversed)
+   heading = (heading + 180) % 360
    local cid = self.coalition == coalition.side.BLUE and country.id.USA or country.id.RUSSIA
    cid = self.coalition == coalition.side.NEUTRAL and country.id.UN_PEACEKEEPERS or cid
    
@@ -123426,13 +124409,13 @@ end
   return self
  end 
 
----
+--- [Internal] onafterTruckReturning: route the truck to a random point in the home zone.
 -- @param #AMMOTRUCK self
 -- @param #string From
 -- @param #string Event
 -- @param #string To
 -- @param #AMMOTRUCK.data Truck
--- @return #AMMOTRUCK self 
+-- @return #AMMOTRUCK self
 function AMMOTRUCK:onafterTruckReturning(From, Event, To, Truck)
   self:T({From, Event, To, Truck.name})
   -- route home
@@ -123468,7 +124451,7 @@ end
 --
 -- ===
 -- 
--- **AUOTLASE** - Autolase targets in the field.
+-- **AUTOLASE** - Autolase targets in the field.
 -- 
 -- ===
 --
@@ -123534,13 +124517,26 @@ end
 --            autolaser:SetNotifyPilots(true) -- defaults to true, also shown if debug == true
 --            -- Note - message are shown to pilots in the #SET_CLIENT only if using the pilotset option, else to the coalition.
 --
+-- # 3 How it works
+--
+-- * Every `MonitorFrequency` seconds (30) the Recce detections (INTEL) are updated. Ground groups within lasing distance and with at least
+--   the minimum threat level are sorted by threat; their units are sorted by threat, radar and optical tracker units first.
+-- * The lasing unit of a Recce group is its first alive unit. Each Recce lases up to `maxlasing` (4) targets at once
+--   (@{#AUTOLASE.SetMaxLasingTargets}()), each unit is lased by one Recce only.
+-- * A target can be lased if it is in line of sight and within `LaseDistance` (5000m ground distance; for airborne Recces the
+--   corresponding slant range), and has none of the blacklisted attributes.
+-- * A spot ends when the target is destroyed, the Recce is killed, the target is out of sight/range (`TargetLost`) or after
+--   `LaseDuration` (300s, `LaserTimeout`). With cooldown on (default, 60s), a laser timeout ends **all** spots of that Recce and
+--   it does not lase again until the cooldown is over. Losing sight does not start a cooldown.
+-- * Statics detected by INTEL are reported, but not lased.
+-- * `Cancel()` switches all lasers off, removes the menus and stops the monitoring.
 --
 -- ### Author: **applevangelist**
 -- @module Functional.Autolase
 -- @image Designation.JPG
 --
 -- Date: 24 Oct 2021
--- Last Update: Mar 2025
+-- Last Update: Dec 2026
 --
 --- Class AUTOLASE
 -- @type AUTOLASE
@@ -123559,6 +124555,8 @@ end
 -- @field #table smokeoffset
 -- @field #boolean increasegroundawareness
 -- @field #number MonitorFrequency
+-- @field #boolean NoMenus If true, no F10 menus are created.
+-- @field #boolean cancelled Set by Cancel(), stops the monitoring loop.
 -- @extends Ops.Intel#INTEL
 
 ---
@@ -123591,7 +124589,7 @@ AUTOLASE = {
 
 --- AUTOLASE class version.
 -- @field #string version
-AUTOLASE.version = "0.1.31"
+AUTOLASE.version = "0.1.32"
 
 -------------------------------------------------------------------
 -- Begin Functional.Autolase.lua
@@ -123610,16 +124608,21 @@ function AUTOLASE:New(RecceSet, Coalition, Alias, PilotSet)
   -- Inherit everything from BASE class.
   local self=BASE:Inherit(self, BASE:New()) -- #AUTOLASE
   
+  -- Before, a number (e.g. coalition.side.BLUE, as in the doc example) was not stored here, so the alias always became "Lion",
+  -- and "Blue" (upper case) was rejected.
   if Coalition and type(Coalition)=="string" then
-    if Coalition=="blue" then
+    local coa = string.lower(Coalition)
+    if coa=="blue" then
       self.coalition=coalition.side.BLUE
-    elseif Coalition=="red" then
+    elseif coa=="red" then
       self.coalition=coalition.side.RED
-    elseif Coalition=="neutral" then
+    elseif coa=="neutral" then
       self.coalition=coalition.side.NEUTRAL
     else
       self:E("ERROR: Unknown coalition in AUTOLASE!")
     end
+  elseif type(Coalition)=="number" then
+    self.coalition=Coalition
   end
   
   -- Set alias.
@@ -123637,7 +124640,7 @@ function AUTOLASE:New(RecceSet, Coalition, Alias, PilotSet)
   end 
   
   -- inherit from INTEL
-  local self=BASE:Inherit(self, INTEL:New(RecceSet, Coalition, Alias)) -- #AUTOLASE
+  local self=BASE:Inherit(self, INTEL:New(RecceSet, self.coalition or Coalition, Alias)) -- #AUTOLASE
   
   self.RecceSet = RecceSet
   self.DetectVisual = true
@@ -123827,6 +124830,7 @@ end
 -- @param #AUTOLASE self
 -- @return #AUTOLASE self 
 function AUTOLASE:SetPilotMenu()
+  if self.NoMenus or self.cancelled then return self end -- NoMenus was only respected without a pilot set
   if self.usepilotset then
     local pilottable = self.pilotset:GetSetObjects() or {}
     local grouptable = {}
@@ -123854,10 +124858,8 @@ function AUTOLASE:SetPilotMenu()
              end -- threatlevel
          end -- threatmenu
           for _,_grp in pairs(self.RecceSet.Set) do
-            local grp = _grp -- Wrapper.Group#GROUP
-            local unit = grp:GetUnit(1)
-            --local name = grp:GetName()
-            if unit and unit:IsAlive() then
+            local unit = self:_GetRecceUnit(_grp) -- first alive unit, same as the lasing unit
+            if unit then
               local name = unit:GetName()
               local mname = string.gsub(name,".%d+.%d+$","")
               local code = self:GetLaserCode(name)
@@ -123989,7 +124991,7 @@ function AUTOLASE:SetUsingSRS(OnOff,Path,Frequency,Modulation,Label,Gender,Cultu
     -- set up SRS
     self.SRS = MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
     self.SRS:SetCoalition(self.coalition)
-    self.SRS:SetLabel(self.MenuName or self.Name)
+    self.SRS:SetLabel(self.Label or self.alias) -- was self.MenuName or self.Name, both nil in AUTOLASE, i.e. the Label parameter was ignored
     self.SRS:SetGender(self.Gender)
     self.SRS:SetCulture(self.Culture)
     self.SRS:SetPort(self.Port)
@@ -124017,7 +125019,7 @@ end
 
 --- (User) Function set max lasing targets
 -- @param #AUTOLASE self
--- @param #number Number Max number of targets to lase at once
+-- @param #number Number (Optional) Max number of targets to lase at once **per Recce**, defaults to 4.
 -- @return #AUTOLASE self 
 function AUTOLASE:SetMaxLasingTargets(Number)
   self.maxlasing = Number or 4
@@ -124101,11 +125103,12 @@ end
 --- (User) Function to set smoking of targets.
 -- @param #AUTOLASE self
 -- @param #boolean OnOff Switch smoking on or off
--- @param #number Color Smokecolor, e.g. SMOKECOLOR.Red
--- @return #AUTOLASE self 
+-- @param #number Color (Optional) Smokecolor, e.g. SMOKECOLOR.Red. Defaults to the current color (red initially).
+-- @return #AUTOLASE self
 function AUTOLASE:SetSmokeTargets(OnOff,Color)
   self.smoketargets = OnOff
-  self.smokecolor = Color or SMOKECOLOR.Red
+  -- was `Color or SMOKECOLOR.Red`: the F10 menu toggle reset a custom color to red
+  self.smokecolor = Color or self.smokecolor or SMOKECOLOR.Red
   local smktxt = OnOff == true and "on" or "off"
   local Message = "Smoking targets is now "..smktxt.."!"
   self:NotifyPilots(Message,10)
@@ -124119,6 +125122,14 @@ end
 function AUTOLASE:SetRoundingPrecsion(IDP)
   self.RoundingPrecision = IDP or 0
   return self
+end
+
+--- (User) Function to set rounding precision for BR distance output. Correctly spelled alias of @{#AUTOLASE.SetRoundingPrecsion}().
+-- @param #AUTOLASE self
+-- @param #number IDP (Optional) Rounding precision, defaults to zero.
+-- @return #AUTOLASE self
+function AUTOLASE:SetRoundingPrecision(IDP)
+  return self:SetRoundingPrecsion(IDP)
 end
 
 --- (User) Show the "Switch smoke target..." menu entry for pilots. On by default.
@@ -124166,104 +125177,120 @@ end
 -- @return #number LOS Line of sight in meters
 function AUTOLASE:GetLosFromUnit(Unit)
   local lasedistance = self.LaseDistance
-  local unitheight = Unit:GetHeight()
-  local coord = Unit:GetCoord()
+  local unitheight = Unit and Unit:GetHeight() -- nil if dead
+  local coord = Unit and Unit:GetCoord() -- cached COORDINATE, read only here
+  if not (unitheight and coord) then return lasedistance end
   local landheight = coord:GetLandHeight()
-  local asl = unitheight - landheight
-  if asl > 100 then
-    local absquare = lasedistance^2+asl^2
-    lasedistance = math.sqrt(absquare)
+  local agl = unitheight - landheight
+  if agl > 100 then
+    -- airborne recce: LaseDistance is the ground distance, allow the corresponding slant range
+    lasedistance = math.sqrt(lasedistance^2+agl^2)
   end
   return lasedistance
 end
 
---- (Internal) Function to check on lased targets.
+--- (Internal) Check if a Recce is in laser cooldown. Clears the cooldown when the cooldown time is over.
 -- @param #AUTOLASE self
--- @return #AUTOLASE self
+-- @param #string RecceName Unit name of the Recce.
+-- @return #boolean InCooldown
+function AUTOLASE:_IsCoolingDown(RecceName)
+  local data = self.RecceUnits[RecceName]
+  if not (self.forcecooldown and data and data.cooldown) then return false end
+  if timer.getAbsTime() - data.timestamp < self.cooldowntime then
+    return true
+  end
+  data.cooldown = false
+  return false
+end
+
+--- (Internal) Get the lasing unit of a Recce group: the first alive unit (before: unit #1, which crashed if unit #1 was dead).
+-- @param #AUTOLASE self
+-- @param Wrapper.Group#GROUP Recce
+-- @return Wrapper.Unit#UNIT Unit or nil
+function AUTOLASE:_GetRecceUnit(Recce)
+  if Recce and Recce:IsAlive() then
+    return Recce:GetFirstUnitAlive()
+  end
+  return nil
+end
+
+--- (Internal) Function to check on lased targets: registers new Recces, removes dead ones and ends laser spots
+-- (Recce dead, target destroyed, laser timeout/cooldown, target lost).
+-- @param #AUTOLASE self
+-- @return #number Number of spots still lasing.
 function AUTOLASE:CleanCurrentLasing()
   local lasingtable = self.CurrentLasing
   local newtable = {}
   local newreccecount = {}
   local lasing = 0
-  
-  for _ind,_entry in pairs(lasingtable) do
-    local entry = _entry -- #AUTOLASE.LaserSpot
-    if not newreccecount[entry.reccename] then
-      newreccecount[entry.reccename] = 0
-    end
-  end
-  
+  local Tnow = timer.getAbsTime()
+
+  -- register new Recce units
   for _,_recce in pairs (self.RecceSet:GetSetObjects()) do
-    local recce = _recce --Wrapper.Group#GROUP
-    if recce and recce:IsAlive() then
-      local unit = recce:GetUnit(1)
+    local unit = self:_GetRecceUnit(_recce)
+    if unit then
       local name = unit:GetName()
       if not self.RecceUnits[name] then
-        local isground = (unit and unit.IsGround) and unit:IsGround() or false
-        self.RecceUnits[name] = { name=name, unit=unit, cooldown = false, timestamp = timer.getAbsTime(), isground=isground }
+        local isground = (unit.IsGround and unit:IsGround()) or false
+        self.RecceUnits[name] = { name=name, unit=unit, cooldown = false, timestamp = Tnow, isground=isground, scantime = 0 }
       end
     end
   end
-  
-  for _ind,_entry in pairs(lasingtable) do
+
+  -- Pass 1: a timed-out spot puts its Recce into cooldown, which ends ALL spots of that Recce.
+  -- Before, the other spots then failed CanLase() (cooldown) in the same loop and were reported as "lost sight".
+  -- Also, losing sight no longer starts a cooldown - only a laser timeout does.
+  for _,_entry in pairs(lasingtable) do
     local entry = _entry -- #AUTOLASE.LaserSpot
-    local valid = 0
-    local reccedead = false
-    local unitdead = false
-    local lostsight = false
-    local timeout = false
-    local Tnow = timer.getAbsTime()
-    -- check recce dead
-    local recce = entry.lasingunit
-    if recce and recce:IsAlive() then
-      valid = valid + 1
-    else
-      reccedead = true
-      self:__RecceKIA(2,entry.reccename)
+    local data = self.RecceUnits[entry.reccename]
+    if data and (not data.cooldown) and Tnow - entry.timestamp >= self.LaseDuration then
+      data.cooldown = true
+      data.timestamp = Tnow
     end
-    -- check entry dead
+  end
+
+  -- Pass 2: check each spot
+  local kiareported = {}
+  for _,_entry in pairs(lasingtable) do
+    local entry = _entry -- #AUTOLASE.LaserSpot
+    local recce = entry.lasingunit
     local unit = entry.lasedunit
-    if unit and unit:IsAlive() == true then
-      valid = valid + 1
-    else
-      unitdead = true
+    local keep = false
+    if not (recce and recce:IsAlive()) then
+      -- one message per Recce, not one per lased target
+      if not kiareported[entry.reccename] then
+        kiareported[entry.reccename] = true
+        self:__RecceKIA(2,entry.reccename)
+      end
+    elseif not (unit and unit:IsAlive() == true) then
       if not self.deadunitnotes[entry.unitname] then
         self.deadunitnotes[entry.unitname] = true
         self:__TargetDestroyed(2,entry.unitname,entry.reccename)
       end
-    end
-    -- check entry out of sight
-    if not reccedead and not unitdead then
-      if self:CanLase(recce,unit) then
-        valid = valid + 1
-      else
-        lostsight = true
-        entry.laserspot:LaseOff()
-        self:__TargetLost(2,entry.unitname,entry.reccename)
-      end
-    end
-    -- check timed out
-    local timestamp = entry.timestamp
-    if Tnow - timestamp < self.LaseDuration and not lostsight then
-      valid = valid + 1
+    elseif Tnow - entry.timestamp >= self.LaseDuration or self:_IsCoolingDown(entry.reccename) then
+      self:__LaserTimeout(2,entry.unitname,entry.reccename)
+    elseif not self:CanLase(recce,unit,true) then
+      self:__TargetLost(2,entry.unitname,entry.reccename)
     else
-      timeout = true
-      entry.laserspot:LaseOff()
-      
-      self.RecceUnits[entry.reccename].cooldown = true
-      self.RecceUnits[entry.reccename].timestamp = timer.getAbsTime()
-      
-      if not lostsight then
-        self:__LaserTimeout(2,entry.unitname,entry.reccename)
-      end
+      keep = true
     end
-    if valid == 4 then
-     self.lasingindex = self.lasingindex + 1
-     newtable[self.lasingindex] = entry
-     newreccecount[entry.reccename] = newreccecount[entry.reccename] + 1
-     lasing = lasing + 1
+    if keep then
+      self.lasingindex = self.lasingindex + 1
+      newtable[self.lasingindex] = entry
+      newreccecount[entry.reccename] = (newreccecount[entry.reccename] or 0) + 1
+      lasing = lasing + 1
+    else
+      entry.laserspot:LaseOff() -- safe if already off; before, spots of dead Recces/targets were not switched off
     end
   end
+
+  -- forget dead Recce units (spawned replacements get new names)
+  for _name,_data in pairs(self.RecceUnits) do
+    if not (_data.unit and _data.unit:IsAlive()) then
+      self.RecceUnits[_name] = nil
+    end
+  end
+
   self.CurrentLasing = newtable
   self.targetsperrecce = newreccecount
   return lasing
@@ -124278,8 +125305,8 @@ function AUTOLASE:ShowStatus(Group,Unit)
   local report = REPORT:New("Autolase")
   local reccetable = self.RecceSet:GetSetObjects()
   for _,_recce in pairs(reccetable) do
-    if _recce and _recce:IsAlive() then
-      local unit = _recce:GetUnit(1)
+    local unit = self:_GetRecceUnit(_recce)
+    if unit then
       local name = unit:GetName()
       if string.find(name,"#") then
         name = string.match(name,"^(.*)#")
@@ -124319,8 +125346,11 @@ function AUTOLASE:ShowStatus(Group,Unit)
          locationstring = entry.coordinate:ToStringLLDDM(settings)
         elseif settings:IsA2G_BR() then
           -- attention this is the distance from the ASKING unit to target, not from RECCE to target!
-          local startcoordinate = Unit:GetCoord() or Group:GetCoord()
-          locationstring = entry.coordinate:ToStringBR(startcoordinate,settings,false,self.RoundingPrecision)
+          -- was `Unit:GetCoord() or ...` - crashed when called with a Group but no Unit
+          local startcoordinate = (Unit and Unit:IsAlive() and Unit:GetCoordinate()) or (Group and Group:GetCoordinate())
+          if startcoordinate then
+            locationstring = entry.coordinate:ToStringBR(startcoordinate,settings,false,self.RoundingPrecision)
+          end
         end
       end
     end
@@ -124353,11 +125383,16 @@ end
 function AUTOLASE:NotifyPilots(Message,Duration)
   if self.usepilotset then
     local pilotset = self.pilotset:GetSetObjects() --#table
+    local sent = {} -- one message per group (before: once per pilot, i.e. twice for a two-seater or a 2-ship group)
     for _,_pilot in pairs(pilotset) do
       local pilot = _pilot -- Wrapper.Unit#UNIT
       if pilot and pilot:IsAlive() then
        local Group = pilot:GetGroup()
-       local m = MESSAGE:New(Message,Duration,"Autolase"):ToGroup(Group)
+       local gname = Group and Group:GetName()
+       if gname and not sent[gname] then
+         sent[gname] = true
+         local m = MESSAGE:New(Message,Duration,"Autolase"):ToGroup(Group)
+       end
       end
     end
   elseif not self.debug then
@@ -124407,8 +125442,9 @@ end
 -- @param #AUTOLASE self
 -- @param Wrapper.Unit#UNIT Recce The Recce #UNIT
 -- @param Wrapper.Unit#UNIT Unit The lased #UNIT
+-- @param #boolean IgnoreCooldown (Optional) If true, check LOS, distance and blacklist only, not the laser cooldown.
 -- @return #boolean outcome True or false
-function AUTOLASE:CanLase(Recce,Unit)
+function AUTOLASE:CanLase(Recce,Unit,IgnoreCooldown)
   
   local function HasNoBlackListAttribute(Unit)
     local nogos = self.blacklistattributes or {}
@@ -124424,21 +125460,15 @@ function AUTOLASE:CanLase(Recce,Unit)
   end
 
   local canlase = false
-  -- cooldown?
-  if Recce and Recce:IsAlive() == true then
-    local name = Recce:GetName()
-    local cooldown = self.RecceUnits[name].cooldown and self.forcecooldown
-    if cooldown then
-      local Tdiff = timer.getAbsTime() - self.RecceUnits[name].timestamp
-      if Tdiff < self.cooldowntime then
-        return false
-      else
-        self.RecceUnits[name].cooldown = false
-      end
+  if Recce and Recce:IsAlive() == true and Unit and Unit:IsAlive() then
+    -- cooldown? (before: crashed for a Recce not registered in RecceUnits)
+    if (not IgnoreCooldown) and self:_IsCoolingDown(Recce:GetName()) then
+      return false
     end
-    -- calculate LOS
+    -- calculate LOS - cached coordinates (GetCoord), read only
     local reccecoord = Recce:GetCoord()
     local unitcoord = Unit:GetCoord()
+    if not (reccecoord and unitcoord) then return false end
     local islos = reccecoord:IsLOS(unitcoord,2.5)
     -- calculate distance
     local distance = math.floor(reccecoord:Get3DDistance(unitcoord))
@@ -124474,7 +125504,11 @@ function AUTOLASE:_Prescient()
         -- refresh?
         local TNow = timer.getAbsTime()
         -- check
-        if dist > 10 or needsinit==true or TNow - _data.timestamp > 29 then
+        -- Before: lastposition was never updated (after the first move > 10m every cycle scanned), and the refresh used
+        -- the laser cooldown timestamp. Now: own scan time, position updated after each scan.
+        if dist > 10 or needsinit==true or TNow - (_data.scantime or 0) > 29 then
+          _data.scantime = TNow
+          unit:SetProperty("lastposition",position)
           -- init scan objects
           local hasunits,hasstatics,_,Units,Statics = position:ScanObjects(self.LaseDistance,true,true,false)
           -- loop found units
@@ -124482,8 +125516,9 @@ function AUTOLASE:_Prescient()
             self:T(self.lid.."Checking possibly visible UNITs for Recce "..unit:GetName())
             for _,_target in pairs(Units) do -- Wrapper.Unit#UNIT object here
               local target = _target -- Wrapper.Unit#UNIT
-              if target and target:GetCoalition() ~= self.coalition then
-                if unit:IsLOS(target) and (not target:IsUnitDetected(unit))then
+              if target and target:IsAlive() and target:GetCoalition() ~= self.coalition then
+                -- was target:IsUnitDetected(unit), i.e. "does the TARGET see the Recce" - we want: does the Recce know the target already
+                if unit:IsLOS(target) and (not unit:IsUnitDetected(target)) then
                   unit:KnowUnit(target,true,true)
                 end
               end
@@ -124521,6 +125556,8 @@ end
 -- @return #AUTOLASE self
 function AUTOLASE:onbeforeMonitor(From, Event, To)
   self:T({From, Event, To})
+  -- stop the loop after Cancel (before, Monitor kept running and lasing after Cancel)
+  if self.cancelled then return false end
   if self.increasegroundawareness then
     self:_Prescient()
   end
@@ -124554,10 +125591,11 @@ function AUTOLASE:onafterMonitor(From, Event, To)
     local reccename = contact.recce or "none"
     local threat = contact.threatlevel or 0
     local reccegrp = UNIT:FindByName(reccename)
-    if reccegrp then
-      local reccecoord = reccegrp:GetCoord()
+    local reccecoord = reccegrp and reccegrp:IsAlive() and reccegrp:GetCoord() or nil -- cached, read only; nil (crash before) if the Recce died
+    -- statics are skipped: they have no units to lase (before: crash on STATIC:GetUnits())
+    if reccecoord and coord and grp and not contact.isStatic then
       local distance = math.floor(reccecoord:Get3DDistance(coord))
-      local text = string.format("%s of %s | Distance %d km | Threatlevel %d",contact.attribute, contact.groupname, math.floor(distance/1000), contact.threatlevel)
+      local text = string.format("%s of %s | Distance %d km | Threatlevel %d",tostring(contact.attribute), tostring(contact.groupname), math.floor(distance/1000), threat)
       report:Add(text)
       self:T(text)
       if self.debug then self:I(text) end
@@ -124649,16 +125687,19 @@ function AUTOLASE:onafterMonitor(From, Event, To)
         local code = self:GetLaserCode(reccename)
         local spot = SPOT:New(recce)
         spot:LaseOn(unit,code,self.LaseDuration)
-        local locationstring = unit:GetCoord():ToStringLLDDM()
+        -- Own COORDINATE for the stored data: GetCoord() returns the unit's cached object, which is updated by every later
+        -- GetCoord() call and changed by anyone using e.g. Translate(...,true) on LaserSpot.coordinate in OnAfterLasing.
+        local unitcoord = unit:GetCoordinate()
+        local locationstring = unitcoord:ToStringLLDDM()
         if _SETTINGS:IsA2G_MGRS() then
           local precision = _SETTINGS:GetMGRS_Accuracy()
           local settings = {}
           settings.MGRS_Accuracy = precision
-          locationstring = unit:GetCoord():ToStringMGRS(settings)
+          locationstring = unitcoord:ToStringMGRS(settings)
         elseif _SETTINGS:IsA2G_LL_DMS() then
-          locationstring = unit:GetCoord():ToStringLLDMS(_SETTINGS)
+          locationstring = unitcoord:ToStringLLDMS(_SETTINGS)
         elseif _SETTINGS:IsA2G_BR() then
-          locationstring = unit:GetCoord():ToStringBULLS(self.coalition,_SETTINGS)
+          locationstring = unitcoord:ToStringBULLS(self.coalition,_SETTINGS)
         end
   
         local laserspot = { -- #AUTOLASE.LaserSpot
@@ -124671,10 +125712,10 @@ function AUTOLASE:onafterMonitor(From, Event, To)
           unitname = unitname,
           reccename = reccename,
           unittype = unit:GetTypeName(),
-          coordinate = unit:GetCoord(),
+          coordinate = unitcoord,
           }
        if self.smoketargets then
-          local coord = unit:GetCoordinate()
+          local coord = unit:GetCoordinate() -- own object, Translate below overwrites it
           if self.smokeoffset then
             coord:Translate(self.smokeoffset.Distance,self.smokeoffset.Angle,true,true)
           end
@@ -124688,7 +125729,7 @@ function AUTOLASE:onafterMonitor(From, Event, To)
     end
   end
   
-  local nextloop = -self.MonitorFrequency or -30
+  local nextloop = -(self.MonitorFrequency or 30) -- was `-self.MonitorFrequency or -30`, which errors on nil before `or`
   self:__Monitor(nextloop)
   return self
 end
@@ -124780,8 +125821,9 @@ function AUTOLASE:onbeforeLasing(From,Event,To,LaserSpot)
   self:T({From, Event, To, LaserSpot.unittype})
   if self.notifypilots or self.debug then
     local laserspot = LaserSpot -- #AUTOLASE.LaserSpot
-    local name = laserspot.reccename    if string.find(name,"#") then
-        name = string.match(name,"^(.*)#")
+    local name = laserspot.reccename
+    if string.find(name,"#") then
+      name = string.match(name,"^(.*)#")
     end
     local text = string.format("%s is lasing %s code %d\nat %s",name,laserspot.unittype,laserspot.lasercode,laserspot.location)
     self:NotifyPilots(text,self.reporttimeshort+5)
@@ -124797,6 +125839,20 @@ end
 -- @return #AUTOLASE self
 function AUTOLASE:onbeforeCancel(From,Event,To)
   self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+  -- Before, Cancel only stopped INTEL: Monitor kept running, lasers stayed on and the menus stayed.
+  self.cancelled = true
+  for _,_entry in pairs(self.CurrentLasing or {}) do
+    if _entry.laserspot then _entry.laserspot:LaseOff() end
+  end
+  self.CurrentLasing = {}
+  for _,_menu in pairs(self.playermenus or {}) do
+    _menu:Remove()
+  end
+  self.playermenus = {}
+  if self.Menu then
+    self.Menu:Remove()
+    self.Menu = nil
+  end
   self:__Stop(2)
   return self
 end
@@ -124804,80 +125860,69 @@ end
 -------------------------------------------------------------------
 -- End Functional.Autolase.lua
 -------------------------------------------------------------------
------ **Functional** - TIRESIAS - manages AI behaviour (OPTIMIZED VERSION).
-
-----  ===
-
----  The @{#TIRESIAS} class is working in the back to keep your large-scale ground units in check.
---
--- -- Features:
---
--- * Designed to keep CPU and Network usage lower on missions with a lot of ground units.
--- * Does not affect ships to keep the Navy guys happy.
--- * Does not affect OpsGroup type groups.
--- * Distinguishes between SAM groups, AAA groups and other ground groups.
--- * Exceptions can be defined to keep certain actions going.
--- * Works coalition-independent in the back
--- * Easy setup.
+--- **Functional** - TIRESIAS - manages AI behaviour.
 --
 -- ===
 --
--- ## Optimizations Applied:
+-- The @{#TIRESIAS} class is working in the back to keep your large-scale ground units in check.
 --
--- * Cached frequently used functions and constants
--- * Reduced string concatenations and formatting
--- * Optimized loop structures and conditions
--- * Pre-allocated tables where possible
--- * Reduced function call overhead
--- * Improved memory management
+-- ## Features:
 --
-----  ===
+--   * Designed to keep CPU and Network usage lower on missions with a lot of ground units.
+--   * Does not affect ships to keep the Navy guys happy.
+--   * Does not affect OpsGroup type groups.
+--   * Distinguishes between SAM groups, AAA groups and other ground groups.
+--   * Exceptions can be defined to keep certain actions going.
+--   * Works coalition-independent in the back
+--   * Easy setup.
 --
-----  #-- Author : **applevangelist ** (Optimized by AI)
-
----
+-- ===
+--
+-- ### Author : **applevangelist**
+--
 -- @module Functional.Tiresias
 -- @image Functional.Tiresias.jpg
+--
+-- Last Update: December 2026
 
---- Last Update: Oct 2025
+--- **TIRESIAS** class, extends Core.Fsm#FSM
+-- @type TIRESIAS
+-- @field #string ClassName
+-- @field #boolean debug
+-- @field #string version
+-- @field #number Interval Status interval in seconds.
+-- @field Core.Set#SET_GROUP GroundSet
+-- @field #number Coalition
+-- @field Core.Set#SET_GROUP VehicleSet Ground groups that are neither AAA nor SAM.
+-- @field Core.Set#SET_GROUP AAASet
+-- @field Core.Set#SET_GROUP SAMSet
+-- @field Core.Set#SET_GROUP ExceptionSet Groups TIRESIAS does not touch.
+-- @field Core.Set#SET_OPSGROUP OpsGroupSet OpsGroups, added to the exceptions automatically.
+-- @field Core.Set#SET_GROUP FlightSet All planes and helicopters (AI and players) around which ground groups are switched on.
+-- @field #number AAARange
+-- @field #number HeloSwitchRange
+-- @field #number PlaneSwitchRange
+-- @field #boolean SwitchAAA
+-- @field #string lid
+-- @field #number _cycle Status cycle counter, used to keep groups near flights switched on.
+-- @field #table _cached_zones Cache of {zone, group} entries per flight group and radius.
+-- @extends Core.Fsm#FSM
 
---- **TIRESIAS** class, extends Core.Base#BASE
---  @type TIRESIAS
---  @field #string ClassName
---  @field #boolean debug
---  @field #string version
---  @field #number Interval
---  @field Core.Set#SET_GROUP GroundSet
---  @field #number Coalition
---  @field Core.Set#SET_GROUP VehicleSet
---  @field Core.Set#SET_GROUP AAASet
---  @field Core.Set#SET_GROUP SAMSet
---  @field Core.Set#SET_GROUP ExceptionSet
---  @field Core.Set#SET_OPSGROUP OpsGroupSet
---  @field #number AAARange
---  @field #number HeloSwitchRange
---  @field #number PlaneSwitchRange
---  @field Core.Set#SET_GROUP FlightSet
---  @field #boolean SwitchAAA
---  @field #string lid
---  @field #table _cached_zones
---  @field #table _cached_groupsets
---  @extends Core.Fsm#FSM
-
----
---  @type TIRESIAS.Data
---  @field #string type
---  @field #number range
---  @field #boolean invisible
---  @field #boolean AIOff
---  @field #boolean exception
+--- Per-group data, stored as `GROUP.Tiresias`. Every group gets its **own** table.
+-- @type TIRESIAS.Data
+-- @field #string type "Vehicle", "AAA", "SAM" or "Exception".
+-- @field #number range Engagement range (AAA).
+-- @field #boolean invisible Group is set invisible.
+-- @field #boolean AIOff AI of the group is switched off.
+-- @field #boolean exception Group is an exception and not managed.
+-- @field #number cycle Status cycle in which the group was last switched on near a flight.
 
 ---
 -- *Tiresias, Greek demi-god and shapeshifter, blinded by the Gods, works as oracle for you.* (Wiki)
 --
---  ===
+-- ===
 --
---  ## TIRESIAS Concept
+-- ## TIRESIAS Concept
 --
 --   * Designed to keep CPU and Network usage lower on missions with a lot of ground units.
 --   * Does not affect ships to keep the Navy guys happy.
@@ -124887,326 +125932,327 @@ end
 --   * Works coalition-independent in the back
 --   * Easy setup.
 --
--- ## Setup  
--- --  Setup is a one-liner:
+-- ## How it works
+--
+--   * All ground groups (except ships, OpsGroups and exceptions) are set **invisible** for AI. Vehicles get their **AI switched off**,
+--     AAA too (if `SwitchAAA`), and AAA gets a reduced engagement range. SAM groups stay active, only invisible.
+--   * Every `Interval` seconds (default 20) and when a player enters an aircraft: ground groups of the **other** coalition within
+--     `HeloSwitchRange` (10 NM) of a helicopter or `PlaneSwitchRange` (25 NM) of an airplane are made visible and their AI is switched on.
+--   * Groups that are no longer near any flight are switched off again in the next cycle. Groups that stay near a flight stay on
+--     (they are not toggled every cycle, so they keep their tasks).
+--   * Stopping TIRESIAS restores all managed groups (visible, AI on).
+--
+-- ## Setup
+--
+-- Setup is a one-liner:
 --
 --            local blinder = TIRESIAS:New()
 --
--- --  Optionally you can set up exceptions, e.g. for convoys driving around
+-- Optionally you can set up exceptions, e.g. for convoys driving around:
 --
---           local exceptionset = SET_GROUP:New():FilterCoalitions(" red" ):FilterPrefixes(" Convoy" ):FilterStart()
+--           local exceptionset = SET_GROUP:New():FilterCoalitions("red"):FilterPrefixes("Convoy"):FilterStart()
 --           local blinder = TIRESIAS:New()
 --           blinder:AddExceptionSet(exceptionset)
 --
--- --  Options
+-- Options:
 --
---           --  Setup different radius for activation around helo and airplane groups (applies to AI and humans)
---           blinder:SetActivationRanges(10,25) --  defaults are 10, and 25
+--           -- Setup different radius for activation around helo and airplane groups (applies to AI and humans)
+--           blinder:SetActivationRanges(10,25) -- defaults are 10, and 25
 --
---           --  Setup engagement ranges for AAA (non-advanced SAM units like Flaks etc) and if you want them to be AIOff
---           blinder:SetAAARanges(60,true) --  defaults are 60, and true
+--           -- Setup engagement ranges for AAA (non-advanced SAM units like Flaks etc) and if you want them to be AIOff
+--           blinder:SetAAARanges(60,true) -- defaults are 60, and true
 --
----
---  @field #TIRESIAS
+-- @field #TIRESIAS
 TIRESIAS = {
   ClassName         = "TIRESIAS",
   debug             = false,
-  version           = " 0.0.8" ,
+  version           = "0.0.9",
   Interval          = 20,
   GroundSet         = nil,
   VehicleSet        = nil,
   AAASet            = nil,
   SAMSet            = nil,
   ExceptionSet      = nil,
-  AAARange          = 60, --  60%
-  HeloSwitchRange   = 10, --  NM
-  PlaneSwitchRange  = 25, --  NM
+  AAARange          = 60, -- 60%
+  HeloSwitchRange   = 10, -- NM
+  PlaneSwitchRange  = 25, -- NM
   SwitchAAA         = true,
-  _cached_zones     = {}, --  Cache for zone objects
-  _cached_groupsets = {}, --  Cache for group_set objects
-  }
+  _cycle            = 0,
+  _cached_zones     = {}, -- Cache for zone objects
+}
 
----
--- [USER] Create a new Tiresias object and start it up.
---  @param #TIRESIAS self
---  @return #TIRESIAS self
+--- [USER] Create a new Tiresias object and start it up.
+-- @param #TIRESIAS self
+-- @return #TIRESIAS self
 function TIRESIAS:New()
-  
+
   -- Inherit everything from FSM class.
   local self = BASE:Inherit(self, FSM:New()) -- #TIRESIAS
-  
+
   --- FSM Functions ---
-  
+
   -- Start State.
   self:SetStartState("Stopped")
-  
+
   -- Add FSM transitions.
   --                 From State  -->   Event            -->     To State
   self:AddTransition("Stopped",       "Start",                   "Running")     -- Start FSM.
   self:AddTransition("*",             "Status",                  "*")           -- TIRESIAS status update.
   self:AddTransition("*",             "Stop",                    "Stopped")     -- Stop FSM.
-  
-  self.ExceptionSet = SET_GROUP:New() --:Clear(false)
-  self._cached_zones = {} -- Initialize zone cache
-  
-  self:HandleEvent(EVENTS.PlayerEnterAircraft, self._EventHandler)
-  
-  -- Cache the log identifier to avoid string concatenation in loops
+
+  self.ExceptionSet = SET_GROUP:New()
+  self._cached_zones = {}
+  self._cycle = 0
+
   self.lid = "TIRESIAS " .. self.version .. " | "
-  
+
   self:I(self.lid .. "Managing ground groups!")
-  
-  --- Triggers the FSM event "Stop". Stops TIRESIAS and all its event handlers.
+
+  --- Triggers the FSM event "Stop". Stops TIRESIAS and all its event handlers. Managed groups are restored (visible, AI on).
   -- @function [parent=#TIRESIAS] Stop
   -- @param #TIRESIAS self
-  
-  --- Triggers the FSM event "Stop" after a delay. Stops TIRESIAS and all its event handlers.
+
+  --- Triggers the FSM event "Stop" after a delay. Stops TIRESIAS and all its event handlers. Managed groups are restored (visible, AI on).
   -- @function [parent=#TIRESIAS] __Stop
   -- @param #TIRESIAS self
   -- @param #number delay Delay in seconds.
-  
+
   --- Triggers the FSM event "Start". Starts TIRESIAS and all its event handlers. Note - `:New()` already starts the instance.
   -- @function [parent=#TIRESIAS] Start
   -- @param #TIRESIAS self
-  
+
   --- Triggers the FSM event "Start" after a delay. Starts TIRESIAS and all its event handlers. Note - `:New()` already starts the instance.
   -- @function [parent=#TIRESIAS] __Start
   -- @param #TIRESIAS self
-  -- @param #number delay Delay in seconds.  
-  
+  -- @param #number delay Delay in seconds.
+
   self:__Start(1)
-  
+
   return self
 end
 
------
-
---- 
---  Helper Functions
+---
+-- Helper Functions
 ---
 
+--- [INTERNAL] Create a new per-group data table. Each group needs its own table: a shared table would make
+-- switching one group on/off change the state of all groups of that type.
+-- @param #string Type "Vehicle", "AAA", "SAM" or "Exception".
+-- @param #boolean AIOff AI switched off.
+-- @param #number Range (Optional) Engagement range (AAA).
+-- @return #TIRESIAS.Data Data
+function TIRESIAS._NewData(Type, AIOff, Range)
+  local isexception = (Type == "Exception")
+  return {
+    type = Type,
+    invisible = not isexception,
+    AIOff = AIOff and true or false,
+    range = Range,
+    exception = isexception,
+    cycle = -1,
+  }
+end
+
+--- [INTERNAL] Is this group an exception (not managed by TIRESIAS)?
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean
+function TIRESIAS._IsException(Group)
+  return Group and Group.Tiresias and Group.Tiresias.exception == true or false
+end
+
 --- [USER] Set activation radius for Helos and Planes in Nautical Miles.
---  @param #TIRESIAS self
---  @param #number HeloMiles (Optional) Radius around a Helicopter in which AI ground units will be activated. Defaults to 10NM.
---  @param #number PlaneMiles (Optional) Radius around an Airplane in which AI ground units will be activated. Defaults to 25NM.
---  @return #TIRESIAS self
+-- @param #TIRESIAS self
+-- @param #number HeloMiles (Optional) Radius around a Helicopter in which AI ground units will be activated. Defaults to 10NM.
+-- @param #number PlaneMiles (Optional) Radius around an Airplane in which AI ground units will be activated. Defaults to 25NM.
+-- @return #TIRESIAS self
 function TIRESIAS:SetActivationRanges(HeloMiles, PlaneMiles)
   self.HeloSwitchRange = HeloMiles or 10
   self.PlaneSwitchRange = PlaneMiles or 25
-  --  Clear zone cache when ranges change
+  -- Clear zone cache when ranges change
   self._cached_zones = {}
   return self
 end
 
----[USER] Set AAA Ranges - AAA equals non-SAM systems which qualify as AAA in DCS world.
---  @param #TIRESIAS self
---  @param #number FiringRange (Optional) The engagement range that AAA units will be set to. Can be 0 to 100 (percent). Defaults to 60.
---  @param #boolean SwitchAAA (Optional) Decide if these system will have their AI switched off, too. Defaults to true.
---  @return #TIRESIAS self
+--- [USER] Set AAA Ranges - AAA equals non-SAM systems which qualify as AAA in DCS world.
+-- @param #TIRESIAS self
+-- @param #number FiringRange (Optional) The engagement range that AAA units will be set to. Can be 0 to 100 (percent). Defaults to 60.
+-- @param #boolean SwitchAAA (Optional) Decide if these system will have their AI switched off, too. Defaults to true.
+-- @return #TIRESIAS self
 function TIRESIAS:SetAAARanges(FiringRange, SwitchAAA)
   self.AAARange = FiringRange or 60
   self.SwitchAAA = (SwitchAAA == false) and false or true
   return self
 end
 
---- [USER] Add a SET_GROUP of GROUP objects as exceptions. Can be done multiple times. Does **not** work work for GROUP objects spawned into the SET after start, i.e. the groups need to exist in the game already.
---  @param #TIRESIAS self
---  @param Core.Set#SET_GROUP Set to add to the exception list.
---  @return #TIRESIAS self
+--- [USER] Add a SET_GROUP of GROUP objects as exceptions. Can be done multiple times, before or after start. Groups already managed by
+-- TIRESIAS are restored (visible, AI on). Does **not** work for GROUP objects spawned into the SET later, i.e. the groups need to exist in the game already.
+-- @param #TIRESIAS self
+-- @param Core.Set#SET_GROUP Set to add to the exception list.
+-- @return #TIRESIAS self
 function TIRESIAS:AddExceptionSet(Set)
-  self:T(self.lid .. " AddExceptionSet" )
-  
-  if not self.ExceptionSet then
-   self.ExceptionSet = SET_GROUP:New()
-  end
-  
-  local exceptions = self.ExceptionSet
+  self:T(self.lid .. "AddExceptionSet")
 
-  --  Cache the exception data structure for reuse
-  local exception_data = {
-    type = " Exception" ,
-    exception = true,
-    }
+  if not self.ExceptionSet then
+    self.ExceptionSet = SET_GROUP:New()
+  end
+
+  local exceptions = self.ExceptionSet
 
   Set:ForEachGroupAlive(
     function(grp)
-      --local inAAASet = self.AAASet:IsIncludeObject(grp)
-      --local inVehSet = self.VehicleSet:IsIncludeObject(grp)
-      --local inSAMSet = self.SAMSet:IsIncludeObject(grp)
-      if grp:IsGround() and (not grp.Tiresias) then --and (not inAAASet) and (not inVehSet) and (not inSAMSet) then
-        grp.Tiresias = exception_data
+      -- Also convert groups already managed (before: groups with any Tiresias data were skipped and stayed switched off)
+      if grp:IsGround() and not TIRESIAS._IsException(grp) then
+        if grp.Tiresias then
+          -- restore a managed group
+          grp:SetCommandInvisible(false)
+          grp:SetAIOn()
+          grp:EnableEmission(true)
+        end
+        grp.Tiresias = TIRESIAS._NewData("Exception", false)
         exceptions:AddGroup(grp, true)
-        BASE:T(" TIRESIAS: Added exception group: "  .. grp:GetName())
+        BASE:T("TIRESIAS: Added exception group: " .. grp:GetName())
       end
     end
-    )  
+  )
   return self
 end
 
---- [INTERNAL] Filter Function - Optimized with cached calls
---  @param Wrapper.Group#GROUP Group
---  @return #boolean isin
+--- [INTERNAL] Filter Function - keep air, ships and ground groups that are not AAA.
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean isin
 function TIRESIAS._FilterNotAAA(Group)
-  local grp = Group --  Wrapper.Group#GROUP
-  --  Cache method calls to reduce overhead
-  local is_air = grp:IsAir()
-  local is_ship = grp:IsShip()
-  local is_AAA = grp:IsAAA()
-  if is_air or grp:IsShip() then --  air or ship - no AAA
-    return true --  keep in SET
+  local grp = Group -- Wrapper.Group#GROUP
+  if grp:IsAir() or grp:IsShip() then -- air or ship - no AAA
+    return true -- keep in SET
   end
-  return not is_AAA --  remove AAA, keep others
+  return not grp:IsAAA() -- remove AAA, keep others
 end
 
---- [INTERNAL] Filter Function - Optimized with cached calls
---  @param Wrapper.Group#GROUP Group
---  @return #boolean isin
+--- [INTERNAL] Filter Function - keep air, ships and ground groups that are not SAM.
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean isin
 function TIRESIAS._FilterNotSAM(Group)
-  local grp = Group --  Wrapper.Group#GROUP
-  --  Cache method calls to reduce overhead
-  local is_air = grp:IsGround()
-  local is_ship = grp:IsShip()
-  local is_SAM = grp:IsSAM()
-  if is_air or grp:IsShip() then
-    return true --  keep in SET
+  local grp = Group -- Wrapper.Group#GROUP
+  -- was grp:IsGround() here, i.e. every ground group was kept and SAM groups ended up in the VehicleSet (AI switched off!)
+  if grp:IsAir() or grp:IsShip() then
+    return true -- keep in SET
   end
-  return not is_SAM --  remove SAM, keep others
+  return not grp:IsSAM() -- remove SAM, keep others
 end
 
---- [INTERNAL] Filter Function - Optimized with cached calls
---  @param Wrapper.Group#GROUP Group
---  @return #boolean isin
+--- [INTERNAL] Filter Function - only ground AAA groups.
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean isin
 function TIRESIAS._FilterAAA(Group)
-  local grp = Group --  Wrapper.Group#GROUP
-  --  Cache method calls to reduce overhead
-  local is_ground = grp:IsGround()
-  if (not is_ground) or grp:IsShip() then
-    return false --  not AAA
+  local grp = Group -- Wrapper.Group#GROUP
+  if (not grp:IsGround()) or grp:IsShip() then
+    return false -- not AAA
   end
-  return grp:IsAAA() --  only AAA
+  return grp:IsAAA() -- only AAA
 end
 
---- [INTERNAL] Filter Function - Optimized with cached calls
---  @param Wrapper.Group#GROUP Group
---  @return #boolean isin
+--- [INTERNAL] Filter Function - only ground SAM groups.
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean isin
 function TIRESIAS._FilterSAM(Group)
-  local grp = Group --  Wrapper.Group#GROUP
-  --  Cache method calls to reduce overhead
-  local is_ground = grp:IsGround()
-  if (not is_ground) or grp:IsShip() then
-    return false --  not SAM
+  local grp = Group -- Wrapper.Group#GROUP
+  if (not grp:IsGround()) or grp:IsShip() then
+    return false -- not SAM
   end
-  return grp:IsSAM() --  only SAM
+  return grp:IsSAM() -- only SAM
 end
 
---- [INTERNAL] Init Groups - Optimized with reduced function calls
---  @param #TIRESIAS self
---  @return #TIRESIAS self
+--- [INTERNAL] Switch a managed group off: invisible, AI off (vehicles, AAA if SwitchAAA), emission off (AAA).
+-- @param #TIRESIAS self
+-- @param Wrapper.Group#GROUP grp
+-- @return #TIRESIAS self
+function TIRESIAS:_SwitchOffGroup(grp)
+  local data = grp.Tiresias -- #TIRESIAS.Data
+  if not data.invisible then
+    grp:SetCommandInvisible(true)
+    data.invisible = true
+  end
+  if data.type == "Vehicle" and not data.AIOff then
+    grp:SetAIOff()
+    data.AIOff = true
+  elseif data.type == "AAA" and self.SwitchAAA and not data.AIOff then
+    grp:SetAIOff()
+    grp:EnableEmission(false)
+    data.AIOff = true
+  end
+  return self
+end
+
+--- [INTERNAL] Init Groups: initialize new ground groups (switched off) and switch off managed groups that are no longer near any flight,
+-- i.e. were not switched on in the current status cycle.
+-- @param #TIRESIAS self
+-- @return #TIRESIAS self
 function TIRESIAS:_InitGroups()
-self:T(self.lid .. " _InitGroups" )
+  self:T(self.lid .. "_InitGroups")
 
---  Cache frequently used values
-local EngageRange = self.AAARange
-local SwitchAAA = self.SwitchAAA
+  local EngageRange = self.AAARange
+  local SwitchAAA = self.SwitchAAA
+  local cycle = self._cycle
 
---  Pre-create data structures to avoid repeated table creation
-local aaa_data_template = {
-  type = " AAA" ,
-  invisible = true,
-  range = EngageRange,
-  exception = false,
-  AIOff = SwitchAAA,
-  }
-
-local vehicle_data_template = {
-  type = " Vehicle" ,
-  invisible = true,
-  AIOff = true,
-  exception = false,
-  }
-
-local sam_data_template = {
-  type = " SAM" ,
-  invisible = true,
-  exception = false,
-  }
-
---- AAA - Optimized loop
-self.AAASet:ForEachGroupAlive(
-  function(grp)
-    local tiresias_data = grp.Tiresias
-    if not tiresias_data then
-      grp:OptionEngageRange(EngageRange)
-      grp:SetCommandInvisible(true)
-      if SwitchAAA then
-        grp:SetAIOff()
-        grp:EnableEmission(false)
-      end
-      grp.Tiresias = aaa_data_template
-    elseif not tiresias_data.exception == true then
-      if not tiresias_data.invisible == true then
+  --- AAA
+  self.AAASet:ForEachGroupAlive(
+    function(grp)
+      local data = grp.Tiresias
+      if not data then
+        grp:OptionEngageRange(EngageRange)
         grp:SetCommandInvisible(true)
-        tiresias_data.invisible = true
-        if SwitchAAA == true then
+        if SwitchAAA then
           grp:SetAIOff()
           grp:EnableEmission(false)
-          tiresias_data.AIOff = true
         end
+        grp.Tiresias = TIRESIAS._NewData("AAA", SwitchAAA, EngageRange)
+      elseif data.exception ~= true and data.cycle ~= cycle then
+        self:_SwitchOffGroup(grp)
       end
     end
-  end
   )
 
---- Vehicles - Optimized loop
-self.VehicleSet:ForEachGroupAlive(
-  function(grp)
-    local tiresias_data = grp.Tiresias
-    if not tiresias_data then
-      grp:SetAIOff()
-      grp:SetCommandInvisible(true)
-      grp.Tiresias = vehicle_data_template
-    elseif not tiresias_data.exception == true then
-      if not tiresias_data.invisible then
-        grp:SetCommandInvisible(true)
+  --- Vehicles
+  self.VehicleSet:ForEachGroupAlive(
+    function(grp)
+      local data = grp.Tiresias
+      if not data then
         grp:SetAIOff()
-        tiresias_data.invisible = true
-        tiresias_data.AIOff = true
-      end
-    end  
-  end
-  )
-
---- SAM - Optimized loop
-self.SAMSet:ForEachGroupAlive(
-  function(grp)
-    local tiresias_data = grp.Tiresias
-    if not tiresias_data then
-      grp:SetCommandInvisible(true)
-      grp.Tiresias = sam_data_template
-    elseif not tiresias_data.exception == true then
-      if not tiresias_data.invisible then
         grp:SetCommandInvisible(true)
-        tiresias_data.invisible = true
+        grp.Tiresias = TIRESIAS._NewData("Vehicle", true)
+      elseif data.exception ~= true and data.cycle ~= cycle then
+        self:_SwitchOffGroup(grp)
       end
     end
-  end
   )
 
-return self
+  --- SAM
+  self.SAMSet:ForEachGroupAlive(
+    function(grp)
+      local data = grp.Tiresias
+      if not data then
+        grp:SetCommandInvisible(true)
+        grp.Tiresias = TIRESIAS._NewData("SAM", false)
+      elseif data.exception ~= true and data.cycle ~= cycle then
+        self:_SwitchOffGroup(grp)
+      end
+    end
+  )
+
+  return self
 end
 
---- [INTERNAL] Event handler function - Optimized
---  @param #TIRESIAS self
---  @param Core.Event#EVENTDATA EventData
---  @return #TIRESIAS self
+--- [INTERNAL] Event handler function
+-- @param #TIRESIAS self
+-- @param Core.Event#EVENTDATA EventData
+-- @return #TIRESIAS self
 function TIRESIAS:_EventHandler(EventData)
-  self:T(string.format(" %s Event = %d" , self.lid, EventData.id))
-  
-  local event = EventData --  Core.Event#EVENTDATA
+  self:T(string.format("%sEvent = %d", self.lid, EventData.id))
+
+  local event = EventData -- Core.Event#EVENTDATA
   if event.id == EVENTS.PlayerEnterAircraft or event.id == EVENTS.PlayerEnterUnit then
     local _group = event.IniGroup
-    if _group and _group:IsAlive() then
-      --  Cache the radius calculation
+    if _group and _group:IsAlive() and self:Is("Running") then
       local radius = _group:IsHelicopter() and self.HeloSwitchRange or self.PlaneSwitchRange
       self:_SwitchOnGroups(_group, radius)
     end
@@ -125214,273 +126260,275 @@ function TIRESIAS:_EventHandler(EventData)
   return self
 end
 
---- [INTERNAL] Switch Groups Behaviour - Optimized with zone caching
---  @param #TIRESIAS self
---  @param Wrapper.Group#GROUP group
---  @param #number radius Radius in NM
---  @return #TIRESIAS self
+--- [INTERNAL] Switch on (visible, AI on) the managed ground groups of the other coalition around a flight group.
+-- The groups are stamped with the current cycle, so `_InitGroups()` does not switch them off again in this cycle.
+-- @param #TIRESIAS self
+-- @param Wrapper.Group#GROUP group The flight group.
+-- @param #number radius Radius in NM
+-- @return #TIRESIAS self
 function TIRESIAS:_SwitchOnGroups(group, radius)
-  self:T(self.lid .. " _SwitchOnGroups "  .. group:GetName() .. "  Radius "  .. radius .. "  NM" )
-  
-  --  Use cached zones to reduce object creation
+  self:T(self.lid .. "_SwitchOnGroups " .. group:GetName() .. " Radius " .. radius .. " NM")
+
+  -- Cached zone per flight group and radius; ZONE_GROUP follows the group position by itself.
   local group_name = group:GetName()
-  local cache_key = group_name .. " _"  .. radius
-  local zone = self._cached_zones[cache_key] -- Core.Zone#ZONE_RADIUS
-  --local ground = self._cached_groupsets[cache_key] -- Core.Set#SET_GROUP
-  
-  if not zone then
-    zone = ZONE_GROUP:New(" Zone-"  .. group_name, group, UTILS.NMToMeters(radius))
-    self._cached_zones[cache_key] = zone
+  local cache_key = group_name .. "_" .. radius
+  local entry = self._cached_zones[cache_key]
+
+  if not entry then
+    entry = { zone = ZONE_GROUP:New("Zone-" .. group_name, group, UTILS.NMToMeters(radius)), group = group }
+    self._cached_zones[cache_key] = entry
   else
-    --  Update zone center to current group position
-    zone:UpdateFromGroup(group)
+    entry.zone:UpdateFromGroup(group)
   end
-  
-  --if not ground then
-    --ground = SET_GROUP:New():FilterCategoryGround():FilterZones({zone}):FilterOnce()
-    --self._cached_groupsets[cache_key] = ground
-  --else
-    --ground:FilterZones({zone},true):FilterOnce()
+  local zone = entry.zone -- Core.Zone#ZONE_GROUP
+
   zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
   local ground = zone:GetScannedSetGroup()
-  --end
-  
+
   local count = ground:CountAlive()
-  
+
   if self.debug then
-    self:I(string.format(" There are %d groups around this plane or helo!" , count))
+    self:I(string.format("There are %d groups around %s!", count, group_name))
   end
-  
+
   if count > 0 then
-  --  Cache values outside the loop
-  local SwitchAAA = self.SwitchAAA
-  local group_coalition = group:GetCoalition()
-  
-  ground:ForEachGroupAlive(
-    function(grp)
-      local tiresias_data = grp.Tiresias
-      if grp:GetCoalition() ~= group_coalition 
-         and tiresias_data 
-         and tiresias_data.type 
-         and not tiresias_data.exception == true then
-        
-        -- Make group visible if invisible
-        if tiresias_data.invisible == true then
-          grp:SetCommandInvisible(false)
-          tiresias_data.invisible = false
+    local SwitchAAA = self.SwitchAAA
+    local group_coalition = group:GetCoalition()
+    local cycle = self._cycle
+
+    ground:ForEachGroupAlive(
+      function(grp)
+        local data = grp.Tiresias -- #TIRESIAS.Data
+        if grp:GetCoalition() ~= group_coalition
+           and data
+           and data.type
+           and data.exception ~= true then
+
+          -- keep on for this cycle
+          data.cycle = cycle
+
+          -- Make group visible if invisible
+          if data.invisible == true then
+            grp:SetCommandInvisible(false)
+            data.invisible = false
+          end
+
+          -- Handle AI activation based on type
+          if data.type == "Vehicle" and data.AIOff == true then
+            grp:SetAIOn()
+            data.AIOff = false
+          elseif SwitchAAA == true and data.type == "AAA" and data.AIOff == true then
+            grp:SetAIOn()
+            grp:EnableEmission(true)
+            data.AIOff = false
+          end
+        else
+          BASE:T("TIRESIAS - This group " .. tostring(grp:GetName()) .. " has not been initialized, is own coalition or is an exception!")
         end
-        
-        -- Handle AI activation based on type
-        local grp_type = tiresias_data.type
-        if grp_type == "Vehicle" and tiresias_data.AIOff == true then
-          grp:SetAIOn()
-          tiresias_data.AIOff = false
-        elseif SwitchAAA == true and grp_type == "AAA" and tiresias_data.AIOff == true then
-          grp:SetAIOn()
-          grp:EnableEmission(true)
-          tiresias_data.AIOff = false
-        end
-      else
-        BASE:T("TIRESIAS - This group " .. tostring(grp:GetName()) .. " has not been initialized or is an exception!")
       end
-    end
-  )
-  
+    )
   end
   return self
 end
 
------
+---
+-- FSM Functions
+---
 
---- 
---  FSM Functions
-----
-
---- [INTERNAL] FSM Function - Optimized initialization
---  @param #TIRESIAS self
---  @param #string From
---  @param #string Event
---  @param #string To
---  @return #TIRESIAS self
+--- [INTERNAL] FSM Function onafterStart - create the sets and their handlers, initialize all groups.
+-- @param #TIRESIAS self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #TIRESIAS self
 function TIRESIAS:onafterStart(From, Event, To)
-self:T({From, Event, To})
+  self:T({From, Event, To})
 
---  Create sets with optimized filters
-local VehicleSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterNotAAA):FilterFunction(TIRESIAS._FilterNotSAM):FilterStart()
-local AAASet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterAAA):FilterStart()
-local SAMSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterSAM):FilterStart()
-local OpsGroupSet = SET_OPSGROUP:New():FilterActive(true):FilterStart()
-self.FlightSet = SET_GROUP:New():FilterCategories({" plane" ," helicopter" }):FilterStart()
+  local VehicleSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterNotAAA):FilterFunction(TIRESIAS._FilterNotSAM):FilterStart()
+  local AAASet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterAAA):FilterStart()
+  local SAMSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterSAM):FilterStart()
+  local OpsGroupSet = SET_OPSGROUP:New():FilterActive(true):FilterStart()
+  self.FlightSet = SET_GROUP:New():FilterCategories({"plane","helicopter"}):FilterStart()
 
---  Cache frequently used values
-local EngageRange = self.AAARange
-local SwitchAAA = self.SwitchAAA
-local ExceptionSet = self.ExceptionSet
+  local EngageRange = self.AAARange
+  local SwitchAAA = self.SwitchAAA
+  local ExceptionSet = self.ExceptionSet
 
---  Pre-create data templates to reduce object creation
-local exception_data = {
-  type = " Exception" ,
-  exception = true,
-  }
-
-local vehicle_data = {
-  type = " Vehicle" ,
-  invisible = true,
-  AIOff = true,
-  exception = false,
-  }
-
-local aaa_data = {
-  type = " AAA" ,
-  invisible = true,
-  range = EngageRange,
-  exception = false,
-  AIOff = SwitchAAA,
-  }
-
-local sam_data = {
-  type = " SAM" ,
-  invisible = true,
-  exception = false,
-  }
-
-if ExceptionSet then  
   function ExceptionSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    BASE:I(" TIRESIAS: EXCEPTION Object Added: "  .. Object:GetName())
+    BASE:I("TIRESIAS: EXCEPTION Object Added: " .. Object:GetName())
     if Object and Object:IsAlive() then
-      Object.Tiresias = exception_data
+      Object.Tiresias = TIRESIAS._NewData("Exception", false)
       Object:SetAIOn()
       Object:SetCommandInvisible(false)
       Object:EnableEmission(true)
     end
   end
 
-  -- Process existing OpsGroups more efficiently
+  -- OpsGroups are exceptions
   local OGS = OpsGroupSet:GetAliveSet()
   for _, _OG in pairs(OGS or {}) do
     local OG = _OG -- Ops.OpsGroup#OPSGROUP
-    local grp = OG:GetGroup()  
-    ExceptionSet:AddGroup(grp, true)
+    local grp = OG:GetGroup()
+    if grp then
+      ExceptionSet:AddGroup(grp, true)
+    end
   end
-  
+
   function OpsGroupSet:OnAfterAdded(From, Event, To, ObjectName, Object)
     local grp = Object:GetGroup()
-    ExceptionSet:AddGroup(grp, true)
-  end
-end
-
---  Optimized event handlers with pre-created data objects
-function VehicleSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-  BASE:T(" TIRESIAS: VEHICLE Object Added: "  .. Object:GetName())
-  if Object and Object:IsAlive() then
-    Object:SetAIOff()
-    Object:SetCommandInvisible(true)
-    Object.Tiresias = vehicle_data
-  end
-end
-  
-function AAASet:OnAfterAdded(From, Event, To, ObjectName, Object)
-  if Object and Object:IsAlive() then
-    BASE:I(" TIRESIAS: AAA Object Added: "  .. Object:GetName())
-    Object:OptionEngageRange(EngageRange)
-    Object:SetCommandInvisible(true)
-    if SwitchAAA then
-      Object:SetAIOff()
-      Object:EnableEmission(false)
+    if grp then
+      ExceptionSet:AddGroup(grp, true)
     end
-    Object.Tiresias = aaa_data
   end
-end
-  
-function SAMSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-  if Object and Object:IsAlive() then
-    BASE:T(" TIRESIAS: SAM Object Added: "  .. Object:GetName())
-    Object:SetCommandInvisible(true)
-    Object.Tiresias = sam_data
+
+  -- New groups. Exceptions are skipped (an OpsGroup may be added to the exceptions before the type set sees it).
+  function VehicleSet:OnAfterAdded(From, Event, To, ObjectName, Object)
+    BASE:T("TIRESIAS: VEHICLE Object Added: " .. Object:GetName())
+    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
+      Object:SetAIOff()
+      Object:SetCommandInvisible(true)
+      Object.Tiresias = TIRESIAS._NewData("Vehicle", true)
+    end
   end
-end
-  
-  --  Store references
+
+  function AAASet:OnAfterAdded(From, Event, To, ObjectName, Object)
+    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
+      BASE:T("TIRESIAS: AAA Object Added: " .. Object:GetName())
+      Object:OptionEngageRange(EngageRange)
+      Object:SetCommandInvisible(true)
+      if SwitchAAA then
+        Object:SetAIOff()
+        Object:EnableEmission(false)
+      end
+      Object.Tiresias = TIRESIAS._NewData("AAA", SwitchAAA, EngageRange)
+    end
+  end
+
+  function SAMSet:OnAfterAdded(From, Event, To, ObjectName, Object)
+    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
+      BASE:T("TIRESIAS: SAM Object Added: " .. Object:GetName())
+      Object:SetCommandInvisible(true)
+      Object.Tiresias = TIRESIAS._NewData("SAM", false)
+    end
+  end
+
+  -- Store references
   self.VehicleSet = VehicleSet
   self.AAASet = AAASet
   self.SAMSet = SAMSet
   self.OpsGroupSet = OpsGroupSet
-  
+
+  -- Registered here (not in New) so a Start after Stop (which unhandles it) works again.
+  self:HandleEvent(EVENTS.PlayerEnterAircraft, self._EventHandler)
+
   self:_InitGroups()
-  
-  self:__Status(1)  
+
+  self:__Status(1)
   return self
 end
 
---- [INTERNAL] FSM Function
---  @param #TIRESIAS self
---  @param #string From
---  @param #string Event
---  @param #string To
---  @return #TIRESIAS self
+--- [INTERNAL] FSM Function onbeforeStatus - no status once stopped.
+-- @param #TIRESIAS self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #boolean
 function TIRESIAS:onbeforeStatus(From, Event, To)
   self:T({From, Event, To})
-  return self:GetState() ~= " Stopped" 
+  -- was compared with " Stopped" (leading blank), i.e. always true: Status kept running after Stop
+  return self:GetState() ~= "Stopped"
 end
 
---- [INTERNAL] FSM Function - Optimized status processing
---  @param #TIRESIAS self
---  @param #string From
---  @param #string Event
---  @param #string To
---  @return #TIRESIAS self
+--- [INTERNAL] FSM Function onafterStatus - switch on groups near flights, then switch off the rest.
+-- @param #TIRESIAS self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #TIRESIAS self
 function TIRESIAS:onafterStatus(From, Event, To)
   self:T({From, Event, To})
-  
+
   if self.debug then
     local count = self.VehicleSet:CountAlive()
     local AAAcount = self.AAASet:CountAlive()
     local SAMcount = self.SAMSet:CountAlive()
-    self:I(string.format(" Overall: %d | Vehicles: %d | AAA: %d | SAM: %d" ,
-    count + AAAcount + SAMcount, count, AAAcount, SAMcount))
+    self:I(string.format("Overall: %d | Vehicles: %d | AAA: %d | SAM: %d", count + AAAcount + SAMcount, count, AAAcount, SAMcount))
   end
-  
-  self:_InitGroups()
-  
-  --  Process flight groups more efficiently
+
+  -- New cycle: first switch on (and stamp) everything near flights, then switch off what was not stamped.
+  -- Before, all groups were switched off first and the ones near flights on again right after, i.e. units in
+  -- combat had their AI toggled off/on every cycle and lost their tasks.
+  self._cycle = self._cycle + 1
+
   local flight_count = self.FlightSet:CountAlive()
   if flight_count > 0 then
     local Set = self.FlightSet:GetAliveSet()
-    --  Cache range values outside loop
     local helo_range = self.HeloSwitchRange
     local plane_range = self.PlaneSwitchRange
-    
+
     for _, _plane in pairs(Set or {}) do
       local plane = _plane -- Wrapper.Group#GROUP
       local radius = plane:IsHelicopter() and helo_range or plane_range
       self:_SwitchOnGroups(plane, radius)
     end
   end
-  
-  if self:GetState() ~= " Stopped"  then
+
+  self:_InitGroups()
+
+  -- drop cached zones of flights that are gone
+  for key, entry in pairs(self._cached_zones) do
+    if not (entry.group and entry.group:IsAlive()) then
+      self._cached_zones[key] = nil
+    end
+  end
+
+  if self:GetState() ~= "Stopped" then
     self:__Status(self.Interval)
   end
-  
+
   return self
 end
 
---- [INTERNAL] FSM Function
---  @param #TIRESIAS self
---  @param #string From
---  @param #string Event
---  @param #string To
---  @return #TIRESIAS self
+--- [INTERNAL] FSM Function onafterStop - stop sets and event handlers, restore all managed groups (visible, AI on).
+-- @param #TIRESIAS self
+-- @param #string From
+-- @param #string Event
+-- @param #string To
+-- @return #TIRESIAS self
 function TIRESIAS:onafterStop(From, Event, To)
   self:T({From, Event, To})
   self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
-  --  Clear zone cache on stop to free memory
+
+  -- Restore managed groups; before, they stayed invisible / AI off after Stop.
+  local function restore(grp)
+    local data = grp.Tiresias -- #TIRESIAS.Data
+    if data and data.exception ~= true then
+      grp:SetCommandInvisible(false)
+      if data.AIOff then
+        grp:SetAIOn()
+        if data.type == "AAA" then grp:EnableEmission(true) end
+      end
+      grp.Tiresias = nil -- re-initialized on a restart
+    end
+  end
+  for _, set in pairs({self.VehicleSet, self.AAASet, self.SAMSet}) do
+    set:ForEachGroupAlive(restore)
+  end
+
+  -- Stop the sets, otherwise their OnAfterAdded handlers keep switching new groups off.
+  for _, set in pairs({self.VehicleSet, self.AAASet, self.SAMSet, self.OpsGroupSet, self.FlightSet}) do
+    if set then set:FilterStop() end
+  end
+
+  -- Clear zone cache on stop to free memory
   self._cached_zones = {}
   return self
 end
 
 -----
-----  End
--------- **Functional** - Stratego.
+---- End
+-----
+--- **Functional** - Stratego.
 --
 -- **Main Features:**
 --
@@ -125497,7 +126545,7 @@ end
 -- 
 -- @module Functional.Stratego
 -- @image Functional.Stratego.png
--- Last Update May 2024
+-- Last Update December 2026
 
 
 ---
@@ -125516,7 +126564,8 @@ end
 -- @field #table easynames
 -- @field #number maxdist
 -- @field #table disttable
--- @field #table routexists
+-- @field #table routexists List of route keys "From;To" (both directions of each route).
+-- @field #table routeset Set of route keys "From;To" (both directions), for fast duplicate checks.
 -- @field #number routefactor
 -- @field #table OpsZones
 -- @field #number NeutralBenefit
@@ -125545,9 +126594,10 @@ end
 -- 
 -- ## Setup
 -- 
--- Setup is map indepent and works automatically. All airbases, FARPS, and ships on the map are considered. **Note:** Later spawned objects are not considered at the moment.
---          
---          -- Setup and start STRATGEO for the blue side, maximal node distance is 100km
+-- Setup is map independent and works automatically. All airbases and FARPs on the map are considered (ships are excluded by default, they cannot be conquered).
+-- **Note:** Later spawned objects are not considered at the moment. Call setup functions like @{#STRATEGO.SetWeights}() **before** `Start()`.
+--
+--          -- Setup and start STRATEGO for the blue side, maximal node distance is 100km
 --          local Bluecher = STRATEGO:New("Bluecher",coalition.side.BLUE,100)
 --          -- use budgets
 --          Bluecher:SetUsingBudget(true,500)
@@ -125559,7 +126609,15 @@ end
 -- ### Helper
 -- 
 -- @{#STRATEGO.SetWeights}(): Set weights for nodes and routes to determine their importance.
--- 
+--
+-- ### How the weights are calculated
+--
+--   * **Base weight** of a node: airbases = number of physical runways (rounded up, at least 1, at most `MaxRunways`), FARPs and ships = 1,
+--     ports = `PortWeight` (3), POIs = `POIWeight` (1). Use whole numbers from 1 to `MaxRunways`.
+--   * **Routes**: every two nodes closer than `MaxDist` are connected. Each route adds `(base weight A + base weight B) * RouteFactor` to the
+--     **consolidated weight** of both nodes. Nodes without any route are linked to the closest connected node (+1 weight).
+--   * The consolidated weight (@{#STRATEGO.GetNodeWeight}()) is also the **price in points** of a target when using budgets.
+--
 -- ### Hint
 --          
 -- Each node is its own @{Ops.OpsZone#OPSZONE} object to manage the coalition alignment of that node and how it can be conquered.
@@ -125582,13 +126640,13 @@ end
 -- There are two types of possible target lists, strategic and consolidation. Targets closer to the start node are chosen as possible targets. 
 -- 
 -- 
---      * Strategic targets are of higher or equal base weight from a given start point. Can also be obtained for the whole net.
---      * Consoliation targets are of smaller or equal base weight from a given start point. Can also be obtained for the whole net.  
--- 
--- 
---  @{#STRATEGO.UpdateNodeCoalitions}(): Update alls node's coalition data before takign a decision.   
---  @{#STRATEGO.FindStrategicTargets}(): Find a list of possible strategic targets in the network of the enemy or neutral coalition.   
---  @{#STRATEGO.FindConsolidationTargets}(): Find a list of possible strategic targets in the network of the enemy or neutral coalition.     
+--      * Strategic targets are directly connected nodes with a higher or equal **consolidated** weight than the own start node. Can also be obtained for the whole net.
+--      * Consolidation targets are directly connected nodes with a **base** weight smaller than `MaxRunways`, i.e. not the biggest bases. Can also be obtained for the whole net.
+--
+--
+--  @{#STRATEGO.UpdateNodeCoalitions}(): Update all node's coalition data before taking a decision (done automatically every 180 seconds).
+--  @{#STRATEGO.FindStrategicTargets}(): Find a list of possible strategic targets in the network of the enemy or neutral coalition.
+--  @{#STRATEGO.FindConsolidationTargets}(): Find a list of possible consolidation targets in the network of the enemy or neutral coalition.
 --  @{#STRATEGO.FindAffordableStrategicTarget}(): When using budgets, find **one** strategic target you can afford.   
 --  @{#STRATEGO.FindAffordableConsolidationTarget}(): When using budgets, find **one** consolidation target you can afford.   
 --  @{#STRATEGO.FindClosestStrategicTarget}(): Find closest strategic target from a given start point.   
@@ -125602,7 +126660,8 @@ end
 -- ## Using budgets
 --  
 --  Set up STRATEGO to use budgets to limit the target selection. **How** your side actually earns budgets is up to your mission design. However, when using budgets, a target will only be selected,
---  when you have more budget points available than the value points of the targeted base.
+--  when you have at least as many budget points available as the value points of the targeted base (its consolidated weight, minus the neutral benefit for neutral nodes).
+--  STRATEGO does not subtract the points itself, use @{#STRATEGO.SubtractBudget}() when you act on a target.
 --  
 --          -- use budgets
 --          Bluecher:SetUsingBudget(true,500)
@@ -125663,7 +126722,7 @@ STRATEGO = {
   debug = false,
   drawzone = false,
   markzone = false,
-  version = "0.3.1",
+  version = "0.3.2",
   portweight = 3,
   POIweight = 1,
   maxrunways = 3,
@@ -125675,6 +126734,7 @@ STRATEGO = {
   maxdist = 150, -- km
   disttable = {},
   routexists = {},
+  routeset = {},
   routefactor = 5,
   OpsZones = {},
   NeutralBenefit = 100,
@@ -125712,7 +126772,7 @@ STRATEGO = {
 -- @field #number points
 -- @field #number coalition
 -- @field #string coalitionname  
--- @field Core.Point#COORDINATRE coordinate
+-- @field Core.Point#COORDINATE coordinate
 
 ---
 -- @type STRATEGO.Type
@@ -125746,6 +126806,10 @@ function STRATEGO:New(Name,Coalition,MaxDist)
   self.maxdist = MaxDist or 150 -- km
   self.disttable = {}
   self.routexists = {}
+  self.routeset = {}
+  self.airbasetable = {}
+  self.nonconnectedab = {}
+  self.easynames = {}
   self.ExcludeShips = true
   
   self.lid = string.format("STRATEGO %s %s | ",self.name,self.version) 
@@ -125845,10 +126909,11 @@ end
 -- @param #STRATEGO self
 -- @param #boolean Usebudget If true, use budget for advisory calculations.
 -- @param #number StartBudget (Optional) Initial budget to be used, defaults to 500.
+-- @return #STRATEGO self
 function STRATEGO:SetUsingBudget(Usebudget,StartBudget)
   self:T(self.lid.."SetUsingBudget")
   self.usebudget = Usebudget
-  self.Budget = StartBudget
+  self.Budget = StartBudget or 500 -- was nil without StartBudget, AddBudget() then crashed
   return self
 end
 
@@ -125938,9 +127003,12 @@ function STRATEGO:AnalyseBases()
         end
       end
       local abname = ab:GetName()
+      -- MOOSE lists each runway in both directions. Before, odd counts gave 0.5/1.5 and bases with more than MaxRunways runways
+      -- got a base weight no route analysis pass matched, i.e. these nodes were never route targets.
       local runways = ab:GetRunways()
-      local numrwys = #runways
-      if numrwys >= 1 then numrwys = numrwys * 0.5 end    
+      local numrwys = math.ceil(#runways * 0.5)
+      if numrwys < 1 then numrwys = 1 end
+      if numrwys > self.maxrunways then numrwys = self.maxrunways end
       local abzone = ab:GetZone()
       if not abzone then 
         abzone = ZONE_RADIUS:New(abname,ab:GetVec2(),500)
@@ -125984,23 +127052,23 @@ function STRATEGO:AnalyseBases()
   return self
 end
 
---- [INTERNAL] Update node coalitions
+--- [USER] Update node coalitions. Airbases, FARPs and ships take the DCS airbase coalition, ports and POIs the owner of their OpsZone.
+-- Called automatically every 180 seconds.
 -- @param #STRATEGO self
 -- @return #STRATEGO self
 function STRATEGO:UpdateNodeCoalitions()
   self:T(self.lid.."UpdateNodeCoalitions")
-  local newtable = {}
   for _id,_data in pairs(self.airbasetable) do
     local data = _data -- #STRATEGO.Data
     if data.type == STRATEGO.Type.AIRBASE or data.type == STRATEGO.Type.FARP or data.type == STRATEGO.Type.SHIP then
-      data.coalition = AIRBASE:FindByName(data.name):GetCoalition() or 0
-    else
+      -- airbase can be gone (sunk ship, destroyed FARP) - keep the last known coalition then
+      local ab = AIRBASE:FindByName(data.name)
+      local coa = ab and ab:GetCoalition() or nil
+      if coa ~= nil then data.coalition = coa end
+    elseif data.opszone then
       data.coalition = data.opszone:GetOwner() or 0
     end
-    newtable[_id] = _data
   end
-  self.airbasetable = nil
-  self.airbasetable = newtable
   return self
 end
 
@@ -126012,6 +127080,10 @@ end
 function STRATEGO:GetNewOpsZone(Zone,Coalition)
   self:T(self.lid.."GetNewOpsZone")
   local opszone = OPSZONE:New(Zone,Coalition or 0)
+  if not opszone then
+    self:E(self.lid.."Could not create an OpsZone for "..tostring(type(Zone)=="table" and Zone:GetName() or Zone))
+    return nil
+  end
   opszone:SetCaptureNunits(self.CaptureUnits)
   opszone:SetCaptureThreatlevel(self.CaptureThreatlevel)
   opszone:SetObjectCategories(self.CaptureObjectCategories)
@@ -126020,6 +127092,11 @@ function STRATEGO:GetNewOpsZone(Zone,Coalition)
   opszone:Start()
   
   local function Captured(opszone,coalition)
+    -- Ports and POIs have no DCS coalition: update the node right away, not only with the next UpdateNodeCoalitions()
+    local node = self.airbasetable[opszone:GetName()]
+    if node and (node.type == STRATEGO.Type.PORT or node.type == STRATEGO.Type.POI) then
+      node.coalition = coalition
+    end
     self:__NodeEvent(1,opszone,coalition)
   end
   
@@ -126040,11 +127117,16 @@ function STRATEGO:AnalysePOIs(Set,Weight,Key)
   local airbasetable = self.airbasetable
   local nonconnectedab = self.nonconnectedab
   local easynames = self.easynames
+  local szone = self.StrategoZone -- Core.Zone#ZONE
   Set:ForEach(
     function(port)
       local zone = port -- Core.Zone#ZONE_RADIUS
       local zname = zone:GetName()
       local coord = zone:GetCoordinate()
+      -- respect SetStrategoZone() for ports/POIs, too (before: only airbases were filtered)
+      if szone ~= nil and not szone:IsCoordinateInZone(coord) then
+        return
+      end
       if debug then
         zone:DrawZone(-1,colors[1],1,colors[1],0.3,1)
         coord:TextToAll(tostring(Weight),-1,{0,0,0},1,colors[1],0.3,20)
@@ -126084,25 +127166,83 @@ function STRATEGO:GetToFrom(StartPoint,EndPoint)
   return fromto, tofrom
 end
 
+--- [INTERNAL] Get the other end of a route key "A;B".
+-- Before, routes were matched with `string.find` (substring) and cut with `string.gsub` - with node names containing each other,
+-- e.g. "POI 1" and "POI 10", wrong or non-existing targets were found, and the Find* functions crashed with a nil index.
+-- @param #STRATEGO self
+-- @param #string Route Route key, e.g. "Batumi;Kobuleti".
+-- @param #string Easyname Easy name of the node (punctuation and blanks replaced by ".").
+-- @return #string Easy name of the other end, or nil if the route does not start or end at this node.
+function STRATEGO:_GetRouteTarget(Route,Easyname)
+  local a,b = string.match(Route,"^(.-);(.*)$")
+  if a == Easyname then return b end
+  if b == Easyname then return a end
+  return nil
+end
+
+--- [INTERNAL] Check if a route between two nodes exists.
+-- @param #STRATEGO self
+-- @param #string StartPoint Name of the start node.
+-- @param #string EndPoint Name of the end node.
+-- @return #boolean Exists
+function STRATEGO:_RouteExists(StartPoint,EndPoint)
+  local fromto,tofrom = self:GetToFrom(StartPoint,EndPoint)
+  return (self.routeset[fromto] or self.routeset[tofrom]) and true or false
+end
+
+--- [INTERNAL] Register a route between two nodes (both directions).
+-- @param #STRATEGO self
+-- @param #string StartPoint Name of the start node.
+-- @param #string EndPoint Name of the end node.
+-- @param #number Dist Distance in km.
+-- @return #STRATEGO self
+function STRATEGO:_RegisterRoute(StartPoint,EndPoint,Dist)
+  local fromto,tofrom = self:GetToFrom(StartPoint,EndPoint)
+  local data = { -- #STRATEGO.DistData
+    start = StartPoint,
+    target = EndPoint,
+    dist = Dist,
+  }
+  self.disttable[fromto] = data
+  self.disttable[tofrom] = data
+  table.insert(self.routexists,fromto)
+  table.insert(self.routexists,tofrom)
+  self.routeset[fromto] = true
+  self.routeset[tofrom] = true
+  return self
+end
+
+--- [INTERNAL] Weight class of a node for route analysis: base weight rounded and clamped to 1..MaxRunways.
+-- @param #STRATEGO self
+-- @param #number BaseWeight
+-- @return #number Class
+function STRATEGO:_WeightClass(BaseWeight)
+  local c = math.floor((BaseWeight or 0) + 0.5)
+  if c < 1 then c = 1 end
+  if c > self.maxrunways then c = self.maxrunways end
+  return c
+end
+
 --- [USER] Get available connecting nodes from one start node
 -- @param #STRATEGO self
 -- @param #string StartPoint The starting name
 -- @return #boolean found
--- @return #table Nodes 
+-- @return #table Nodes Table of node names.
 function STRATEGO:GetRoutesFromNode(StartPoint)
   self:T(self.lid.."GetRoutesFromNode")
   local pstart = string.gsub(StartPoint,"[%p%s]",".")
   local found = false
-  pstart=pstart..";"
   local routes = {}
   local listed = {}
   for _,_data in pairs(self.routexists) do
-    if string.find(_data,pstart,1,true) and not listed[_data] then
-      local target = string.gsub(_data,pstart,"")
+    local target = self:_GetRouteTarget(_data,pstart)
+    if target and not listed[target] then
       local fname = self.easynames[target]
-      table.insert(routes,fname)
-      found = true
-      listed[_data] = true
+      if fname then
+        table.insert(routes,fname)
+        found = true
+      end
+      listed[target] = true
     end
   end
   return found,routes
@@ -126118,26 +127258,25 @@ end
 -- @return #STRATEGO self
 function STRATEGO:AddRoutesManually(Startpoint,Endpoint,Color,Linetype,Draw)
   self:T(self.lid.."AddRoutesManually")
-  local fromto,tofrom = self:GetToFrom(Startpoint,Endpoint)
+  -- unknown nodes (typo, outside the StrategoZone, called before Start) crashed with a nil index before
+  if not (Startpoint and Endpoint and self.airbasetable[Startpoint] and self.airbasetable[Endpoint]) then
+    self:E(self.lid.."AddRoutesManually: unknown node(s) "..tostring(Startpoint).." / "..tostring(Endpoint)..". Call after Start()!")
+    return self
+  end
+  if Startpoint == Endpoint or self:_RouteExists(Startpoint,Endpoint) then
+    self:T(self.lid.."AddRoutesManually: route exists already "..Startpoint.." / "..Endpoint)
+    return self
+  end
   local startcoordinate = self.airbasetable[Startpoint].coord
   local targetcoordinate = self.airbasetable[Endpoint].coord
   local dist = UTILS.Round(targetcoordinate:Get2DDistance(startcoordinate),-2)/1000
   local color = Color or {136/255,0,1}
   local linetype = Linetype or 5
-  local data = {
-      start = Startpoint,
-      target = Endpoint,
-      dist = dist,
-    }
-  --table.insert(disttable,fromto,data)
-  self.disttable[fromto] = data
-  self.disttable[tofrom] = data
-  --table.insert(disttable,tofrom,data)
-  table.insert(self.routexists,fromto)
-  table.insert(self.routexists,tofrom)
+  self:_RegisterRoute(Startpoint,Endpoint,dist)
   self.nonconnectedab[Endpoint] = false
   self.nonconnectedab[Startpoint] = false
-  local factor = self.airbasetable[Startpoint].baseweight*self.routefactor
+  -- same formula as the automatic routes
+  local factor = (self:_WeightClass(self.airbasetable[Startpoint].baseweight)+self:_WeightClass(self.airbasetable[Endpoint].baseweight))*self.routefactor
   self.airbasetable[Startpoint].weight = self.airbasetable[Startpoint].weight+factor
   self.airbasetable[Endpoint].weight = self.airbasetable[Endpoint].weight+factor
   self.airbasetable[Endpoint].connections = self.airbasetable[Endpoint].connections + 2
@@ -126148,42 +127287,39 @@ function STRATEGO:AddRoutesManually(Startpoint,Endpoint,Color,Linetype,Draw)
   return self
 end
 
---- [INTERNAL] Analyse routes
+--- [INTERNAL] Analyse routes to all nodes of one weight class. Called for each class from MaxRunways down to 1.
+-- Every pair of nodes closer than `maxdist` gets **one** route; it adds `(class A + class B) * routefactor` to the weight of both nodes
+-- and 2 connections to each (connection convention used by FindRoute: a node with only one route has 2 connections = dead end).
+-- Before, `routexists` (a list) was checked like a set, so every route was added twice (in both directions) - the numbers above are
+-- what the double counting produced, but routexists/LineToAll held duplicates.
 -- @param #STRATEGO self
+-- @param #number tgtrwys Weight class of the target nodes.
+-- @param #number factor Ignored, the weight per route is calculated from both nodes (kept for compatibility).
+-- @param #table color RGB color for drawing.
+-- @param #number linetype Line type for drawing.
 -- @return #STRATEGO self
 function STRATEGO:AnalyseRoutes(tgtrwys,factor,color,linetype)
   self:T(self.lid.."AnalyseRoutes")
   for _,_ab in pairs(self.airbasetable) do
-    if _ab.baseweight >= 1 then
+    if _ab.baseweight > 0 then
       local startpoint = _ab.name
       local startcoord = _ab.coord
+      local startclass = self:_WeightClass(_ab.baseweight)
       for _,_data in pairs(self.airbasetable) do
-        local fromto,tofrom = self:GetToFrom(startpoint,_data.name) 
         if _data.name == startpoint then
           -- same as we
-        elseif _data.baseweight == tgtrwys and not (self.routexists[fromto] or self.routexists[tofrom]) then
+        elseif _data.baseweight > 0 and self:_WeightClass(_data.baseweight) == tgtrwys and not self:_RouteExists(startpoint,_data.name) then
           local tgtc = _data.coord
           local dist = UTILS.Round(tgtc:Get2DDistance(startcoord),-2)/1000
           if dist <= self.maxdist then
-            --local text = string.format("Distance %s to %s is %dkm",startpoint,_data.name,dist)
-            --MESSAGE:New(text,10):ToLog()
-            local data = {
-              start = startpoint,
-              target = _data.name,
-              dist = dist,
-            }
-            --table.insert(disttable,fromto,data)
-            self.disttable[fromto] = data
-            self.disttable[tofrom] = data
-            --table.insert(disttable,tofrom,data)
-            table.insert(self.routexists,fromto)
-            table.insert(self.routexists,tofrom)
+            self:_RegisterRoute(startpoint,_data.name,dist)
+            local rfactor = (startclass + tgtrwys) * self.routefactor
             self.nonconnectedab[_data.name] = false
             self.nonconnectedab[startpoint] = false
-            self.airbasetable[startpoint].weight = self.airbasetable[startpoint].weight+factor
-            self.airbasetable[_data.name].weight = self.airbasetable[_data.name].weight+factor
-            self.airbasetable[startpoint].connections = self.airbasetable[startpoint].connections + 1
-            self.airbasetable[_data.name].connections = self.airbasetable[_data.name].connections + 1
+            self.airbasetable[startpoint].weight = self.airbasetable[startpoint].weight+rfactor
+            self.airbasetable[_data.name].weight = self.airbasetable[_data.name].weight+rfactor
+            self.airbasetable[startpoint].connections = self.airbasetable[startpoint].connections + 2
+            self.airbasetable[_data.name].connections = self.airbasetable[_data.name].connections + 2
             if self.debug then
               startcoord:LineToAll(tgtc,-1,color,1,linetype,nil,string.format("%dkm",dist))
             end
@@ -126232,16 +127368,7 @@ function STRATEGO:AnalyseUnconnected(Color)
        self.airbasetable[closest].weight = self.airbasetable[closest].weight+1
        self.airbasetable[startpoint].connections = self.airbasetable[startpoint].connections+2
        self.airbasetable[closest].connections = self.airbasetable[closest].connections+2
-       local data = {
-          start = startpoint,
-          target = closest,
-          dist = shortest,
-        }
-        local fromto,tofrom = self:GetToFrom(startpoint,closest)    
-        self.disttable[fromto] = data
-        self.disttable[tofrom] = data
-       table.insert(self.routexists,fromto)
-       table.insert(self.routexists,tofrom)
+       self:_RegisterRoute(startpoint,closest,shortest)
       end
     end
   end
@@ -126528,13 +127655,14 @@ end
 --- [USER] Get the next best consolidation target node with a lower BaseWeight.
 -- @param #STRATEGO self
 -- @param #string Startpoint Name of start point.
--- @param #number BaseWeight Base weight of the node, i.e. the number of runways of an airbase or the weight of ports or POIs.
+-- @param #number BaseWeight (Optional) Maximum base weight of the target node, i.e. the number of runways of an airbase or the weight of ports or POIs. Defaults to MaxRunways-1.
 -- @return #number ShortestDist Shortest distance found.
 -- @return #string Name Name of the target node.
 -- @return #number Weight Consolidated weight of the target node, zero if none found.
 -- @return #number Coalition Coaltion of the target.
 function STRATEGO:FindClosestConsolidationTarget(Startpoint,BaseWeight)
-  self:T(self.lid.."FindClosestConsolidationTarget for "..Startpoint.." Weight "..BaseWeight or 0)
+  -- was `.."Weight "..BaseWeight or 0` - concat binds first, i.e. crash with BaseWeight = nil
+  self:T(self.lid.."FindClosestConsolidationTarget for "..tostring(Startpoint).." Weight "..tostring(BaseWeight))
   -- find existing routes
   local shortest = 1000*1000
   local target = nil
@@ -126543,21 +127671,20 @@ function STRATEGO:FindClosestConsolidationTarget(Startpoint,BaseWeight)
   if not BaseWeight then BaseWeight = self.maxrunways-1 end
   local startpoint = string.gsub(Startpoint,"[%p%s]",".")
   for _,_route in pairs(self.routexists) do
-    if string.find(_route,startpoint,1,true) then
-      --BASE:I({_route,startpoint})
+    local tname = self:_GetRouteTarget(_route,startpoint)
+    local cname = tname and self.easynames[tname]
+    local node = cname and self.airbasetable[cname] -- #STRATEGO.Data
+    if node then
       local dist = self.disttable[_route].dist
-      local tname = string.gsub(_route,startpoint,"")
-      local tname = string.gsub(tname,";","")
-      local cname = self.easynames[tname]
-      local targetweight = self.airbasetable[cname].baseweight
-      coa = self.airbasetable[cname].coalition
-      --self:T("Start -> End: "..startpoint.." -> "..cname)
-      if (dist < shortest) and  (coa ~= self.coalition) and (BaseWeight >= targetweight) then
+      local targetweight = node.baseweight
+      -- was assigned to the outer `coa` for every route, i.e. the coalition of the last route checked was returned
+      local tcoa = node.coalition
+      if (dist < shortest) and (tcoa ~= self.coalition) and (BaseWeight >= targetweight) then
         self:T("Found Consolidation Target: "..cname)
         shortest = dist
         target = cname
-        weight = self.airbasetable[cname].weight
-        coa = coa
+        weight = node.weight
+        coa = tcoa
       end
     end
   end
@@ -126567,13 +127694,13 @@ end
 --- [USER] Get the next best strategic target node with same or higher Consolidated Weight.
 -- @param #STRATEGO self
 -- @param #string Startpoint Name of start point.
--- @param #number Weight Consolidated Weight of the node, i.e. the calculated weight of the node based on number of runways, connections and a weight factor.
+-- @param #number Weight (Optional) Minimum consolidated weight of the target node, i.e. the calculated weight of the node based on number of runways, connections and a weight factor. Defaults to MaxRunways.
 -- @return #number ShortestDist Shortest distance found.
 -- @return #string Name Name of the target node.
 -- @return #number Weight Consolidated weight of the target node, zero if none found.
 -- @return #number Coalition Coaltion of the target.
 function STRATEGO:FindClosestStrategicTarget(Startpoint,Weight)
-  self:T(self.lid.."FindClosestStrategicTarget for "..Startpoint.." Weight "..Weight or 0)
+  self:T(self.lid.."FindClosestStrategicTarget for "..tostring(Startpoint).." Weight "..tostring(Weight))
   -- find existing routes
   local shortest = 1000*1000
   local target = nil
@@ -126581,29 +127708,54 @@ function STRATEGO:FindClosestStrategicTarget(Startpoint,Weight)
   local coa = nil
   if not Weight then Weight = self.maxrunways end
   local startpoint = string.gsub(Startpoint,"[%p%s]",".")
-  for _,_route in pairs(self.routexists) do 
-    if string.find(_route,startpoint,1,true) then
+  for _,_route in pairs(self.routexists) do
+    local tname = self:_GetRouteTarget(_route,startpoint)
+    local cname = tname and self.easynames[tname]
+    local node = cname and self.airbasetable[cname] -- #STRATEGO.Data
+    if node then
       local dist = self.disttable[_route].dist
-      local tname = string.gsub(_route,startpoint,"")
-      local tname = string.gsub(tname,";","")
-      local cname = self.easynames[tname]
-      local coa = self.airbasetable[cname].coalition
-      local tweight = self.airbasetable[cname].baseweight
-      local ttweight = self.airbasetable[cname].weight
-      --self:T("Start -> End: "..startpoint.." -> "..cname)
-      if (dist < shortest) and (coa ~= self.coalition) and (tweight >=  Weight) then
+      local tcoa = node.coalition
+      local ttweight = node.weight
+      -- Before: compared the target's BASE weight (1..3) with the start's CONSOLIDATED weight (e.g. 50), i.e. FindStrategicTargets()
+      -- practically never found anything. And the returned coalition was always nil (assigned to a shadowing local).
+      if (dist < shortest) and (tcoa ~= self.coalition) and (ttweight >= Weight) then
         self:T("Found Strategic Target: "..cname)
         shortest = dist
         target = cname
-        weight = self.airbasetable[cname].weight
-        coa = self.airbasetable[cname].coalition
+        weight = ttweight
+        coa = tcoa
       end
     end
   end
   return shortest,target,weight, coa
 end
 
---- [USER] Get the next best strategic target nodes in the network.
+--- [INTERNAL] Build a target entry. Neutral nodes are cheaper by `NeutralBenefit` points (minimum 0).
+-- Before, the benefit was **added**, i.e. neutral nodes were more expensive with budgets - contrary to the documentation.
+-- @param #STRATEGO self
+-- @param #string Name Node name.
+-- @param #number Dist Distance in km.
+-- @param #number Points Consolidated weight of the node.
+-- @param #number Coalition Coalition of the node.
+-- @return #STRATEGO.Target Target
+function STRATEGO:_NewTarget(Name,Dist,Points,Coalition)
+  local points = Points
+  if Coalition == coalition.side.NEUTRAL then
+    points = math.max(0, Points - self.NeutralBenefit)
+  end
+  local tdata = { -- #STRATEGO.Target
+    name = Name,
+    dist = Dist,
+    points = points,
+    coalition = Coalition,
+    coalitionname = UTILS.GetCoalitionName(Coalition),
+    coordinate = self.airbasetable[Name].coord,
+  }
+  return tdata
+end
+
+--- [USER] Get the next best strategic target nodes in the network, i.e. for each own node the closest connected enemy or neutral node
+-- with the same or higher consolidated weight. The same target can be listed for more than one own node.
 -- @param #STRATEGO self
 -- @return #table of #STRATEGO.Target data points
 function STRATEGO:FindStrategicTargets()
@@ -126613,38 +127765,17 @@ function STRATEGO:FindStrategicTargets()
     local data = _data -- #STRATEGO.Data
     if data.coalition == self.coalition then
       local dist, name, points, coa = self:FindClosestStrategicTarget(data.name,data.weight)
-      if points > 0 then
+      if name and points ~= 0 then
         self:T({dist=dist, name=name, points=points, coa=coa})
-      end
-      if points ~= 0 then
-        local enemycoa = self.coalition == coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
-        self:T("Enemycoa = "..enemycoa)
-        if coa == coalition.side.NEUTRAL then
-          local tdata = {}
-          tdata.name = name
-          tdata.dist = dist
-          tdata.points = points + self.NeutralBenefit
-          tdata.coalition = coa
-          tdata.coalitionname = UTILS.GetCoalitionName(coa) 
-          tdata.coordinate = self.airbasetable[name].coord 
-          table.insert(targets,tdata)
-        else
-          local tdata = {}
-          tdata.name = name
-          tdata.dist = dist
-          tdata.points = points
-          tdata.coalition = coa
-          tdata.coalitionname = UTILS.GetCoalitionName(coa) 
-          tdata.coordinate = self.airbasetable[name].coord 
-          table.insert(targets,tdata)
-        end
+        table.insert(targets,self:_NewTarget(name,dist,points,coa))
       end
     end
   end
   return targets
 end
 
---- [USER] Get the next best consolidation target nodes in the network.
+--- [USER] Get the next best consolidation target nodes in the network, i.e. for each own node the closest connected enemy or neutral node
+-- with a base weight up to MaxRunways-1. The same target can be listed for more than one own node.
 -- @param #STRATEGO self
 -- @return #table of #STRATEGO.Target data points
 function STRATEGO:FindConsolidationTargets()
@@ -126654,31 +127785,9 @@ function STRATEGO:FindConsolidationTargets()
     local data = _data -- #STRATEGO.Data
     if data.coalition == self.coalition then
       local dist, name, points, coa = self:FindClosestConsolidationTarget(data.name,self.maxrunways-1)
-      if points > 0 then
+      if name and points ~= 0 then
         self:T({dist=dist, name=name, points=points, coa=coa})
-      end
-      if points ~= 0 then
-        local enemycoa = self.coalition == coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
-        self:T("Enemycoa = "..enemycoa)
-        if coa == coalition.side.NEUTRAL then
-          local tdata = {}
-          tdata.name = name
-          tdata.dist = dist
-          tdata.points = points + self.NeutralBenefit
-          tdata.coalition = coa
-          tdata.coalitionname = UTILS.GetCoalitionName(coa) 
-          tdata.coordinate = self.airbasetable[name].coord 
-          table.insert(targets,tdata)
-        else 
-          local tdata = {}
-          tdata.name = name
-          tdata.dist = dist
-          tdata.points = points
-          tdata.coalition = coa
-          tdata.coalitionname = UTILS.GetCoalitionName(coa) 
-          tdata.coordinate = self.airbasetable[name].coord 
-          table.insert(targets,tdata)
-        end
+        table.insert(targets,self:_NewTarget(name,dist,points,coa))
       end
     end
   end
@@ -126701,14 +127810,11 @@ function STRATEGO:FindNeighborNodes(Name,Enemies,Friends)
   local shortestdist = 1000*1000
   local nearest = nil
   for _route,_data in pairs(self.disttable) do
-    if string.find(_route,name,1,true) then
-      local dist = self.disttable[_route] -- #STRATEGO.DistData
-      --self:I({route=_route,name=name})
-      local tname = string.gsub(_route,name,"")
-      local tname = string.gsub(tname,";","")
-      --self:I({tname=tname,cname=self.easynames[tname]})
+    local tname = self:_GetRouteTarget(_route,name)
+    if tname then
+      local dist = _data -- #STRATEGO.DistData
       local cname = self.easynames[tname] -- name of target
-      if cname then
+      if cname and self.airbasetable[cname] then
         local encoa = self.coalition == coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
         if Enemies == true then
           if self.airbasetable[cname].coalition == encoa then
@@ -126767,18 +127873,22 @@ end
 -- @param #table Color (Optional) RGB color table {r, g, b}, e.g. {1,0,0} for red. Defaults to black.
 -- @param #number LineType (Optional) Line type: 0=No line, 1=Solid, 2=Dashed, 3=Dotted, 4=Dot dash, 5=Long dash, 6=Two dash. Default 6.
 -- @param #boolean NoOptimize If set to true, do not optimize (shorten) the resulting route if possible.
+-- @param #boolean _IsReverse Internal, do not use.
 -- @return #table Route Table of #string name entries of the route
 -- @return #boolean Complete If true, the route was found end-to-end.
--- @return #boolean Reverse If true, the route was found with a reverse search, the route table will be from sorted from end point to start point.
-function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize)
+-- @return #boolean Reverse If true, the forward search failed and a reverse search was done, the route table is sorted from end point to start point.
+function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize,_IsReverse)
   self:T(self.lid.."FindRoute")
-  --self:I({Start,End,Hops})
-  --local bases = UTILS.DeepCopy(self.airbasetable)
   local Route = {}
-  local InRoute = {}  
+  local InRoute = {}
   local hops = Hops or 4
   local routecomplete = false
   local reverse = false
+
+  if not (Start and End and self.airbasetable[Start] and self.airbasetable[End]) then
+    self:E(self.lid.."FindRoute: unknown node(s) "..tostring(Start).." / "..tostring(End))
+    return Route, false, false
+  end
   
   local function Checker(neighbors)
     for _name,_data in pairs(neighbors) do
@@ -126862,23 +127972,26 @@ function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize)
           table.insert(newroute,Route[i])
         end
       end
-      return newroute
+      return newroute, true
     end
-    return Route, foundcut
-  end 
-  
-  if routecomplete == true and NoOptimize ~= true then
-    local foundcut = true
-    while foundcut ~= false do
-      Route, foundcut = OptimizeRoute(Route)
+    return Route, false
+  end
+
+  if routecomplete == true then
+    if NoOptimize ~= true then
+      local foundcut = true
+      while foundcut == true do
+        Route, foundcut = OptimizeRoute(Route)
+      end
     end
-  else
-    -- reverse search
-    Route, routecomplete = self:FindRoute(End,Start,Hops,Draw,Color,LineType)
+  elseif _IsReverse ~= true then
+    -- Reverse search, once. Before: a complete route with NoOptimize=true was thrown away for a reverse search, and if both
+    -- directions failed, FindRoute called itself back and forth until the stack overflowed. Drawing is done here, not in the inner call.
+    Route, routecomplete = self:FindRoute(End,Start,Hops,false,Color,LineType,NoOptimize,true)
     reverse = true
   end
-  
-  if (self.debug or Draw) then DrawRoute(Route) end
+
+  if (self.debug or Draw) and _IsReverse ~= true then DrawRoute(Route) end
   
   return Route, routecomplete, reverse
 end
@@ -127037,86 +128150,65 @@ function STRATEGO:_FloodFill(Start,ABTable)
   return filled, unfilled
 end
 
---- [INTERNAL] Internal helper function to check for islands, aka Floodtest
+--- [INTERNAL] Internal helper function to check for islands, aka Floodtest. Starts at the node with the highest weight.
 -- @param #STRATEGO self
--- @param #boolen connect If true, connect the two resulting islands at the shortest distance if necessary
--- @param #boolen draw If true, draw outer vertices of found node networks
--- @return #boolean Connected If true, all nodes are in one network
+-- @param #boolean connect If true, connect the islands to the main network at the shortest distance (repeated until all are connected, max. 25 times).
+-- @param #boolean draw If true, draw the outer vertices of found node networks.
+-- @return #boolean Connected If true, all nodes are in one network (after connecting, if `connect` is true)
 -- @return #table Network #table of node names in the network
 -- @return #table Unconnected #table of node names **not** in the network
 function STRATEGO:_FloodTest(connect,draw)
-  
-  local function GetElastic(bases)
+
+  local function DrawElastic(bases)
     local vec2table = {}
     for _name,_ in pairs(bases) do
-      local coord = self.airbasetable[_name].coord
-      local vec2 = coord:GetVec2()
-      table.insert(vec2table,vec2)
+      table.insert(vec2table,self.airbasetable[_name].coord:GetVec2())
     end
+    if #vec2table < 3 then return end -- no area to draw
     local zone = ZONE_ELASTIC:New("STRATEGO-Floodtest-"..math.random(1,10000),vec2table)
-    return zone
-  end
-  
-  local function DrawElastic(filled,drawit)
-    local zone = GetElastic(filled)
-    if drawit then
-      zone:SetColor({1,1,1},1)
-      zone:SetDrawCoalition(-1)
-      zone:Update(1,true) -- draw zone
-    end
-    return zone
+    zone:SetColor({1,1,1},1)
+    zone:SetDrawCoalition(-1)
+    zone:Update(1,true) -- draw zone
   end
 
   local _,_,weight,name = self:GetHighestWeightNodes()
   local filled, unfilled = self:_FloodFill(name)
-  local allin = true
-  if table.length(unfilled) > 0 then
+  if not filled then return false, {}, {} end -- no nodes at all
+  local allin = (table.length(unfilled) == 0)
+
+  if not allin then
     MESSAGE:New("There is at least one node island!",15,"STRATEGO"):ToAllIf(self.debug):ToLog()
-    allin = false
-    if self.debug == true then
-      local zone1 = DrawElastic(filled,draw)
-      local zone2 = DrawElastic(unfilled,draw)
-      local vertices1 = zone1:GetVerticiesVec2()
-      local vertices2 = zone2:GetVerticiesVec2()
-      -- get closest vertices
-      local corner1 = nil
-      local corner2 = nil
-      local mindist = math.huge
-      local found = false
-      for _,_edge in pairs(vertices1) do
-        for _,_edge2 in pairs(vertices2) do
-          local dist=UTILS.VecDist2D(_edge,_edge2)
-          if dist < mindist then
-            mindist = dist
-            corner1 = _edge
-            corner2 = _edge2
-            found = true
-          end
-        end  
-      end
-      if found then
-        local Corner = COORDINATE:NewFromVec2(corner1)
-        local Corner2 = COORDINATE:NewFromVec2(corner2)
-        Corner:LineToAll(Corner2,-1,{1,1,1},1,1,true,"Island2Island")
-        local cornername
-        local cornername2
-        for _name,_data in pairs(self.airbasetable) do
-          local zone = _data.zone
-          if zone:IsVec2InZone(corner1) then
-            cornername = _name
-            self:T("Corner1 = ".._name)
-          end
-          if zone:IsVec2InZone(corner2) then
-            cornername2 = _name
-            self:T("Corner2 = ".._name)
-          end
-          if cornername and cornername2 and connect == true then
-            self:AddRoutesManually(cornername,cornername2,Color,Linetype,self.debug)
-          end
+    if draw == true then
+      DrawElastic(filled)
+      DrawElastic(unfilled)
+    end
+  end
+
+  -- Before: connecting only worked with debug on, used the closest hull vertices found via zone checks and called
+  -- AddRoutesManually() again for every node checked after both ends had been found. Now: closest pair of nodes, one route per island.
+  local tries = 0
+  while connect == true and not allin and tries < 25 do
+    tries = tries + 1
+    local mindist = math.huge
+    local node1, node2
+    for _name1,_ in pairs(filled) do
+      local c1 = self.airbasetable[_name1].coord
+      for _name2,_ in pairs(unfilled) do
+        local dist = c1:Get2DDistance(self.airbasetable[_name2].coord)
+        if dist < mindist then
+          mindist = dist
+          node1 = _name1
+          node2 = _name2
         end
       end
     end
+    if not (node1 and node2) then break end
+    self:T(self.lid.."Island2Island: "..node1.." <-> "..node2)
+    self:AddRoutesManually(node1,node2,{1,1,1},1,(self.debug or draw) and true or false)
+    filled, unfilled = self:_FloodFill(name)
+    allin = (table.length(unfilled) == 0)
   end
+
   return allin, filled, unfilled
 end
 
@@ -225149,6 +226241,7 @@ _OPERATIONID=0
 -- @field #number uid Unique ID of the phase.
 -- @field #string name Name of the phase.
 -- @field Core.Condition#CONDITION conditionOver Conditions when the phase is over.
+-- @field Core.Condition#CONDITION conditionRepeat Conditions when the phase is repeated after it is over.
 -- @field #string status Phase status.
 -- @field #number Tstart Abs. mission time when the phase was started.
 -- @field #number nActive Number of times the phase was active.
@@ -225184,14 +226277,14 @@ OPERATION.PhaseStatus={
 
 --- OPERATION class version.
 -- @field #string version
-OPERATION.version="0.2.0"
+OPERATION.version="0.2.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- TODO: "Over" conditions.
--- TODO: Repeat phases: after over ==> planned (not over)
+-- DONE: Repeat phases.
 -- DONE: Branches.
 -- DONE: Phases.
 
@@ -225226,11 +226319,11 @@ function OPERATION:New(Name)
   -- Master branch.
   self.branchMaster=self:AddBranch("Master")
   
-  self.conditionStart=CONDITION:New("Operation %s start", self.name)
+  self.conditionStart=CONDITION:New(string.format("Operation %s start", self.name))
   self.conditionStart:SetNoneResult(false) --If no condition function is specified, the ops will NOT be over.
   self.conditionStart:SetDefaultPersistence(false)
   
-  self.conditionOver=CONDITION:New("Operation %s over", self.name)
+  self.conditionOver=CONDITION:New(string.format("Operation %s over", self.name))
   self.conditionOver:SetNoneResult(false)
   self.conditionOver:SetDefaultPersistence(false)
   
@@ -225463,7 +226556,13 @@ end
 -- @param #function Function Function that needs to be `true` before the operation is over. 
 -- @param ... Condition function arguments if any.
 -- @return Core.Condition#CONDITION.Function Condition function table.
-function OPERATION:AddConditonOverAny(Phase, Function, ...)
+function OPERATION:AddConditonOverAny(Function, ...)
+
+  -- Backward compatibility: Earlier versions expected an unused first parameter before the function.
+  if type(Function)~="function" and select("#", ...)>0 and type((select(1, ...)))=="function" then
+    return self.conditionOver:AddFunctionAny(select(1, ...))
+  end
+
   local cf=self.conditionOver:AddFunctionAny(Function, ...)
   return cf  
 end
@@ -225634,10 +226733,13 @@ function OPERATION:SetConditionFunctionPersistence(ConditionFunction, IsPersiste
 end
 
 --- Add condition function when the given phase is to be repeated. The provided function must return a `#boolean`.
--- If the condition evaluation returns `true`, the phase is set to state `Planned` instead of `Over` and can be repeated.
+-- The repeat condition is evaluated when the phase is over. If it returns `true`, the phase is activated again right away
+-- (events `PhaseOver` and `PhaseChange`); edges after this phase are not checked in that case.
+-- Non-persistent "over" condition functions are removed when the phase is over. Use @{#OPERATION.SetConditionFunctionPersistence}
+-- if they should also apply to the repeated phase.
 -- @param #OPERATION self
 -- @param #OPERATION.Phase Phase The phase.
--- @param #function Function Function that needs to be `true` before the phase is over. 
+-- @param #function Function Function that needs to be `true` for the phase to be repeated. 
 -- @param ... Condition function arguments if any.
 -- @return #OPERATION self
 function OPERATION:AddPhaseConditonRepeatAll(Phase, Function, ...)
@@ -226340,6 +227442,13 @@ function OPERATION:_CheckPhases()
     -- Set phase status to over. This also triggers the PhaseOver() event.
     if isOver then
       self:SetPhaseStatus(phase, OPERATION.PhaseStatus.OVER)
+
+      -- Check if the phase is repeated.
+      if phase.conditionRepeat and phase.conditionRepeat:Evaluate() then
+        self:T(self.lid..string.format("Repeating phase %s", tostring(phase.name)))
+        self:PhaseChange(phase)
+        return
+      end
     end
   end
   
@@ -226402,8 +227511,10 @@ function OPERATION:_CreatePhase(Name)
   local phase={} --#OPERATION.Phase
   phase.uid=self.counterPhase
   phase.name=Name or string.format("Phase-%02d", self.counterPhase)  
-  phase.conditionOver=CONDITION:New(Name.." Over")
+  phase.conditionOver=CONDITION:New(phase.name.." Over")
   phase.conditionOver:SetDefaultPersistence(false)
+  phase.conditionRepeat=CONDITION:New(phase.name.." Repeat")
+  phase.conditionRepeat:SetNoneResult(false) -- If no repeat condition is specified, the phase is not repeated.
   phase.status=OPERATION.PhaseStatus.PLANNED
   phase.nActive=0
 
@@ -229885,7 +230996,7 @@ function OPSGROUP:RemoveWaypointByID(uid)
   return self
 end
 
---- Remove a waypoint.
+--- Remove a waypoint. A missing waypoint or the only remaining waypoint leaves the route unchanged.
 -- @param #OPSGROUP self
 -- @param #number wpindex Waypoint number.
 -- @return #OPSGROUP self
@@ -229893,8 +231004,12 @@ function OPSGROUP:RemoveWaypoint(wpindex)
 
   if self.waypoints then
 
-    -- The waypoitn to be removed.
+    -- The waypoint to be removed.
     local wp=self:GetWaypoint(wpindex)
+    if not wp then
+      self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%s as it does not exist! N=%d waypoints", tostring(wpindex), #self.waypoints))
+      return self
+    end
 
     -- Is this a temporary waypoint.
     local istemp=wp.temp or wp.detour or wp.astar or wp.missionUID
@@ -229908,14 +231023,8 @@ function OPSGROUP:RemoveWaypoint(wpindex)
       return self
     end
 
-    -- Check that wpindex is not larger than the number of waypoints in the table.
-    if wpindex>N then
-      self:T(self.lid..string.format("ERROR: Cannot remove waypoint with index=%d as there are only N=%d waypoints!", wpindex, N))
-      return self
-    end
-
     -- Remove waypoint marker.
-    if wp and wp.marker then
+    if wp.marker then
       wp.marker:Remove()
     end
 
@@ -257989,7 +259098,8 @@ end
 -- @field #number time Mission time (seconds) when the session was last refreshed.
 -- @field #number category Group category at session creation.
 -- @field #boolean capturing `true` while the capture loop is actively running.
--- @field #number duration Total expositions (shots) available per sortie.
+-- @field #number duration Remaining expositions (shots) for this sortie. One exposition is used per capture tick.
+-- @field #number loopID Generation counter of the capture loop. Stale timer callbacks with an old ID are ignored.
 -- @field #table targetList Targets detected this pass, not yet reported. `[unitName] = snap`.
 -- @field #number captureCount Total unique targets captured this sortie.
 -- @field #boolean loop `true` while the `TARS.CaptureLoop` timer is scheduled.
@@ -258009,7 +259119,7 @@ end
 -- validated slot. It holds the remaining film, the list of targets captured
 -- this pass, and all flags that drive the capture state-machine.
 --
--- Instances are stored in `TARS.instances[unitName]` and are reset (not
+-- Instances are stored in `TARS_Instance.instances[unitName]` and are reset (not
 -- destroyed) at the end of each successful debrief so the pilot can fly
 -- another sortie in the same slot without rejoining.
 --
@@ -258049,9 +259159,7 @@ TARS_SESSION.debugunitsearch = false
 -- @field #table instances Runtime map `[unitName] = #TARS_SESSION` of active sorties.
 -- @field #table groundMenus Runtime map `[playerName] = #TARS.MenuData` of open F10 menus.
 -- @field #table detectedTargets Lifetime map `[unitName] = #TARS.Snapshot` of all reported targets.
--- @field #table marks `{ blue = {}, red = {} }` — maps `[unitName] = markID`.
--- @field #number redMarkCount Next available mark ID for Red coalition marks.
--- @field #number blueMarkCount Next available mark ID for Blue coalition marks.
+-- @field #table marks `{ blue = {}, red = {} }` — maps `[unitName] = markID`. Mark IDs come from `UTILS.GetMarkID()`.
 -- @field Functional.Scoring#SCORING scoring MOOSE SCORING instance (nil if mooseScoring is false).
 -- @field #boolean PilotParameterHelper If true, there will be messages about the correct parameters to the UNIT.
 
@@ -258073,6 +259181,30 @@ TARS_SESSION.debugunitsearch = false
 -- Nothing else is required. Adjust the configuration fields at the top of the
 -- file (`TARS.filmLimitMax`, `TARS.parameters`, `TARS.allowedAmmo`, …) to fit
 -- your mission before loading.
+--
+-- **Important:** `TARS:New()` creates a (deep) copy of the `TARS` class table. All configuration and runtime
+-- state is read from that **instance**. So either change `TARS.*` fields **before** calling `TARS:New()`,
+-- or change the fields on the returned instance afterwards, e.g. `TARS_Instance.filmLimitMax = 10`.
+-- Changing `TARS.*` **after** `TARS:New()` has no effect on the running instance.
+--
+-- To share an existing MOOSE SCORING object instead of creating a second one, pass it to the constructor:
+--
+--          local myScoring = SCORING:New("My Mission")
+--          TARS_Instance = TARS:New("en", myScoring)
+--
+-- ## How it works
+--
+-- * **Footprint (cameras):** the camera looks forward-down at `offset` (depression angle, radians) with a full
+--   opening angle of `fov` (degrees). On flat ground this projects an ellipse ahead of the aircraft. Units and,
+--   optionally, statics inside the ellipse are captured when AGL is between `minAlt` and `maxAlt` and
+--   roll/pitch are below `maxRoll`/`maxPitch` (degrees).
+-- * **Footprint (visual helicopters, `optimalAlt` set):** a circle ahead of the helicopter whose radius is
+--   interpolated from `minRange`/`optimalRange`/`maxRange` over `minAlt`/`optimalAlt`/`maxAlt`.
+-- * **Capture interval:** each tick uses one exposition (`duration`). The time to the next tick is derived from
+--   footprint size, ground speed and `overlap`, clamped to `min_interval`..120 seconds.
+-- * **Debrief:** after the film is stopped (menu, film exhausted or capture limit reached) land within
+--   `landingDistance` of a friendly airbase/FARP. Stopping the film while already on the ground at a base
+--   also starts the debrief.
 --
 -- ## Player workflow
 -- 1. Spawn into a recon-capable slot and open the **F10 › Task TARS** radio menu.   
@@ -258182,11 +259314,13 @@ TARS_SESSION.debugunitsearch = false
 -- ## Scoring
 -- Two scoring backends are supported:
 --
--- * **MOOSE SCORING** — set `TARS_Instance.mooseScoring = true`. Requires a SCORING object
---   and awards `TARS_Instance.valueScoring` points per target.
+-- * **MOOSE SCORING** — `TARS.mooseScoring = true` (default, set before `TARS:New()`). Uses the SCORING object
+--   passed to `TARS:New(locale, Scoring)` or creates one, and awards `TARS_Instance.valueScoring` points per target.
 --
--- * **DCSBot** — fallback when mooseScoring is false. Awards `ceil(count/4)` credits
+-- * **DCSBot** — used when mooseScoring is false. Awards `ceil(count/4)` credits
 --   via `dcsbot.addUserPoints()` if the DCSBot table is present.
+--
+-- No points are awarded for a debrief without (new or updated) targets.
 --
 -- ## Mission Scripting integration
 -- 
@@ -258206,9 +259340,10 @@ TARS = {}
 -- @field #number maxAlt Maximum AGL altitude (m) for valid detections.
 -- @field #number maxRoll Maximum bank angle (degrees) — camera must be level.
 -- @field #number maxPitch Maximum pitch angle (degrees) — camera must be level.
--- @field #number fov Camera half-angle FOV (degrees). Not used for visual-recon helis.
--- @field #number duration Remaining expositions (shots) for this sortie.
--- @field #number offset Forward look-ahead (radians).
+-- @field #number fov Camera full opening angle (degrees). Not used for visual-recon helis.
+-- @field #number duration Expositions (shots) available per sortie.
+-- @field #number offset Camera depression angle below the horizon (radians); the footprint centre is `AGL / tan(offset)` ahead.
+-- @field #number min_interval Optional minimum seconds between two capture ticks (default 2).
 -- @field #string name Human-readable label in player messages.
 -- @field #number minRange Detection radius (m) at `minAlt` — visual-recon helis only.
 -- @field #number optimalAlt Optimal AGL (m) — triggers the dual-cone model.
@@ -258217,7 +259352,7 @@ TARS = {}
 -- @field #number overlap  Optional frame overlap 0–1 (default 0.5). Used by `_CalcInterval`.
 
 --- F10 menu registration data.
--- Stored in `TARS.groundMenus[playerName]`.
+-- Stored in `self.groundMenus[playerName]`.
 -- @type TARS.MenuData
 -- @field Core.Menu#MENU_GROUP menuHandle Root sub-menu. Call `:Remove()` to destroy.
 -- @field Core.Menu#MENU_GROUP_COMMAND itemValidate "TARS validation" — present in GROUND_NEW; removed after validation.
@@ -258251,7 +259386,7 @@ TARS = {}
 -------------------------------------------------
 
 --- @field #string version
-TARS.version = "v2.3.2"
+TARS.version = "v2.3.3"
 
 --- Active locale.
 -- @field #string locale
@@ -258301,6 +259436,9 @@ TARS.statics = {
 TARS.recoNameFilter = { enabled=false, keyword="Reco" }
 
 --- @field #table targetNameFilter
+-- NOTE: enabled by default! Only targets whose unit **or group** name contains one of the keywords
+-- (plain text, case-insensitive) of the **target's** coalition are captured.
+-- Set `TARS.targetNameFilter.enabled = false` to capture all enemy units.
 TARS.targetNameFilter = {
     enabled  = true,
     keywords = {
@@ -258376,8 +259514,6 @@ TARS.instances       = {}
 TARS.groundMenus     = {}
 TARS.detectedTargets = {}
 TARS.marks           = { blue={}, red={} }
-TARS.redMarkCount    = 150000
-TARS.blueMarkCount   = 160000
 TARS.scoring         = nil
 
 -------------------------------------------------
@@ -258582,16 +259718,16 @@ TARS.Messages = {
 -- TODO STATIC HELPERS
 -------------------------------------------------
 
---- [INTERNAL] Returns the aircraft's signed bank/roll angle in radians.
+--- [INTERNAL] Returns the aircraft's signed bank/roll angle in degrees.
 -- @param Wrapper.Unit#UNIT mooseUnit The recon aircraft.
--- @return #number Roll angle in radians.
+-- @return #number Roll angle in degrees.
 function TARS.getRoll(mooseUnit)
     return mooseUnit:GetRoll() or 0
 end
 
---- [INTERNAL] Returns the aircraft's pitch angle in radians.
+--- [INTERNAL] Returns the aircraft's pitch angle in degrees.
 -- @param Wrapper.Unit#UNIT mooseUnit The recon aircraft.
--- @return #number Pitch angle in radians.
+-- @return #number Pitch angle in degrees.
 function TARS.getPitch(mooseUnit)
     return mooseUnit:GetPitch() or 0
 end
@@ -258602,7 +259738,7 @@ end
 function TARS.life2text(life)
     if     life == nil then return "Undefined"
     elseif life > 90   then return "No damage"
-    elseif life > 70   then return "Slightly damage"
+    elseif life > 70   then return "Slightly damaged"
     elseif life > 40   then return "Damaged"
     elseif life > 20   then return "Major damage"
     elseif life > 0    then return "Destroyed"
@@ -258644,13 +259780,17 @@ end
 -- After a debrief reset, re-adds the validation menu item (GROUND_NEW state).
 -- @param #TARS_SESSION self
 -- @param Wrapper.Unit#UNIT unit The recon aircraft's MOOSE UNIT.
+-- @param #boolean NoMenu (Optional) If true, do not re-add the validation menu item (e.g. when airborne).
 -- @return #TARS_SESSION self
-function TARS_SESSION:SetObjectParams(unit)
+function TARS_SESSION:SetObjectParams(unit, NoMenu)
     self:T(self.lid.."SetObjectParams")
     self:_SetSharedParams(unit)
+    local params          = self.Callback and self.Callback.parameters[self.type]
     self.category         = unit:GetGroup():GetCategory()
     self.capturing        = false
-    self.duration         = TARS.parameters[self.type].duration
+    self.duration         = params and params.duration or 0
+    self.loopID           = (self.loopID or 0) + 1 -- invalidates pending capture ticks
+    self.debriefID        = (self.debriefID or 0) + 1 -- invalidates pending debriefs
     self.targetList       = {}
     self.captureCount     = 0
     self.loop             = false
@@ -258659,7 +259799,7 @@ function TARS_SESSION:SetObjectParams(unit)
     self.sessionEnded     = false
     self.wasCapturing     = false
     self.landingScheduled = false
-    if self.playerName and TARS.groundMenus[self.playerName] and self.Callback then
+    if (not NoMenu) and self.playerName and self.Callback and self.Callback.groundMenus[self.playerName] then
         self.Callback:_MenuAddValidation(self.playerName)
     end
     return self
@@ -258669,13 +259809,14 @@ end
 -- @param #TARS_SESSION self
 -- @param Wrapper.Unit#UNIT unit The recon aircraft's MOOSE UNIT.
 -- @param #TARS Callback The TARS singleton (for callbacks and config access).
+-- @param #boolean NoMenu (Optional) If true, do not (re-)add the validation menu item.
 -- @return #TARS_SESSION self The newly created session.
-function TARS_SESSION:New(unit, Callback)
+function TARS_SESSION:New(unit, Callback, NoMenu)
     local self = BASE:Inherit(self, BASE:New())
     self.lid      = string.format("TARS_SESSION %s | ", TARS.version)
     self.Callback = Callback
     self.PilotParameterHelper = Callback.PilotParameterHelper
-    self:SetObjectParams(unit)
+    self:SetObjectParams(unit, NoMenu)
     self:T("TARS_SESSION created — unit=" .. tostring(self.objectName)
         .. " type=" .. tostring(self.type))
     return self
@@ -258683,18 +259824,23 @@ end
 
 --- [INTERNAL] Merges a `FindTargets` result into this session's target list.
 -- Notifies the player per new detection using the active locale.
+-- Stops adding once the film limit (`filmLimitMax`) is reached.
 -- @param #TARS_SESSION self
 -- @param #table list Map of `[unitName] = Wrapper.Unit#UNIT` from `TARS_SESSION:FindTargets()`.
 function TARS_SESSION:AddToTargetList(list)
     self:T(self.lid.."AddToTargetList")
+    local cb = self.Callback
     for k, v in pairs(list) do
+        if cb.filmLimitEnabled and (self.captureCount or 0) >= cb.filmLimitMax then
+            break
+        end
         if self.targetList[k] == nil then
             self.targetList[k] = self:_FreezeUnit(v)
             self.captureCount  = (self.captureCount or 0) + 1
             local msg
-            if TARS.filmLimitEnabled then
-                msg = self.Callback:_Txt("TARS_CAPTURE_HIT_MAX",
-                    self.captureCount, TARS.filmLimitMax)
+            if cb.filmLimitEnabled then
+                msg = cb:_Txt("TARS_CAPTURE_HIT_MAX",
+                    self.captureCount, cb.filmLimitMax)
             else
                 msg = self.Callback:_Txt("TARS_CAPTURE_HIT", self.captureCount)
             end
@@ -258718,8 +259864,11 @@ function TARS_SESSION:ReturnReconTargets()
                 self.Callback.detectedTargets[v.name] = v
                 self:T("New target: " .. v.type .. "/" .. v.name)
             elseif existing.life ~= v.life then
-                local markID = TARS.marks.blue[v.name] or TARS.marks.red[v.name]
+                local marks  = self.Callback.marks
+                local markID = marks.blue[v.name] or marks.red[v.name]
                 if markID then trigger.action.removeMark(markID) end
+                marks.blue[v.name] = nil
+                marks.red[v.name]  = nil
                 count = count + 1
                 self.Callback:OutMark(v, self.coa)
                 self.Callback.detectedTargets[v.name] = v
@@ -258746,17 +259895,39 @@ function TARS_SESSION:CaptureData()
     self.capturing = true
     self.loop      = true
     self.standby   = false
-    self:T("FILM START — film=" .. self.duration .. "s")
+    self.loopID    = (self.loopID or 0) + 1 -- a new loop generation; older pending ticks are ignored
+    self:T("FILM START — film=" .. self.duration .. " expositions")
     self.Callback:_MsgUnit(
         self.Callback:_Txt("TARS_FILM_START", self.duration), 5, self.playerName)
-    timer.scheduleFunction(TARS_SESSION.CaptureLoop, self, timer.getTime() + 2)
+    self:_ScheduleLoop(2)
 end
 
---- [INTERNAL] Removes this session from the global registry.
+--- [INTERNAL] Schedules the next capture tick for the current loop generation.
+-- The tick runs protected (pcall); errors are logged instead of silently killing the timer.
+-- @param #TARS_SESSION self
+-- @param #number delay Seconds until the next tick.
+function TARS_SESSION:_ScheduleLoop(delay)
+    local loopID = self.loopID
+    timer.scheduleFunction(function()
+        if self.loopID ~= loopID then return nil end -- stale tick from an older loop
+        local ok, err = pcall(self.CaptureLoop, self)
+        if not ok then
+            self:E(self.lid .. "CaptureLoop error: " .. tostring(err))
+        end
+        return nil
+    end, nil, timer.getTime() + delay)
+end
+
+--- [INTERNAL] Stops any running capture loop and removes this session from the registry.
 -- @param #TARS_SESSION self
 function TARS_SESSION:Delete()
     self:T(self.lid.."Delete")
-    TARS.instances[self.objectName] = nil
+    self.loop      = false
+    self.capturing = false
+    self.loopID    = (self.loopID or 0) + 1
+    if self.Callback and self.Callback.instances[self.objectName] == self then
+        self.Callback.instances[self.objectName] = nil
+    end
 end
 
 --- [INTERNAL] Returns a unit's current health as a 0–100 percentage.
@@ -258824,9 +259995,8 @@ end
 -- @param Wrapper.Unit#UNIT _Object MOOSE UNIT or STATIC.
 -- @return #boolean
 function TARS_SESSION:_ValidateObjectFound(_Object)
-    self:T(self.lid.."_ValidateObjectFound " .. tostring(_Object:GetName()))
-
     if not (_Object and _Object:IsAlive()) then return false end
+    self:T(self.lid.."_ValidateObjectFound " .. tostring(_Object:GetName()))
     if _Object:GetCoalition() == self.coa   then return false end
 
     if self.Callback.targetNameFilter.enabled then
@@ -258836,14 +260006,16 @@ function TARS_SESSION:_ValidateObjectFound(_Object)
         local targetGroupName
         if _Object:IsInstanceOf("UNIT") then
           targetGroup = _Object:GetGroup()
-          if targetGroup then targetGroupName = string.lower(targetGroup:GetName()) end
+          if targetGroup then targetGroupName = string.lower(targetGroup:GetName() or "") end
         end
         if type(keywords) == "string" then keywords = { keywords } end
         local matched = false
         for _, kw in pairs(keywords or {}) do
-            if string.find(targetName, string.lower(kw)) then matched = true; break end
-            -- noob catch
-            if targetGroupName and string.find(targetName, string.lower(kw)) then matched = true; break end
+            local kwl = string.lower(kw)
+            -- plain find: names like "SA-11" must not be treated as Lua patterns
+            if string.find(targetName, kwl, 1, true) then matched = true; break end
+            -- noob catch: keyword in the group name
+            if targetGroupName and string.find(targetGroupName, kwl, 1, true) then matched = true; break end
         end
         if not matched then return false end
     end
@@ -258866,14 +260038,14 @@ function TARS_SESSION:_ValidateObjectFound(_Object)
             return self.Callback.units.ship
         end
     elseif objCat == Object.Category.STATIC or objCat == Object.Category.BASE then
-        if self.Callback.statics.farps and string.find(typeNameLower, "farp") then
+        if self.Callback.statics.farps and string.find(typeNameLower, "farp", 1, true) then
             return true
         end
         if self.Callback.statics.captureUnique then
             return self.Callback.statics.captureUniqueList[typeName] == true
         elseif self.Callback.statics.captureExceptions then
             for _, exName in pairs(self.Callback.statics.captureExceptionsList) do
-                if string.find(typeNameLower, string.lower(exName)) then return true end
+                if string.find(typeNameLower, string.lower(exName), 1, true) then return true end
             end
         end
     end
@@ -258884,15 +260056,23 @@ end
 -- The interval between ticks is calculated from the aircraft's current speed
 -- and camera footprint via `_CalcInterval()`, ensuring adequate frame overlap
 -- regardless of whether the platform is a slow helicopter or a fast jet.
--- `duration` is decremented by the actual interval each tick.
--- @param #TARS_SESSION self The active session (timer data argument).
+-- `duration` is decremented by one exposition each tick.
+-- Scheduled via `_ScheduleLoop()`; stale ticks of an older loop generation never get here.
+-- @param #TARS_SESSION self The active session.
 -- @return nil
 function TARS_SESSION:CaptureLoop()
     if not self or not self.loop then return end
 
+    -- Aircraft gone (dead/despawned): end the loop quietly
+    if not (self.unit and self.unit:IsAlive()) then
+        self.loop      = false
+        self.capturing = false
+        return
+    end
+
     -- Standby: keep the timer alive but don't capture or decrement film
     if self.capturing and self.standby then
-        timer.scheduleFunction(TARS_SESSION.CaptureLoop, self, timer.getTime() + 10)
+        self:_ScheduleLoop(10)
         return
     end
 
@@ -258923,7 +260103,7 @@ function TARS_SESSION:CaptureLoop()
                 "CaptureLoop interval=%.1fs duration=%.0fs", interval, self.duration))
         end
 
-        timer.scheduleFunction(TARS_SESSION.CaptureLoop, self, timer.getTime() + interval)
+        self:_ScheduleLoop(interval)
     end
 
     if self.duration <= 0 and self.loop then
@@ -258953,25 +260133,49 @@ function TARS_SESSION:_CalcVisualRange(params, altitude)
     end
 end
 
+--- [INTERNAL] Calculates the sensor footprint at a given AGL.
+-- Cameras (`fov` set): ellipse of a forward-down looking camera (depression `offset`, full opening angle `fov`);
+-- falls back to a circle if `offset - fov/2` is less than 2°, i.e. the far edge would reach the horizon.
+-- Visual-recon helicopters (`optimalAlt` set): circle with radius from `_CalcVisualRange()`.
+-- @param #TARS_SESSION self
+-- @param #TARS.PlatformParams params Platform parameter table.
+-- @param #number alt AGL in metres.
+-- @return #number a Along-track semi-axis (m).
+-- @return #number b Cross-track semi-axis (m).
+-- @return #number center_shift Shift (m) of the footprint centre relative to the point `AGL / tan(offset)` ahead.
+function TARS_SESSION:_CalcFootprint(params, alt)
+    if params.optimalAlt then
+        local r = self:_CalcVisualRange(params, alt)
+        return r, r, 0
+    end
+    local elev     = params.offset
+    local half_fov = math.rad((params.fov or 30) / 2)
+    local d_ground = alt / math.tan(elev)
+    local b        = d_ground * math.tan(half_fov)
+    if (elev - half_fov) > math.rad(2) then
+        local d_near = alt / math.tan(elev + half_fov)
+        local d_far  = alt / math.tan(elev - half_fov)
+        return (d_far - d_near) / 2, b, (d_far + d_near) / 2 - d_ground
+    end
+    return b, b, 0
+end
+
 --- [INTERNAL] Calculates the capture interval in seconds based on current speed and altitude.
 -- Uses the camera footprint width and the configured overlap to determine how long
 -- the aircraft needs to travel before the next frame is needed.
--- Clamped between 5 and 120 seconds to prevent extreme values.
+-- Clamped between `min_interval` (default 2) and 120 seconds to prevent extreme values.
 -- @param #TARS_SESSION self
 -- @param Wrapper.Unit#UNIT unit The recon aircraft.
 -- @param #TARS.PlatformParams params Platform parameter table.
 -- @return #number interval Capture interval in seconds.
 function TARS_SESSION:_CalcInterval(unit, params)
-    -- Current AGL from last offset calculation (reuse if available, else recalc)
+    -- Current AGL
     local vec3 = unit:GetVec3()
     local alt  = vec3.y - land.getHeight({ x = vec3.x, y = vec3.z })
     alt = math.max(alt, 1)  -- guard against on-ground edge case
 
-    -- Footprint half-width b (cross-track) at current altitude
-    local elev     = params.offset
-    local half_fov = math.rad(params.fov / 2)
-    local d_ground = alt / math.tan(elev)
-    local b        = d_ground * math.tan(half_fov)
+    -- Footprint half-width b (cross-track) at current altitude (visual helis: circle radius)
+    local _, b     = self:_CalcFootprint(params, alt)
     local diameter = 2 * b
 
     -- Current ground speed in m/s
@@ -259000,76 +260204,52 @@ function TARS_SESSION.isInEllipse(ox, oz, cx, cz, a, b, heading_rad)
     return (lx/a)^2 + (ly/b)^2 <= 1
 end
 
---- [INTERNAL] earches for targets in a sphere ahead of the aircraft.
--- @param #TARS_SESSION self
--- @return #table `[unitName] = Wrapper.Unit#UNIT`
---- [INTERNAL] Searches for targets in an elliptical footprint ahead of the aircraft.
+--- [INTERNAL] Searches for targets in the sensor footprint ahead of the aircraft.
+-- Cameras use an elliptical footprint, visual-recon helicopters a circle (see `_CalcFootprint`).
+-- Nothing is scanned while the aircraft is outside its altitude/attitude envelope.
 -- @param #TARS_SESSION self
 -- @return #table `[unitName] = Wrapper.Unit#UNIT`
 function TARS_SESSION:FindTargets()
     local unit   = self.unit
     local params = self.Callback.parameters[self.type]
+    if not (unit and unit:IsAlive() and params) then return {} end
 
-    -- Attitude check
+    -- Attitude check (degrees)
     local roll   = math.abs(TARS.getRoll(unit))
     local pitch  = math.abs(TARS.getPitch(unit))
     local isFlat = roll < params.maxRoll and pitch < params.maxPitch
 
-    -- Ellipsen-Geometrie berechnen
-    local elev     = params.offset                  -- Radians, Blickwinkel nach vorne
-    local half_fov = math.rad(params.fov / 2)
-
-    local center_shift = 0
-    local a, b
-
-    -- Offset berechnen (gibt jetzt MSL und alt mit zurück)
-    local offset_data = self:_OffsetCalc(unit, params, 0)  -- erst ohne shift
+    -- AGL at the aircraft
+    local offset_data = self:_OffsetCalc(unit, params, 0)
     local alt         = offset_data.alt
-    local MSL         = offset_data.MSL
 
-    -- Querachse b
-    local d_ground = alt / math.tan(elev)
-    b = d_ground * math.tan(half_fov)
+    -- Footprint geometry (ellipse for cameras, circle for visual helis)
+    local a, b, center_shift = self:_CalcFootprint(params, math.max(alt, 1))
+    local d_ground = alt / math.tan(params.offset)
 
-    -- Längsachse a + center_shift, nur wenn geometrisch gültig
-    if (elev - half_fov) > math.rad(2) then
-        local d_near   = alt / math.tan(elev + half_fov)
-        local d_far    = alt / math.tan(elev - half_fov)
-        a              = (d_far - d_near) / 2
-        center_shift   = (d_far + d_near) / 2 - d_ground
-    else
-        a            = b   -- Fallback: Kreis
-        center_shift = 0
-        self:T(self.lid .. "FindTargets: elev-fov margin too small, fallback to circle")
-    end
-
-    -- Offset-Punkt mit korrektem center_shift
+    -- Footprint centre point incl. center_shift
     local offset = self:_OffsetCalc(unit, params, center_shift)
 
-    -- Nach: local offset = self:_OffsetCalc(unit, params, center_shift)
-    local unit_pos = unit:GetVec3()
-    local hdg = unit:GetHeading()
-    -- Erwarteter Offset-Punkt: Flugzeug + (d_ground+shift) in Flugrichtung
-    local expected_x = unit_pos.x + math.sin(math.rad(hdg)) * (d_ground + center_shift)
-    local expected_z = unit_pos.z + math.cos(math.rad(hdg)) * (d_ground + center_shift)
-    self:T(string.format(
-        "OFFSET DRIFT: _OffsetCalc=(%.0f,%.0f)  expected=(%.0f,%.0f)  drift=(Δx=%.0f,Δz=%.0f)",
-        offset.x, offset.z,
-        expected_x, expected_z,
-        offset.x - expected_x,
-        offset.z - expected_z))
-    
+    if self.debugunitsearch then
+        -- Cross-check against the compass heading (x = north, z = east)
+        local unit_pos   = unit:GetVec3()
+        local hdg        = math.rad(unit:GetHeading())
+        local expected_x = unit_pos.x + math.cos(hdg) * (d_ground + center_shift)
+        local expected_z = unit_pos.z + math.sin(hdg) * (d_ground + center_shift)
+        self:T(string.format(
+            "OFFSET DRIFT: _OffsetCalc=(%.0f,%.0f)  expected=(%.0f,%.0f)  drift=(dx=%.0f,dz=%.0f)",
+            offset.x, offset.z, expected_x, expected_z,
+            offset.x - expected_x, offset.z - expected_z))
+    end
+
     -- Koordinate aktualisieren
     local coordinate = self.coordinate
         or COORDINATE:New(offset.x, offset.MSL, offset.z)
     coordinate = coordinate:UpdateFromVec3({ x = offset.x, y = offset.MSL, z = offset.z })
     self.coordinate = coordinate
 
-    -- Scan-Radius = längere Halbachse, deckt die Ellipse vollständig ab
+    -- Scan radius = longer semi-axis, covers the full ellipse
     local scan_radius = math.max(a, b)
-
-    -- Heading für Ellipsen-Rotation
-    local heading = unit:GetHeading()
 
     -- Debug-Visualisierung
     if self.debugunitsearch then
@@ -259097,14 +260277,13 @@ function TARS_SESSION:FindTargets()
         end
     end
 
-    -- Scan
-    local ScannedUnits   = self.Callback.detectUnits   and coordinate:ScanUnits(scan_radius)   or nil
-    local ScannedStatics = self.Callback.detectStatics and coordinate:ScanStatics(scan_radius) or nil
-
-    -- Ziele filtern
+    -- Scan and filter only inside the altitude/attitude envelope
     local targetList = {}
     if alt > params.minAlt and alt < params.maxAlt and isFlat then
-    
+
+        local ScannedUnits   = self.Callback.detectUnits   and coordinate:ScanUnits(scan_radius)   or nil
+        local ScannedStatics = self.Callback.detectStatics and coordinate:ScanStatics(scan_radius) or nil
+
         for _, u in pairs(ScannedUnits and ScannedUnits.Set or {}) do
             if self:_ValidateObjectFound(u) then
                 local uv = u:GetVec3()
@@ -259236,11 +260415,20 @@ end
 -- @param #string playerName
 -- @return Wrapper.Unit#UNIT unit or nil.
 function TARS:_GetUnitFromPlayerName(playerName)
-    local data = TARS.groundMenus[playerName]
+    local data = self.groundMenus[playerName]
     if not data or not data.unitName then return nil end
     return UNIT:FindByName(data.unitName)
 end
 
+--- [INTERNAL] Checks a group name against `recoNameFilter` (plain text, case-insensitive).
+-- @param #TARS self
+-- @param #string name Group name.
+-- @return #boolean true if the filter is disabled or the keyword is contained in the name.
+function TARS:_MatchRecoNameFilter(name)
+    if not self.recoNameFilter.enabled then return true end
+    local kw = string.lower(self.recoNameFilter.keyword or "")
+    return string.find(string.lower(name or ""), kw, 1, true) ~= nil
+end
 
 -------------------------------------------------
 -- F10 MENU CALLBACKS
@@ -259302,13 +260490,13 @@ end
 -- TODO PUBLIC METHODS
 -------------------------------------------------
 
---- [INTERNAL] Creates and registers a new TARS_SESSION.
+--- [INTERNAL] Creates and registers a new TARS_SESSION. Called on takeoff, so no validation menu item is added.
 -- @param #TARS self
 -- @param Wrapper.Unit#UNIT unit
 -- @return #TARS_SESSION
 function TARS:CreateInstance(unit)
     self:T(self.lid.."CreateInstance")
-    local inst = TARS_SESSION:New(unit, self)
+    local inst = TARS_SESSION:New(unit, self, true)
     self.instances[inst.objectName] = inst
     return inst
 end
@@ -259321,25 +260509,23 @@ end
 function TARS:CheckIfRecon(unit)
     if not unit then return false end
     local typeName = unit:GetTypeName()
-    if not TARS.reconTypes[typeName] then return false end
+    if not self.reconTypes[typeName] then return false end
 
-    if TARS.recoNameFilter.enabled then
-        local grp  = unit:GetGroup()
-        local name = (grp and grp:GetName()) or unit:GetName() or ""
-        if not string.find(string.lower(name), string.lower(TARS.recoNameFilter.keyword)) then
-            return false
-        end
+    local grp = unit:GetGroup()
+    if not self:_MatchRecoNameFilter((grp and grp:GetName()) or unit:GetName()) then
+        return false
     end
 
-    if not TARS.parameters[typeName] then return false end
+    if not self.parameters[typeName] then return false end
 
     local ammo = unit:GetAmmo()
     if type(ammo) ~= "table" then return true end
 
+    -- NOTE: every ammo entry incl. gun ammo must be whitelisted in `allowedAmmo`.
     for _, w in ipairs(ammo) do
         if w and w.desc then
             local name = w.desc.displayName or w.desc.typeName or w.desc.name
-            if name and not TARS.allowedAmmo[name] then
+            if name and not self.allowedAmmo[name] then
                 return false, name
             end
         end
@@ -259364,23 +260550,20 @@ function TARS:CheckTask(unit)
         return
     end
 
-    if self.recoNameFilter.enabled then
-        local grp       = unit:GetGroup()
-        local groupName = grp and grp:GetName() or ""
-        if not string.find(string.lower(groupName), string.lower(self.recoNameFilter.keyword)) then
-            self:_MsgUnit(
-                self:_Txt("TARS_VALID_GROUP_FILTER", self.recoNameFilter.keyword),
-                10, unit:GetPlayerName() or unit:GetName(),true)
-            return
-        end
+    local grp = unit:GetGroup()
+    if not self:_MatchRecoNameFilter(grp and grp:GetName() or "") then
+        self:_MsgUnit(
+            self:_Txt("TARS_VALID_GROUP_FILTER", self.recoNameFilter.keyword),
+            10, unit:GetPlayerName() or unit:GetName(),true)
+        return
     end
 
     local playerName             = unit:GetPlayerName() or unit:GetName()
     local reconOk, refusedWeapon = self:CheckIfRecon(unit)
 
-    TARS.groundMenus[playerName]            = TARS.groundMenus[playerName] or {}
-    TARS.groundMenus[playerName].approved   = reconOk
-    TARS.groundMenus[playerName].playerName = playerName
+    self.groundMenus[playerName]            = self.groundMenus[playerName] or {}
+    self.groundMenus[playerName].approved   = reconOk
+    self.groundMenus[playerName].playerName = playerName
 
     if reconOk then
         self:T("VALIDATE OK — " .. unit:GetName() .. " / " .. tostring(playerName))
@@ -259421,6 +260604,7 @@ function TARS:Control(instance)
 end
 
 --- [INTERNAL] Ends the capture session; marks it as awaiting debrief.
+-- If the aircraft is already on the ground (e.g. film auto-STB after landing), the debrief is scheduled right away.
 -- @param #TARS self
 -- @param #TARS_SESSION instance
 function TARS:StopCapture(instance)
@@ -259441,6 +260625,11 @@ function TARS:StopCapture(instance)
             and self:_Txt("TARS_FILM_EXHAUSTED")
             or  self:_Txt("TARS_FILM_STOP"),
         8, instance.playerName)
+    -- Stopped on the ground: no landing event will follow, so start the debrief now
+    if instance.unit and instance.unit:IsAlive() and not instance.unit:InAir(false) then
+        instance.wasCapturing = false
+        self:_ScheduleDebrief(instance)
+    end
 end
 
 --- [INTERNAL] Toggles film standby on/off.
@@ -259471,7 +260660,7 @@ end
 -- @param #TARS_SESSION instance
 function TARS:ShowPlatformInfo(instance)
     if not instance or not instance.unit or not instance.unit:IsAlive() then return end
-    local params = TARS.parameters[instance.type]
+    local params = self.parameters[instance.type]
     if not params then return end
     local msg = self:_Txt("TARS_PLATFORM_INFO") .. "\n"
         .. self:_Txt("TARS_PLATFORM_LABEL") .. " : " .. params.name .. "\n"
@@ -259485,7 +260674,7 @@ end
 -- @param #TARS self
 -- @param #TARS.Snapshot snap
 -- @param #number coa Coalition side.
--- @return #number counter Mark ID used.
+-- @return #number counter Mark ID used (from `UTILS.GetMarkID()`, so no clashes with other scripts).
 function TARS:OutMark(snap, coa)
     if not snap then return end
     local c        = COORDINATE:NewFromVec3(snap.point)
@@ -259494,17 +260683,14 @@ function TARS:OutMark(snap, coa)
     local inHg     = UTILS.Round(hPa * 0.02953, 2)
     local text     = string.format(
         "%.4f, %.4f | %.2f hPa / %.2f inHg\nTYPE: %s  STATUS: %s",
-        lat, lon, hPa, inHg, snap.type, TARS.life2text(snap.life))
+        lat, lon, hPa, inHg, tostring(snap.type), TARS.life2text(snap.life))
 
-    local markTable = (coa == 1) and self.marks.red  or self.marks.blue
-    local counter   = (coa == 1) and self.redMarkCount or self.blueMarkCount
+    local markTable = (coa == 1) and self.marks.red or self.marks.blue
+    local counter   = UTILS.GetMarkID()
 
     trigger.action.markToCoalition(counter, text, snap.point, coa, true)
     markTable[snap.name] = counter
 
-    if coa == 1 then self.redMarkCount  = self.redMarkCount  + 1
-    else             self.blueMarkCount = self.blueMarkCount + 1 end
-    
     local out = true
     if self.OnBeforeDataProcessing then out = self:OnBeforeDataProcessing(snap) end
     if out == true and self.OnAfterDataProcessing then self:OnAfterDataProcessing(snap) end
@@ -259531,31 +260717,39 @@ function TARS:ProcessLanding(instance)
     local count = instance:ReturnReconTargets()
     instance:I("DEBRIEF — targets=" .. count .. " player=" .. tostring(instance.playerName))
 
-    if TARS.mooseScoring and count > 0 and TARS.scoring then
-        local pts       = count * TARS.valueScoring
-        local mooseUnit = UNIT:FindByName(instance.objectName)
-        if mooseUnit and mooseUnit:IsAlive() then
-            TARS.scoring:_AddPlayerFromUnit(mooseUnit)
-            TARS.scoring:AddGoalScore(mooseUnit,
-                string.format("RECCE_%s_T%d", instance.objectName, math.floor(timer.getTime())),
-                string.format("[TARS] %d target(s) captured +%d pts", count, pts), pts)
-            self:_MsgUnit(self:_Txt("TARS_DEBRIEF_TARGETS", count, pts), 8, instance.playerName, true)
+    if count > 0 then
+        if self.mooseScoring then
+            -- MOOSE SCORING backend
+            if self.scoring then
+                local pts = count * self.valueScoring
+                self.scoring:_AddPlayerFromUnit(unit)
+                self.scoring:AddGoalScore(unit,
+                    string.format("RECCE_%s_T%d", instance.objectName, math.floor(timer.getTime())),
+                    string.format("[TARS] %d target(s) captured +%d pts", count, pts), pts)
+                self:_MsgUnit(self:_Txt("TARS_DEBRIEF_TARGETS", count, pts), 8, instance.playerName, true)
+            end
+        else
+            -- DCSBot backend, only announce credits if they were actually awarded
+            local pts = math.ceil(count / 4)
+            if self:_AddUserPoints(instance.playerName, pts) then
+                self:_MsgUnit(self:_Txt("TARS_DEBRIEF_CREDITS", pts), 8, instance.playerName)
+            end
         end
-    else
-        local pts = math.ceil(count / 4)
-        self:_AddUserPoints(instance.playerName, pts)
-        self:_MsgUnit(self:_Txt("TARS_DEBRIEF_CREDITS", pts), 8, instance.playerName)
     end
 
     self:_MsgCoalition(
-        self:_Txt("TARS_DEBRIEF_COALITION", unit:GetPlayerName(), count),
+        self:_Txt("TARS_DEBRIEF_COALITION", tostring(instance.playerName or unit:GetPlayerName()), count),
         8, instance.coa)
 
     instance:I("SESSION RESET")
+    -- Back to GROUND_NEW: validation is required again for the next sortie
+    if instance.playerName and self.groundMenus[instance.playerName] then
+        self.groundMenus[instance.playerName].approved = false
+    end
     instance:SetObjectParams(unit)
 end
 
---- [INTERNAL] Removes F10 marks for units that no longer exist.
+--- [INTERNAL] Removes F10 marks for units and statics that no longer exist. Runs every 120 seconds.
 -- @param #TARS self
 -- @param #boolean _
 -- @param #number time
@@ -259563,7 +260757,8 @@ end
 function TARS:RemoveUnusedMarks(_, time)
     local function sweep(markTable)
         for unitName, markID in next, markTable do
-            local u = UNIT:FindByName(unitName)
+            local snap = self.detectedTargets[unitName]
+            local u    = (snap and snap.unit) or UNIT:FindByName(unitName) or STATIC:FindByName(unitName, false)
             if not u or not u:IsAlive() then
                 trigger.action.removeMark(markID)
                 markTable[unitName]            = nil
@@ -259582,9 +260777,11 @@ end
 -- @return #boolean
 function TARS:IsNearAlliedBase(unit)
     if self.debug then return true end
+    if not (unit and unit:IsAlive()) then return false end
     local pos            = unit:GetCoordinate()
-    local _, distance    = pos:GetClosestAirbase(nil, unit:GetCoalition())
-    return distance < TARS.landingDistance
+    local base, distance = pos:GetClosestAirbase(nil, unit:GetCoalition())
+    if not (base and distance) then return false end
+    return distance < self.landingDistance
 end
 
 -------------------------------------------------
@@ -259610,7 +260807,7 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:_MenuAddValidation(playerName)
-    local d = TARS.groundMenus[playerName]
+    local d = self.groundMenus[playerName]
     if not d or not d.menuHandle or d.itemValidate then return end
     local grp      = d.group
     local label    = self:_Txt("TARS_MENU_VALIDATE")
@@ -259625,7 +260822,7 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:_MenuRemoveValidation(playerName)
-    local d = TARS.groundMenus[playerName]
+    local d = self.groundMenus[playerName]
     if not d or not d.itemValidate then return end
     d.itemValidate:Remove()
     d.itemValidate = nil
@@ -259637,7 +260834,7 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:_MenuAddFilmControls(playerName)
-    local d = TARS.groundMenus[playerName]
+    local d = self.groundMenus[playerName]
     if not d or not d.menuHandle or d.itemStart then return end
     local grp   = d.group
     d.itemStart = MENU_GROUP_COMMAND:New(grp, self:_Txt("TARS_MENU_START"),
@@ -259657,7 +260854,7 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:_MenuRemoveFilmControls(playerName)
-    local d = TARS.groundMenus[playerName]
+    local d = self.groundMenus[playerName]
     if not d then return end
     if d.itemStart then d.itemStart:Remove(); d.itemStart = nil end
     if d.itemStb   then d.itemStb:Remove();   d.itemStb   = nil end
@@ -259676,28 +260873,24 @@ function TARS:AddBaseMenu(unit, playerName)
         .. " / " .. tostring(playerName))
 
     local typeName = unit:GetTypeName()
-    if not TARS.reconTypes[typeName] then return end
+    if not self.reconTypes[typeName] then return end
 
     local grp = unit:GetGroup()
     if not grp then return end
 
-    if TARS.recoNameFilter.enabled then
-        local groupName = grp:GetName() or ""
-        if not string.find(string.lower(groupName),
-                string.lower(TARS.recoNameFilter.keyword)) then
-            return
-        end
+    if not self:_MatchRecoNameFilter(grp:GetName() or "") then
+        return
     end
 
     local groupID  = grp:GetID()
     local unitName = unit:GetName()
-    local existing = TARS.groundMenus[playerName]
+    local existing = self.groundMenus[playerName]
 
     if existing and existing.menuHandle then
         if existing.groupID ~= groupID then
             self:T(self.lid .. "AddBaseMenu — group changed, rebuilding")
             existing.menuHandle:Remove()
-            TARS.groundMenus[playerName] = nil
+            self.groundMenus[playerName] = nil
         else
             if existing.unitName ~= unitName then
                 existing.unitName = unitName
@@ -259717,7 +260910,7 @@ function TARS:AddBaseMenu(unit, playerName)
         subMenu, TARS._CbInfo, self, playerName)
     itemInfo.MenuTag  = 0
 
-    TARS.groundMenus[playerName] = {
+    self.groundMenus[playerName] = {
         menuHandle   = subMenu,
         itemValidate = nil,
         itemInfo     = itemInfo,
@@ -259741,11 +260934,11 @@ end
 -- @param #TARS self
 -- @param #string playerName
 function TARS:RemoveGroundMenu(playerName)
-    local data = TARS.groundMenus[playerName]
+    local data = self.groundMenus[playerName]
     if not data or not data.menuHandle then return end
     data.menuHandle:Remove()
     self:T(self.lid .. "MENU removed — " .. tostring(playerName))
-    TARS.groundMenus[playerName] = nil
+    self.groundMenus[playerName] = nil
 end
 
 -------------------------------------------------
@@ -259794,7 +260987,10 @@ function TARS:_OnEventDead(EventData)
     if not unit then return end
     local name       = unit:GetName()
     local playerName = EventData.IniPlayerName --unit:GetPlayerName() or unit:GetName()
-    if TARS.groundMenus[playerName] then self:RemoveGroundMenu(playerName) end
+    if playerName and self.groundMenus[playerName] then self:RemoveGroundMenu(playerName) end
+    -- Recon aircraft lost: end its session (stops the capture loop, pending debrief is lost)
+    local inst = self.instances[name]
+    if inst then inst:Delete() end
     if self.detectedTargets[name] then
         local markID = self.marks.blue[name] or self.marks.red[name]
         if markID then trigger.action.removeMark(markID) end
@@ -259811,7 +261007,9 @@ function TARS:_OnEventPlayerLeaveUnit(EventData)
     local unit = EventData.IniUnit
     if not unit then return end
     local playerName = EventData.IniPlayerName --unit:GetPlayerName() or unit:GetName()
-    if TARS.groundMenus[playerName] then self:RemoveGroundMenu(playerName) end
+    if playerName and self.groundMenus[playerName] then self:RemoveGroundMenu(playerName) end
+    local inst = self.instances[unit:GetName()]
+    if inst then inst:Delete() end
 end
 
 --- [INTERNAL] Handles takeoff events (TakeOff + RunwayTakeOff share this handler).
@@ -259864,7 +261062,19 @@ function TARS:_OnEventTakeOff(EventData)
     end
     local playerName = EventData.IniPlayerName --unit:GetPlayerName() or unit:GetName()
     if playerName == nil then return end
-    local groundData = TARS.groundMenus[playerName]
+
+    -- Pending debrief (session ended, targets not yet reported, e.g. landed away from base):
+    -- keep the captured targets, do not start a new sortie.
+    if instance and instance.sessionEnded and next(instance.targetList or {}) ~= nil then
+        instance:SetObjectParamsLight(unit)
+        instance.landingScheduled = false
+        instance.debriefID        = (instance.debriefID or 0) + 1 -- cancel a debrief scheduled before this takeoff
+        instance.lastTakeoffTime  = now
+        self:_MsgUnit(self:_Txt("TARS_SESSION_ENDED"), 8, instance.playerName)
+        return
+    end
+
+    local groundData = self.groundMenus[playerName]
     if not (groundData and groundData.approved) then return end
 
     local reconOk, refused = self:CheckIfRecon(unit)
@@ -259873,8 +261083,8 @@ function TARS:_OnEventTakeOff(EventData)
         if refused then
             msg = msg .. "\n" .. self:_Txt("TARS_VALID_REFUSED_AMMO", refused)
         end
-        if TARS.groundMenus[playerName] then
-            TARS.groundMenus[playerName].approved = false
+        if self.groundMenus[playerName] then
+            self.groundMenus[playerName].approved = false
         end
         self:_MsgUnit(msg, 10, playerName)
         return
@@ -259883,7 +261093,7 @@ function TARS:_OnEventTakeOff(EventData)
     if not instance then
         instance = self:CreateInstance(unit)
     else
-        instance:SetObjectParams(unit)
+        instance:SetObjectParams(unit, true) -- airborne: no validation menu item
     end
     instance.lastTakeoffTime = now
 
@@ -259921,8 +261131,19 @@ function TARS:_OnEventLand(EventData)
 
     -- Branch 2: session ended → schedule debrief
     if not (instance and instance.sessionEnded) then return end
-    if instance.landingScheduled                then return end
-    if not TARS.reconTypes[unit:GetTypeName()]  then return end
+    if not self.reconTypes[unit:GetTypeName()]  then return end
+    self:_ScheduleDebrief(instance)
+end
+
+--- [INTERNAL] Schedules the landing validation and debrief for an ended session on the ground.
+-- Called on landing and when the film is stopped while already on the ground.
+-- A debrief generation ID makes sure that only the latest scheduled debrief is processed.
+-- @param #TARS self
+-- @param #TARS_SESSION instance
+function TARS:_ScheduleDebrief(instance)
+    if not instance or instance.landingScheduled then return end
+    local unit = instance.unit
+    if not (unit and unit:IsAlive()) then return end
 
     if not self:IsNearAlliedBase(unit) then
         self:_MsgUnit(self:_Txt("TARS_NOT_AT_BASE"), 10, instance.playerName)
@@ -259930,26 +261151,30 @@ function TARS:_OnEventLand(EventData)
     end
 
     instance.landingScheduled = true
-    local landTime = timer.getTime()
-    local inst     = instance
-  local msgTime = TARS.debriefDelay*0.98
+    instance.debriefID        = (instance.debriefID or 0) + 1
+    local debriefID = instance.debriefID
+    local landTime  = timer.getTime()
+    local inst      = instance
+    local msgTime   = self.debriefDelay * 0.98
 
     -- LANDED_DEBRIEF: remove film controls
     self:_MenuRemoveFilmControls(instance.playerName)
 
     timer.scheduleFunction(function()
+        if inst.debriefID ~= debriefID then return end
         if inst.unit:IsAlive() and not inst.unit:InAir(false) then
-            self:_MsgUnit(self:_Txt("TARS_LAND_VALIDATED"),10,instance.playerName)
+            self:_MsgUnit(self:_Txt("TARS_LAND_VALIDATED"), 10, inst.playerName)
             self:_MsgUnit(
-                self:_Txt("TARS_LAND_VALIDATED_TIME", TARS.debriefDelay),
+                self:_Txt("TARS_LAND_VALIDATED_TIME", self.debriefDelay),
                 msgTime, inst.playerName)
-            inst:I("Landing validated — debrief in " .. TARS.debriefDelay .. "s")
+            inst:I("Landing validated — debrief in " .. self.debriefDelay .. "s")
         end
-    end, nil, landTime + TARS.landingDelay)
+    end, nil, landTime + self.landingDelay)
 
     timer.scheduleFunction(function()
+        if inst.debriefID ~= debriefID then return end
         self:ProcessLanding(inst)
-    end, nil, landTime + TARS.landingDelay + TARS.debriefDelay)
+    end, nil, landTime + self.landingDelay + self.debriefDelay)
 end
 
 -------------------------------------------------
@@ -259958,14 +261183,20 @@ end
 
 --- Creates the TARS singleton and wires up all event handlers.
 -- @param #TARS self
+-- Note: the returned instance is a copy of the `TARS` class table. Set `TARS.*` options before this call,
+-- or set them on the returned instance afterwards.
+-- @param #TARS self
 -- @param #string locale (optional) Set locale for text output, defaults to "en". "fr" and "de" available out-of-the-box.
+-- @param Functional.Scoring#SCORING Scoring (optional) An existing MOOSE SCORING object to use. If not given and `mooseScoring` is true, a new SCORING object is created.
 -- @return #TARS self
-function TARS:New(locale)
+function TARS:New(locale, Scoring)
     local self = BASE:Inherit(self, BASE:New())
     self.lid = "TARS " .. TARS.version .. " | "
 
-    if TARS.mooseScoring then
-        TARS.scoring = SCORING:New("TARS Scoring")
+    if Scoring then
+        self.scoring = Scoring
+    elseif self.mooseScoring then
+        self.scoring = SCORING:New("TARS Scoring")
     end
 
     self:HandleEvent(EVENTS.Birth,           self._OnEventBirth)
@@ -260012,13 +261243,18 @@ function TARS:SetSRS(Path,Frequency,Modulation,Culture,Gender,Voice,Coalition,Po
 end
 
 
---- Set SRS Voice Speaker for Hound/Piper
+--- Set SRS Voice Speaker for Hound/Piper. Call after `TARS:SetSRS()`.
 --@param #TARS self
 --@param #number Speaker Speaker number, e.g. 11 for Speaker "318 (11)"
 --@return #TARS self
 function TARS:SetSRSPiperSpeaker(Speaker)
   self:T(self.lid.."SetSRSPiperSpeaker "..tostring(Speaker))
   self.SRSSpeaker = Speaker
+  if _MESSAGESRS and _MESSAGESRS.MSRS and _MESSAGESRS.MSRS.SetSpeakerPiper then
+    _MESSAGESRS.MSRS:SetSpeakerPiper(Speaker)
+  else
+    self:E(self.lid.."SetSRSPiperSpeaker: call SetSRS() first!")
+  end
   return self
 end
 
