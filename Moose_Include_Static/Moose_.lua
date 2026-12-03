@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-03T15:46:23+01:00-db3f3d5c58b4dac2c69785b9a9d76f8f4d2ef629 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-03T17:47:47+01:00-66e6fc95becca0ff584aaa4679ced74b66c6def6 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -60460,7 +60460,7 @@ end
 end
 AICSAR={
 ClassName="AICSAR",
-version="0.1.18",
+version="0.1.19",
 lid="",
 coalition=coalition.side.BLUE,
 template="",
@@ -60507,6 +60507,8 @@ UseEventEject=false,
 Delay=100,
 UseRescueZone=false,
 RescueZone=nil,
+HeloDespawnDelay=60,
+HeloHomeRadius=1000,
 }
 AICSAR.Messages={
 EN={
@@ -60585,7 +60587,14 @@ self.template=Pilottemplate
 self.helotemplate=Helotemplate
 self.farp=FARP
 self.farpzone=MASHZone
-self.playerset=SET_CLIENT:New():FilterActive(true):FilterCategories("helicopter"):FilterStart()
+if not(Pilottemplate and Helotemplate and FARP and MASHZone)then
+self:E(string.format("AICSAR %s: Pilottemplate, Helotemplate, FARP and MASHZone are required - rescue operations will fail!",tostring(self.alias)))
+end
+self.playerset=SET_CLIENT:New():FilterActive(true):FilterCategories("helicopter")
+if self.coalitiontxt then
+self.playerset:FilterCoalitions(self.coalitiontxt)
+end
+self.playerset:FilterStart()
 self.UseEventEject=false
 self.Delay=300
 self.SRS=nil
@@ -60604,6 +60613,8 @@ self.DCSModulation=radio.modulation.AM
 self.DCSRadioGroup=nil
 self.DCSRadioQueue=nil
 self.MGRS_Accuracy=2
+self.HeloDespawnDelay=60
+self.HeloHomeRadius=1000
 self.limithelos=true
 self.helonumber=Helonumber or 3
 self:InitLocalization()
@@ -60630,14 +60641,14 @@ end
 function AICSAR:InitLocalization()
 self:T(self.lid.."InitLocalization")
 self.gettext=TEXTANDSOUND:New(self.ClassName,"en")
-self.gettext:AddEntry("en","INITIALOK",AICSAR.Messages.EN.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.INITIALOK)
+self.gettext:AddEntry("en","INITIALOK",AICSAR.Messages.EN.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.EN.INITIALOK)
 self.gettext:AddEntry("en","INITIALNOTOK",AICSAR.Messages.EN.INITIALNOTOK,AICSAR.RadioMessages.EN.INITIALNOTOK,AICSAR.RadioLength.EN.INITIALNOTOK)
 self.gettext:AddEntry("en","HELODOWN",AICSAR.Messages.EN.HELODOWN,AICSAR.RadioMessages.EN.HELODOWN,AICSAR.RadioLength.EN.HELODOWN)
 self.gettext:AddEntry("en","PILOTDOWN",AICSAR.Messages.EN.PILOTDOWN,AICSAR.RadioMessages.EN.PILOTDOWN,AICSAR.RadioLength.EN.PILOTDOWN)
 self.gettext:AddEntry("en","PILOTINHELO",AICSAR.Messages.EN.PILOTINHELO,AICSAR.RadioMessages.EN.PILOTINHELO,AICSAR.RadioLength.EN.PILOTINHELO)
 self.gettext:AddEntry("en","PILOTKIA",AICSAR.Messages.EN.PILOTKIA,AICSAR.RadioMessages.EN.PILOTKIA,AICSAR.RadioLength.EN.PILOTKIA)
 self.gettext:AddEntry("en","PILOTRESCUED",AICSAR.Messages.EN.PILOTRESCUED,AICSAR.RadioMessages.EN.PILOTRESCUED,AICSAR.RadioLength.EN.PILOTRESCUED)
-self.gettext:AddEntry("de","INITIALOK",AICSAR.Messages.DE.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.INITIALOK)
+self.gettext:AddEntry("de","INITIALOK",AICSAR.Messages.DE.INITIALOK,AICSAR.RadioMessages.EN.INITIALOK,AICSAR.RadioLength.EN.INITIALOK)
 self.gettext:AddEntry("de","INITIALNOTOK",AICSAR.Messages.DE.INITIALNOTOK,AICSAR.RadioMessages.EN.INITIALNOTOK,AICSAR.RadioLength.EN.INITIALNOTOK)
 self.gettext:AddEntry("de","HELODOWN",AICSAR.Messages.DE.HELODOWN,AICSAR.RadioMessages.EN.HELODOWN,AICSAR.RadioLength.EN.HELODOWN)
 self.gettext:AddEntry("de","PILOTDOWN",AICSAR.Messages.DE.PILOTDOWN,AICSAR.RadioMessages.EN.PILOTDOWN,AICSAR.RadioLength.EN.PILOTDOWN)
@@ -60645,6 +60656,12 @@ self.gettext:AddEntry("de","PILOTINHELO",AICSAR.Messages.DE.PILOTINHELO,AICSAR.R
 self.gettext:AddEntry("de","PILOTKIA",AICSAR.Messages.DE.PILOTKIA,AICSAR.RadioMessages.EN.PILOTKIA,AICSAR.RadioLength.EN.PILOTKIA)
 self.gettext:AddEntry("de","PILOTRESCUED",AICSAR.Messages.DE.PILOTRESCUED,AICSAR.RadioMessages.EN.PILOTRESCUED,AICSAR.RadioLength.EN.PILOTRESCUED)
 self.locale="en"
+return self
+end
+function AICSAR:SetHeloDespawn(Delay,Radius)
+self:T(self.lid.."SetHeloDespawn")
+self.HeloDespawnDelay=Delay or 60
+self.HeloHomeRadius=Radius or 1000
 return self
 end
 function AICSAR:SetUsingRescueZone(Zone)
@@ -60658,15 +60675,18 @@ self.SRSRadio=OnOff and true
 self.SRSTTSRadio=false
 self.SRSFrequency=Frequency or 243
 self.SRSPath=Path or MSRS.path or"C:\\Program Files\\DCS-SimpleRadio-Standalone\\ExternalAudio"
-self.SRS:SetLabel("ACSR")
-self.SRS:SetCoalition(self.coalition)
 self.SRSModulation=Modulation or radio.modulation.AM
-local soundpath=os.getenv('TMP').."\\DCS\\Mission\\l10n\\DEFAULT"
+local soundpath="l10n/DEFAULT/"
+if os and os.getenv and os.getenv('TMP')then
+soundpath=os.getenv('TMP').."\\DCS\\Mission\\l10n\\DEFAULT"
+end
 self.SRSSoundPath=SoundPath or soundpath
 self.SRSPort=Port or MSRS.port or 5002
 if OnOff then
-self.SRS=MSRS:New(Path,Frequency,Modulation)
+self.SRS=MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
 self.SRS:SetPort(self.SRSPort)
+self.SRS:SetLabel("ACSR")
+self.SRS:SetCoalition(self.coalition)
 end
 return self
 end
@@ -60679,7 +60699,7 @@ self.SRSPath=Path or MSRS.path or"C:\\Program Files\\DCS-SimpleRadio-Standalone\
 self.SRSModulation=Modulation or radio.modulation.AM
 self.SRSPort=Port or MSRS.port or 5002
 if OnOff then
-self.SRS=MSRS:New(self.SRSPath,Frequency,Modulation)
+self.SRS=MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
 self.SRS:SetPort(self.SRSPort)
 self.SRS:SetCoalition(self.coalition)
 self.SRS:SetLabel("ACSR")
@@ -60689,23 +60709,31 @@ self.SRS:SetSpeakerPiper(Speaker)
 end
 self.SRS:SetCulture(Culture)
 self.SRS:SetGender(Gender)
-if GoogleCredentials and not Provider then
-self.SRS:SetProviderOptionsGoogle(GoogleCredentials,GoogleCredentials)
+if GoogleCredentials then
+self.SRS:SetProviderOptionsGoogle(GoogleCredentials)
+if not Provider then
 self.SRS:SetProvider(MSRS.Provider.GOOGLE)
 self.SRSGoogle=true
 end
+end
 if Provider then
 self.SRS:SetProvider(Provider)
+self.SRSGoogle=(Provider==MSRS.Provider.GOOGLE)
 end
+self.SRSProvider=Provider or(GoogleCredentials and MSRS.Provider.GOOGLE)or nil
 self.SRSQ=MSRSQUEUE:New(self.alias)
 end
 return self
 end
 function AICSAR:SetPilotTTSVoice(Voice,Culture,Gender,Speaker)
 self:T(self.lid.."SetPilotTTSVoice")
+if not self.SRS then
+self:E(self.lid.."SetPilotTTSVoice: call SetSRSTTSRadio() first!")
+return self
+end
 self.SRSPilotVoice=true
 self.SRSPilot=MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
-self.SRSPilot:SetCoalition(self.coalition)
+self:_CopySRSSettings(self.SRSPilot)
 self.SRSPilot:SetVoice(Voice)
 if Speaker then
 self.SRSPilot:SetSpeakerPiper(Speaker)
@@ -60713,18 +60741,34 @@ end
 self.SRSPilot:SetCulture(Culture or"en-US")
 self.SRSPilot:SetGender(Gender or"male")
 self.SRSPilot:SetLabel("PILOT")
+return self
+end
+function AICSAR:_CopySRSSettings(Msrs)
+Msrs:SetPort(self.SRSPort)
+Msrs:SetCoalition(self.coalition)
+if self.SRS.backend then
+Msrs:SetBackend(self.SRS.backend)
+end
 if self.SRSGoogle then
 local poptions=self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
-self.SRSPilot:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
-self.SRSPilot:SetProvider(MSRS.Provider.GOOGLE)
+if poptions then
+Msrs:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
+end
+Msrs:SetProvider(MSRS.Provider.GOOGLE)
+elseif self.SRSProvider then
+Msrs:SetProvider(self.SRSProvider)
 end
 return self
 end
 function AICSAR:SetOperatorTTSVoice(Voice,Culture,Gender,Speaker)
 self:T(self.lid.."SetOperatorTTSVoice")
+if not self.SRS then
+self:E(self.lid.."SetOperatorTTSVoice: call SetSRSTTSRadio() first!")
+return self
+end
 self.SRSOperatorVoice=true
 self.SRSOperator=MSRS:New(self.SRSPath,self.SRSFrequency,self.SRSModulation)
-self.SRSOperator:SetCoalition(self.coalition)
+self:_CopySRSSettings(self.SRSOperator)
 self.SRSOperator:SetVoice(Voice)
 if Speaker then
 self.SRSOperator:SetSpeakerPiper(Speaker)
@@ -60732,11 +60776,6 @@ end
 self.SRSOperator:SetCulture(Culture or"en-GB")
 self.SRSOperator:SetGender(Gender or"female")
 self.SRSOperator:SetLabel("RESCUE")
-if self.SRSGoogle then
-local poptions=self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
-self.SRSOperator:SetProviderOptionsGoogle(poptions.credentials,poptions.key)
-self.SRSOperator:SetProvider(MSRS.Provider.GOOGLE)
-end
 return self
 end
 function AICSAR:SetDCSRadio(OnOff,Frequency,Modulation,Group)
@@ -60746,8 +60785,12 @@ self.DCSRadio=OnOff and true
 self.DCSFrequency=Frequency or 243
 self.DCSModulation=Modulation or radio.modulation.AM
 self.DCSRadioGroup=Group
+if self.DCSRadio and not Group then
+self:E(self.lid.."SetDCSRadio: a sending GROUP is required - DCS radio stays off!")
+self.DCSRadio=false
+end
 if self.DCSRadio then
-self.DCSRadioQueue=RADIOQUEUE:New(Frequency,Modulation,"AI-CSAR")
+self.DCSRadioQueue=RADIOQUEUE:New(self.DCSFrequency,self.DCSModulation,"AI-CSAR")
 self.DCSRadioQueue:Start(5,5)
 self.DCSRadioQueue:SetRadioPower(1000)
 self.DCSRadioQueue:SetSenderCoordinate(Group:GetCoordinate())
@@ -60766,20 +60809,29 @@ return self
 end
 function AICSAR:_EjectEventHandler(EventData)
 local _event=EventData
-if _event.IniPlayerName then
+if not _event.initiator then return self end
+local _coalition=_event.IniCoalition
+if not _coalition or _coalition==0 then
+local ok,c=pcall(function()return coalition.getCountryCoalition(_event.initiator:getCountry())end)
+if ok then _coalition=c end
+end
+if _event.IniPlayerName and _coalition==self.coalition then
 self.PilotStore:Push(_event.IniPlayerName)
 self:T(self.lid.."Pilot Ejected: ".._event.IniPlayerName)
-if self.UseEventEject then
-local _LandingPos=COORDINATE:NewFromVec3(_event.initiator:getPosition().p)
-local _country=_event.initiator:getCountry()
-local _coalition=coalition.getCountryCoalition(_country)
-Unit.destroy(_event.initiator)
-self:ScheduleOnce(self.Delay,self._DelayedSpawnPilot,self,_LandingPos,_coalition)
 end
+if self.UseEventEject and _coalition==self.coalition then
+local _LandingPos=COORDINATE:NewFromVec3(_event.initiator:getPosition().p)
+if _event.target then
+pcall(function()_event.target:destroy()end)
+end
+self:ScheduleOnce(self.Delay,self._DelayedSpawnPilot,self,_LandingPos,_coalition)
 end
 return self
 end
 function AICSAR:_DelayedSpawnPilot(_LandingPos,_coalition)
+if self.autoonoff and self.playerset:CountAlive()>0 then
+return self
+end
 local distancetofarp=_LandingPos:Get2DDistance(self.farp:GetCoordinate())
 if self.UseRescueZone==true and self.RescueZone~=nil then
 if self.RescueZone:IsCoordinateInZone(_LandingPos)then
@@ -60941,7 +60993,9 @@ helo.AICSARReserved=true
 helo:SetDefaultAltitude(self.Altitude or 1500)
 helo:SetDefaultSpeed(self.Speed or 100)
 helo:AddOpsTransport(opstransport)
+helo.AICSARTransport=opstransport
 local function AICPickedUp(Helo,Cargo,Index)
+Helo.AICSARLoading=true
 self:__PilotPickedUp(2,Helo,Cargo,Index)
 end
 local function AICHeloDead(Helo,Index)
@@ -60954,14 +61008,21 @@ function helo:OnAfterLoading(From,Event,To)
 AICPickedUp(helo,helo:GetCargoGroups(),Index)
 helo:__LoadingDone(5)
 end
-function helo:OnAfterDead(From,Event,To)
+function helo:OnAfterDestroyed(From,Event,To)
 AICHeloDead(helo,Index)
 end
 function helo:OnAfterUnloaded(From,Event,To,OpsGroupCargo)
+helo.AICSARDone=true
 AICHeloUnloaded(helo,OpsGroupCargo)
 helo:__UnloadingDone(5)
 end
+local aicsar=self
+function helo:OnAfterLanded(From,Event,To,airbase)
+aicsar:_DespawnIfHome(helo)
+end
 function helo:OnAfterLandAtAirbase(From,Event,To,airbase)
+helo.AICSARDespawning=true
+helo.OnAfterDestroyed=nil
 helo:Despawn(2)
 end
 self.helos[Index]=helo
@@ -60985,6 +61046,19 @@ self:T(self.lid.."SetDefaultAltitude")
 self.Altitude=Feet or 1500
 return self
 end
+function AICSAR:_DespawnIfHome(helo)
+if not helo or helo.AICSARDespawning or not helo.AICSARDone then return false end
+if not helo:IsAlive()then return false end
+local grp=helo:GetGroup()
+if not(grp and grp:AllOnGround())then return false end
+local pos=helo:GetCoordinate()
+if not(pos and self.farp)or pos:Get2DDistance(self.farp:GetCoordinate())>(self.HeloHomeRadius or 1000)then return false end
+helo.AICSARDespawning=true
+helo.OnAfterDestroyed=nil
+helo:Despawn(self.HeloDespawnDelay or 60)
+self:T(self.lid..string.format("Helo %s back at %s, despawn in %d s",helo:GetName(),self.farp:GetName(),self.HeloDespawnDelay or 60))
+return true
+end
 function AICSAR:_CheckHelos()
 self:T(self.lid.."_CheckHelos")
 for _index,_helo in pairs(self.helos)do
@@ -60993,10 +61067,16 @@ if helo and helo.ClassName=="FLIGHTGROUP"then
 local state=helo:GetState()
 local name=helo:GetName()
 self:T("Helo group "..name.." in state "..state)
-if state=="Arrived"then
-helo.OnAfterDead=nil
-helo:Despawn(35)
+if helo:IsDead()then
 self.helos[_index]=nil
+elseif state=="Arrived"then
+if not helo.AICSARDespawning then
+helo.AICSARDespawning=true
+helo.OnAfterDestroyed=nil
+helo:Despawn(self.HeloDespawnDelay or 60)
+end
+else
+self:_DespawnIfHome(helo)
 end
 else
 self.helos[_index]=nil
@@ -61015,18 +61095,26 @@ end
 function AICSAR:_CheckQueue(OpsGroup)
 self:T(self.lid.."_CheckQueue")
 for _index,_pilot in pairs(self.pilotqueue)do
-local classname=_pilot.ClassName and _pilot.ClassName or"NONE"
-local name=_pilot.GroupName and _pilot.GroupName or"NONE"
 local playername="John Doe"
 local helocount=self:_CountHelos()
 if _pilot and _pilot.ClassName and _pilot.ClassName=="GROUP"then
 local flightgroup=self.helos[_index]
-if self:_CheckInMashZone(_pilot)then
-self:T("Pilot".._pilot.GroupName.." rescued!")
-if OpsGroup then
+local boarding=(_pilot.AICSAR and _pilot.AICSAR.Boarded)or(flightgroup and flightgroup.AICSARLoading)
+if not _pilot:IsAlive()and not boarding then
+self:T(self.lid.."Pilot "..tostring(_pilot.GroupName).." lost before pickup")
+self.pilotqueue[_index]=nil
+if flightgroup and flightgroup:IsAlive()then
+flightgroup.AICSARDone=true
+if flightgroup.AICSARTransport then
+flightgroup.AICSARTransport:Cancel()
 else
-_pilot:Destroy(true,10)
+flightgroup:__RTB(2,self.farp)
 end
+end
+self:__PilotKIA(2)
+elseif self:_CheckInMashZone(_pilot)then
+self:T("Pilot".._pilot.GroupName.." rescued!")
+_pilot:Destroy(nil,30)
 self.pilotqueue[_index]=nil
 self.rescued[_index]=true
 if self.PilotStore:Count()>0 then
@@ -61037,6 +61125,7 @@ if flightgroup then
 flightgroup.AICSARReserved=false
 end
 end
+if self.pilotqueue[_index]then
 if not _pilot.AICSAR then
 if self.limithelos and helocount>=self.helonumber then
 break
@@ -61054,6 +61143,7 @@ end
 end
 end
 end
+end
 return self
 end
 function AICSAR:onafterStart(From,Event,To)
@@ -61064,12 +61154,14 @@ end
 function AICSAR:onafterStatus(From,Event,To)
 self:T({From,Event,To})
 self:_CheckHelos()
+self:_CheckQueue()
 self:__Status(30)
 return self
 end
 function AICSAR:onafterStop(From,Event,To)
 self:T({From,Event,To})
 self:UnHandleEvent(EVENTS.LandingAfterEjection)
+self:UnHandleEvent(EVENTS.Ejection)
 if self.DCSRadioQueue then
 self.DCSRadioQueue:Stop()
 end
@@ -61134,9 +61226,15 @@ self.SRS:PlaySoundFile(sound,2)
 elseif self.DCSRadio then
 self:DCSRadioBroadcast(Soundfile,Soundlength,text)
 elseif self.SRSTTSRadio then
-self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
 end
 return self
+end
+function AICSAR:_OperatorVoice()
+if self.SRSOperatorVoice and self.SRSOperator then
+return self.SRSOperator
+end
+return self.SRS
 end
 function AICSAR:onafterHeloDown(From,Event,To,Helo,Index)
 self:T({From,Event,To})
@@ -61171,14 +61269,16 @@ break
 end
 end
 end
-if findex>0 and not self.rescued[findex]then
-local pilot=self.pilotqueue[findex]
+if findex>0 then
 self.helos[findex]=nil
-if pilot.AICSAR.Boarded then
+end
+local pilot=(findex>0)and self.pilotqueue[findex]or nil
+if pilot and not self.rescued[findex]then
+if(pilot.AICSAR and pilot.AICSAR.Boarded)or Helo.AICSARLoading then
 self:T("Helo Down: Found DEAD Pilot ID "..findex.." with name "..pilot:GetName())
 self:__PilotKIA(2)
 self.pilotqueue[findex]=nil
-else
+elseif pilot:IsAlive()then
 self:T("Helo Down: Found ALIVE Pilot ID "..findex.." with name "..pilot:GetName())
 self:_InitMission(pilot,findex)
 end
@@ -61198,7 +61298,7 @@ self.SRS:PlaySoundFile(sound,2)
 elseif self.DCSRadio then
 self:DCSRadioBroadcast(Soundfile,Soundlength,text)
 elseif self.SRSTTSRadio then
-self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
 end
 return self
 end
@@ -61220,7 +61320,7 @@ self.SRS:PlaySoundFile(sound,2)
 elseif self.DCSRadio then
 self:DCSRadioBroadcast(Soundfile,Soundlength,text)
 elseif self.SRSTTSRadio then
-self.SRSQ:NewTransmission(text,nil,self.SRS,nil,1)
+self.SRSQ:NewTransmission(text,nil,self:_OperatorVoice(),nil,1)
 end
 local findex=0
 local fhname=Helo:GetName()
@@ -61236,8 +61336,8 @@ break
 end
 end
 end
-if findex>0 then
-local pilot=self.pilotqueue[findex]
+local pilot=(findex>0)and self.pilotqueue[findex]or nil
+if pilot and pilot.AICSAR then
 self:T("Boarded: Found Pilot ID "..findex.." with name "..pilot:GetName())
 pilot.AICSAR.Boarded=true
 end
@@ -61246,7 +61346,7 @@ end
 AMMOTRUCK={
 ClassName="AMMOTRUCK",
 lid="",
-version="0.0.12",
+version="0.0.13",
 alias="",
 debug=false,
 trucklist={},
@@ -61291,7 +61391,10 @@ self.homezone=Homezone
 self.waitingtime=1800
 self.usearmygroup=false
 self.hasarmygroup=false
-self.lid=string.format("AMMOTRUCK %s | %s | ",self.version,self.alias)
+self.lid=string.format("AMMOTRUCK %s | %s | ",self.version,tostring(self.alias))
+if not(Truckset and Targetset and Homezone)then
+self:E(self.lid.."Truckset, Targetset and Homezone are required - AMMOTRUCK will not work!")
+end
 self:SetStartState("Stopped")
 self:AddTransition("Stopped","Start","Running")
 self:AddTransition("*","Monitor","*")
@@ -61313,16 +61416,21 @@ local truck=_data
 local coord=truck.group:GetCoordinate()
 local tgtcoord=truck.targetcoordinate
 local dist=coord:Get2DDistance(tgtcoord)
-if dist<=150 then
+if not(truck.targetgroup and truck.targetgroup:IsAlive())then
+self:T(self.lid..truck.name.." target lost, returning")
+truck.statusquo=AMMOTRUCK.State.RETURNING
+truck.timestamp=timer.getAbsTime()
+self:__TruckReturning(1,truck)
+elseif dist<=150 then
 truck.statusquo=AMMOTRUCK.State.ARRIVED
 truck.timestamp=timer.getAbsTime()
 truck.coordinate=coord
 self:__TruckArrived(1,truck)
 end
 local Tnow=timer.getAbsTime()
-if Tnow-truck.timestamp>30 then
+if truck.statusquo==AMMOTRUCK.State.DRIVING and Tnow-truck.timestamp>30 then
 local group=truck.group
-if self.usearmygroup then
+if self.hasarmygroup then
 group=truck.group:GetGroup()
 end
 local currspeed=group:GetVelocityKMH()
@@ -61341,14 +61449,15 @@ else
 truck.lastspeed=currspeed
 truck.timestamp=timer.getAbsTime()
 end
-self:I({truck=truck.group:GetName(),currspeed=currspeed,lastspeed=truck.lastspeed})
+self:T({truck=truck.group:GetName(),currspeed=currspeed,lastspeed=truck.lastspeed})
 end
 end
 return self
 end
 function AMMOTRUCK:GetAmmoStatus(Group)
+if not(Group and Group:IsAlive())then return 0 end
 local ammotot,shells,rockets,bombs,missiles,narti=Group:GetAmmunition()
-return rockets+missiles+narti
+return(rockets or 0)+(missiles or 0)+(narti or 0)
 end
 function AMMOTRUCK:CheckWaitingTargets(dataset)
 self:T(self.lid.." CheckWaitingTargets")
@@ -61371,14 +61480,10 @@ end
 function AMMOTRUCK:CheckReturningTrucks(dataset)
 self:T(self.lid.." CheckReturningTrucks")
 local data=dataset
-local tgtcoord=self.homezone:GetCoordinate()
-local radius=self.homezone:GetRadius()
 for _,_data in pairs(data)do
 local truck=_data
 local coord=truck.group:GetCoordinate()
-local dist=coord:Get2DDistance(tgtcoord)
-self:T({name=truck.name,radius=radius,distance=dist})
-if dist<=radius then
+if coord and self.homezone:IsCoordinateInZone(coord)then
 truck.statusquo=AMMOTRUCK.State.IDLE
 truck.timestamp=timer.getAbsTime()
 truck.coordinate=coord
@@ -61437,8 +61542,9 @@ for _,_data in pairs(data)do
 local truck=_data
 local Tnow=timer.getAbsTime()
 local Tpassed=Tnow-truck.timestamp
+local targetalive=truck.targetgroup and truck.targetgroup:IsAlive()
 local hasammo=self:GetAmmoStatus(truck.targetgroup)
-if Tpassed>self.unloadtime and hasammo>self.ammothreshold then
+if(not targetalive)or(Tpassed>self.unloadtime and hasammo>self.ammothreshold)or Tpassed>self.waitingtime then
 truck.statusquo=AMMOTRUCK.State.RETURNING
 truck.timestamp=timer.getAbsTime()
 self:__TruckReturning(2,truck)
@@ -61536,6 +61642,10 @@ self:CheckTrucksAlive()
 self:__Monitor(-30)
 return self
 end
+function AMMOTRUCK:onbeforeMonitor(From,Event,To)
+if self:Is("Stopped")then return false end
+return true
+end
 function AMMOTRUCK:onafterMonitor(From,Event,To)
 self:T({From,Event,To})
 self:CheckTargetsAlive()
@@ -61547,7 +61657,6 @@ for _,_ari in pairs(self.targetlist)do
 local data=_ari
 if data.group and data.group:IsAlive()then
 data.ammo=self:GetAmmoStatus(data.group)
-data.timestamp=timer.getAbsTime()
 local text=string.format("Ari %s | Ammo %d | State %s",data.name,data.ammo,data.statusquo)
 self:T(text)
 if data.ammo<=self.ammothreshold and(data.statusquo==AMMOTRUCK.State.IDLE or data.statusquo==AMMOTRUCK.State.OUTOFAMMO)then
@@ -61589,7 +61698,7 @@ found=true
 end
 end
 else
-self.truckset[data.name]=nil
+self.trucklist[data.name]=nil
 end
 end
 local n=0
@@ -61604,6 +61713,7 @@ local distance=truckcoord:Get2DDistance(aricoord)
 if distance<=self.remunidist and aridata.statusquo==AMMOTRUCK.State.OUTOFAMMO and n<=#idletrucks then
 n=n+1
 aridata.statusquo=AMMOTRUCK.State.REQUESTED
+truckdata.statusquo=AMMOTRUCK.State.REQUESTED
 self:__RouteTruck(n*5,truckdata,aridata)
 break
 end
@@ -61633,7 +61743,11 @@ self:T({From,Event,To,Truckdata.name,Aridata.name})
 local truckdata=Truckdata
 local aridata=Aridata
 local tgtgrp=aridata.group
-local tgtzone=ZONE_GROUP:New(aridata.name,tgtgrp,30)
+if not(tgtgrp and tgtgrp:IsAlive())then
+if truckdata.statusquo==AMMOTRUCK.State.REQUESTED then truckdata.statusquo=AMMOTRUCK.State.IDLE end
+return self
+end
+local tgtzone=ZONE_RADIUS:New(aridata.name,tgtgrp:GetVec2(),30,true)
 local tgtcoord=tgtzone:GetRandomCoordinate(15)
 if self.hasarmygroup then
 local mission=AUFTRAG:NewONGUARD(tgtcoord)
@@ -61648,6 +61762,8 @@ else
 truckdata.group:RouteGroundTo(tgtcoord,30)
 end
 truckdata.statusquo=AMMOTRUCK.State.DRIVING
+truckdata.timestamp=timer.getAbsTime()
+truckdata.lastspeed=nil
 truckdata.targetgroup=tgtgrp
 truckdata.targetname=aridata.name
 truckdata.targetcoordinate=tgtcoord
@@ -61659,8 +61775,8 @@ function AMMOTRUCK:onafterTruckUnloading(From,Event,To,Truckdata)
 local m=MESSAGE:New("Truck "..Truckdata.name.." unloading!",15,"AmmoTruck"):ToCoalitionIf(self.coalition,self.debug)
 local truck=Truckdata
 local coord=truck.group:GetCoordinate()
-local heading=truck.group:GetHeading()
-heading=heading<180 and(360-heading)or(heading-180)
+local heading=truck.group:GetHeading()or 0
+heading=(heading+180)%360
 local cid=self.coalition==coalition.side.BLUE and country.id.USA or country.id.RUSSIA
 cid=self.coalition==coalition.side.NEUTRAL and country.id.UN_PEACEKEEPERS or cid
 local ammo={}
@@ -62514,7 +62630,7 @@ end
 TIRESIAS={
 ClassName="TIRESIAS",
 debug=false,
-version=" 0.0.8",
+version="0.0.9",
 Interval=20,
 GroundSet=nil,
 VehicleSet=nil,
@@ -62525,8 +62641,8 @@ AAARange=60,
 HeloSwitchRange=10,
 PlaneSwitchRange=25,
 SwitchAAA=true,
+_cycle=0,
 _cached_zones={},
-_cached_groupsets={},
 }
 function TIRESIAS:New()
 local self=BASE:Inherit(self,FSM:New())
@@ -62536,11 +62652,25 @@ self:AddTransition("*","Status","*")
 self:AddTransition("*","Stop","Stopped")
 self.ExceptionSet=SET_GROUP:New()
 self._cached_zones={}
-self:HandleEvent(EVENTS.PlayerEnterAircraft,self._EventHandler)
+self._cycle=0
 self.lid="TIRESIAS "..self.version.." | "
 self:I(self.lid.."Managing ground groups!")
 self:__Start(1)
 return self
+end
+function TIRESIAS._NewData(Type,AIOff,Range)
+local isexception=(Type=="Exception")
+return{
+type=Type,
+invisible=not isexception,
+AIOff=AIOff and true or false,
+range=Range,
+exception=isexception,
+cycle=-1,
+}
+end
+function TIRESIAS._IsException(Group)
+return Group and Group.Tiresias and Group.Tiresias.exception==true or false
 end
 function TIRESIAS:SetActivationRanges(HeloMiles,PlaneMiles)
 self.HeloSwitchRange=HeloMiles or 10
@@ -62554,21 +62684,22 @@ self.SwitchAAA=(SwitchAAA==false)and false or true
 return self
 end
 function TIRESIAS:AddExceptionSet(Set)
-self:T(self.lid.." AddExceptionSet")
+self:T(self.lid.."AddExceptionSet")
 if not self.ExceptionSet then
 self.ExceptionSet=SET_GROUP:New()
 end
 local exceptions=self.ExceptionSet
-local exception_data={
-type=" Exception",
-exception=true,
-}
 Set:ForEachGroupAlive(
 function(grp)
-if grp:IsGround()and(not grp.Tiresias)then
-grp.Tiresias=exception_data
+if grp:IsGround()and not TIRESIAS._IsException(grp)then
+if grp.Tiresias then
+grp:SetCommandInvisible(false)
+grp:SetAIOn()
+grp:EnableEmission(true)
+end
+grp.Tiresias=TIRESIAS._NewData("Exception",false)
 exceptions:AddGroup(grp,true)
-BASE:T(" TIRESIAS: Added exception group: "..grp:GetName())
+BASE:T("TIRESIAS: Added exception group: "..grp:GetName())
 end
 end
 )
@@ -62576,125 +62707,100 @@ return self
 end
 function TIRESIAS._FilterNotAAA(Group)
 local grp=Group
-local is_air=grp:IsAir()
-local is_ship=grp:IsShip()
-local is_AAA=grp:IsAAA()
-if is_air or grp:IsShip()then
+if grp:IsAir()or grp:IsShip()then
 return true
 end
-return not is_AAA
+return not grp:IsAAA()
 end
 function TIRESIAS._FilterNotSAM(Group)
 local grp=Group
-local is_air=grp:IsGround()
-local is_ship=grp:IsShip()
-local is_SAM=grp:IsSAM()
-if is_air or grp:IsShip()then
+if grp:IsAir()or grp:IsShip()then
 return true
 end
-return not is_SAM
+return not grp:IsSAM()
 end
 function TIRESIAS._FilterAAA(Group)
 local grp=Group
-local is_ground=grp:IsGround()
-if(not is_ground)or grp:IsShip()then
+if(not grp:IsGround())or grp:IsShip()then
 return false
 end
 return grp:IsAAA()
 end
 function TIRESIAS._FilterSAM(Group)
 local grp=Group
-local is_ground=grp:IsGround()
-if(not is_ground)or grp:IsShip()then
+if(not grp:IsGround())or grp:IsShip()then
 return false
 end
 return grp:IsSAM()
 end
+function TIRESIAS:_SwitchOffGroup(grp)
+local data=grp.Tiresias
+if not data.invisible then
+grp:SetCommandInvisible(true)
+data.invisible=true
+end
+if data.type=="Vehicle"and not data.AIOff then
+grp:SetAIOff()
+data.AIOff=true
+elseif data.type=="AAA"and self.SwitchAAA and not data.AIOff then
+grp:SetAIOff()
+grp:EnableEmission(false)
+data.AIOff=true
+end
+return self
+end
 function TIRESIAS:_InitGroups()
-self:T(self.lid.." _InitGroups")
+self:T(self.lid.."_InitGroups")
 local EngageRange=self.AAARange
 local SwitchAAA=self.SwitchAAA
-local aaa_data_template={
-type=" AAA",
-invisible=true,
-range=EngageRange,
-exception=false,
-AIOff=SwitchAAA,
-}
-local vehicle_data_template={
-type=" Vehicle",
-invisible=true,
-AIOff=true,
-exception=false,
-}
-local sam_data_template={
-type=" SAM",
-invisible=true,
-exception=false,
-}
+local cycle=self._cycle
 self.AAASet:ForEachGroupAlive(
 function(grp)
-local tiresias_data=grp.Tiresias
-if not tiresias_data then
+local data=grp.Tiresias
+if not data then
 grp:OptionEngageRange(EngageRange)
 grp:SetCommandInvisible(true)
 if SwitchAAA then
 grp:SetAIOff()
 grp:EnableEmission(false)
 end
-grp.Tiresias=aaa_data_template
-elseif not tiresias_data.exception==true then
-if not tiresias_data.invisible==true then
-grp:SetCommandInvisible(true)
-tiresias_data.invisible=true
-if SwitchAAA==true then
-grp:SetAIOff()
-grp:EnableEmission(false)
-tiresias_data.AIOff=true
-end
-end
+grp.Tiresias=TIRESIAS._NewData("AAA",SwitchAAA,EngageRange)
+elseif data.exception~=true and data.cycle~=cycle then
+self:_SwitchOffGroup(grp)
 end
 end
 )
 self.VehicleSet:ForEachGroupAlive(
 function(grp)
-local tiresias_data=grp.Tiresias
-if not tiresias_data then
+local data=grp.Tiresias
+if not data then
 grp:SetAIOff()
 grp:SetCommandInvisible(true)
-grp.Tiresias=vehicle_data_template
-elseif not tiresias_data.exception==true then
-if not tiresias_data.invisible then
-grp:SetCommandInvisible(true)
-grp:SetAIOff()
-tiresias_data.invisible=true
-tiresias_data.AIOff=true
-end
+grp.Tiresias=TIRESIAS._NewData("Vehicle",true)
+elseif data.exception~=true and data.cycle~=cycle then
+self:_SwitchOffGroup(grp)
 end
 end
 )
 self.SAMSet:ForEachGroupAlive(
 function(grp)
-local tiresias_data=grp.Tiresias
-if not tiresias_data then
+local data=grp.Tiresias
+if not data then
 grp:SetCommandInvisible(true)
-grp.Tiresias=sam_data_template
-elseif not tiresias_data.exception==true then
-if not tiresias_data.invisible then
-grp:SetCommandInvisible(true)
-tiresias_data.invisible=true
-end
+grp.Tiresias=TIRESIAS._NewData("SAM",false)
+elseif data.exception~=true and data.cycle~=cycle then
+self:_SwitchOffGroup(grp)
 end
 end
 )
 return self
 end
 function TIRESIAS:_EventHandler(EventData)
-self:T(string.format(" %s Event = %d",self.lid,EventData.id))
+self:T(string.format("%sEvent = %d",self.lid,EventData.id))
 local event=EventData
 if event.id==EVENTS.PlayerEnterAircraft or event.id==EVENTS.PlayerEnterUnit then
 local _group=event.IniGroup
-if _group and _group:IsAlive()then
+if _group and _group:IsAlive()and self:Is("Running")then
 local radius=_group:IsHelicopter()and self.HeloSwitchRange or self.PlaneSwitchRange
 self:_SwitchOnGroups(_group,radius)
 end
@@ -62702,47 +62808,49 @@ end
 return self
 end
 function TIRESIAS:_SwitchOnGroups(group,radius)
-self:T(self.lid.." _SwitchOnGroups "..group:GetName().."  Radius "..radius.."  NM")
+self:T(self.lid.."_SwitchOnGroups "..group:GetName().." Radius "..radius.." NM")
 local group_name=group:GetName()
-local cache_key=group_name.." _"..radius
-local zone=self._cached_zones[cache_key]
-if not zone then
-zone=ZONE_GROUP:New(" Zone-"..group_name,group,UTILS.NMToMeters(radius))
-self._cached_zones[cache_key]=zone
+local cache_key=group_name.."_"..radius
+local entry=self._cached_zones[cache_key]
+if not entry then
+entry={zone=ZONE_GROUP:New("Zone-"..group_name,group,UTILS.NMToMeters(radius)),group=group}
+self._cached_zones[cache_key]=entry
 else
-zone:UpdateFromGroup(group)
+entry.zone:UpdateFromGroup(group)
 end
+local zone=entry.zone
 zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
 local ground=zone:GetScannedSetGroup()
 local count=ground:CountAlive()
 if self.debug then
-self:I(string.format(" There are %d groups around this plane or helo!",count))
+self:I(string.format("There are %d groups around %s!",count,group_name))
 end
 if count>0 then
 local SwitchAAA=self.SwitchAAA
 local group_coalition=group:GetCoalition()
+local cycle=self._cycle
 ground:ForEachGroupAlive(
 function(grp)
-local tiresias_data=grp.Tiresias
+local data=grp.Tiresias
 if grp:GetCoalition()~=group_coalition
-and tiresias_data
-and tiresias_data.type
-and not tiresias_data.exception==true then
-if tiresias_data.invisible==true then
+and data
+and data.type
+and data.exception~=true then
+data.cycle=cycle
+if data.invisible==true then
 grp:SetCommandInvisible(false)
-tiresias_data.invisible=false
+data.invisible=false
 end
-local grp_type=tiresias_data.type
-if grp_type=="Vehicle"and tiresias_data.AIOff==true then
+if data.type=="Vehicle"and data.AIOff==true then
 grp:SetAIOn()
-tiresias_data.AIOff=false
-elseif SwitchAAA==true and grp_type=="AAA"and tiresias_data.AIOff==true then
+data.AIOff=false
+elseif SwitchAAA==true and data.type=="AAA"and data.AIOff==true then
 grp:SetAIOn()
 grp:EnableEmission(true)
-tiresias_data.AIOff=false
+data.AIOff=false
 end
 else
-BASE:T("TIRESIAS - This group "..tostring(grp:GetName()).." has not been initialized or is an exception!")
+BASE:T("TIRESIAS - This group "..tostring(grp:GetName()).." has not been initialized, is own coalition or is an exception!")
 end
 end
 )
@@ -62755,37 +62863,14 @@ local VehicleSet=SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS.
 local AAASet=SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterAAA):FilterStart()
 local SAMSet=SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterSAM):FilterStart()
 local OpsGroupSet=SET_OPSGROUP:New():FilterActive(true):FilterStart()
-self.FlightSet=SET_GROUP:New():FilterCategories({" plane"," helicopter"}):FilterStart()
+self.FlightSet=SET_GROUP:New():FilterCategories({"plane","helicopter"}):FilterStart()
 local EngageRange=self.AAARange
 local SwitchAAA=self.SwitchAAA
 local ExceptionSet=self.ExceptionSet
-local exception_data={
-type=" Exception",
-exception=true,
-}
-local vehicle_data={
-type=" Vehicle",
-invisible=true,
-AIOff=true,
-exception=false,
-}
-local aaa_data={
-type=" AAA",
-invisible=true,
-range=EngageRange,
-exception=false,
-AIOff=SwitchAAA,
-}
-local sam_data={
-type=" SAM",
-invisible=true,
-exception=false,
-}
-if ExceptionSet then
 function ExceptionSet:OnAfterAdded(From,Event,To,ObjectName,Object)
-BASE:I(" TIRESIAS: EXCEPTION Object Added: "..Object:GetName())
+BASE:I("TIRESIAS: EXCEPTION Object Added: "..Object:GetName())
 if Object and Object:IsAlive()then
-Object.Tiresias=exception_data
+Object.Tiresias=TIRESIAS._NewData("Exception",false)
 Object:SetAIOn()
 Object:SetCommandInvisible(false)
 Object:EnableEmission(true)
@@ -62795,51 +62880,55 @@ local OGS=OpsGroupSet:GetAliveSet()
 for _,_OG in pairs(OGS or{})do
 local OG=_OG
 local grp=OG:GetGroup()
+if grp then
 ExceptionSet:AddGroup(grp,true)
+end
 end
 function OpsGroupSet:OnAfterAdded(From,Event,To,ObjectName,Object)
 local grp=Object:GetGroup()
+if grp then
 ExceptionSet:AddGroup(grp,true)
 end
 end
 function VehicleSet:OnAfterAdded(From,Event,To,ObjectName,Object)
-BASE:T(" TIRESIAS: VEHICLE Object Added: "..Object:GetName())
-if Object and Object:IsAlive()then
+BASE:T("TIRESIAS: VEHICLE Object Added: "..Object:GetName())
+if Object and Object:IsAlive()and not TIRESIAS._IsException(Object)then
 Object:SetAIOff()
 Object:SetCommandInvisible(true)
-Object.Tiresias=vehicle_data
+Object.Tiresias=TIRESIAS._NewData("Vehicle",true)
 end
 end
 function AAASet:OnAfterAdded(From,Event,To,ObjectName,Object)
-if Object and Object:IsAlive()then
-BASE:I(" TIRESIAS: AAA Object Added: "..Object:GetName())
+if Object and Object:IsAlive()and not TIRESIAS._IsException(Object)then
+BASE:T("TIRESIAS: AAA Object Added: "..Object:GetName())
 Object:OptionEngageRange(EngageRange)
 Object:SetCommandInvisible(true)
 if SwitchAAA then
 Object:SetAIOff()
 Object:EnableEmission(false)
 end
-Object.Tiresias=aaa_data
+Object.Tiresias=TIRESIAS._NewData("AAA",SwitchAAA,EngageRange)
 end
 end
 function SAMSet:OnAfterAdded(From,Event,To,ObjectName,Object)
-if Object and Object:IsAlive()then
-BASE:T(" TIRESIAS: SAM Object Added: "..Object:GetName())
+if Object and Object:IsAlive()and not TIRESIAS._IsException(Object)then
+BASE:T("TIRESIAS: SAM Object Added: "..Object:GetName())
 Object:SetCommandInvisible(true)
-Object.Tiresias=sam_data
+Object.Tiresias=TIRESIAS._NewData("SAM",false)
 end
 end
 self.VehicleSet=VehicleSet
 self.AAASet=AAASet
 self.SAMSet=SAMSet
 self.OpsGroupSet=OpsGroupSet
+self:HandleEvent(EVENTS.PlayerEnterAircraft,self._EventHandler)
 self:_InitGroups()
 self:__Status(1)
 return self
 end
 function TIRESIAS:onbeforeStatus(From,Event,To)
 self:T({From,Event,To})
-return self:GetState()~=" Stopped"
+return self:GetState()~="Stopped"
 end
 function TIRESIAS:onafterStatus(From,Event,To)
 self:T({From,Event,To})
@@ -62847,10 +62936,9 @@ if self.debug then
 local count=self.VehicleSet:CountAlive()
 local AAAcount=self.AAASet:CountAlive()
 local SAMcount=self.SAMSet:CountAlive()
-self:I(string.format(" Overall: %d | Vehicles: %d | AAA: %d | SAM: %d",
-count+AAAcount+SAMcount,count,AAAcount,SAMcount))
+self:I(string.format("Overall: %d | Vehicles: %d | AAA: %d | SAM: %d",count+AAAcount+SAMcount,count,AAAcount,SAMcount))
 end
-self:_InitGroups()
+self._cycle=self._cycle+1
 local flight_count=self.FlightSet:CountAlive()
 if flight_count>0 then
 local Set=self.FlightSet:GetAliveSet()
@@ -62862,7 +62950,13 @@ local radius=plane:IsHelicopter()and helo_range or plane_range
 self:_SwitchOnGroups(plane,radius)
 end
 end
-if self:GetState()~=" Stopped"then
+self:_InitGroups()
+for key,entry in pairs(self._cached_zones)do
+if not(entry.group and entry.group:IsAlive())then
+self._cached_zones[key]=nil
+end
+end
+if self:GetState()~="Stopped"then
 self:__Status(self.Interval)
 end
 return self
@@ -62870,6 +62964,23 @@ end
 function TIRESIAS:onafterStop(From,Event,To)
 self:T({From,Event,To})
 self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+local function restore(grp)
+local data=grp.Tiresias
+if data and data.exception~=true then
+grp:SetCommandInvisible(false)
+if data.AIOff then
+grp:SetAIOn()
+if data.type=="AAA"then grp:EnableEmission(true)end
+end
+grp.Tiresias=nil
+end
+end
+for _,set in pairs({self.VehicleSet,self.AAASet,self.SAMSet})do
+set:ForEachGroupAlive(restore)
+end
+for _,set in pairs({self.VehicleSet,self.AAASet,self.SAMSet,self.OpsGroupSet,self.FlightSet})do
+if set then set:FilterStop()end
+end
 self._cached_zones={}
 return self
 end
@@ -62878,7 +62989,7 @@ ClassName="STRATEGO",
 debug=false,
 drawzone=false,
 markzone=false,
-version="0.3.1",
+version="0.3.2",
 portweight=3,
 POIweight=1,
 maxrunways=3,
@@ -62890,6 +63001,7 @@ easynames={},
 maxdist=150,
 disttable={},
 routexists={},
+routeset={},
 routefactor=5,
 OpsZones={},
 NeutralBenefit=100,
@@ -62915,6 +63027,10 @@ self.name=Name or"Hannibal"
 self.maxdist=MaxDist or 150
 self.disttable={}
 self.routexists={}
+self.routeset={}
+self.airbasetable={}
+self.nonconnectedab={}
+self.easynames={}
 self.ExcludeShips=true
 self.lid=string.format("STRATEGO %s %s | ",self.name,self.version)
 self.bases=SET_AIRBASE:New():FilterOnce()
@@ -62957,7 +63073,7 @@ end
 function STRATEGO:SetUsingBudget(Usebudget,StartBudget)
 self:T(self.lid.."SetUsingBudget")
 self.usebudget=Usebudget
-self.Budget=StartBudget
+self.Budget=StartBudget or 500
 return self
 end
 function STRATEGO:SetDebug(Debug,DrawZones,MarkZones)
@@ -63011,8 +63127,9 @@ end
 end
 local abname=ab:GetName()
 local runways=ab:GetRunways()
-local numrwys=#runways
-if numrwys>=1 then numrwys=numrwys*0.5 end
+local numrwys=math.ceil(#runways*0.5)
+if numrwys<1 then numrwys=1 end
+if numrwys>self.maxrunways then numrwys=self.maxrunways end
 local abzone=ab:GetZone()
 if not abzone then
 abzone=ZONE_RADIUS:New(abname,ab:GetVec2(),500)
@@ -63057,23 +63174,25 @@ return self
 end
 function STRATEGO:UpdateNodeCoalitions()
 self:T(self.lid.."UpdateNodeCoalitions")
-local newtable={}
 for _id,_data in pairs(self.airbasetable)do
 local data=_data
 if data.type==STRATEGO.Type.AIRBASE or data.type==STRATEGO.Type.FARP or data.type==STRATEGO.Type.SHIP then
-data.coalition=AIRBASE:FindByName(data.name):GetCoalition()or 0
-else
+local ab=AIRBASE:FindByName(data.name)
+local coa=ab and ab:GetCoalition()or nil
+if coa~=nil then data.coalition=coa end
+elseif data.opszone then
 data.coalition=data.opszone:GetOwner()or 0
 end
-newtable[_id]=_data
 end
-self.airbasetable=nil
-self.airbasetable=newtable
 return self
 end
 function STRATEGO:GetNewOpsZone(Zone,Coalition)
 self:T(self.lid.."GetNewOpsZone")
 local opszone=OPSZONE:New(Zone,Coalition or 0)
+if not opszone then
+self:E(self.lid.."Could not create an OpsZone for "..tostring(type(Zone)=="table"and Zone:GetName()or Zone))
+return nil
+end
 opszone:SetCaptureNunits(self.CaptureUnits)
 opszone:SetCaptureThreatlevel(self.CaptureThreatlevel)
 opszone:SetObjectCategories(self.CaptureObjectCategories)
@@ -63081,6 +63200,10 @@ opszone:SetDrawZone(self.drawzone)
 opszone:SetMarkZone(self.markzone)
 opszone:Start()
 local function Captured(opszone,coalition)
+local node=self.airbasetable[opszone:GetName()]
+if node and(node.type==STRATEGO.Type.PORT or node.type==STRATEGO.Type.POI)then
+node.coalition=coalition
+end
 self:__NodeEvent(1,opszone,coalition)
 end
 function opszone:OnBeforeCaptured(From,Event,To,Coalition)
@@ -63095,11 +63218,15 @@ local debug=self.debug
 local airbasetable=self.airbasetable
 local nonconnectedab=self.nonconnectedab
 local easynames=self.easynames
+local szone=self.StrategoZone
 Set:ForEach(
 function(port)
 local zone=port
 local zname=zone:GetName()
 local coord=zone:GetCoordinate()
+if szone~=nil and not szone:IsCoordinateInZone(coord)then
+return
+end
 if debug then
 zone:DrawZone(-1,colors[1],1,colors[1],0.3,1)
 coord:TextToAll(tostring(Weight),-1,{0,0,0},1,colors[1],0.3,20)
@@ -63133,44 +63260,75 @@ local fromto=pstart..";"..pend
 local tofrom=pend..";"..pstart
 return fromto,tofrom
 end
+function STRATEGO:_GetRouteTarget(Route,Easyname)
+local a,b=string.match(Route,"^(.-);(.*)$")
+if a==Easyname then return b end
+if b==Easyname then return a end
+return nil
+end
+function STRATEGO:_RouteExists(StartPoint,EndPoint)
+local fromto,tofrom=self:GetToFrom(StartPoint,EndPoint)
+return(self.routeset[fromto]or self.routeset[tofrom])and true or false
+end
+function STRATEGO:_RegisterRoute(StartPoint,EndPoint,Dist)
+local fromto,tofrom=self:GetToFrom(StartPoint,EndPoint)
+local data={
+start=StartPoint,
+target=EndPoint,
+dist=Dist,
+}
+self.disttable[fromto]=data
+self.disttable[tofrom]=data
+table.insert(self.routexists,fromto)
+table.insert(self.routexists,tofrom)
+self.routeset[fromto]=true
+self.routeset[tofrom]=true
+return self
+end
+function STRATEGO:_WeightClass(BaseWeight)
+local c=math.floor((BaseWeight or 0)+0.5)
+if c<1 then c=1 end
+if c>self.maxrunways then c=self.maxrunways end
+return c
+end
 function STRATEGO:GetRoutesFromNode(StartPoint)
 self:T(self.lid.."GetRoutesFromNode")
 local pstart=string.gsub(StartPoint,"[%p%s]",".")
 local found=false
-pstart=pstart..";"
 local routes={}
 local listed={}
 for _,_data in pairs(self.routexists)do
-if string.find(_data,pstart,1,true)and not listed[_data]then
-local target=string.gsub(_data,pstart,"")
+local target=self:_GetRouteTarget(_data,pstart)
+if target and not listed[target]then
 local fname=self.easynames[target]
+if fname then
 table.insert(routes,fname)
 found=true
-listed[_data]=true
+end
+listed[target]=true
 end
 end
 return found,routes
 end
 function STRATEGO:AddRoutesManually(Startpoint,Endpoint,Color,Linetype,Draw)
 self:T(self.lid.."AddRoutesManually")
-local fromto,tofrom=self:GetToFrom(Startpoint,Endpoint)
+if not(Startpoint and Endpoint and self.airbasetable[Startpoint]and self.airbasetable[Endpoint])then
+self:E(self.lid.."AddRoutesManually: unknown node(s) "..tostring(Startpoint).." / "..tostring(Endpoint)..". Call after Start()!")
+return self
+end
+if Startpoint==Endpoint or self:_RouteExists(Startpoint,Endpoint)then
+self:T(self.lid.."AddRoutesManually: route exists already "..Startpoint.." / "..Endpoint)
+return self
+end
 local startcoordinate=self.airbasetable[Startpoint].coord
 local targetcoordinate=self.airbasetable[Endpoint].coord
 local dist=UTILS.Round(targetcoordinate:Get2DDistance(startcoordinate),-2)/1000
 local color=Color or{136/255,0,1}
 local linetype=Linetype or 5
-local data={
-start=Startpoint,
-target=Endpoint,
-dist=dist,
-}
-self.disttable[fromto]=data
-self.disttable[tofrom]=data
-table.insert(self.routexists,fromto)
-table.insert(self.routexists,tofrom)
+self:_RegisterRoute(Startpoint,Endpoint,dist)
 self.nonconnectedab[Endpoint]=false
 self.nonconnectedab[Startpoint]=false
-local factor=self.airbasetable[Startpoint].baseweight*self.routefactor
+local factor=(self:_WeightClass(self.airbasetable[Startpoint].baseweight)+self:_WeightClass(self.airbasetable[Endpoint].baseweight))*self.routefactor
 self.airbasetable[Startpoint].weight=self.airbasetable[Startpoint].weight+factor
 self.airbasetable[Endpoint].weight=self.airbasetable[Endpoint].weight+factor
 self.airbasetable[Endpoint].connections=self.airbasetable[Endpoint].connections+2
@@ -63183,31 +63341,24 @@ end
 function STRATEGO:AnalyseRoutes(tgtrwys,factor,color,linetype)
 self:T(self.lid.."AnalyseRoutes")
 for _,_ab in pairs(self.airbasetable)do
-if _ab.baseweight>=1 then
+if _ab.baseweight>0 then
 local startpoint=_ab.name
 local startcoord=_ab.coord
+local startclass=self:_WeightClass(_ab.baseweight)
 for _,_data in pairs(self.airbasetable)do
-local fromto,tofrom=self:GetToFrom(startpoint,_data.name)
 if _data.name==startpoint then
-elseif _data.baseweight==tgtrwys and not(self.routexists[fromto]or self.routexists[tofrom])then
+elseif _data.baseweight>0 and self:_WeightClass(_data.baseweight)==tgtrwys and not self:_RouteExists(startpoint,_data.name)then
 local tgtc=_data.coord
 local dist=UTILS.Round(tgtc:Get2DDistance(startcoord),-2)/1000
 if dist<=self.maxdist then
-local data={
-start=startpoint,
-target=_data.name,
-dist=dist,
-}
-self.disttable[fromto]=data
-self.disttable[tofrom]=data
-table.insert(self.routexists,fromto)
-table.insert(self.routexists,tofrom)
+self:_RegisterRoute(startpoint,_data.name,dist)
+local rfactor=(startclass+tgtrwys)*self.routefactor
 self.nonconnectedab[_data.name]=false
 self.nonconnectedab[startpoint]=false
-self.airbasetable[startpoint].weight=self.airbasetable[startpoint].weight+factor
-self.airbasetable[_data.name].weight=self.airbasetable[_data.name].weight+factor
-self.airbasetable[startpoint].connections=self.airbasetable[startpoint].connections+1
-self.airbasetable[_data.name].connections=self.airbasetable[_data.name].connections+1
+self.airbasetable[startpoint].weight=self.airbasetable[startpoint].weight+rfactor
+self.airbasetable[_data.name].weight=self.airbasetable[_data.name].weight+rfactor
+self.airbasetable[startpoint].connections=self.airbasetable[startpoint].connections+2
+self.airbasetable[_data.name].connections=self.airbasetable[_data.name].connections+2
 if self.debug then
 startcoord:LineToAll(tgtc,-1,color,1,linetype,nil,string.format("%dkm",dist))
 end
@@ -63246,16 +63397,7 @@ self.airbasetable[startpoint].weight=self.airbasetable[startpoint].weight+1
 self.airbasetable[closest].weight=self.airbasetable[closest].weight+1
 self.airbasetable[startpoint].connections=self.airbasetable[startpoint].connections+2
 self.airbasetable[closest].connections=self.airbasetable[closest].connections+2
-local data={
-start=startpoint,
-target=closest,
-dist=shortest,
-}
-local fromto,tofrom=self:GetToFrom(startpoint,closest)
-self.disttable[fromto]=data
-self.disttable[tofrom]=data
-table.insert(self.routexists,fromto)
-table.insert(self.routexists,tofrom)
+self:_RegisterRoute(startpoint,closest,shortest)
 end
 end
 end
@@ -63420,7 +63562,7 @@ return false
 end
 end
 function STRATEGO:FindClosestConsolidationTarget(Startpoint,BaseWeight)
-self:T(self.lid.."FindClosestConsolidationTarget for "..Startpoint.." Weight "..BaseWeight or 0)
+self:T(self.lid.."FindClosestConsolidationTarget for "..tostring(Startpoint).." Weight "..tostring(BaseWeight))
 local shortest=1000*1000
 local target=nil
 local weight=0
@@ -63428,26 +63570,26 @@ local coa=nil
 if not BaseWeight then BaseWeight=self.maxrunways-1 end
 local startpoint=string.gsub(Startpoint,"[%p%s]",".")
 for _,_route in pairs(self.routexists)do
-if string.find(_route,startpoint,1,true)then
+local tname=self:_GetRouteTarget(_route,startpoint)
+local cname=tname and self.easynames[tname]
+local node=cname and self.airbasetable[cname]
+if node then
 local dist=self.disttable[_route].dist
-local tname=string.gsub(_route,startpoint,"")
-local tname=string.gsub(tname,";","")
-local cname=self.easynames[tname]
-local targetweight=self.airbasetable[cname].baseweight
-coa=self.airbasetable[cname].coalition
-if(dist<shortest)and(coa~=self.coalition)and(BaseWeight>=targetweight)then
+local targetweight=node.baseweight
+local tcoa=node.coalition
+if(dist<shortest)and(tcoa~=self.coalition)and(BaseWeight>=targetweight)then
 self:T("Found Consolidation Target: "..cname)
 shortest=dist
 target=cname
-weight=self.airbasetable[cname].weight
-coa=coa
+weight=node.weight
+coa=tcoa
 end
 end
 end
 return shortest,target,weight,coa
 end
 function STRATEGO:FindClosestStrategicTarget(Startpoint,Weight)
-self:T(self.lid.."FindClosestStrategicTarget for "..Startpoint.." Weight "..Weight or 0)
+self:T(self.lid.."FindClosestStrategicTarget for "..tostring(Startpoint).." Weight "..tostring(Weight))
 local shortest=1000*1000
 local target=nil
 local weight=0
@@ -63455,24 +63597,38 @@ local coa=nil
 if not Weight then Weight=self.maxrunways end
 local startpoint=string.gsub(Startpoint,"[%p%s]",".")
 for _,_route in pairs(self.routexists)do
-if string.find(_route,startpoint,1,true)then
+local tname=self:_GetRouteTarget(_route,startpoint)
+local cname=tname and self.easynames[tname]
+local node=cname and self.airbasetable[cname]
+if node then
 local dist=self.disttable[_route].dist
-local tname=string.gsub(_route,startpoint,"")
-local tname=string.gsub(tname,";","")
-local cname=self.easynames[tname]
-local coa=self.airbasetable[cname].coalition
-local tweight=self.airbasetable[cname].baseweight
-local ttweight=self.airbasetable[cname].weight
-if(dist<shortest)and(coa~=self.coalition)and(tweight>=Weight)then
+local tcoa=node.coalition
+local ttweight=node.weight
+if(dist<shortest)and(tcoa~=self.coalition)and(ttweight>=Weight)then
 self:T("Found Strategic Target: "..cname)
 shortest=dist
 target=cname
-weight=self.airbasetable[cname].weight
-coa=self.airbasetable[cname].coalition
+weight=ttweight
+coa=tcoa
 end
 end
 end
 return shortest,target,weight,coa
+end
+function STRATEGO:_NewTarget(Name,Dist,Points,Coalition)
+local points=Points
+if Coalition==coalition.side.NEUTRAL then
+points=math.max(0,Points-self.NeutralBenefit)
+end
+local tdata={
+name=Name,
+dist=Dist,
+points=points,
+coalition=Coalition,
+coalitionname=UTILS.GetCoalitionName(Coalition),
+coordinate=self.airbasetable[Name].coord,
+}
+return tdata
 end
 function STRATEGO:FindStrategicTargets()
 self:T(self.lid.."FindStrategicTargets")
@@ -63481,31 +63637,9 @@ for _,_data in pairs(self.airbasetable)do
 local data=_data
 if data.coalition==self.coalition then
 local dist,name,points,coa=self:FindClosestStrategicTarget(data.name,data.weight)
-if points>0 then
+if name and points~=0 then
 self:T({dist=dist,name=name,points=points,coa=coa})
-end
-if points~=0 then
-local enemycoa=self.coalition==coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
-self:T("Enemycoa = "..enemycoa)
-if coa==coalition.side.NEUTRAL then
-local tdata={}
-tdata.name=name
-tdata.dist=dist
-tdata.points=points+self.NeutralBenefit
-tdata.coalition=coa
-tdata.coalitionname=UTILS.GetCoalitionName(coa)
-tdata.coordinate=self.airbasetable[name].coord
-table.insert(targets,tdata)
-else
-local tdata={}
-tdata.name=name
-tdata.dist=dist
-tdata.points=points
-tdata.coalition=coa
-tdata.coalitionname=UTILS.GetCoalitionName(coa)
-tdata.coordinate=self.airbasetable[name].coord
-table.insert(targets,tdata)
-end
+table.insert(targets,self:_NewTarget(name,dist,points,coa))
 end
 end
 end
@@ -63518,31 +63652,9 @@ for _,_data in pairs(self.airbasetable)do
 local data=_data
 if data.coalition==self.coalition then
 local dist,name,points,coa=self:FindClosestConsolidationTarget(data.name,self.maxrunways-1)
-if points>0 then
+if name and points~=0 then
 self:T({dist=dist,name=name,points=points,coa=coa})
-end
-if points~=0 then
-local enemycoa=self.coalition==coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
-self:T("Enemycoa = "..enemycoa)
-if coa==coalition.side.NEUTRAL then
-local tdata={}
-tdata.name=name
-tdata.dist=dist
-tdata.points=points+self.NeutralBenefit
-tdata.coalition=coa
-tdata.coalitionname=UTILS.GetCoalitionName(coa)
-tdata.coordinate=self.airbasetable[name].coord
-table.insert(targets,tdata)
-else
-local tdata={}
-tdata.name=name
-tdata.dist=dist
-tdata.points=points
-tdata.coalition=coa
-tdata.coalitionname=UTILS.GetCoalitionName(coa)
-tdata.coordinate=self.airbasetable[name].coord
-table.insert(targets,tdata)
-end
+table.insert(targets,self:_NewTarget(name,dist,points,coa))
 end
 end
 end
@@ -63555,12 +63667,11 @@ local name=string.gsub(Name,"[%p%s]",".")
 local shortestdist=1000*1000
 local nearest=nil
 for _route,_data in pairs(self.disttable)do
-if string.find(_route,name,1,true)then
-local dist=self.disttable[_route]
-local tname=string.gsub(_route,name,"")
-local tname=string.gsub(tname,";","")
+local tname=self:_GetRouteTarget(_route,name)
+if tname then
+local dist=_data
 local cname=self.easynames[tname]
-if cname then
+if cname and self.airbasetable[cname]then
 local encoa=self.coalition==coalition.side.BLUE and coalition.side.RED or coalition.side.BLUE
 if Enemies==true then
 if self.airbasetable[cname].coalition==encoa then
@@ -63601,13 +63712,17 @@ end
 end
 return closest
 end
-function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize)
+function STRATEGO:FindRoute(Start,End,Hops,Draw,Color,LineType,NoOptimize,_IsReverse)
 self:T(self.lid.."FindRoute")
 local Route={}
 local InRoute={}
 local hops=Hops or 4
 local routecomplete=false
 local reverse=false
+if not(Start and End and self.airbasetable[Start]and self.airbasetable[End])then
+self:E(self.lid.."FindRoute: unknown node(s) "..tostring(Start).." / "..tostring(End))
+return Route,false,false
+end
 local function Checker(neighbors)
 for _name,_data in pairs(neighbors)do
 if _name==End then
@@ -63680,20 +63795,22 @@ if i<=cut.i or i>=cut.j then
 table.insert(newroute,Route[i])
 end
 end
-return newroute
+return newroute,true
 end
-return Route,foundcut
+return Route,false
 end
-if routecomplete==true and NoOptimize~=true then
+if routecomplete==true then
+if NoOptimize~=true then
 local foundcut=true
-while foundcut~=false do
+while foundcut==true do
 Route,foundcut=OptimizeRoute(Route)
 end
-else
-Route,routecomplete=self:FindRoute(End,Start,Hops,Draw,Color,LineType)
+end
+elseif _IsReverse~=true then
+Route,routecomplete=self:FindRoute(End,Start,Hops,false,Color,LineType,NoOptimize,true)
 reverse=true
 end
-if(self.debug or Draw)then DrawRoute(Route)end
+if(self.debug or Draw)and _IsReverse~=true then DrawRoute(Route)end
 return Route,routecomplete,reverse
 end
 function STRATEGO:AddBudget(Number)
@@ -63808,73 +63925,49 @@ end
 return filled,unfilled
 end
 function STRATEGO:_FloodTest(connect,draw)
-local function GetElastic(bases)
+local function DrawElastic(bases)
 local vec2table={}
 for _name,_ in pairs(bases)do
-local coord=self.airbasetable[_name].coord
-local vec2=coord:GetVec2()
-table.insert(vec2table,vec2)
+table.insert(vec2table,self.airbasetable[_name].coord:GetVec2())
 end
+if#vec2table<3 then return end
 local zone=ZONE_ELASTIC:New("STRATEGO-Floodtest-"..math.random(1,10000),vec2table)
-return zone
-end
-local function DrawElastic(filled,drawit)
-local zone=GetElastic(filled)
-if drawit then
 zone:SetColor({1,1,1},1)
 zone:SetDrawCoalition(-1)
 zone:Update(1,true)
 end
-return zone
-end
 local _,_,weight,name=self:GetHighestWeightNodes()
 local filled,unfilled=self:_FloodFill(name)
-local allin=true
-if table.length(unfilled)>0 then
+if not filled then return false,{},{}end
+local allin=(table.length(unfilled)==0)
+if not allin then
 MESSAGE:New("There is at least one node island!",15,"STRATEGO"):ToAllIf(self.debug):ToLog()
-allin=false
-if self.debug==true then
-local zone1=DrawElastic(filled,draw)
-local zone2=DrawElastic(unfilled,draw)
-local vertices1=zone1:GetVerticiesVec2()
-local vertices2=zone2:GetVerticiesVec2()
-local corner1=nil
-local corner2=nil
+if draw==true then
+DrawElastic(filled)
+DrawElastic(unfilled)
+end
+end
+local tries=0
+while connect==true and not allin and tries<25 do
+tries=tries+1
 local mindist=math.huge
-local found=false
-for _,_edge in pairs(vertices1)do
-for _,_edge2 in pairs(vertices2)do
-local dist=UTILS.VecDist2D(_edge,_edge2)
+local node1,node2
+for _name1,_ in pairs(filled)do
+local c1=self.airbasetable[_name1].coord
+for _name2,_ in pairs(unfilled)do
+local dist=c1:Get2DDistance(self.airbasetable[_name2].coord)
 if dist<mindist then
 mindist=dist
-corner1=_edge
-corner2=_edge2
-found=true
+node1=_name1
+node2=_name2
 end
 end
 end
-if found then
-local Corner=COORDINATE:NewFromVec2(corner1)
-local Corner2=COORDINATE:NewFromVec2(corner2)
-Corner:LineToAll(Corner2,-1,{1,1,1},1,1,true,"Island2Island")
-local cornername
-local cornername2
-for _name,_data in pairs(self.airbasetable)do
-local zone=_data.zone
-if zone:IsVec2InZone(corner1)then
-cornername=_name
-self:T("Corner1 = ".._name)
-end
-if zone:IsVec2InZone(corner2)then
-cornername2=_name
-self:T("Corner2 = ".._name)
-end
-if cornername and cornername2 and connect==true then
-self:AddRoutesManually(cornername,cornername2,Color,Linetype,self.debug)
-end
-end
-end
-end
+if not(node1 and node2)then break end
+self:T(self.lid.."Island2Island: "..node1.." <-> "..node2)
+self:AddRoutesManually(node1,node2,{1,1,1},1,(self.debug or draw)and true or false)
+filled,unfilled=self:_FloodFill(name)
+allin=(table.length(unfilled)==0)
 end
 return allin,filled,unfilled
 end
