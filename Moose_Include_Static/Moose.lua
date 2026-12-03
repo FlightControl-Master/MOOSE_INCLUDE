@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-03T07:01:34+01:00-4d2918538ca7ea74cefad4e1a4d9750f4cedc786 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-03T16:19:27+01:00-8a54adebe4060a5c55dfae12a6d09c6404120fe5 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -9558,9 +9558,10 @@ local _ClassID = 0
 --- Base class of everything
 -- @type BASE
 -- @field #string ClassName The name of the class.
--- @field #number ClassID The ID number of the class.
--- @field #string ClassNameAndID The name of the class concatenated with the ID number of the class.
--- @field Core.Scheduler#SCHEDULER Scheduler The scheduler object.
+-- @field #number ClassID The ID number of the object. Each object created with @{#BASE.New}() gets the next number.
+-- @field #table States States stored with @{#BASE.SetState}(), indexed by the class name and ID of the given object.
+-- @field #table Properties Properties stored with @{#BASE.SetProperty}().
+-- @field Core.Scheduler#SCHEDULER Scheduler The scheduler object used by @{#BASE.ScheduleOnce}() and @{#BASE.ScheduleRepeat}(). Created on first use.
 
 --- BASE class
 --
@@ -9588,10 +9589,10 @@ local _ClassID = 0
 --
 --     local Object1 = "Object1"
 --     local Object2 = 3
---     local Object3 = { Object 1, Object 2 }
+--     local Object3 = { Object1, Object2 }
 --     self:E( { Object1, Object2, Object3 } )
 --
--- Results with the text [1]={[1]="Object",[2]=3,[3]={[1]="Object",[2]=3}} in the dcs.log.
+-- The log entry contains the two values and the nested table.
 --
 --     local SpawnObject = SPAWN:New( "Plane" )
 --     local GroupObject = GROUP:FindByName( "Group" )
@@ -9603,11 +9604,12 @@ local _ClassID = 0
 --
 -- ## 2.1. Tracing methods categories.
 --
--- There are basically 3 types of tracing methods available:
+-- There are basically 4 types of tracing methods available:
 --
---   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. An F is indicated at column 44 in the DCS.log file.
---   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. A T is indicated at column 44 in the DCS.log file.
---   * @{#BASE.E}: Used to always trace information giving optional variables or parameters. An E is indicated at column 44 in the DCS.log file.
+--   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The log line is marked with "/F:" after the line numbers.
+--   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The log line is marked with "/T:".
+--   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry has an `E:` marker.
+--   * @{#BASE.I}() logs information independently of the trace settings. The entry has an `I:` marker.
 --
 -- ## 2.2 Tracing levels.
 --
@@ -9625,15 +9627,29 @@ local _ClassID = 0
 --
 -- Tracing can be activated in several ways:
 --
---   * Switch tracing on or off through the @{#BASE.TraceOnOff}() method.
+--   * Switch tracing on or off through the @{#BASE.TraceOn}(), @{#BASE.TraceOff}() or @{#BASE.TraceOnOff}() methods.
 --   * Activate all tracing through the @{#BASE.TraceAll}() method.
---   * Activate only the tracing of a certain class (name) through the @{#BASE.TraceClass}() method.
---   * Activate only the tracing of a certain method of a certain class through the @{#BASE.TraceClassMethod}() method.
---   * Activate only the tracing of a certain level through the @{#BASE.TraceLevel}() method.
+--   * Select all methods of a class through @{#BASE.TraceClass}().
+--   * Select a method of a class through @{#BASE.TraceClassMethod}().
+--   * Set the highest trace level through the @{#BASE.TraceLevel}() method. Level 2 also enables level 1, level 3 enables all levels.
+--
+-- F and T methods only write to the log when tracing is switched on **and** @{#BASE.TraceAll}(), @{#BASE.TraceClass}() or
+-- @{#BASE.TraceClassMethod}() selects the object. Tracing also needs the Lua debug library (BASE.Debug).
+-- E and I methods always write to the log.
+--
+--     BASE:TraceOn()
+--     BASE:TraceLevel( 2 )
+--     BASE:TraceClass( "SPAWN" )
 --
 -- ## 2.4. Check if tracing is on.
 --
--- The method @{#BASE.IsTrace}() will validate if tracing is activated or not.
+-- @{#BASE.IsTrace}() checks whether tracing is enabled and a filter selects the object's class or one of its methods.
+-- Individual F and T calls still follow the method filter and trace level.
+--
+-- ## 2.5. Debug flag of derived classes.
+--
+-- The Lua debug library lives on `BASE.Debug`. When @{#BASE.New}() copies the BASE class itself, it leaves out that reference.
+-- Derived classes can define their own `Debug` flag, for example `Debug = false` in the class table.
 --
 -- # 3. DCS simulator Event Handling.
 --
@@ -9648,6 +9664,9 @@ local _ClassID = 0
 --
 --   * @{#BASE.HandleEvent}(): Subscribe to a DCS Event.
 --   * @{#BASE.UnHandleEvent}(): Unsubscribe from a DCS Event.
+--   * @{#BASE.EventRemoveAll}(): Unsubscribe from all DCS Events.
+--
+-- If no event function is given to @{#BASE.HandleEvent}(), the event calls the method named after the event, e.g. `OnEventDead` for EVENTS.Dead.
 --
 -- ## 3.2. Event Handling of DCS Events.
 --
@@ -9689,28 +9708,51 @@ local _ClassID = 0
 --   * @{#BASE.GetClassID}(): Gets the ID (number) of the object. Each object created is assigned a number, that is incremented by one.
 --   * @{#BASE.GetClassName}(): Gets the name of the object, which is the name of the class the object was instantiated from.
 --   * @{#BASE.GetClassNameAndID}(): Gets the name and ID of the object.
+--   * @{#BASE.IsInstanceOf}(): Checks if the object is an instance of a class or of a class derived from it.
 --
 -- # 5. All objects derived from BASE can have "States".
 --
 -- A mechanism is in place in MOOSE, that allows to let the objects administer **states**.
--- States are essentially properties of objects, which are identified by a **Key** and a **Value**.
+-- States are values, which are identified by a **Key**, that one object keeps about another object.
 --
--- The method @{#BASE.SetState}() can be used to set a Value with a reference Key to the object.
--- To **read or retrieve** a state Value based on a Key, use the @{#BASE.GetState} method.
+-- The method @{#BASE.SetState}() can be used to set a Value with a reference Key for a given object.
+-- To **read or retrieve** a state Value based on a Key, use the @{#BASE.GetState} method. It returns nil if no value is stored.
+-- Use @{#BASE.ClearState}() to remove a value.
 --
--- These two methods provide a very handy way to keep state at long lasting processes.
--- Values can be stored within the objects, and later retrieved or changed when needed.
--- There is one other important thing to note, the @{#BASE.SetState}() and @{#BASE.GetState} methods
--- receive as the **first parameter the object for which the state needs to be set**.
--- Thus, if the state is to be set for the same object as the object for which the method is used, then provide the same
--- object name to the method.
+-- The @{#BASE.SetState}() and @{#BASE.GetState} methods receive as the **first parameter the object the state is about**.
+-- The values are stored in the object on which the method is called, indexed by the class name and ID of the given object.
+-- They are not removed when the given object is destroyed or garbage collected.
 --
--- # 6. Inheritance.
+--     -- Keep a state per client in this object.
+--     self:SetState( Client, "Taxi", false )
+--     local Taxi = self:GetState( Client, "Taxi" ) -- false
+--     self:ClearState( Client, "Taxi" )
+--     local ClearedTaxi = self:GetState( Client, "Taxi" ) -- nil
+--
+-- # 6. Properties.
+--
+-- Simple key/value properties of the object itself can be stored with @{#BASE.SetProperty}() and read with
+-- @{#BASE.GetProperty}() or @{#BASE.GetProperties}().
+--
+-- # 7. Scheduling.
+--
+--   * @{#BASE.ScheduleOnce}(): Calls a function once after a delay.
+--   * @{#BASE.ScheduleRepeat}(): Calls a function repeatedly.
+--   * @{#BASE.ScheduleStop}(): Stops a schedule of the object.
+--
+-- The schedules start immediately. The function is called **without** the object as first argument.
+-- Pass the object explicitly if needed:
+--
+--     self:ScheduleOnce( 5, MYCLASS.Stop, self )
+--
+-- # 8. Inheritance.
 --
 -- The following methods are available to implement inheritance
 --
+--   * @{#BASE.New}: Creates a new object as a deep copy of the class with a new ClassID.
 --   * @{#BASE.Inherit}: Inherits from a class.
 --   * @{#BASE.GetParent}: Returns the parent object from the object it is handling, or nil if there is no parent object.
+--   * @{#BASE.IsInstanceOf}: Checks if the object is an instance of a class.
 --
 -- ===
 --
@@ -9735,6 +9777,10 @@ BASE._ = {
 
 --- BASE constructor.
 --
+-- Creates a new object as a deep copy of the table the method is called on and assigns the next ClassID.
+-- When the BASE class itself is copied, its class-level fields Debug (the Lua debug library) and Scheduler are left out.
+-- When the method is called on a derived class or instance, its own Debug and Scheduler fields are copied along with its other fields.
+--
 -- This is an example how to use the BASE:New() constructor in a new class definition when inheriting from BASE.
 --
 --     function EVENT:New()
@@ -9743,28 +9789,37 @@ BASE._ = {
 --     end
 --
 -- @param #BASE self
--- @return #BASE
+-- @return #BASE The new object.
 function BASE:New()
-  --local self = UTILS.DeepCopy( self ) -- Create a new self instance
-  local self = UTILS.DeepCopy(self)
+
+  -- Copy the fields into the new instance. When copying the BASE class itself, Debug (the Lua debug library) and
+  -- Scheduler (set by a static BASE:ScheduleOnce() or BASE:ScheduleRepeat() call) are class-level references and
+  -- are not copied. Otherwise every object would carry its own copy and inherit a truthy self.Debug.
+  -- A derived class or instance that reaches this method keeps its own Debug and Scheduler fields.
+  local Fields = self
+  if rawequal( self, BASE ) then
+    Fields = {}
+    for Key, Value in pairs( self ) do
+      if Key ~= "Debug" and Key ~= "Scheduler" then
+        Fields[Key] = Value
+      end
+    end
+  end
+  local self = UTILS.DeepCopy( Fields )
 
   _ClassID = _ClassID + 1
   self.ClassID = _ClassID
-
-  -- This is for "private" methods...
-  -- When a __ is passed to a method as "self", the __index will search for the method on the public method list too!
-  --  if rawget( self, "__" ) then
-  -- setmetatable( self, { __index = self.__ } )
-  --  end
 
   return self
 end
 
 --- This is the worker method to inherit from a parent class.
+-- The Child class table is deep copied. The copy looks up missing fields and methods in Parent through its metatable.
+-- Parent is usually a new object of the parent class, e.g. `BASE:Inherit( self, BASE:New() )`.
 -- @param #BASE self
--- @param Child is the Child class that inherits.
--- @param #BASE Parent is the Parent class that the Child inherits from.
--- @return #BASE Child
+-- @param #table Child The Child class that inherits.
+-- @param #BASE Parent The Parent object that the Child inherits from.
+-- @return #BASE The new Child object.
 function BASE:Inherit( Child, Parent )
 
   -- Create child.
@@ -9802,16 +9857,18 @@ local function getParent( Child )
   return Parent
 end
 
---- This is the worker method to retrieve the Parent class.
--- Note that the Parent class must be passed to call the parent class method.
+--- Get the parent object from the inheritance chain.
+-- To run a parent method on the current instance, call the function with `self` as its first argument.
 --
---     self:GetParent(self):ParentMethod()
+--     local Parent = self:GetParent( self, MYCLASS )
+--     Parent.ParentMethod( self )
 --
 --
 -- @param #BASE self
 -- @param #BASE Child This is the Child class from which the Parent class needs to be retrieved.
--- @param #BASE FromClass (Optional) The class from which to get the parent.
--- @return #BASE
+-- @param #BASE FromClass (Optional) Walk up the chain of Child to this class first and return its parent.
+-- Use this to call a parent method from a method of an intermediate class.
+-- @return #BASE The parent, or nil if there is none.
 function BASE:GetParent( Child, FromClass )
 
   local Parent
@@ -9850,8 +9907,8 @@ end
 --    * ZONE:New( 'some zone' ):IsInstanceOf( 'GROUP' ) will return false
 --
 -- @param #BASE self
--- @param ClassName is the name of the class or the class itself to run the check against
--- @return #boolean
+-- @param ClassName The name of the class (#string, case insensitive) or the class itself to run the check against.
+-- @return #boolean True if the object is an instance of the class or of a class derived from it. False for an invalid parameter.
 function BASE:IsInstanceOf( ClassName )
 
   -- Is className NOT a string ?
@@ -9913,7 +9970,7 @@ end
 
 --- Get the ClassID of the class instance.
 -- @param #BASE self
--- @return #string The ClassID of the class instance.
+-- @return #number The ClassID of the class instance.
 function BASE:GetClassID()
   return self.ClassID
 end
@@ -9928,23 +9985,21 @@ do -- Event Handling
     return _EVENTDISPATCHER
   end
 
-  --- Get the Class @{Core.Event} processing Priority.
-  -- The Event processing Priority is a number from 1 to 10,
-  -- reflecting the order of the classes subscribed to the Event to be processed.
+  --- Get the object's configured event priority.
   -- @param #BASE self
-  -- @return #number The @{Core.Event} processing Priority.
+  -- @return #number The configured priority. Defaults to `5`.
   function BASE:GetEventPriority()
     return self._.EventPriority or 5
   end
 
-  --- Set the Class @{Core.Event} processing Priority.
-  -- The Event processing Priority is a number from 1 to 10,
-  -- reflecting the order of the classes subscribed to the Event to be processed.
+  --- Set the object's event priority for subsequent subscriptions.
+  -- The @{Core.Event} dispatcher processes priorities 1 through 5. Each subscription is stored under the priority in effect when it is registered.
   -- @param #BASE self
-  -- @param #number EventPriority The @{Core.Event} processing Priority.
+  -- @param #number EventPriority Priority used when registering events.
   -- @return #BASE self
   function BASE:SetEventPriority( EventPriority )
     self._.EventPriority = EventPriority
+    return self
   end
 
   --- Remove all subscribed events
@@ -9960,8 +10015,9 @@ do -- Event Handling
   --- Subscribe to a DCS Event.
   -- @param #BASE self
   -- @param Core.Event#EVENTS EventID Event ID.
-  -- @param #function EventFunction (optional) The function to be called when the event occurs for the unit.
-  -- @return #BASE
+  -- @param #function EventFunction (Optional) The function to be called as EventFunction( self, EventData ) when the event occurs.
+  -- If not given, the method named after the event is called, e.g. self:OnEventDead( EventData ).
+  -- @return #BASE self
   function BASE:HandleEvent( EventID, EventFunction )
 
     self:EventDispatcher():OnEventGeneric( EventFunction, self, EventID )
@@ -10110,7 +10166,7 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Occurs when any player assumes direct control of a unit. Note - not Mulitplayer safe. Use PlayerEnterAircraft.
+  --- Occurs when any player assumes direct control of a unit. Note - not multiplayer safe. Use PlayerEnterAircraft.
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
   -- initiator : The unit that is being taken control of. 
   -- @function [parent=#BASE] OnEventPlayerEnterUnit
@@ -10186,13 +10242,6 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Occurs when any modification to the "Score" as seen on the debrief menu would occur.
-  -- There is no information on what values the score was changed to. Event is likely similar to player_comment in this regard.
-  -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
-  -- @function [parent=#BASE] OnEventScore
-  -- @param #BASE self
-  -- @param Core.Event#EVENTDATA EventData The EventData structure.
-
   --- Occurs when the game thinks an object is destroyed.
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
   -- 
@@ -10202,7 +10251,7 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Occurs shortly after the landing animation of an ejected pilot touching the ground and standing up. Event does not occur if the pilot lands in the water and sub combs to Davey Jones Locker.
+  --- Occurs shortly after the landing animation of an ejected pilot touching the ground and standing up. Event does not occur if the pilot lands in the water and succumbs to Davy Jones' Locker.
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
   -- 
   -- * initiator: Static object representing the ejected pilot. Place : Aircraft that the pilot ejected from.
@@ -10225,9 +10274,9 @@ do -- Event Handling
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
-  --- Weapon add. Fires when entering a mission per pylon with the name of the weapon (double pylons not counted, infinite wep reload not counted.
+  --- Weapon add. Fires when entering a mission per pylon with the name of the weapon (double pylons not counted, infinite weapon reload not counted).
   -- Have a look at the class @{Core.Event#EVENT} as these are just the prototypes.
-  -- @function [parent=#BASE] OnEventParatrooperLanding
+  -- @function [parent=#BASE] OnEventWeaponAdd
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
 
@@ -10264,25 +10313,25 @@ do -- Event Handling
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
   --- Occurs when a player creates a dynamic cargo object from the F8 ground crew menu.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventNewDynamicCargo
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
     --- Occurs when a player loads a dynamic cargo object with the F8 ground crew menu into a helo.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventDynamicCargoLoaded
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
   --- Occurs when a player unloads a dynamic cargo object with the F8 ground crew menu from a helo.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventDynamicCargoUnloaded
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
   
   --- Occurs when a dynamic cargo crate is removed.
-  -- *** NOTE *** this is a workarounf for DCS not creating these events as of Aug 2024.
+  -- *** NOTE *** this is a workaround for DCS not creating these events as of Aug 2024.
   -- @function [parent=#BASE] OnEventDynamicCargoRemoved
   -- @param #BASE self
   -- @param Core.Event#EVENTDATA EventData The EventData structure.
@@ -10294,8 +10343,8 @@ end
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
 -- @param #string IniUnitName The initiating unit name.
--- @param place
--- @param subplace
+-- @param DCS#Airbase place (Optional) The airbase, FARP or ship where the object was born.
+-- @param #number subplace (Optional) The subplace.
 function BASE:CreateEventBirth( EventTime, Initiator, IniUnitName, place, subplace )
   self:F( { EventTime, Initiator, IniUnitName, place, subplace } )
 
@@ -10315,6 +10364,7 @@ end
 -- @param #BASE self
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
+-- @param #number IniObjectCategory (Optional) The object category of the initiator.
 function BASE:CreateEventCrash( EventTime, Initiator, IniObjectCategory )
   self:F( { EventTime, Initiator } )
 
@@ -10328,7 +10378,7 @@ function BASE:CreateEventCrash( EventTime, Initiator, IniObjectCategory )
   world.onEvent( Event )
 end
 
---- Creation of a Crash Event.
+--- Creation of a Unit Lost Event.
 -- @param #BASE self
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
@@ -10348,6 +10398,7 @@ end
 -- @param #BASE self
 -- @param DCS#Time EventTime The time stamp of the event.
 -- @param DCS#Object Initiator The initiating object of the event.
+-- @param #number IniObjectCategory (Optional) The object category of the initiator.
 function BASE:CreateEventDead( EventTime, Initiator, IniObjectCategory )
   self:F( { EventTime, Initiator, IniObjectCategory } )
 
@@ -10424,7 +10475,7 @@ end
     world.onEvent( Event )
   end
   
-    --- Creation of a S_EVENT_NEW_DYNAMIC_CARGO event.
+  --- Creation of a S_EVENT_NEW_DYNAMIC_CARGO event.
   -- @param #BASE self
   -- @param Wrapper.DynamicCargo#DYNAMICCARGO DynamicCargo the dynamic cargo object
   function BASE:CreateEventNewDynamicCargo(DynamicCargo)
@@ -10513,52 +10564,42 @@ end
 
 do -- Scheduling
 
-  --- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+  --- Schedule a function call once after a delay. The schedule starts immediately.
+  -- The function is called without the object as first argument. Pass the object explicitly if needed, e.g. `self:ScheduleOnce( 5, MYCLASS.Stop, self )`.
   -- @param #BASE self
-  -- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
-  -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
-  -- @param ... Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
+  -- @param #number Start Delay in seconds before the function is called.
+  -- @param #function SchedulerFunction The function to be called. It receives the optional arguments given after it.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #string The Schedule ID of the planned schedule.
   function BASE:ScheduleOnce( Start, SchedulerFunction, ... )
-  
+
     -- Object name.
-    local ObjectName = "-"
-    ObjectName = self.ClassName .. self.ClassID
-    
+    local ObjectName = self.ClassName .. self.ClassID
+
     -- Debug info.
-    self:F3( { "ScheduleOnce: ", ObjectName,  Start } )
-    
+    self:F3( { "ScheduleOnce: ", ObjectName, Start } )
+
     if not self.Scheduler then
       self.Scheduler = SCHEDULER:New( self )
     end
-  
-    -- FF this was wrong!
-    --[[
-    local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( 
-      self, 
-      SchedulerFunction,
-      { ... },
-      Start,
-      nil,
-      nil,
-      nil
-    )
-    ]]
-    
+
     -- NOTE: MasterObject (first parameter) needs to be nil or it will be the first argument passed to the SchedulerFunction!
-    local ScheduleID = self.Scheduler:Schedule(nil, SchedulerFunction, {...}, Start)
-    
+    -- Trace level 4 points the scheduler trace info to the caller of this method.
+    local ScheduleID = self.Scheduler:Schedule( nil, SchedulerFunction, { ... }, Start, nil, nil, nil, 4 )
+
     return ScheduleID
   end
 
-  --- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+  --- Schedule a repeated function call. The schedule starts immediately.
+  -- The function is called without the object as first argument. Pass the object explicitly if needed.
   -- @param #BASE self
-  -- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
-  -- @param #number Repeat Specifies the interval in seconds when the scheduler will call the event function.
-  -- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
-  -- @param #number Stop Specifies the amount of seconds when the scheduler will be stopped.
-  -- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
-  -- @param #table ... Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
+  -- @param #number Start Delay in seconds before the first call.
+  -- @param #number Repeat Interval in seconds between the calls.
+  -- @param #number RandomizeFactor Randomization factor between 0 and 1 to randomize the Repeat interval.
+  -- @param #number Stop (Optional) Time limit in seconds from when the schedule starts. Omit it or use `0` for no time limit.
+  -- The dispatcher checks the limit after each call, so a call that was already scheduled can run after the limit expires.
+  -- @param #function SchedulerFunction The function to be called. It receives the optional arguments given after it.
+  -- @param ... (Optional) Arguments passed to the function.
   -- @return #string The Schedule ID of the planned schedule.
   function BASE:ScheduleRepeat( Start, Repeat, RandomizeFactor, Stop, SchedulerFunction, ... )
     self:F2( { Start } )
@@ -10603,11 +10644,12 @@ do -- Scheduling
 end
 
 --- Set a state or property of the Object given a Key and a Value.
--- Note that if the Object is destroyed, set to nil, or garbage collected, then the Values and Keys will also be gone.
+-- The values are stored in the calling object, keyed by the class name and ID of the given Object.
+-- They are not removed when the given Object is destroyed or garbage collected. Use @{#BASE.ClearState}() to remove a value.
 -- @param #BASE self
--- @param Object The object that will hold the Value set by the Key.
+-- @param Object The object the state is about. Its class name and ID are used as index.
 -- @param Key The key that is used as a reference of the value. Note that the key can be a #string, but it can also be any other type!
--- @param Value The value to is stored in the object.
+-- @param Value The value to be stored.
 -- @return The Value set. 
 function BASE:SetState( Object, Key, Value )
 
@@ -10620,27 +10662,27 @@ function BASE:SetState( Object, Key, Value )
 end
 
 --- Get a Value given a Key from the Object.
--- Note that if the Object is destroyed, set to nil, or garbage collected, then the Values and Keys will also be gone.
+-- The values are stored in the calling object, keyed by the class name and ID of the given Object.
+-- They are not removed when the given Object is destroyed or garbage collected. Use @{#BASE.ClearState}() to remove a value.
 -- @param #BASE self
--- @param Object The object that holds the Value set by the Key.
+-- @param Object The object the state is about.
 -- @param Key The key that is used to retrieve the value. Note that the key can be a #string, but it can also be any other type!
--- @return The Value retrieved or nil if the Key was not found and thus the Value could not be retrieved.
+-- @return The Value retrieved, or nil if no value is stored for the Key.
 function BASE:GetState( Object, Key )
 
   local ClassNameAndID = Object:GetClassNameAndID()
 
   if self.States[ClassNameAndID] then
-    local Value = self.States[ClassNameAndID][Key] or false
-    return Value
+    return self.States[ClassNameAndID][Key]
   end
 
   return nil
 end
 
---- Clear the state of an object.
+--- Clear a state value that was set for an object.
 -- @param #BASE self
--- @param Object The object that holds the Value set by the Key.
--- @param StateName The key that is should be cleared.
+-- @param Object The object the state is about.
+-- @param StateName The key that should be cleared.
 function BASE:ClearState( Object, StateName )
 
   local ClassNameAndID = Object:GetClassNameAndID()
@@ -10697,13 +10739,10 @@ function BASE:TraceOff()
   self:TraceOnOff( false )
 end
 
---- Set trace on or off
--- Note that when trace is off, no BASE.Debug statement is performed, increasing performance!
--- When Moose is loaded statically, (as one file), tracing is switched off by default.
--- So tracing must be switched on manually in your mission if you are using Moose statically.
--- When moose is loading dynamically (for moose class development), tracing is switched on by default.
+--- Switch F and T tracing on or off. Tracing starts disabled in BASE.
+-- @{#BASE.E}() and @{#BASE.I}() log independently of this switch.
 -- @param #BASE self
--- @param #boolean TraceOnOff Switch the tracing on or off.
+-- @param #boolean TraceOnOff (Optional) Use `false` to disable tracing. Defaults to `true`.
 -- @usage
 --
 --   -- Switch the tracing On
@@ -10722,21 +10761,22 @@ function BASE:TraceOnOff( TraceOnOff )
   end
 end
 
---- Enquires if tracing is on (for the class).
+--- Check whether tracing is enabled for the object.
 -- @param #BASE self
--- @return #boolean
+-- @return #boolean `true` when the Lua debug library is available, tracing is on, and TraceAll, TraceClass, or TraceClassMethod selects the object.
 function BASE:IsTrace()
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  -- Tracing needs the debug library, the global switch (TraceOn) and a class filter or TraceAll.
+  if BASE.Debug and _TraceOnOff == true and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
     return true
   else
     return false
   end
 end
 
---- Set trace level
+--- Set the highest trace level. F and T methods up to this level write to the log.
 -- @param #BASE self
--- @param #number Level
+-- @param #number Level (Optional) Trace level 1, 2, or 3. Defaults to `1`.
 function BASE:TraceLevel( Level )
   _TraceLevel = Level or 1
   self:I( "Tracing level " .. _TraceLevel )
@@ -10744,7 +10784,7 @@ end
 
 --- Trace all methods in MOOSE
 -- @param #BASE self
--- @param #boolean TraceAll true = trace all methods in MOOSE.
+-- @param #boolean TraceAll (Optional) true or nil = trace all methods in MOOSE, false = switch it off.
 function BASE:TraceAll( TraceAll )
 
   if TraceAll == false then
@@ -10760,24 +10800,20 @@ function BASE:TraceAll( TraceAll )
   end
 end
 
---- Set tracing for a class
+--- Set tracing for all methods of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
 -- @param #BASE self
 -- @param #string Class Class name.
 function BASE:TraceClass( Class )
   _TraceClass[Class] = true
-  _TraceClassMethod[Class] = {}
   self:I( "Tracing class " .. Class )
 end
 
---- Set tracing for a specific method of  class
+--- Set tracing for a specific method of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
 -- @param #BASE self
 -- @param #string Class Class name.
 -- @param #string Method Method.
 function BASE:TraceClassMethod( Class, Method )
-  if not _TraceClassMethod[Class] then
-    _TraceClassMethod[Class] = {}
-    _TraceClassMethod[Class].Method = {}
-  end
+  _TraceClassMethod[Class] = _TraceClassMethod[Class] or { Method = {} }
   _TraceClassMethod[Class].Method[Method] = true
   self:I( "Tracing method " .. Method .. " of class " .. Class )
 end
@@ -10795,21 +10831,12 @@ function BASE:_Serialize(Arguments)
   return text
 end
 
------ (Internal) Serialize arguments
----- @param #BASE self
----- @param #table Arguments
----- @return #string Text
---function BASE:_Serialize(Arguments)
---  local text=UTILS.BasicSerialize(Arguments)
---  return text
---end
-
 --- Trace a function call. This function is private.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:_F( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
 
     local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
@@ -10857,9 +10884,7 @@ function BASE:F2( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 2 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -10872,9 +10897,7 @@ function BASE:F3( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 3 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -10883,7 +10906,7 @@ end
 -- @param Arguments A #table or any field.
 function BASE:_T( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
 
-  if BASE.Debug and (_TraceAll == true) or (_TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
+  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
 
     local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
@@ -10931,9 +10954,7 @@ function BASE:T2( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 2 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -10946,9 +10967,7 @@ function BASE:T3( Arguments )
     local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
     local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
 
-    if _TraceLevel >= 3 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
   end
 end
 
@@ -44435,7 +44454,9 @@ end--- **Core** - Spawn statics.
 --   * Spawn new statics from a given type.
 --   * Spawn with a custom heading and location.
 --   * Spawn within a zone.
---   * Spawn statics linked to units, .e.g on aircraft carriers.
+--   * Spawn statics linked to units, e.g. on aircraft carriers.
+--   * Spawn cargo statics with resources such as weapons and fuel.
+--   * Spawn FARPs.
 --
 -- ===
 --
@@ -44461,7 +44482,7 @@ end--- **Core** - Spawn statics.
 -- @image Core_Spawnstatic.JPG
 
 --- @type SPAWNSTATIC
--- @field #string SpawnTemplatePrefix Name of the template group.
+-- @field #string SpawnTemplatePrefix Prefix used to generate automatic static names.
 -- @field #number CountryID Country ID.
 -- @field #number CoalitionID Coalition ID.
 -- @field #number CategoryID Category ID.
@@ -44474,24 +44495,30 @@ end--- **Core** - Spawn statics.
 -- @field #string InitStaticLivery Livery for aircraft.
 -- @field #string InitStaticShape Shape of the static.
 -- @field #string InitStaticType Type of the static.
--- @field #string InitStaticCategory Categrory of the static.
--- @field #string InitStaticName Name of the static.
+-- @field #string InitStaticCategory Category of the static.
 -- @field Core.Point#COORDINATE InitStaticCoordinate Coordinate where to spawn the static.
 -- @field #boolean InitStaticDead Set static to be dead if true.
 -- @field #boolean InitStaticCargo If true, static can act as cargo.
 -- @field #number InitStaticCargoMass Mass of cargo in kg.
+-- @field #SPAWNSTATIC.TemplateData TemplateStaticUnit Unit template used for spawning. Init values are written into it at each spawn.
+-- @field #boolean InitFarp If true, the static is spawned as FARP.
+-- @field #boolean SpawnHiddenOnMap If set, the static is hidden (`true`) or shown (`false`) on the map.
+-- @field #boolean SpawnHiddenOnMFD If true, the static is hidden on MFDs.
+-- @field #boolean SpawnHiddenOnPlanner If true, the static is hidden in the planner.
+-- @field #function SpawnFunctionHook Callback called after each successful spawn.
+-- @field #boolean ValidateAndRepositionStatic If true, the spawn position is moved to a clear ground location.
 -- @extends Core.Base#BASE
 
 
 --- Allows to spawn dynamically new @{Wrapper.Static}s into your mission.
 --
--- Through creating a copy of an existing static object template as defined in the Mission Editor (ME), SPAWNSTATIC can retireve the properties of the defined static object template (like type, category etc),
+-- Through creating a copy of an existing static object template as defined in the Mission Editor (ME), SPAWNSTATIC can retrieve the properties of the defined static object template (like type, category etc),
 -- and "copy" these properties to create a new static object and place it at the desired coordinate.
 --
--- New spawned @{Wrapper.Static}s get **the same name** as the name of the template Static, or gets the given name when a new name is provided at the Spawn method.
--- By default, spawned @{Wrapper.Static}s will follow a naming convention at run-time:
+-- An explicit `NewName` applies to a single spawn. Otherwise each SPAWNSTATIC instance appends its own counter to the prefix, as in `Tent#00001`.
+-- The prefix defaults to the template name or to the static type when using @{#SPAWNSTATIC.NewFromType}(). Use @{#SPAWNSTATIC.InitNamePrefix}() to set it.
 --
---   * Spawned @{Wrapper.Static}s will have the name _StaticName_#_nnn_, where _StaticName_ is the name of the **Template Static**, and _nnn_ is a **counter from 0 to 99999**.
+-- DCS replaces an existing static when a new one is spawned with the same name. @{Wrapper.Static#STATIC.SpawnAt}() uses this to respawn a static at a new position.
 --
 -- # SPAWNSTATIC Constructors
 --
@@ -44500,39 +44527,88 @@ end--- **Core** - Spawn statics.
 -- ## Use another Static
 --
 -- A new SPAWNSTATIC object can be created using another static by the @{#SPAWNSTATIC.NewFromStatic}() function. All parameters such as position, heading, country will be initialized
--- from the static.
+-- from the template of the static. This works for statics placed in the ME and for statics spawned by SPAWNSTATIC, because their templates are registered as well.
 --
 -- ## From a Template
 --
 -- A SPAWNSTATIC object can also be created from a template table using the @{#SPAWNSTATIC.NewFromTemplate}(SpawnTemplate, CountryID) function. All parameters are taken from the template.
+-- The template is a static unit template (see @{#SPAWNSTATIC.TemplateData}) with at least the fields `name`, `type` and `category`.
 --
 -- ## From a Type
 --
 -- A very basic method is to create a SPAWNSTATIC object by just giving the type of the static. All parameters must be initialized from the InitXYZ functions described below. Otherwise default values
--- are used. For example, if no spawn coordinate is given, the static will be created at the origin of the map.
+-- are used. If no spawn coordinate is given, the static will be created at the origin of the map with heading 0.
 --
 -- # Setting Parameters
 --
 -- Parameters such as the spawn position, heading, country etc. can be set via :Init*XYZ* functions. Note that these functions must be given before the actual spawn command!
+-- The values stay set and apply to all later spawns of the same SPAWNSTATIC object.
 --
---   * @{#SPAWNSTATIC.InitCoordinate}(Coordinate) Sets the coordinate where the static is spawned. Statics are always spawnd on the ground.
+--   * @{#SPAWNSTATIC.InitCoordinate}(Coordinate) sets the default spawn position.
 --   * @{#SPAWNSTATIC.InitHeading}(Heading) sets the orientation of the static.
 --   * @{#SPAWNSTATIC.InitLivery}(LiveryName) sets the livery of the static. Not all statics support this.
 --   * @{#SPAWNSTATIC.InitType}(StaticType) sets the type of the static.
---   * @{#SPAWNSTATIC.InitShape}(StaticType) sets the shape of the static. Not all statics have this parameter.
+--   * @{#SPAWNSTATIC.InitShape}(StaticShape) sets the shape of the static. Not all statics have this parameter.
 --   * @{#SPAWNSTATIC.InitNamePrefix}(NamePrefix) sets the name prefix of the spawned statics.
 --   * @{#SPAWNSTATIC.InitCountry}(CountryID) sets the country and therefore the coalition of the spawned statics.
 --   * @{#SPAWNSTATIC.InitLinkToUnit}(Unit, OffsetX, OffsetY, OffsetAngle) links the static to a unit, e.g. to an aircraft carrier.
+--   * @{#SPAWNSTATIC.InitDead}(IsDead) spawns the static as dead (destroyed).
+--   * @{#SPAWNSTATIC.InitHiddenOnMap}(OnOff), @{#SPAWNSTATIC.InitHiddenOnMFD}() and @{#SPAWNSTATIC.InitHiddenOnPlanner}() hide the static on the map, on MFDs or in the planner.
+--   * @{#SPAWNSTATIC.InitFARP}(CallsignID, Frequency, Modulation, DynamicSpawns, DynamicHotStarts) spawns the static as FARP with the given callsign and radio.
+--   * @{#SPAWNSTATIC.InitValidateAndRepositionStatic}(OnOff, MaxRadius) moves the spawn position to a clear ground location nearby if necessary.
+--   * @{#SPAWNSTATIC.OnSpawnStatic}(SpawnCallBackFunction, ...) calls a function after each successful spawn.
+--
+-- ## Cargo
+--
+--   * @{#SPAWNSTATIC.InitCargo}(IsCargo) makes the static a cargo that can be sling loaded.
+--   * @{#SPAWNSTATIC.InitCargoMass}(Mass) sets the cargo mass in kg.
+--   * @{#SPAWNSTATIC.AddCargoResource}(Type, Name, Amount, CombinedWeight) adds weapons, liquids or aircraft to the cargo payload.
+--   * @{#SPAWNSTATIC.ResetCargoResources}() clears the cargo payload, e.g. when the template already contains resources.
 --
 -- # Spawning the Statics
 --
--- Once the SPAWNSTATIC object is created and parameters are initialized, the spawn command can be given. There are different methods where some can be used to directly set parameters
--- such as position and heading.
+-- The spawn methods accept an optional heading in degrees and an optional name. A supplied heading remains configured for later spawns.
+-- When no heading has been configured, spawning uses the template heading.
 --
---   * @{#SPAWNSTATIC.Spawn}(Heading, NewName) spawns the static with the set parameters. Optionally, heading and name can be given. The name **must be unique**!
---   * @{#SPAWNSTATIC.SpawnFromCoordinate}(Coordinate, Heading, NewName) spawn the static at the given coordinate. Optionally, heading and name can be given. The name **must be unique**!
---   * @{#SPAWNSTATIC.SpawnFromPointVec2}(PointVec2, Heading, NewName) spawns the static at a COORDINATE coordinate. Optionally, heading and name can be given. The name **must be unique**!
---   * @{#SPAWNSTATIC.SpawnFromZone}(Zone, Heading, NewName) spawns the static at the center of a @{Core.Zone}. Optionally, heading and name can be given. The name **must be unique**!
+--   * @{#SPAWNSTATIC.Spawn}(Heading, NewName) spawns the static using the configured position or the template position.
+--   * @{#SPAWNSTATIC.SpawnFromCoordinate}(Coordinate, Heading, NewName) spawns the static at the supplied coordinate and stores that position for later spawns.
+--   * @{#SPAWNSTATIC.SpawnFromPointVec2}(PointVec2, Heading, NewName) uses the horizontal position and sets the altitude to terrain height.
+--   * @{#SPAWNSTATIC.SpawnFromZone}(Zone, Heading, NewName) spawns the static at the center of a @{Core.Zone}.
+--
+-- All spawn methods return the @{Wrapper.Static#STATIC} object, or `nil` if DCS did not spawn the static. In this case, an error is written to the log.
+--
+-- Each SPAWNSTATIC object counts its automatic names itself. Two SPAWNSTATIC objects with the same prefix both create `Prefix#00001`, so the second static
+-- replaces the first one. Use @{#SPAWNSTATIC.InitNamePrefix}() to give each object its own prefix, or create the SPAWNSTATIC object once and reuse it.
+--
+-- # Examples
+--
+-- ## Copy a static from the mission editor
+--
+--     local spawner = SPAWNSTATIC:NewFromStatic("Tent ME")
+--     local tent = spawner:SpawnFromZone(ZONE:FindByName("Camp"), 90)  -- Name "Tent ME#00001".
+--
+-- ## Spawn a static by type at a coordinate
+--
+--     local spawner = SPAWNSTATIC:NewFromType("Hangar A", "Fortifications", country.id.USA):InitNamePrefix("Hangar")
+--     local hangar = spawner:SpawnFromCoordinate(coordinate, 270)     -- Name "Hangar#00001".
+--
+-- ## Spawn a cargo with resources
+--
+--     local spawner = SPAWNSTATIC:NewFromType("ammo_cargo", "Cargos", country.id.USA)
+--     spawner:AddCargoResource(STORAGE.Type.WEAPONS, ENUMS.Storage.weapons.bombs.Mk_82, 10)
+--     spawner:AddCargoResource(STORAGE.Type.LIQUIDS, STORAGE.LiquidName.JETFUEL, 2, 2500)
+--     local cargo = spawner:SpawnFromCoordinate(coordinate, 0, "Ammo Cargo 1")
+--
+-- ## Spawn a FARP
+--
+--     local spawner = SPAWNSTATIC:NewFromType("FARP", "Heliports", country.id.USA):InitFARP(2, 129.5, radio.modulation.AM)
+--     local farp = spawner:SpawnFromCoordinate(coordinate, 0, "FARP North")
+--
+-- ## Place a static on a carrier deck
+--
+--     local carrier = UNIT:FindByName("CVN-75")
+--     local spawner = SPAWNSTATIC:NewFromType("FA-18C_hornet", "Planes", country.id.USA):InitLinkToUnit(carrier, -50, 20, 90)
+--     spawner:Spawn(0, "Deck Hornet 1")
 --
 -- @field #SPAWNSTATIC SPAWNSTATIC
 --
@@ -44546,21 +44622,30 @@ SPAWNSTATIC = {
 -- @field #string name Name of the static.
 -- @field #string type Type of the static.
 -- @field #string category Category of the static.
--- @field #number x X-coordinate of the static.
--- @field #number y Y-coordinate of teh static.
+-- @field #string shape_name (Optional) Shape of the static.
+-- @field #number x X-coordinate of the static in meters.
+-- @field #number y Y-coordinate of the static in meters (the z-coordinate of a Vec3).
+-- @field #number alt (Optional) Altitude in meters.
 -- @field #number heading Heading in rad.
 -- @field #boolean dead Static is dead if true.
 -- @field #string livery_id Livery name.
 -- @field #number unitId Unit ID.
 -- @field #number groupId Group ID.
--- @field #table offsets Offset parameters when linked to a unit.
+-- @field #number linkUnit (Optional) ID of the unit the static is linked to.
+-- @field #boolean linkOffset (Optional) If true, `offsets` are used relative to the linked unit.
+-- @field #table offsets Offset parameters when linked to a unit: `x` and `y` in meters, `angle` in rad.
 -- @field #number mass Cargo mass in kg.
 -- @field #boolean canCargo Static can be a cargo.
+-- @field #table resourcePayload (Optional) Cargo resources: `weapons`, `aircrafts` and the liquids `jet_fuel`, `gasoline`, `methanol_mixture` and `diesel`.
+-- @field #boolean hidden (Optional) If true, the static is hidden on the map.
+-- @field #boolean hiddenOnMFD (Optional) If true, the static is hidden on MFDs.
+-- @field #boolean hiddenOnPlanner (Optional) If true, the static is hidden in the planner.
 
 --- Creates the main object to spawn a @{Wrapper.Static} defined in the mission editor (ME).
+-- Statics spawned by SPAWNSTATIC can be used as well. Raises a Lua error if no static template with this name exists.
 -- @param #SPAWNSTATIC self
 -- @param #string SpawnTemplateName Name of the static object in the ME. Each new static will have the name starting with this prefix.
--- @param DCS#country.id SpawnCountryID (Optional) The ID of the country.
+-- @param DCS#country.id SpawnCountryID (Optional) The ID of the country. Default is the country of the template.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:NewFromStatic(SpawnTemplateName, SpawnCountryID)
 
@@ -44587,7 +44672,7 @@ end
 
 --- Creates the main object to spawn a @{Wrapper.Static} given a template table.
 -- @param #SPAWNSTATIC self
--- @param #table SpawnTemplate Template used for spawning.
+-- @param #SPAWNSTATIC.TemplateData SpawnTemplate Static unit template used for spawning. It needs at least `name`, `type` and `category`. The `name` is used as name prefix. The table is copied.
 -- @param DCS#country.id CountryID (Optional) The ID of the country. Default `country.id.USA`.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:NewFromTemplate(SpawnTemplate, CountryID)
@@ -44602,10 +44687,11 @@ function SPAWNSTATIC:NewFromTemplate(SpawnTemplate, CountryID)
 end
 
 --- Creates the main object to spawn a @{Wrapper.Static} from a given type.
--- NOTE that you have to init many other parameters as spawn coordinate etc.
+-- NOTE that you have to init many other parameters as spawn coordinate etc. Without them, the static is spawned at the origin of the map with heading 0.
+-- The type is used as name prefix.
 -- @param #SPAWNSTATIC self
--- @param #string StaticType Type of the static.
--- @param #string StaticCategory Category of the static, e.g. "Planes".
+-- @param #string StaticType Type of the static, e.g. "Hangar A".
+-- @param #string StaticCategory Category of the static, e.g. "Fortifications", "Cargos", "Heliports" or "Planes".
 -- @param DCS#country.id CountryID (Optional) The ID of the country. Default `country.id.USA`.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:NewFromType(StaticType, StaticCategory, CountryID)
@@ -44624,10 +44710,9 @@ function SPAWNSTATIC:NewFromType(StaticType, StaticCategory, CountryID)
   return self
 end
 
---- (Internal/Cargo) Init the resource table for STATIC object that should be spawned containing storage objects.
--- NOTE that you have to init many other parameters as the resources.
+--- Initialize the resource payload and mark the static as cargo.
 -- @param #SPAWNSTATIC self
--- @param #number CombinedWeight (Optional) The weight this cargo object should have (some have fixed weights!), defaults to 1kg.
+-- @param #number CombinedWeight (Optional) Cargo mass in kilograms. Defaults to the configured cargo mass or 1 kg if none is configured.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:_InitResourceTable(CombinedWeight)
   if not self.TemplateStaticUnit.resourcePayload then
@@ -44641,45 +44726,51 @@ function SPAWNSTATIC:_InitResourceTable(CombinedWeight)
     }
   end
   self:InitCargo(true)
-  self:InitCargoMass(CombinedWeight or 1)
+  self:InitCargoMass(CombinedWeight or self.InitStaticCargoMass or 1)
   return self
 end
 
---- (User/Cargo) Add to resource table for STATIC object that should be spawned containing storage objects. Inits the object table if necessary and sets it to be cargo for helicopters.
+--- Set the amount of an item or liquid in the static's cargo payload.
+-- The first call initializes a missing payload and marks the static as cargo. Repeated calls for the same item or liquid replace its amount and preserve the other entries.
 -- @param #SPAWNSTATIC self
 -- @param #string Type Type of cargo. Known types are: STORAGE.Type.WEAPONS, STORAGE.Type.LIQUIDS, STORAGE.Type.AIRCRAFT. Liquids are fuel.
 -- @param #string Name Name of the cargo type. Liquids can be STORAGE.LiquidName.JETFUEL, STORAGE.LiquidName.GASOLINE, STORAGE.LiquidName.MW50 and STORAGE.LiquidName.DIESEL. The currently available weapon items are available in the `ENUMS.Storage.weapons`, e.g. `ENUMS.Storage.weapons.bombs.Mk_82Y`. Aircraft go by their typename.
--- @param #number Amount of tons (liquids) or number (everything else) to add.
--- @param #number CombinedWeight Combined weight to be set to this static cargo object. NOTE - some static cargo objects have fixed weights!
+-- @param #number Amount Amount in tons for liquids, or a count for other items.
+-- @param #number CombinedWeight (Optional) Cargo mass override in kilograms. If omitted, the configured mass is kept. A new payload defaults to 1 kg when no mass is configured. Some DCS cargo objects have a fixed mass.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:AddCargoResource(Type,Name,Amount,CombinedWeight)
   if not self.TemplateStaticUnit.resourcePayload then
     self:_InitResourceTable(CombinedWeight)
   end
+
+  -- Add the item. Items of the same type that were added before are kept.
+  local payload = self.TemplateStaticUnit.resourcePayload
   if Type == STORAGE.Type.LIQUIDS and type(Name) == "string" then
-    self.TemplateStaticUnit.resourcePayload[Name] = Amount
+    payload[Name] = Amount
   else
-  self.TemplateStaticUnit.resourcePayload[Type] = {
-    [Name] = {
-      ["amount"] = Amount,
-      }
-  }
+    payload[Type] = payload[Type] or {}
+    payload[Type][Name] = { ["amount"] = Amount }
   end
-  UTILS.PrintTableToLog(self.TemplateStaticUnit)
+
+  if CombinedWeight then
+    self:InitCargoMass(CombinedWeight)
+  end
+
+  self:T2({resourcePayload=payload})
   return self
 end
 
---- (User/Cargo) Resets resource table to zero for STATIC object that should be spawned containing storage objects. Inits the object table if necessary and sets it to be cargo for helicopters.
--- Handy if you spawn from cargo statics which have resources already set.
+--- Clear all cargo resources and mark the static as cargo.
+-- The configured cargo mass is kept. If none is configured, the mass defaults to 1 kg.
 -- @param #SPAWNSTATIC self
--- @return #SPAWNSTATIC self 
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:ResetCargoResources()
   self.TemplateStaticUnit.resourcePayload = nil
   self:_InitResourceTable()
   return self
 end
 
---- Initialize heading of the spawned static.
+--- Initialize coordinate of the spawned static.
 -- @param #SPAWNSTATIC self
 -- @param Core.Point#COORDINATE Coordinate Position where the static is spawned.
 -- @return #SPAWNSTATIC self
@@ -44726,11 +44817,12 @@ end
 
 --- Initialize parameters for spawning FARPs.
 -- @param #SPAWNSTATIC self
+-- The FARP is spawned as a group with `coalition.addGroup()`. Because DCS does not create a BIRTH event for it, SPAWNSTATIC creates one so that the airbase is registered.
 -- @param #number CallsignID (Optional) Callsign ID. Default 1 (="London").
 -- @param #number Frequency (Optional) Frequency in MHz. Default 127.5 MHz.
--- @param #number Modulation (Optional) Modulation 0=AM, 1=FM. Defaults to 0
--- @param #boolean DynamicSpawns If true, allow Dynamic Spawns
--- @param #boolean DynamicHotStarts If true, and DynamicSpawns is true, then allow Dynamic Spawns with hot starts.
+-- @param #number Modulation (Optional) Modulation 0=AM, 1=FM. Default 0.
+-- @param #boolean DynamicSpawns (Optional) If true, allow dynamic spawns.
+-- @param #boolean DynamicHotStarts (Optional) If true and DynamicSpawns is true, allow dynamic spawns with hot starts.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitFARP(CallsignID, Frequency, Modulation, DynamicSpawns,DynamicHotStarts)
   self.InitFarp=true
@@ -44761,25 +44853,25 @@ function SPAWNSTATIC:InitCargo(IsCargo)
 end
 
 --- Hide the static on the map view (visible to game master slots!).
--- @param #SPAWN self
--- @param #boolean OnOff Defaults to true
--- @return #SPAWN The SPAWN object
+-- @param #SPAWNSTATIC self
+-- @param #boolean OnOff (Optional) If `false`, the static is shown on the map, even if the template hides it. Default `true`.
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnMap(OnOff)
-  self.SpawnHiddenOnMap = OnOff == false and false or true
+  self.SpawnHiddenOnMap = OnOff ~= false
   return self
 end
 
 --- Hide the static on MFDs (visible to game master slots!).
--- @param #SPAWN self
--- @return #SPAWN The SPAWN object
+-- @param #SPAWNSTATIC self
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnMFD()
   self.SpawnHiddenOnMFD = true
   return self
 end
 
 --- Hide the static on planner (visible to game master slots!).
--- @param #SPAWN self
--- @return #SPAWN The SPAWN object
+-- @param #SPAWNSTATIC self
+-- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitHiddenOnPlanner()
   self.SpawnHiddenOnPlanner = true
   return self
@@ -44794,30 +44886,31 @@ function SPAWNSTATIC:InitDead(IsDead)
   return self
 end
 
---- Initialize country of the spawned static. This determines the category.
+--- Initialize country of the spawned static. This determines the coalition.
 -- @param #SPAWNSTATIC self
--- @param #string CountryID The country ID, e.g. country.id.USA.
+-- @param DCS#country.id CountryID The country ID, e.g. country.id.USA.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitCountry(CountryID)
   self.CountryID=CountryID
   return self
 end
 
---- Initialize name prefix statics get. This will be appended by "#0001", "#0002" etc.
+--- Initialize name prefix statics get. This will be appended by "#00001", "#00002" etc.
 -- @param #SPAWNSTATIC self
--- @param #string NamePrefix Name prefix of statics spawned. Will append #0001, etc to the name.
+-- @param #string NamePrefix Name prefix of statics spawned. Will append #00001, etc to the name.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitNamePrefix(NamePrefix)
   self.SpawnTemplatePrefix=NamePrefix
   return self
 end
 
---- Init link to a unit.
+--- Init link to a unit, e.g. to place a static on the deck of a ship. The static moves with the unit.
+-- The unit must exist when the static is spawned.
 -- @param #SPAWNSTATIC self
 -- @param Wrapper.Unit#UNIT Unit The unit to which the static is linked.
--- @param #number OffsetX Offset in X.
--- @param #number OffsetY Offset in Y.
--- @param #number OffsetAngle Offset angle in degrees.
+-- @param #number OffsetX (Optional) Offset in meters along the x-axis of the unit. Default 0.
+-- @param #number OffsetY (Optional) Offset in meters along the y-axis of the unit. Default 0.
+-- @param #number OffsetAngle (Optional) Heading offset to the unit in degrees. Default 0.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitLinkToUnit(Unit, OffsetX, OffsetY, OffsetAngle)
 
@@ -44830,12 +44923,13 @@ function SPAWNSTATIC:InitLinkToUnit(Unit, OffsetX, OffsetY, OffsetAngle)
 end
 
 --- Uses Disposition and other fallback logic to find a better and valid ground spawn position.
---- NOTE: This is not a spawn randomizer.
---- It will try to a find clear ground location avoiding trees, water, roads, runways, map scenery, other statics and other units in the area.
---- Uses the initial position if it's a valid location.
+-- NOTE: This is not a spawn randomizer.
+-- It will try to find a clear ground location avoiding trees, water, roads, runways, map scenery, other statics and other units in the area.
+-- Uses the initial position if it's a valid location.
+-- To measure the static, a temporary static of the same type is spawned and destroyed before each spawn.
 -- @param #SPAWNSTATIC self
 -- @param #boolean OnOff Enable/disable the feature.
--- @param #number MaxRadius (Optional) Max radius to search for a valid ground location in meters. Default is 10 times the max radius of the static.
+-- @param #number MaxRadius (Optional) Max radius to search for a valid ground location in meters. Default is 5 times the bounding radius of the static, but at least 100 m.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:InitValidateAndRepositionStatic(OnOff, MaxRadius)
     self.ValidateAndRepositionStatic = OnOff
@@ -44843,12 +44937,11 @@ function SPAWNSTATIC:InitValidateAndRepositionStatic(OnOff, MaxRadius)
     return self
 end
 
---- Allows to place a CallFunction hook when a new static spawns.
--- The provided method will be called when a new group is spawned, including its given parameters.
--- The first parameter of the SpawnFunction is the @{Wrapper.Static#STATIC} that was spawned.
+--- Register a callback that runs about 0.3 seconds after a successful spawn.
+-- The callback receives the spawned @{Wrapper.Static#STATIC} as its first argument.
 -- @param #SPAWNSTATIC self
--- @param #function SpawnCallBackFunction The function to be called when a group spawns.
--- @param SpawnFunctionArguments A random amount of arguments to be provided to the function when the group spawns.
+-- @param #function SpawnCallBackFunction Callback to call after a successful spawn, or `nil` to clear it.
+-- @param ... (Optional) Additional arguments passed after the spawned static.
 -- @return #SPAWNSTATIC self
 function SPAWNSTATIC:OnSpawnStatic( SpawnCallBackFunction, ... )
   self:F( "OnSpawnStatic" )
@@ -44864,34 +44957,29 @@ end
 
 --- Spawn a new STATIC object.
 -- @param #SPAWNSTATIC self
--- @param #number Heading (Optional) The heading of the static, which is a number in degrees from 0 to 360. Default is the heading of the template.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The static spawned.
+-- @param #number Heading (Optional) Heading in degrees. Defaults to the last heading set on this spawner, or the template heading if none has been set.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn. Default is the name prefix with a running number.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:Spawn(Heading, NewName)
 
   if Heading then
     self.InitStaticHeading=Heading
   end
 
-  if NewName then
-    self.InitStaticName=NewName
-  end
-
-  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID)
+  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID, NewName)
 
 end
 
---- Creates a new @{Wrapper.Static} from a COORDINATE.
+--- Spawn a static at the terrain height of the coordinate's horizontal position.
 -- @param #SPAWNSTATIC self
--- @param Core.Point#COORDINATE PointVec2 The 2D coordinate where to spawn the static.
--- @param #number Heading The heading of the static, which is a number in degrees from 0 to 360.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The static spawned.
+-- @param Core.Point#COORDINATE PointVec2 Coordinate whose horizontal position is used.
+-- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:SpawnFromPointVec2(PointVec2, Heading, NewName)
 
-  local vec2={x=PointVec2:GetX(), y=PointVec2:GetY()}
-
-  local Coordinate=COORDINATE:NewFromVec2(vec2)
+  -- Spawn on the ground at the 2D position.
+  local Coordinate=COORDINATE:NewFromVec2(PointVec2:GetVec2())
 
   return self:SpawnFromCoordinate(Coordinate, Heading, NewName)
 end
@@ -44900,9 +44988,9 @@ end
 --- Creates a new @{Wrapper.Static} from a COORDINATE.
 -- @param #SPAWNSTATIC self
 -- @param Core.Point#COORDINATE Coordinate The 3D coordinate where to spawn the static.
--- @param #number Heading (Optional) Heading The heading of the static in degrees. Default is 0 degrees.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The spawned STATIC object.
+-- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
+-- @return Wrapper.Static#STATIC The spawned STATIC object or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:SpawnFromCoordinate(Coordinate, Heading, NewName)
 
   -- Set up coordinate.
@@ -44912,20 +45000,16 @@ function SPAWNSTATIC:SpawnFromCoordinate(Coordinate, Heading, NewName)
     self.InitStaticHeading=Heading
   end
 
-  if NewName then
-    self.InitStaticName=NewName
-  end
-
-  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID)
+  return self:_SpawnStatic(self.TemplateStaticUnit, self.CountryID, NewName)
 end
 
 
 --- Creates a new @{Wrapper.Static} from a @{Core.Zone}.
 -- @param #SPAWNSTATIC self
 -- @param Core.Zone#ZONE_BASE Zone The Zone where to spawn the static.
--- @param #number Heading (Optional)The heading of the static in degrees. Default is the heading of the template.
--- @param #string NewName (Optional) The name of the new static.
--- @return Wrapper.Static#STATIC The static spawned.
+-- @param #number Heading (Optional) The heading of the static in degrees. Default is the heading set before or the heading of the template.
+-- @param #string NewName (Optional) The name of the new static. It is only used for this spawn.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
 function SPAWNSTATIC:SpawnFromZone(Zone, Heading, NewName)
 
   -- Spawn the new static at the center of the zone.
@@ -44939,8 +45023,9 @@ end
 -- @param #SPAWNSTATIC self
 -- @param #SPAWNSTATIC.TemplateData Template Spawn unit template.
 -- @param #number CountryID The country ID.
--- @return Wrapper.Static#STATIC The static spawned.
-function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
+-- @param #string NewName (Optional) Name of the new static. Default is the name prefix with a running number.
+-- @return Wrapper.Static#STATIC The static spawned or `nil` if DCS did not spawn it.
+function SPAWNSTATIC:_SpawnStatic(Template, CountryID, NewName)
 
   Template=Template or {}
 
@@ -44993,7 +45078,7 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
       Template.hiddenOnMFD=true
     end
 
-    if self.SpawnHiddenOnMap then
+    if self.SpawnHiddenOnMap ~= nil then
       Template.hidden=self.SpawnHiddenOnMap
     end
 
@@ -45017,7 +45102,7 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
   self.SpawnIndex = self.SpawnIndex + 1
 
   -- Name of the spawned static.
-  Template.name = self.InitStaticName or string.format("%s#%05d", self.SpawnTemplatePrefix, self.SpawnIndex)
+  Template.name = NewName or string.format("%s#%05d", self.SpawnTemplatePrefix, self.SpawnIndex)
 
   -- Add static to the game.
   local Static=nil  --DCS#StaticObject
@@ -45056,7 +45141,12 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
     -- ED's dirty way to spawn FARPS.
     Static=coalition.addGroup(CountryID, -1, TemplateGroup)
     --Static=coalition.addStaticObject(CountryID, Template)
-    
+
+    if not Static then
+      self:E(string.format("ERROR: DCS FARP \"%s\" could not be spawned!", tostring(Template.name)))
+      return nil
+    end
+
     -- Currently DCS 2.8 does not trigger birth events if FARPS are spawned!
     -- We create such an event. The airbase is registered in Core.Event
     local Event = {
@@ -45082,7 +45172,9 @@ function SPAWNSTATIC:_SpawnStatic(Template, CountryID)
         env.error(string.format("FF error did NOT get static from StaticObject.getByName"))
       end ]]      
     else
-      self:E(string.format("ERROR: DCS static object \"%s\" is nil!", tostring(Template.name)))
+      -- Do not register a static that does not exist.
+      self:E(string.format("ERROR: DCS static object \"%s\" could not be spawned!", tostring(Template.name)))
+      return nil
     end
   end
   
@@ -78315,7 +78407,7 @@ function ATC_GROUND:_AirbaseMonitor()
               if IsOnGround then
                 local Taxi = Client:GetState( self, "Taxi" )
                 self:T( Taxi )
-                if Taxi == false then
+                if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
                                   Velocity:ToString() , 20, "ATC" )
@@ -78776,7 +78868,7 @@ function ATC_GROUND_UNIVERSAL:_AirbaseMonitor()
               if IsOnGround then
                 
                 self:T( Taxi )
-                if Taxi == false then
+                if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
                                   Velocity:ToString() , 20, "ATC" )

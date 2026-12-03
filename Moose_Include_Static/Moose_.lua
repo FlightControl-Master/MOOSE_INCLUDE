@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-03T07:01:34+01:00-4d2918538ca7ea74cefad4e1a4d9750f4cedc786 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-03T16:19:27+01:00-8a54adebe4060a5c55dfae12a6d09c6404120fe5 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -6535,7 +6535,16 @@ BASE._={
 Schedules={},
 }
 function BASE:New()
-local self=UTILS.DeepCopy(self)
+local Fields=self
+if rawequal(self,BASE)then
+Fields={}
+for Key,Value in pairs(self)do
+if Key~="Debug"and Key~="Scheduler"then
+Fields[Key]=Value
+end
+end
+end
+local self=UTILS.DeepCopy(Fields)
 _ClassID=_ClassID+1
 self.ClassID=_ClassID
 return self
@@ -6624,6 +6633,7 @@ return self._.EventPriority or 5
 end
 function BASE:SetEventPriority(EventPriority)
 self._.EventPriority=EventPriority
+return self
 end
 function BASE:EventRemoveAll()
 self:EventDispatcher():RemoveAll(self)
@@ -6774,13 +6784,12 @@ end
 end
 do
 function BASE:ScheduleOnce(Start,SchedulerFunction,...)
-local ObjectName="-"
-ObjectName=self.ClassName..self.ClassID
+local ObjectName=self.ClassName..self.ClassID
 self:F3({"ScheduleOnce: ",ObjectName,Start})
 if not self.Scheduler then
 self.Scheduler=SCHEDULER:New(self)
 end
-local ScheduleID=self.Scheduler:Schedule(nil,SchedulerFunction,{...},Start)
+local ScheduleID=self.Scheduler:Schedule(nil,SchedulerFunction,{...},Start,nil,nil,nil,4)
 return ScheduleID
 end
 function BASE:ScheduleRepeat(Start,Repeat,RandomizeFactor,Stop,SchedulerFunction,...)
@@ -6820,8 +6829,7 @@ end
 function BASE:GetState(Object,Key)
 local ClassNameAndID=Object:GetClassNameAndID()
 if self.States[ClassNameAndID]then
-local Value=self.States[ClassNameAndID][Key]or false
-return Value
+return self.States[ClassNameAndID][Key]
 end
 return nil
 end
@@ -6858,7 +6866,7 @@ _TraceOnOff=true
 end
 end
 function BASE:IsTrace()
-if BASE.Debug and(_TraceAll==true)or(_TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
+if BASE.Debug and _TraceOnOff==true and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
 return true
 else
 return false
@@ -6882,14 +6890,10 @@ end
 end
 function BASE:TraceClass(Class)
 _TraceClass[Class]=true
-_TraceClassMethod[Class]={}
 self:I("Tracing class "..Class)
 end
 function BASE:TraceClassMethod(Class,Method)
-if not _TraceClassMethod[Class]then
-_TraceClassMethod[Class]={}
-_TraceClassMethod[Class].Method={}
-end
+_TraceClassMethod[Class]=_TraceClassMethod[Class]or{Method={}}
 _TraceClassMethod[Class].Method[Method]=true
 self:I("Tracing method "..Method.." of class "..Class)
 end
@@ -6902,7 +6906,7 @@ text=string.gsub(text,"(%s+)"," ")
 return text
 end
 function BASE:_F(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true)or(_TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
+if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
 local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
 local Function="function"
@@ -6935,22 +6939,18 @@ function BASE:F2(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=2 then
 self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
 end
 end
 function BASE:F3(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=3 then
 self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 end
-end
 function BASE:_T(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true)or(_TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
+if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
 local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
 local Function="function"
@@ -6983,18 +6983,14 @@ function BASE:T2(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=2 then
 self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
 end
 end
 function BASE:T3(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=3 then
 self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
 end
 end
 function BASE:E(Arguments)
@@ -22922,23 +22918,24 @@ self.TemplateStaticUnit.resourcePayload={
 }
 end
 self:InitCargo(true)
-self:InitCargoMass(CombinedWeight or 1)
+self:InitCargoMass(CombinedWeight or self.InitStaticCargoMass or 1)
 return self
 end
 function SPAWNSTATIC:AddCargoResource(Type,Name,Amount,CombinedWeight)
 if not self.TemplateStaticUnit.resourcePayload then
 self:_InitResourceTable(CombinedWeight)
 end
+local payload=self.TemplateStaticUnit.resourcePayload
 if Type==STORAGE.Type.LIQUIDS and type(Name)=="string"then
-self.TemplateStaticUnit.resourcePayload[Name]=Amount
+payload[Name]=Amount
 else
-self.TemplateStaticUnit.resourcePayload[Type]={
-[Name]={
-["amount"]=Amount,
-}
-}
+payload[Type]=payload[Type]or{}
+payload[Type][Name]={["amount"]=Amount}
 end
-UTILS.PrintTableToLog(self.TemplateStaticUnit)
+if CombinedWeight then
+self:InitCargoMass(CombinedWeight)
+end
+self:T2({resourcePayload=payload})
 return self
 end
 function SPAWNSTATIC:ResetCargoResources()
@@ -22984,7 +22981,7 @@ self.InitStaticCargo=IsCargo
 return self
 end
 function SPAWNSTATIC:InitHiddenOnMap(OnOff)
-self.SpawnHiddenOnMap=OnOff==false and false or true
+self.SpawnHiddenOnMap=OnOff~=false
 return self
 end
 function SPAWNSTATIC:InitHiddenOnMFD()
@@ -23032,14 +23029,10 @@ function SPAWNSTATIC:Spawn(Heading,NewName)
 if Heading then
 self.InitStaticHeading=Heading
 end
-if NewName then
-self.InitStaticName=NewName
-end
-return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID)
+return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID,NewName)
 end
 function SPAWNSTATIC:SpawnFromPointVec2(PointVec2,Heading,NewName)
-local vec2={x=PointVec2:GetX(),y=PointVec2:GetY()}
-local Coordinate=COORDINATE:NewFromVec2(vec2)
+local Coordinate=COORDINATE:NewFromVec2(PointVec2:GetVec2())
 return self:SpawnFromCoordinate(Coordinate,Heading,NewName)
 end
 function SPAWNSTATIC:SpawnFromCoordinate(Coordinate,Heading,NewName)
@@ -23047,16 +23040,13 @@ self.InitStaticCoordinate=Coordinate
 if Heading then
 self.InitStaticHeading=Heading
 end
-if NewName then
-self.InitStaticName=NewName
-end
-return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID)
+return self:_SpawnStatic(self.TemplateStaticUnit,self.CountryID,NewName)
 end
 function SPAWNSTATIC:SpawnFromZone(Zone,Heading,NewName)
 local Static=self:SpawnFromCoordinate(Zone:GetCoordinate(),Heading,NewName)
 return Static
 end
-function SPAWNSTATIC:_SpawnStatic(Template,CountryID)
+function SPAWNSTATIC:_SpawnStatic(Template,CountryID,NewName)
 Template=Template or{}
 local CountryID=CountryID or self.CountryID
 if self.InitStaticType then
@@ -23094,7 +23084,7 @@ end
 if self.SpawnHiddenOnMFD then
 Template.hiddenOnMFD=true
 end
-if self.SpawnHiddenOnMap then
+if self.SpawnHiddenOnMap~=nil then
 Template.hidden=self.SpawnHiddenOnMap
 end
 if self.InitLinkUnit then
@@ -23112,7 +23102,7 @@ Template.heliport_modulation=self.InitFarpModu
 Template.unitId=nil
 end
 self.SpawnIndex=self.SpawnIndex+1
-Template.name=self.InitStaticName or string.format("%s#%05d",self.SpawnTemplatePrefix,self.SpawnIndex)
+Template.name=NewName or string.format("%s#%05d",self.SpawnTemplatePrefix,self.SpawnIndex)
 local Static=nil
 if self.ValidateAndRepositionStatic then
 local validPos=UTILS.ValidateAndRepositionStatic(CountryID,Template.category,Template.type,Template,Template.shape_name,self.ValidateAndRepositionStaticMaxRadius)
@@ -23140,6 +23130,10 @@ self:T("Spawning FARP")
 self:T({Template=Template})
 self:T({TemplateGroup=TemplateGroup})
 Static=coalition.addGroup(CountryID,-1,TemplateGroup)
+if not Static then
+self:E(string.format("ERROR: DCS FARP \"%s\" could not be spawned!",tostring(Template.name)))
+return nil
+end
 local Event={
 id=EVENTS.Birth,
 time=timer.getTime(),
@@ -23153,7 +23147,8 @@ Static=coalition.addStaticObject(CountryID,Template)
 if Static then
 self:T(string.format("Succesfully spawned static object \"%s\" ID=%d",Static:getName(),Static:getID()))
 else
-self:E(string.format("ERROR: DCS static object \"%s\" is nil!",tostring(Template.name)))
+self:E(string.format("ERROR: DCS static object \"%s\" could not be spawned!",tostring(Template.name)))
+return nil
 end
 end
 local mystatic=_DATABASE:AddStatic(Template.name)
@@ -39868,7 +39863,7 @@ if NotInRunwayZone then
 if IsOnGround then
 local Taxi=Client:GetState(self,"Taxi")
 self:T(Taxi)
-if Taxi==false then
+if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
 Velocity:ToString(),20,"ATC")
@@ -40123,7 +40118,7 @@ if NotInRunwayZone then
 local Taxi=Client:GetState(self,"Taxi")
 if IsOnGround then
 self:T(Taxi)
-if Taxi==false then
+if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
 Velocity:ToString(),20,"ATC")
