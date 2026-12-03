@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-03T10:26:49+01:00-0c684b46198a7f7dd0159a0522453098dd6010ac ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-03T15:46:23+01:00-db3f3d5c58b4dac2c69785b9a9d76f8f4d2ef629 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -6535,7 +6535,16 @@ BASE._={
 Schedules={},
 }
 function BASE:New()
-local self=UTILS.DeepCopy(self)
+local Fields=self
+if rawequal(self,BASE)then
+Fields={}
+for Key,Value in pairs(self)do
+if Key~="Debug"and Key~="Scheduler"then
+Fields[Key]=Value
+end
+end
+end
+local self=UTILS.DeepCopy(Fields)
 _ClassID=_ClassID+1
 self.ClassID=_ClassID
 return self
@@ -6624,6 +6633,7 @@ return self._.EventPriority or 5
 end
 function BASE:SetEventPriority(EventPriority)
 self._.EventPriority=EventPriority
+return self
 end
 function BASE:EventRemoveAll()
 self:EventDispatcher():RemoveAll(self)
@@ -6774,13 +6784,12 @@ end
 end
 do
 function BASE:ScheduleOnce(Start,SchedulerFunction,...)
-local ObjectName="-"
-ObjectName=self.ClassName..self.ClassID
+local ObjectName=self.ClassName..self.ClassID
 self:F3({"ScheduleOnce: ",ObjectName,Start})
 if not self.Scheduler then
 self.Scheduler=SCHEDULER:New(self)
 end
-local ScheduleID=self.Scheduler:Schedule(nil,SchedulerFunction,{...},Start)
+local ScheduleID=self.Scheduler:Schedule(nil,SchedulerFunction,{...},Start,nil,nil,nil,4)
 return ScheduleID
 end
 function BASE:ScheduleRepeat(Start,Repeat,RandomizeFactor,Stop,SchedulerFunction,...)
@@ -6820,8 +6829,7 @@ end
 function BASE:GetState(Object,Key)
 local ClassNameAndID=Object:GetClassNameAndID()
 if self.States[ClassNameAndID]then
-local Value=self.States[ClassNameAndID][Key]or false
-return Value
+return self.States[ClassNameAndID][Key]
 end
 return nil
 end
@@ -6858,7 +6866,7 @@ _TraceOnOff=true
 end
 end
 function BASE:IsTrace()
-if BASE.Debug and(_TraceAll==true)or(_TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
+if BASE.Debug and _TraceOnOff==true and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
 return true
 else
 return false
@@ -6882,14 +6890,10 @@ end
 end
 function BASE:TraceClass(Class)
 _TraceClass[Class]=true
-_TraceClassMethod[Class]={}
 self:I("Tracing class "..Class)
 end
 function BASE:TraceClassMethod(Class,Method)
-if not _TraceClassMethod[Class]then
-_TraceClassMethod[Class]={}
-_TraceClassMethod[Class].Method={}
-end
+_TraceClassMethod[Class]=_TraceClassMethod[Class]or{Method={}}
 _TraceClassMethod[Class].Method[Method]=true
 self:I("Tracing method "..Method.." of class "..Class)
 end
@@ -6902,7 +6906,7 @@ text=string.gsub(text,"(%s+)"," ")
 return text
 end
 function BASE:_F(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true)or(_TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
+if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
 local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
 local Function="function"
@@ -6935,22 +6939,18 @@ function BASE:F2(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=2 then
 self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
 end
 end
 function BASE:F3(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=3 then
 self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 end
-end
 function BASE:_T(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true)or(_TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
+if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
 local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
 local Function="function"
@@ -6983,18 +6983,14 @@ function BASE:T2(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=2 then
 self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
 end
 end
 function BASE:T3(Arguments)
 if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
 local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
 local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=3 then
 self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
 end
 end
 function BASE:E(Arguments)
@@ -39867,7 +39863,7 @@ if NotInRunwayZone then
 if IsOnGround then
 local Taxi=Client:GetState(self,"Taxi")
 self:T(Taxi)
-if Taxi==false then
+if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
 Velocity:ToString(),20,"ATC")
@@ -40122,7 +40118,7 @@ if NotInRunwayZone then
 local Taxi=Client:GetState(self,"Taxi")
 if IsOnGround then
 self:T(Taxi)
-if Taxi==false then
+if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
 Velocity:ToString(),20,"ATC")
