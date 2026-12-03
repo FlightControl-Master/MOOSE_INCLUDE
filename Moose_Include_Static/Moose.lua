@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-03T17:47:47+01:00-66e6fc95becca0ff584aaa4679ced74b66c6def6 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-03T18:04:53+01:00-15d8e492239f5c0f901e10e930fafcc702038c38 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -76325,7 +76325,7 @@ function SEAD:New( SEADGroupPrefixes, Padding )
   self:AddTransition("*",             "ManageEvasion",                "*")
   self:AddTransition("*",             "CalculateHitZone",             "*")
   
-  self:I("*** SEAD - Started Version 0.5.0")
+  self:I("*** SEAD - Started Version 0.5.1")
   return self
 end
 
@@ -76445,7 +76445,61 @@ function SEAD:_GetDistance(_point1, _point2)
   end
 end
 
---- (Internal) Calculate hit zone of an AGM-88
+--- [INTERNAL] Predict the impact range of an ARM/glide weapon fired without target data. Shared with SHORAD.
+-- AGM-88 (default) and AGM-45: ballistic estimate, corrected by height and **capped at the maximum range** of the weapon
+-- (before, the AGM-45 with 12km max range was predicted at ~37km from 5000m). AGM-154: glide, range = height x GlideRatio, capped.
+-- @param #string WeaponName DCS weapon type name.
+-- @param #number Height Release height in meters.
+-- @param #number GlideRatio (Optional) Glide ratio for AGM-154, defaults to SEAD.GlideRatio.
+-- @return #number Ropt Predicted range in meters.
+-- @return #number Velocity Weapon velocity in m/s.
+-- @return #number ZoneRadius Radius of the search zones around the predicted points, 20km or half the max range for short range weapons.
+function SEAD.PredictHitRange(WeaponName,Height,GlideRatio)
+  local name = WeaponName or ""
+  local wpndata = SEAD.HarmData["AGM_88"]
+  local isglide = false
+  if string.find(name,"AGM_154",1,true) then
+    wpndata = SEAD.HarmData["AGM_154"]
+    isglide = true
+  elseif string.find(name,"AGM_45",1,true) then -- was "45", i.e. any name containing 45
+    wpndata = SEAD.HarmData["AGM_45"]
+  end
+  local mheight = Height or 0
+  local maxrange = wpndata[1] * 1000
+  local mveloc = math.floor(wpndata[2] * 340.29)
+  local Ropt
+  if isglide then
+    -- Glide weapon (JSOW): no ballistic flight path, range roughly proportional to release height.
+    Ropt = mheight * (GlideRatio or SEAD.GlideRatio)
+  else
+    local c1 = (2*mheight*9.81)/(mveloc^2)
+    local c2 = (mveloc^2) / 9.81
+    Ropt = c2 * math.sqrt(c1+1)
+    if mheight <= 5000 then
+      Ropt = Ropt * 0.72
+    elseif mheight <= 7500 then
+      Ropt = Ropt * 0.82
+    elseif mheight <= 10000 then
+      Ropt = Ropt * 0.87
+    elseif mheight <= 12500 then
+      Ropt = Ropt * 0.98
+    end
+  end
+  Ropt = math.min(Ropt, maxrange)
+  local zoneradius = math.min(20000, maxrange * 0.5)
+  return Ropt, mveloc, zoneradius
+end
+
+--- [INTERNAL] Delay in seconds before the hit zone of a weapon without target data is calculated. The weapon needs some time to
+-- settle on its course; the AGM-45 (12km, ~18s flight time) was already gone after the former fixed 20 seconds.
+-- @param #string WeaponName DCS weapon type name.
+-- @return #number Delay in seconds.
+function SEAD.HitZoneDelay(WeaponName)
+  if string.find(WeaponName or "","AGM_45",1,true) then return 3 end
+  return 20
+end
+
+--- (Internal) Calculate hit zone of an AGM-88, AGM-45 or AGM-154 fired without target data
 -- @param #SEAD self
 -- @param #table SEADWeapon DCS.Weapon object
 -- @param Core.Point#COORDINATE pos0 Position of the plane when it fired
@@ -76468,46 +76522,19 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
     end   
     wph=math.deg(wph)
     
-    -- velocity
-    local wpndata = SEAD.HarmData["AGM_88"]
-    local isglide = false
-    if string.find(SEADWeaponName,"154",1,true) then
-      wpndata = SEAD.HarmData["AGM_154"]
-      isglide = true
-    end
-    if string.find(SEADWeaponName,"45",1,true) then
-      wpndata = SEAD.HarmData["AGM_45"]
-    end
-    local mveloc = math.floor(wpndata[2] * 340.29)
-    local Ropt
-    if isglide then
-      -- Glide weapon (JSOW): no ballistic flight path, range roughly proportional to release height, capped by max range.
-      Ropt = math.min(mheight * self.GlideRatio, wpndata[1] * 1000)
-    else
-      local c1 = (2*mheight*9.81)/(mveloc^2)
-      local c2 = (mveloc^2) / 9.81
-      Ropt = c2 * math.sqrt(c1+1)
-      if height <= 5000 then
-        Ropt = Ropt * 0.72
-      elseif height <= 7500 then
-        Ropt = Ropt * 0.82
-      elseif height <= 10000 then
-        Ropt = Ropt * 0.87
-      elseif height <= 12500 then
-        Ropt = Ropt * 0.98
-      end
-    end
+    -- predicted range (capped at max range), velocity, search zone radius
+    local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
     local WeaponWrapper = WEAPON:New(SEADWeapon)
     -- look at a couple of zones across the trajectory - only ahead of the launch point
     for n=1,3 do
-      local dist = Ropt - ((n-1)*20000)
+      local dist = Ropt - ((n-1)*zoneradius)
       local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
       if predpos then
 
-        local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000,true)
-        
+        local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
+
         if self.debug then
-          predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%ddeg | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
+          predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
           targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
         end  
         
@@ -76519,7 +76546,8 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
           if tgtgrp and tgtgrp:IsAlive() then
             _targetgroup = tgtgrp
             _targetgroupname = tgtgrp:GetName() -- group name
-            _targetskill = tgtgrp:GetUnit(1):GetSkill()
+            local unit = tgtgrp:GetFirstUnitAlive() -- unit #1 can be dead
+            _targetskill = unit and unit:GetSkill() or "Random"
             self:T("*** Found Target = ".. _targetgroupname)
             self:ManageEvasion(_targetskill,_targetgroup,pos0,SEADWeaponName,SEADGroup, 20, WeaponWrapper)
           end
@@ -76849,7 +76877,7 @@ function SEAD:HandleEventShot( EventData )
         self:T("**** Tracking AGM-45/88/154 with no target data.")
         local pos0 = SEADPlane:GetCoordinate()
         local fheight = SEADPlane:GetHeight()
-        self:__CalculateHitZone(20,SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
+        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
       end
       return self
     end
@@ -94582,10 +94610,10 @@ function RANGE:_AddF10Commands( _unitName )
         local _StrPits = MENU_GROUP_COMMAND:New( group, "Strafe Pits", _infoPath, self._DisplayStrafePits, self, _unitName ):Refresh()
       end
     else
-      self:E( self.lid .. "Could not find group or group ID in AddF10Menu() function. Unit name: " .. _unitName or "N/A")
+      self:E( self.lid .. "Could not find group or group ID in AddF10Menu() function. Unit name: " .. tostring(_unitName or "N/A"))
     end
   else
-    self:E( self.lid .. "Player unit does not exist in AddF10Menu() function. Unit name: " .. _unitName or "N/A")
+    self:E( self.lid .. "Player unit does not exist in AddF10Menu() function. Unit name: " .. tostring(_unitName or "N/A"))
   end
 
 end
@@ -121127,13 +121155,13 @@ end
 -- 
 -- ===
 -- 
--- ### Author : **applevangelist **
--- 
+-- ### Author : **applevangelist**
+--
 -- @module Functional.Shorad
 -- @image Functional.Shorad.jpg
 --
 -- Date: Nov 2021
--- Last Update: Jan 2026
+-- Last Update: Dec 2026
 
 -------------------------------------------------------------------------
 --- **SHORAD** class, extends Core.Base#BASE
@@ -121161,8 +121189,11 @@ end
 -- @field #number maxscootdist Max distance of the next zone
 -- @field #boolean scootrandomcoord If true, use a random coordinate in the zone and not the center
 -- @field #string scootformation Formation to take for scooting, e.g. "Vee" or "Cone" 
--- @field #boolean SmokeDecoy = false,
--- @field #number SmokeDecoyColor = SMOKECOLOR.White  
+-- @field #boolean SmokeDecoy Throw smoke decoys when activated, default false.
+-- @field #number SmokeDecoyColor Smoke color, default SMOKECOLOR.White.
+-- @field #number StaticTargetRadius Weapons targeting a static count as shot at the nearest SAM/SHORAD group within this radius (m), default 3000.
+-- @field #number GlideRatio AGM-154 without target data: assumed range = release height x this ratio, default 10.
+-- @field #string version Version string.
 -- @extends Core.Base#BASE
 
 
@@ -121204,10 +121235,27 @@ end
 --  * myshorad:SetActiveTimer(seconds)
 --  * myshorad:SetDefenseRadius(meters)
 --  * myshorad:AddScootZones(ZoneSet,Number,Random,Formation)
+--  * myshorad:SetUsingEmOnOff(switch)
+--
+-- ## How it works
+--
+--  * At start, all SHORAD groups go to sleep: emissions off (alarm state red), or alarm state green with `SetUsingEmOnOff(false)`.
+--  * An enemy HARM or AG missile (detected with a probability between `DefenseLowProb` and `DefenseHighProb`) aimed at a protected SAM or a
+--    SHORAD group wakes up all SHORAD groups within `Radius` around the target for `ActiveTimer` seconds (randomized 75-100%).
+--    Further wake-up calls restart this timer. AGM-88, AGM-45 and AGM-154 shots without target data (e.g. range known mode) are
+--    handled with a predicted hit zone, same calculation as @{Functional.Sead#SEAD}.
+--  * A SHORAD group that is itself the target evades (goes dark and relocates) **only** if a callback object (e.g. MANTIS via `AddCallBack()`)
+--    allows the suppression; without a callback it wakes up and fights. Groups without a working radar (MANTIS ammo data) never evade.
+--  * A weapon aimed at a static object counts as shot at the nearest SAM/SHORAD group within `StaticTargetRadius` (3000m).
+--  * Sleeping or evading groups have the group property `SHORAD_ACTIVE` = false, awake groups true (used by SEAD and MANTIS).
+--  * Groups spawned after `New()` are not put to sleep automatically.
 --
 -- @field #SHORAD
 SHORAD = {
   ClassName = "SHORAD",
+  version = "0.3.7",
+  StaticTargetRadius = 3000, -- a weapon targeting a static object is treated as shot at the nearest SAM/SHORAD group within this radius (m), same as SEAD
+  GlideRatio = 10, -- AGM-154 without target data: assumed range = release height x this ratio, same as SEAD
   name = "MyShorad",
   debug = false,
   Prefixes = "",
@@ -121278,19 +121326,24 @@ do
   -- @param #string Coalition Coalition, i.e. "blue", "red", or "neutral"
   -- @param #boolean UseEmOnOff Use Emissions On/Off rather than Alarm State Red/Green (default: use Emissions switch)
   -- @param #boolean SmokeDecoy (Optional) Throw smoke decoy when getting activated. Defaults to false.
-  -- @param #number SmokeDecoyColor (Optional) SMOLECOLOR to use. Defaults to SMOLECOLOR.White
+  -- @param #number SmokeDecoyColor (Optional) SMOKECOLOR to use. Defaults to SMOKECOLOR.White
   -- @return #SHORAD self
-  function SHORAD:New(Name, ShoradPrefix, Samset, Radius, ActiveTimer, Coalition, UseEmOnOff, SmokeDecoy, SmokeDecoyColor) 
+  function SHORAD:New(Name, ShoradPrefix, Samset, Radius, ActiveTimer, Coalition, UseEmOnOff, SmokeDecoy, SmokeDecoyColor)
     local self = BASE:Inherit( self, FSM:New() )
     self:T({Name, ShoradPrefix, Samset, Radius, ActiveTimer, Coalition})
-    
+
+    -- Defaults first: before, the set was built with nil prefix/coalition, i.e. it contained ALL ground groups of all coalitions,
+    -- and their emissions were switched off by _InitState().
+    if type(Coalition) == "number" then Coalition = UTILS.GetCoalitionName(Coalition) end
+    Coalition = string.lower(Coalition or "blue") -- "Red" did not match the lower case names in _CheckCoalition()
+    ShoradPrefix = ShoradPrefix or "SAM SHORAD"
+
     local GroupSet = SET_GROUP:New():FilterPrefixes(ShoradPrefix):FilterCoalitions(Coalition):FilterCategoryGround():FilterStart()
 
     self.name = Name or "MyShorad"
-    self.Prefixes = ShoradPrefix or "SAM SHORAD"
+    self.Prefixes = ShoradPrefix
     self.Radius = Radius or 20000
-    if type(Coalition) == "number" then Coalition = string.lower(UTILS.GetCoalitionName(Coalition)) end
-    self.Coalition = Coalition or "blue"
+    self.Coalition = Coalition
     self.Samset = Samset or GroupSet
     self.ActiveTimer = ActiveTimer or 600
     self.ActiveGroups = {}
@@ -121308,7 +121361,7 @@ do
       self.SmokeDecoyColor = SmokeDecoyColor or SMOKECOLOR.White
     end
     
-    self:I("*** SHORAD - Started Version 0.3.6")
+    self:I("*** SHORAD - Started Version "..SHORAD.version)
     -- Set the string id for output to DCS.log file.
     self.lid=string.format("SHORAD %s | ", self.name)
     self:_InitState()
@@ -121402,23 +121455,22 @@ do
   
   --- Switch defense for HARMs
   -- @param #SHORAD self
-  -- @param #boolean onoff
-  -- @return #SHORAD self 
+  -- @param #boolean onoff (Optional) false switches the defense off, defaults to true.
+  -- @return #SHORAD self
   function SHORAD:SwitchHARMDefense(onoff)
     self:T( { onoff } )
-    local onoff = onoff or true
-    self.DefendHarms = onoff
+    -- was `onoff or true`, i.e. false became true and the defense could not be switched off
+    self.DefendHarms = (onoff ~= false)
     return self
   end
-  
+
   --- Switch defense for AGMs
   -- @param #SHORAD self
-  -- @param #boolean onoff
-  -- @return #SHORAD self 
+  -- @param #boolean onoff (Optional) false switches the defense off, defaults to true.
+  -- @return #SHORAD self
   function SHORAD:SwitchAGMDefense(onoff)
     self:T( { onoff } )
-    local onoff = onoff or true
-    self.DefendMavs = onoff
+    self.DefendMavs = (onoff ~= false)
     return self
   end
   
@@ -121470,13 +121522,22 @@ do
     return self
   end
   
-  --- Set using Emission on/off instead of changing alarm state
+  --- Set using Emission on/off instead of changing alarm state. Re-initializes all (sleeping) SHORAD groups.
   -- @param #SHORAD self
-  -- @param #boolean switch Decide if we are changing alarm state or AI state
-  -- @return #SHORAD self 
+  -- @param #boolean switch If true, use emission on/off (alarm state stays red), else alarm state red/green.
+  -- @return #SHORAD self
   function SHORAD:SetUsingEmOnOff(switch)
   self:T(self.lid .. " SetUsingEmOnOff")
-    self.UseEmOnOff = switch or false
+    local new = switch or false
+    if new ~= self.UseEmOnOff then
+      self.UseEmOnOff = new
+      -- Before, groups initialized with emission OFF stayed silent forever after switching to alarm state mode
+      -- (WakeUp then only sets alarm red, it does not switch emissions on).
+      for _,_group in pairs(self.Groupset:GetAliveSet()) do
+        if new == false then _group:EnableEmission(true) end
+      end
+      self:_InitState()
+    end
     return self
   end
   
@@ -121541,18 +121602,9 @@ do
   -- @return #boolean Returns true for a match, else false
   function SHORAD:_CheckShotAtShorad(TargetGroupName)
     self:T(self.lid .. " _CheckShotAtShorad")
-    local tgtgrp = TargetGroupName
-    local shorad = self.Groupset
-    local shoradset = shorad:GetAliveSet() --#table
-    local returnname = false
-    --local TDiff = 1
-    for _,_groups in pairs (shoradset) do
-      local groupname = _groups:GetName()
-      if string.find(groupname, tgtgrp, 1, true) then
-        returnname = true
-      end
-    end
-    return returnname  
+    -- Exact name match. Before: substring match, i.e. a target "SAM-1" also matched a SHORAD group "SAM-1 SHORAD".
+    local grp = self.Groupset:FindGroup(TargetGroupName)
+    return (grp ~= nil and grp:IsAlive()) and true or false
   end
   
   --- Check if the missile is aimed at a SAM site
@@ -121561,20 +121613,9 @@ do
   -- @return #boolean Returns true for a match, else false
   function SHORAD:_CheckShotAtSams(TargetGroupName)
     self:T(self.lid .. " _CheckShotAtSams")
-    local tgtgrp = TargetGroupName
-    local shorad = self.Samset
-    --local shoradset = shorad:GetAliveSet() --#table
-    local shoradset = shorad:GetSet() --#table
-    local returnname = false
-    for _,_groups in pairs (shoradset) do
-      local groupname = _groups:GetName()
-      if string.find(groupname, tgtgrp, 1, true) then
-        if _groups:IsSAM() then
-          returnname = true
-        end
-      end
-    end
-    return returnname
+    -- Exact name match, see _CheckShotAtShorad()
+    local grp = self.Samset:FindGroup(TargetGroupName)
+    return (grp ~= nil and grp:IsSAM()) and true or false
   end
   
   --- Set an object to call back when going evasive.
@@ -121601,11 +121642,12 @@ do
           if unit and unit:IsAlive() then
             local coordinate = unit:GetCoordinate()
             if coordinate then
+              -- Duration/Name were undefined globals (nil), now explicit: default duration, no name
               coordinate:SwitchSmokeOffsetOn()
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,1,20)
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,180,20)
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,270,20)
-              coordinate:Smoke(self.SmokeDecoyColor,Duration,nil,Name,true,90,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,1,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,180,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,270,20)
+              coordinate:Smoke(self.SmokeDecoyColor,nil,nil,nil,true,90,20)
             end
           end
         end
@@ -121651,12 +121693,21 @@ do
     --self:T({TargetGroup, Radius, ActiveTimer, TargetCat})
     
     local TDiff = 4
-    
+
+    -- stop a running sleep timer of a group
+    local function StopTimer(groupname)
+      local active = self.ActiveGroups[groupname]
+      if active and active.Timer then
+        active.Timer:Stop()
+      end
+      self.ActiveGroups[groupname] = nil
+    end
+
     -- local function to switch off shorad again
     local function SleepShorad(group)
       if group and group:IsAlive() then
         local groupname = group:GetName()
-        self.ActiveGroups[groupname] = nil
+        self.ActiveGroups[groupname] = nil -- called by its own timer, no need to stop it
         if self.UseEmOnOff then
           group:EnableEmission(false)
         else
@@ -121688,17 +121739,19 @@ do
       _group:OptionAlarmStateRed()
       _group:SetProperty("SHORAD_ACTIVE",true)
       self:_SmokeUnits(_group)
-      if self.ActiveGroups[groupname] == nil then -- no timer yet for this group
-        self.ActiveGroups[groupname] = { Timing = ActiveTimer }
-        local endtime = timer.getTime() + (ActiveTimer * math.random(75,100) / 100 ) -- randomize wakeup a bit
-        self.ActiveGroups[groupname].Timer = TIMER:New(SleepShorad,_group):Start(endtime)
-        --Shoot and Scoot
-        if self.shootandscoot then
-          self:__ShootAndScoot(TDiff,_group)
-          TDiff=TDiff+1
-        end
+      local firstwake = (self.ActiveGroups[groupname] == nil)
+      -- (Re-)start the sleep timer. Before, a wake-up call for an active group did not extend its timer, i.e. under continued
+      -- attack (or MANTIS wake-up calls every cycle) the group went to sleep after the first ActiveTimer anyway.
+      -- Note: TIMER:Start() takes a delay in seconds - the old code passed timer.getTime() + ActiveTimer, i.e. the absolute mission time.
+      StopTimer(groupname)
+      local ontime = ActiveTimer * math.random(75,100) / 100 -- randomize sleep time a bit
+      self.ActiveGroups[groupname] = { Timing = ActiveTimer, Timer = TIMER:New(SleepShorad,_group):Start(ontime) }
+      --Shoot and Scoot, only on the first wake-up
+      if firstwake and self.shootandscoot then
+        self:__ShootAndScoot(TDiff,_group)
+        TDiff=TDiff+1
       end
-    end   
+    end
     
     local function EvadeShorad(_group)
       if _group and _group:IsAlive() then
@@ -121709,7 +121762,10 @@ do
           _group:EnableEmission(false)
         end
         _group:OptionAlarmStateGreen()
-        self.ActiveGroups[groupname] = nil
+        -- Back to the sleeping state. Before, the sleep timer kept running (it later switched the group off in the middle of a
+        -- new wake-up) and SHORAD_ACTIVE stayed true, so MANTIS treated the group as active SHORAD and never managed it again.
+        StopTimer(groupname)
+        _group:SetProperty("SHORAD_ACTIVE",false)
         local text = string.format("Shot at SHORAD %s! Evading!", groupname)
         self:T(text)
         local m = MESSAGE:New(text,10,"SHORAD"):ToAllIf(self.debug)
@@ -121726,16 +121782,23 @@ do
     local targetcat = TargetCat or Object.Category.UNIT
     local targetgroup = TargetGroup
     local targetvec2 = nil
+    -- Unknown or dead targets crashed here before (nil:GetVec2()).
     if targetcat == Object.Category.UNIT then
-      targetvec2 = GROUP:FindByName(targetgroup):GetVec2()
+      local grp = GROUP:FindByName(targetgroup)
+      targetvec2 = grp and grp:GetVec2() or nil
     elseif targetcat == Object.Category.STATIC then
-      targetvec2 = STATIC:FindByName(targetgroup,false):GetVec2()
+      local static = STATIC:FindByName(targetgroup,false)
+      targetvec2 = static and static:GetVec2() or nil
     else
-      local samset = self.Samset
-      local sam = samset:GetRandom()
-      targetvec2 = sam:GetVec2()
+      local sam = self.Samset:GetRandom()
+      targetvec2 = sam and sam:GetVec2() or nil
     end
-    local targetzone = ZONE_RADIUS:New("Shorad",targetvec2,Radius)  -- create a defense zone to check
+    if not targetvec2 then
+      self:T(self.lid.."WakeUpShorad - no position for target "..tostring(targetgroup))
+      return self
+    end
+    local targetzone = ZONE_RADIUS:New("Shorad",targetvec2,Radius or self.Radius,true)  -- create a defense zone to check, not registered in the database
+    ActiveTimer = ActiveTimer or self.ActiveTimer
     local groupset = self.Groupset --Core.Set#SET_GROUP
     local shoradset = groupset:GetAliveSet() --#table
     
@@ -121758,8 +121821,10 @@ do
           end
           if allow == true then
             if TargetedShot and ammo then
-              local targetskill = _group:GetUnit(1):GetSkill()
-              if targetskill == "Random" then
+              -- unit #1 can be dead (crash), skill can be unknown (crash on SEAD.TargetSkill[nil])
+              local unit = _group:GetFirstUnitAlive()
+              local targetskill = unit and unit:GetSkill() or "Random"
+              if targetskill == "Random" or SEAD.TargetSkill[targetskill] == nil then
                 local skills = { "Average", "Good", "High", "Excellent" }
                 targetskill = skills[math.random(1,4)]
               end
@@ -121779,72 +121844,61 @@ do
     return self
   end
   
-  --- (Internal) Calculate hit zone of an AGM-88
+  --- (Internal) Calculate hit zone of an AGM-88, AGM-45 or AGM-154 fired without target data. Uses the same prediction as SEAD.
   -- @param #SHORAD self
   -- @param #table SEADWeapon DCS.Weapon object
   -- @param Core.Point#COORDINATE pos0 Position of the plane when it fired
   -- @param #number height Height when the missile was fired
   -- @param Wrapper.Group#GROUP SEADGroup Attacker group
-  -- @return #SHORAD self 
-  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup)
-    self:T("**** Calculating hit zone")
-    if SEADWeapon and SEADWeapon:isExist() then
-      --local pos = SEADWeapon:getPoint()
-      
+  -- @param #string SEADWeaponName (Optional) Weapon type name, defaults to AGM-88 data.
+  -- @return #SHORAD self
+  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName)
+    self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
+    if SEADWeapon and SEADWeapon:isExist() and pos0 and height then
+
       -- postion and height
       local position = SEADWeapon:getPosition()
       local mheight = height
       -- heading
-      local wph = math.atan2(position.x.z, position.x.x)      
+      local wph = math.atan2(position.x.z, position.x.x)
       if wph < 0 then
         wph=wph+2*math.pi
-      end   
-      wph=math.deg(wph)
-      
-      -- velocity
-      local wpndata = SEAD.HarmData["AGM_88"]
-      local mveloc = math.floor(wpndata[2] * 340.29)
-      local c1 = (2*mheight*9.81)/(mveloc^2)
-      local c2 = (mveloc^2) / 9.81
-      local Ropt = c2 * math.sqrt(c1+1) 
-      if height <= 5000 then
-        Ropt = Ropt * 0.72
-      elseif height <= 7500 then
-        Ropt = Ropt * 0.82  
-      elseif height <= 10000 then
-        Ropt = Ropt * 0.87
-      elseif height <= 12500 then
-        Ropt = Ropt * 0.98
       end
-      
-      -- look at a couple of zones across the trajectory
+      wph=math.deg(wph)
+
+      -- Predicted range, velocity and zone radius - shared with SEAD. Before: always AGM-88 data and no cap at the max range.
+      local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
+
+      -- look at a couple of zones across the trajectory, only ahead of the launch point
+      -- Before: the nearest SHORAD to a RANDOM point in the zone was taken, without checking that it is inside the zone at all,
+      -- i.e. a SHORAD 200km away could be "shot at". The same group could also be triggered up to three times.
+      local done = {}
       for n=1,3 do
-        local dist = Ropt - ((n-1)*20000)
-        local predpos= pos0:Translate(dist,wph)
+        local dist = Ropt - ((n-1)*zoneradius)
+        local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
         if predpos then
-    
-          local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),20000)
-          
+
           if self.debug then
-            predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%ddeg | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
+            local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
+            predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
             targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
-          end  
-          
-          local seadset = self.Groupset
-          local tgtcoord = targetzone:GetRandomPointVec2()
-          local tgtgrp = seadset:FindNearestGroupFromPointVec2(tgtcoord)
-          local _targetgroup = nil
-          local _targetgroupname = "none"
-          local _targetskill = "Random"
-          if tgtgrp and tgtgrp:IsAlive() then
-            _targetgroup = tgtgrp
-            _targetgroupname = tgtgrp:GetName() -- group name
-            _targetskill = tgtgrp:GetUnit(1):GetSkill()
-            self:T("*** Found Target = ".. _targetgroupname)
-            self:WakeUpShorad(_targetgroupname, self.Radius, self.ActiveTimer, Object.Category.UNIT,true)
+          end
+
+          -- nearest SHORAD (evades or wakes up) and nearest protected SAM (SHORADs around it wake up) inside the zone
+          for _,set in pairs({self.Groupset, self.Samset}) do
+            local tgtgrp = set:FindNearestGroupFromPointVec2(predpos)
+            if tgtgrp and tgtgrp:IsAlive() then
+              local name = tgtgrp:GetName()
+              local tcoord = tgtgrp:GetCoordinate()
+              if (not done[name]) and tcoord and tcoord:Get2DDistance(predpos) <= zoneradius then
+                done[name] = true
+                self:T("*** Found Target = ".. name)
+                self:WakeUpShorad(name, self.Radius, self.ActiveTimer, Object.Category.UNIT, true)
+              end
+            end
           end
         end
-      end     
+      end
     end
     return self
   end
@@ -121863,21 +121917,25 @@ do
     local maxdist = self.maxscootdist or 3000
     if Shorad and Shorad:IsAlive() then
       local NowCoord = Shorad:GetCoordinate()
+      if not (NowCoord and self.SkateZones) then return self end
+      -- Collect all zones in range and take the SkateNumber CLOSEST ones (as documented). Before, the first ones found in
+      -- (random) table order were taken, and the random pick was skewed (first and last zone half as likely).
       for _,_zone in pairs(self.SkateZones.Set) do
         local zone = _zone -- Core.Zone#ZONE_RADIUS
         local dist = NowCoord:Get2DDistance(zone:GetCoordinate())
         if dist >= mindist and dist <= maxdist then
-          possibleZones[#possibleZones+1] = zone
-          if #possibleZones == self.SkateNumber then break end
+          possibleZones[#possibleZones+1] = { zone = zone, dist = dist }
         end
       end
-      if #possibleZones > 0 and Shorad:GetVelocityKMH() < 2 then
-        local rand = math.floor(math.random(1,#possibleZones*1000)/1000+0.5)
-        if rand == 0 then rand = 1 end
+      table.sort(possibleZones, function(a,b) return a.dist < b.dist end)
+      local n = math.min(#possibleZones, self.SkateNumber or 3)
+      if n > 0 and Shorad:GetVelocityKMH() < 2 then
+        local rand = math.random(1,n)
         self:T(self.lid .. " ShootAndScoot to zone "..rand)
-        local ToCoordinate = possibleZones[rand]:GetCoordinate()
+        local tozone = possibleZones[rand].zone
+        local ToCoordinate = tozone:GetCoordinate()
         if self.scootrandomcoord then
-          ToCoordinate = possibleZones[rand]:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND,land.SurfaceType.ROAD})         
+          ToCoordinate = tozone:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND,land.SurfaceType.ROAD})
         end
         local formation = self.scootformation or "Cone"
         Shorad:RouteGroundTo(ToCoordinate,20,formation,1)
@@ -121912,15 +121970,18 @@ do
       --
       if (self:_CheckHarms(ShootingWeaponName) or self:_CheckMavs(ShootingWeaponName)) and IsDetected then
         -- get target data
-        local targetdata = EventData.Weapon:getTarget() -- Identify target
-        -- Is there target data?
-        if not targetdata or self.debug then 
-          if string.find(ShootingWeaponName,"AGM_88",1,true) then
-            self:T("**** Tracking AGM-88 with no target data.")
-            local pos0 = EventData.IniUnit:GetCoordinate()
-            local fheight = EventData.IniUnit:GetHeight()
-            self:__CalculateHitZone(20,ShootingWeapon,pos0,fheight,EventData.IniGroup)
-          end  
+        local targetdata = ShootingWeapon and ShootingWeapon:getTarget() or nil -- Identify target
+        -- AGM-88, AGM-45 or AGM-154 without target data (e.g. range known mode): predict the hit zone, like SEAD.
+        -- Before: AGM-88 only, and debug mode also took this path for ALL shots and returned, i.e. the normal path never ran.
+        local ishitzone = string.find(ShootingWeaponName,"AGM_88",1,true) or string.find(ShootingWeaponName,"AGM_45",1,true)
+                          or string.find(ShootingWeaponName,"AGM_154",1,true)
+        if (not targetdata or self.debug) and ishitzone and EventData.IniUnit then
+          self:T("**** Tracking "..ShootingWeaponName.." with no target data.")
+          local pos0 = EventData.IniUnit:GetCoordinate()
+          local fheight = EventData.IniUnit:GetHeight()
+          self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName)
+        end
+        if not targetdata then
           return self
         end
         
@@ -121931,17 +121992,18 @@ do
         if targetcat == Object.Category.UNIT then -- UNIT
           targetunit = UNIT:Find(targetdata)
         elseif targetcat == Object.Category.STATIC then  -- STATIC
+          -- Static target (e.g. a static radar of a SAM site): take the nearest SAM or SHORAD group, but only if it is close.
+          -- Before, any static anywhere on the map (bunker, building) made the nearest SAM/SHORAD the target, regardless of distance.
           local tgtcoord = COORDINATE:NewFromVec3(targetdata:getPoint())
           local sam = self.Samset:FindNearestGroupFromPointVec2(tgtcoord)
           local shorad = self.Groupset:FindNearestGroupFromPointVec2(tgtcoord)
+          local samDistance = sam and sam:GetCoordinate() and tgtcoord:Get2DDistance(sam:GetCoordinate()) or math.huge
+          local shoradDistance = shorad and shorad:GetCoordinate() and tgtcoord:Get2DDistance(shorad:GetCoordinate()) or math.huge
+          local maxdist = self.StaticTargetRadius or 3000
 
-          targetunit = shorad or sam
-          if sam and shorad then
-            local samDistance = tgtcoord:Get2DDistance(sam:GetCoordinate())
-            local shoradDistance = tgtcoord:Get2DDistance(shorad:GetCoordinate())
-            if samDistance < shoradDistance then
-              targetunit = sam
-            end
+          targetunit = nil
+          if samDistance <= maxdist or shoradDistance <= maxdist then
+            targetunit = (samDistance < shoradDistance) and sam or shorad
           end
           if targetunit then
             targetcat = Object.Category.UNIT
@@ -124425,7 +124487,7 @@ end
 --
 -- ===
 -- 
--- **AUOTLASE** - Autolase targets in the field.
+-- **AUTOLASE** - Autolase targets in the field.
 -- 
 -- ===
 --
@@ -124491,13 +124553,26 @@ end
 --            autolaser:SetNotifyPilots(true) -- defaults to true, also shown if debug == true
 --            -- Note - message are shown to pilots in the #SET_CLIENT only if using the pilotset option, else to the coalition.
 --
+-- # 3 How it works
+--
+-- * Every `MonitorFrequency` seconds (30) the Recce detections (INTEL) are updated. Ground groups within lasing distance and with at least
+--   the minimum threat level are sorted by threat; their units are sorted by threat, radar and optical tracker units first.
+-- * The lasing unit of a Recce group is its first alive unit. Each Recce lases up to `maxlasing` (4) targets at once
+--   (@{#AUTOLASE.SetMaxLasingTargets}()), each unit is lased by one Recce only.
+-- * A target can be lased if it is in line of sight and within `LaseDistance` (5000m ground distance; for airborne Recces the
+--   corresponding slant range), and has none of the blacklisted attributes.
+-- * A spot ends when the target is destroyed, the Recce is killed, the target is out of sight/range (`TargetLost`) or after
+--   `LaseDuration` (300s, `LaserTimeout`). With cooldown on (default, 60s), a laser timeout ends **all** spots of that Recce and
+--   it does not lase again until the cooldown is over. Losing sight does not start a cooldown.
+-- * Statics detected by INTEL are reported, but not lased.
+-- * `Cancel()` switches all lasers off, removes the menus and stops the monitoring.
 --
 -- ### Author: **applevangelist**
 -- @module Functional.Autolase
 -- @image Designation.JPG
 --
 -- Date: 24 Oct 2021
--- Last Update: Mar 2025
+-- Last Update: Dec 2026
 --
 --- Class AUTOLASE
 -- @type AUTOLASE
@@ -124516,6 +124591,8 @@ end
 -- @field #table smokeoffset
 -- @field #boolean increasegroundawareness
 -- @field #number MonitorFrequency
+-- @field #boolean NoMenus If true, no F10 menus are created.
+-- @field #boolean cancelled Set by Cancel(), stops the monitoring loop.
 -- @extends Ops.Intel#INTEL
 
 ---
@@ -124548,7 +124625,7 @@ AUTOLASE = {
 
 --- AUTOLASE class version.
 -- @field #string version
-AUTOLASE.version = "0.1.31"
+AUTOLASE.version = "0.1.32"
 
 -------------------------------------------------------------------
 -- Begin Functional.Autolase.lua
@@ -124567,16 +124644,21 @@ function AUTOLASE:New(RecceSet, Coalition, Alias, PilotSet)
   -- Inherit everything from BASE class.
   local self=BASE:Inherit(self, BASE:New()) -- #AUTOLASE
   
+  -- Before, a number (e.g. coalition.side.BLUE, as in the doc example) was not stored here, so the alias always became "Lion",
+  -- and "Blue" (upper case) was rejected.
   if Coalition and type(Coalition)=="string" then
-    if Coalition=="blue" then
+    local coa = string.lower(Coalition)
+    if coa=="blue" then
       self.coalition=coalition.side.BLUE
-    elseif Coalition=="red" then
+    elseif coa=="red" then
       self.coalition=coalition.side.RED
-    elseif Coalition=="neutral" then
+    elseif coa=="neutral" then
       self.coalition=coalition.side.NEUTRAL
     else
       self:E("ERROR: Unknown coalition in AUTOLASE!")
     end
+  elseif type(Coalition)=="number" then
+    self.coalition=Coalition
   end
   
   -- Set alias.
@@ -124594,7 +124676,7 @@ function AUTOLASE:New(RecceSet, Coalition, Alias, PilotSet)
   end 
   
   -- inherit from INTEL
-  local self=BASE:Inherit(self, INTEL:New(RecceSet, Coalition, Alias)) -- #AUTOLASE
+  local self=BASE:Inherit(self, INTEL:New(RecceSet, self.coalition or Coalition, Alias)) -- #AUTOLASE
   
   self.RecceSet = RecceSet
   self.DetectVisual = true
@@ -124784,6 +124866,7 @@ end
 -- @param #AUTOLASE self
 -- @return #AUTOLASE self 
 function AUTOLASE:SetPilotMenu()
+  if self.NoMenus or self.cancelled then return self end -- NoMenus was only respected without a pilot set
   if self.usepilotset then
     local pilottable = self.pilotset:GetSetObjects() or {}
     local grouptable = {}
@@ -124811,10 +124894,8 @@ function AUTOLASE:SetPilotMenu()
              end -- threatlevel
          end -- threatmenu
           for _,_grp in pairs(self.RecceSet.Set) do
-            local grp = _grp -- Wrapper.Group#GROUP
-            local unit = grp:GetUnit(1)
-            --local name = grp:GetName()
-            if unit and unit:IsAlive() then
+            local unit = self:_GetRecceUnit(_grp) -- first alive unit, same as the lasing unit
+            if unit then
               local name = unit:GetName()
               local mname = string.gsub(name,".%d+.%d+$","")
               local code = self:GetLaserCode(name)
@@ -124946,7 +125027,7 @@ function AUTOLASE:SetUsingSRS(OnOff,Path,Frequency,Modulation,Label,Gender,Cultu
     -- set up SRS
     self.SRS = MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
     self.SRS:SetCoalition(self.coalition)
-    self.SRS:SetLabel(self.MenuName or self.Name)
+    self.SRS:SetLabel(self.Label or self.alias) -- was self.MenuName or self.Name, both nil in AUTOLASE, i.e. the Label parameter was ignored
     self.SRS:SetGender(self.Gender)
     self.SRS:SetCulture(self.Culture)
     self.SRS:SetPort(self.Port)
@@ -124974,7 +125055,7 @@ end
 
 --- (User) Function set max lasing targets
 -- @param #AUTOLASE self
--- @param #number Number Max number of targets to lase at once
+-- @param #number Number (Optional) Max number of targets to lase at once **per Recce**, defaults to 4.
 -- @return #AUTOLASE self 
 function AUTOLASE:SetMaxLasingTargets(Number)
   self.maxlasing = Number or 4
@@ -125058,11 +125139,12 @@ end
 --- (User) Function to set smoking of targets.
 -- @param #AUTOLASE self
 -- @param #boolean OnOff Switch smoking on or off
--- @param #number Color Smokecolor, e.g. SMOKECOLOR.Red
--- @return #AUTOLASE self 
+-- @param #number Color (Optional) Smokecolor, e.g. SMOKECOLOR.Red. Defaults to the current color (red initially).
+-- @return #AUTOLASE self
 function AUTOLASE:SetSmokeTargets(OnOff,Color)
   self.smoketargets = OnOff
-  self.smokecolor = Color or SMOKECOLOR.Red
+  -- was `Color or SMOKECOLOR.Red`: the F10 menu toggle reset a custom color to red
+  self.smokecolor = Color or self.smokecolor or SMOKECOLOR.Red
   local smktxt = OnOff == true and "on" or "off"
   local Message = "Smoking targets is now "..smktxt.."!"
   self:NotifyPilots(Message,10)
@@ -125076,6 +125158,14 @@ end
 function AUTOLASE:SetRoundingPrecsion(IDP)
   self.RoundingPrecision = IDP or 0
   return self
+end
+
+--- (User) Function to set rounding precision for BR distance output. Correctly spelled alias of @{#AUTOLASE.SetRoundingPrecsion}().
+-- @param #AUTOLASE self
+-- @param #number IDP (Optional) Rounding precision, defaults to zero.
+-- @return #AUTOLASE self
+function AUTOLASE:SetRoundingPrecision(IDP)
+  return self:SetRoundingPrecsion(IDP)
 end
 
 --- (User) Show the "Switch smoke target..." menu entry for pilots. On by default.
@@ -125123,104 +125213,120 @@ end
 -- @return #number LOS Line of sight in meters
 function AUTOLASE:GetLosFromUnit(Unit)
   local lasedistance = self.LaseDistance
-  local unitheight = Unit:GetHeight()
-  local coord = Unit:GetCoord()
+  local unitheight = Unit and Unit:GetHeight() -- nil if dead
+  local coord = Unit and Unit:GetCoord() -- cached COORDINATE, read only here
+  if not (unitheight and coord) then return lasedistance end
   local landheight = coord:GetLandHeight()
-  local asl = unitheight - landheight
-  if asl > 100 then
-    local absquare = lasedistance^2+asl^2
-    lasedistance = math.sqrt(absquare)
+  local agl = unitheight - landheight
+  if agl > 100 then
+    -- airborne recce: LaseDistance is the ground distance, allow the corresponding slant range
+    lasedistance = math.sqrt(lasedistance^2+agl^2)
   end
   return lasedistance
 end
 
---- (Internal) Function to check on lased targets.
+--- (Internal) Check if a Recce is in laser cooldown. Clears the cooldown when the cooldown time is over.
 -- @param #AUTOLASE self
--- @return #AUTOLASE self
+-- @param #string RecceName Unit name of the Recce.
+-- @return #boolean InCooldown
+function AUTOLASE:_IsCoolingDown(RecceName)
+  local data = self.RecceUnits[RecceName]
+  if not (self.forcecooldown and data and data.cooldown) then return false end
+  if timer.getAbsTime() - data.timestamp < self.cooldowntime then
+    return true
+  end
+  data.cooldown = false
+  return false
+end
+
+--- (Internal) Get the lasing unit of a Recce group: the first alive unit (before: unit #1, which crashed if unit #1 was dead).
+-- @param #AUTOLASE self
+-- @param Wrapper.Group#GROUP Recce
+-- @return Wrapper.Unit#UNIT Unit or nil
+function AUTOLASE:_GetRecceUnit(Recce)
+  if Recce and Recce:IsAlive() then
+    return Recce:GetFirstUnitAlive()
+  end
+  return nil
+end
+
+--- (Internal) Function to check on lased targets: registers new Recces, removes dead ones and ends laser spots
+-- (Recce dead, target destroyed, laser timeout/cooldown, target lost).
+-- @param #AUTOLASE self
+-- @return #number Number of spots still lasing.
 function AUTOLASE:CleanCurrentLasing()
   local lasingtable = self.CurrentLasing
   local newtable = {}
   local newreccecount = {}
   local lasing = 0
-  
-  for _ind,_entry in pairs(lasingtable) do
-    local entry = _entry -- #AUTOLASE.LaserSpot
-    if not newreccecount[entry.reccename] then
-      newreccecount[entry.reccename] = 0
-    end
-  end
-  
+  local Tnow = timer.getAbsTime()
+
+  -- register new Recce units
   for _,_recce in pairs (self.RecceSet:GetSetObjects()) do
-    local recce = _recce --Wrapper.Group#GROUP
-    if recce and recce:IsAlive() then
-      local unit = recce:GetUnit(1)
+    local unit = self:_GetRecceUnit(_recce)
+    if unit then
       local name = unit:GetName()
       if not self.RecceUnits[name] then
-        local isground = (unit and unit.IsGround) and unit:IsGround() or false
-        self.RecceUnits[name] = { name=name, unit=unit, cooldown = false, timestamp = timer.getAbsTime(), isground=isground }
+        local isground = (unit.IsGround and unit:IsGround()) or false
+        self.RecceUnits[name] = { name=name, unit=unit, cooldown = false, timestamp = Tnow, isground=isground, scantime = 0 }
       end
     end
   end
-  
-  for _ind,_entry in pairs(lasingtable) do
+
+  -- Pass 1: a timed-out spot puts its Recce into cooldown, which ends ALL spots of that Recce.
+  -- Before, the other spots then failed CanLase() (cooldown) in the same loop and were reported as "lost sight".
+  -- Also, losing sight no longer starts a cooldown - only a laser timeout does.
+  for _,_entry in pairs(lasingtable) do
     local entry = _entry -- #AUTOLASE.LaserSpot
-    local valid = 0
-    local reccedead = false
-    local unitdead = false
-    local lostsight = false
-    local timeout = false
-    local Tnow = timer.getAbsTime()
-    -- check recce dead
-    local recce = entry.lasingunit
-    if recce and recce:IsAlive() then
-      valid = valid + 1
-    else
-      reccedead = true
-      self:__RecceKIA(2,entry.reccename)
+    local data = self.RecceUnits[entry.reccename]
+    if data and (not data.cooldown) and Tnow - entry.timestamp >= self.LaseDuration then
+      data.cooldown = true
+      data.timestamp = Tnow
     end
-    -- check entry dead
+  end
+
+  -- Pass 2: check each spot
+  local kiareported = {}
+  for _,_entry in pairs(lasingtable) do
+    local entry = _entry -- #AUTOLASE.LaserSpot
+    local recce = entry.lasingunit
     local unit = entry.lasedunit
-    if unit and unit:IsAlive() == true then
-      valid = valid + 1
-    else
-      unitdead = true
+    local keep = false
+    if not (recce and recce:IsAlive()) then
+      -- one message per Recce, not one per lased target
+      if not kiareported[entry.reccename] then
+        kiareported[entry.reccename] = true
+        self:__RecceKIA(2,entry.reccename)
+      end
+    elseif not (unit and unit:IsAlive() == true) then
       if not self.deadunitnotes[entry.unitname] then
         self.deadunitnotes[entry.unitname] = true
         self:__TargetDestroyed(2,entry.unitname,entry.reccename)
       end
-    end
-    -- check entry out of sight
-    if not reccedead and not unitdead then
-      if self:CanLase(recce,unit) then
-        valid = valid + 1
-      else
-        lostsight = true
-        entry.laserspot:LaseOff()
-        self:__TargetLost(2,entry.unitname,entry.reccename)
-      end
-    end
-    -- check timed out
-    local timestamp = entry.timestamp
-    if Tnow - timestamp < self.LaseDuration and not lostsight then
-      valid = valid + 1
+    elseif Tnow - entry.timestamp >= self.LaseDuration or self:_IsCoolingDown(entry.reccename) then
+      self:__LaserTimeout(2,entry.unitname,entry.reccename)
+    elseif not self:CanLase(recce,unit,true) then
+      self:__TargetLost(2,entry.unitname,entry.reccename)
     else
-      timeout = true
-      entry.laserspot:LaseOff()
-      
-      self.RecceUnits[entry.reccename].cooldown = true
-      self.RecceUnits[entry.reccename].timestamp = timer.getAbsTime()
-      
-      if not lostsight then
-        self:__LaserTimeout(2,entry.unitname,entry.reccename)
-      end
+      keep = true
     end
-    if valid == 4 then
-     self.lasingindex = self.lasingindex + 1
-     newtable[self.lasingindex] = entry
-     newreccecount[entry.reccename] = newreccecount[entry.reccename] + 1
-     lasing = lasing + 1
+    if keep then
+      self.lasingindex = self.lasingindex + 1
+      newtable[self.lasingindex] = entry
+      newreccecount[entry.reccename] = (newreccecount[entry.reccename] or 0) + 1
+      lasing = lasing + 1
+    else
+      entry.laserspot:LaseOff() -- safe if already off; before, spots of dead Recces/targets were not switched off
     end
   end
+
+  -- forget dead Recce units (spawned replacements get new names)
+  for _name,_data in pairs(self.RecceUnits) do
+    if not (_data.unit and _data.unit:IsAlive()) then
+      self.RecceUnits[_name] = nil
+    end
+  end
+
   self.CurrentLasing = newtable
   self.targetsperrecce = newreccecount
   return lasing
@@ -125235,8 +125341,8 @@ function AUTOLASE:ShowStatus(Group,Unit)
   local report = REPORT:New("Autolase")
   local reccetable = self.RecceSet:GetSetObjects()
   for _,_recce in pairs(reccetable) do
-    if _recce and _recce:IsAlive() then
-      local unit = _recce:GetUnit(1)
+    local unit = self:_GetRecceUnit(_recce)
+    if unit then
       local name = unit:GetName()
       if string.find(name,"#") then
         name = string.match(name,"^(.*)#")
@@ -125276,8 +125382,11 @@ function AUTOLASE:ShowStatus(Group,Unit)
          locationstring = entry.coordinate:ToStringLLDDM(settings)
         elseif settings:IsA2G_BR() then
           -- attention this is the distance from the ASKING unit to target, not from RECCE to target!
-          local startcoordinate = Unit:GetCoord() or Group:GetCoord()
-          locationstring = entry.coordinate:ToStringBR(startcoordinate,settings,false,self.RoundingPrecision)
+          -- was `Unit:GetCoord() or ...` - crashed when called with a Group but no Unit
+          local startcoordinate = (Unit and Unit:IsAlive() and Unit:GetCoordinate()) or (Group and Group:GetCoordinate())
+          if startcoordinate then
+            locationstring = entry.coordinate:ToStringBR(startcoordinate,settings,false,self.RoundingPrecision)
+          end
         end
       end
     end
@@ -125310,11 +125419,16 @@ end
 function AUTOLASE:NotifyPilots(Message,Duration)
   if self.usepilotset then
     local pilotset = self.pilotset:GetSetObjects() --#table
+    local sent = {} -- one message per group (before: once per pilot, i.e. twice for a two-seater or a 2-ship group)
     for _,_pilot in pairs(pilotset) do
       local pilot = _pilot -- Wrapper.Unit#UNIT
       if pilot and pilot:IsAlive() then
        local Group = pilot:GetGroup()
-       local m = MESSAGE:New(Message,Duration,"Autolase"):ToGroup(Group)
+       local gname = Group and Group:GetName()
+       if gname and not sent[gname] then
+         sent[gname] = true
+         local m = MESSAGE:New(Message,Duration,"Autolase"):ToGroup(Group)
+       end
       end
     end
   elseif not self.debug then
@@ -125364,8 +125478,9 @@ end
 -- @param #AUTOLASE self
 -- @param Wrapper.Unit#UNIT Recce The Recce #UNIT
 -- @param Wrapper.Unit#UNIT Unit The lased #UNIT
+-- @param #boolean IgnoreCooldown (Optional) If true, check LOS, distance and blacklist only, not the laser cooldown.
 -- @return #boolean outcome True or false
-function AUTOLASE:CanLase(Recce,Unit)
+function AUTOLASE:CanLase(Recce,Unit,IgnoreCooldown)
   
   local function HasNoBlackListAttribute(Unit)
     local nogos = self.blacklistattributes or {}
@@ -125381,21 +125496,15 @@ function AUTOLASE:CanLase(Recce,Unit)
   end
 
   local canlase = false
-  -- cooldown?
-  if Recce and Recce:IsAlive() == true then
-    local name = Recce:GetName()
-    local cooldown = self.RecceUnits[name].cooldown and self.forcecooldown
-    if cooldown then
-      local Tdiff = timer.getAbsTime() - self.RecceUnits[name].timestamp
-      if Tdiff < self.cooldowntime then
-        return false
-      else
-        self.RecceUnits[name].cooldown = false
-      end
+  if Recce and Recce:IsAlive() == true and Unit and Unit:IsAlive() then
+    -- cooldown? (before: crashed for a Recce not registered in RecceUnits)
+    if (not IgnoreCooldown) and self:_IsCoolingDown(Recce:GetName()) then
+      return false
     end
-    -- calculate LOS
+    -- calculate LOS - cached coordinates (GetCoord), read only
     local reccecoord = Recce:GetCoord()
     local unitcoord = Unit:GetCoord()
+    if not (reccecoord and unitcoord) then return false end
     local islos = reccecoord:IsLOS(unitcoord,2.5)
     -- calculate distance
     local distance = math.floor(reccecoord:Get3DDistance(unitcoord))
@@ -125431,7 +125540,11 @@ function AUTOLASE:_Prescient()
         -- refresh?
         local TNow = timer.getAbsTime()
         -- check
-        if dist > 10 or needsinit==true or TNow - _data.timestamp > 29 then
+        -- Before: lastposition was never updated (after the first move > 10m every cycle scanned), and the refresh used
+        -- the laser cooldown timestamp. Now: own scan time, position updated after each scan.
+        if dist > 10 or needsinit==true or TNow - (_data.scantime or 0) > 29 then
+          _data.scantime = TNow
+          unit:SetProperty("lastposition",position)
           -- init scan objects
           local hasunits,hasstatics,_,Units,Statics = position:ScanObjects(self.LaseDistance,true,true,false)
           -- loop found units
@@ -125439,8 +125552,9 @@ function AUTOLASE:_Prescient()
             self:T(self.lid.."Checking possibly visible UNITs for Recce "..unit:GetName())
             for _,_target in pairs(Units) do -- Wrapper.Unit#UNIT object here
               local target = _target -- Wrapper.Unit#UNIT
-              if target and target:GetCoalition() ~= self.coalition then
-                if unit:IsLOS(target) and (not target:IsUnitDetected(unit))then
+              if target and target:IsAlive() and target:GetCoalition() ~= self.coalition then
+                -- was target:IsUnitDetected(unit), i.e. "does the TARGET see the Recce" - we want: does the Recce know the target already
+                if unit:IsLOS(target) and (not unit:IsUnitDetected(target)) then
                   unit:KnowUnit(target,true,true)
                 end
               end
@@ -125478,6 +125592,8 @@ end
 -- @return #AUTOLASE self
 function AUTOLASE:onbeforeMonitor(From, Event, To)
   self:T({From, Event, To})
+  -- stop the loop after Cancel (before, Monitor kept running and lasing after Cancel)
+  if self.cancelled then return false end
   if self.increasegroundawareness then
     self:_Prescient()
   end
@@ -125511,10 +125627,11 @@ function AUTOLASE:onafterMonitor(From, Event, To)
     local reccename = contact.recce or "none"
     local threat = contact.threatlevel or 0
     local reccegrp = UNIT:FindByName(reccename)
-    if reccegrp then
-      local reccecoord = reccegrp:GetCoord()
+    local reccecoord = reccegrp and reccegrp:IsAlive() and reccegrp:GetCoord() or nil -- cached, read only; nil (crash before) if the Recce died
+    -- statics are skipped: they have no units to lase (before: crash on STATIC:GetUnits())
+    if reccecoord and coord and grp and not contact.isStatic then
       local distance = math.floor(reccecoord:Get3DDistance(coord))
-      local text = string.format("%s of %s | Distance %d km | Threatlevel %d",contact.attribute, contact.groupname, math.floor(distance/1000), contact.threatlevel)
+      local text = string.format("%s of %s | Distance %d km | Threatlevel %d",tostring(contact.attribute), tostring(contact.groupname), math.floor(distance/1000), threat)
       report:Add(text)
       self:T(text)
       if self.debug then self:I(text) end
@@ -125606,16 +125723,19 @@ function AUTOLASE:onafterMonitor(From, Event, To)
         local code = self:GetLaserCode(reccename)
         local spot = SPOT:New(recce)
         spot:LaseOn(unit,code,self.LaseDuration)
-        local locationstring = unit:GetCoord():ToStringLLDDM()
+        -- Own COORDINATE for the stored data: GetCoord() returns the unit's cached object, which is updated by every later
+        -- GetCoord() call and changed by anyone using e.g. Translate(...,true) on LaserSpot.coordinate in OnAfterLasing.
+        local unitcoord = unit:GetCoordinate()
+        local locationstring = unitcoord:ToStringLLDDM()
         if _SETTINGS:IsA2G_MGRS() then
           local precision = _SETTINGS:GetMGRS_Accuracy()
           local settings = {}
           settings.MGRS_Accuracy = precision
-          locationstring = unit:GetCoord():ToStringMGRS(settings)
+          locationstring = unitcoord:ToStringMGRS(settings)
         elseif _SETTINGS:IsA2G_LL_DMS() then
-          locationstring = unit:GetCoord():ToStringLLDMS(_SETTINGS)
+          locationstring = unitcoord:ToStringLLDMS(_SETTINGS)
         elseif _SETTINGS:IsA2G_BR() then
-          locationstring = unit:GetCoord():ToStringBULLS(self.coalition,_SETTINGS)
+          locationstring = unitcoord:ToStringBULLS(self.coalition,_SETTINGS)
         end
   
         local laserspot = { -- #AUTOLASE.LaserSpot
@@ -125628,10 +125748,10 @@ function AUTOLASE:onafterMonitor(From, Event, To)
           unitname = unitname,
           reccename = reccename,
           unittype = unit:GetTypeName(),
-          coordinate = unit:GetCoord(),
+          coordinate = unitcoord,
           }
        if self.smoketargets then
-          local coord = unit:GetCoordinate()
+          local coord = unit:GetCoordinate() -- own object, Translate below overwrites it
           if self.smokeoffset then
             coord:Translate(self.smokeoffset.Distance,self.smokeoffset.Angle,true,true)
           end
@@ -125645,7 +125765,7 @@ function AUTOLASE:onafterMonitor(From, Event, To)
     end
   end
   
-  local nextloop = -self.MonitorFrequency or -30
+  local nextloop = -(self.MonitorFrequency or 30) -- was `-self.MonitorFrequency or -30`, which errors on nil before `or`
   self:__Monitor(nextloop)
   return self
 end
@@ -125737,8 +125857,9 @@ function AUTOLASE:onbeforeLasing(From,Event,To,LaserSpot)
   self:T({From, Event, To, LaserSpot.unittype})
   if self.notifypilots or self.debug then
     local laserspot = LaserSpot -- #AUTOLASE.LaserSpot
-    local name = laserspot.reccename    if string.find(name,"#") then
-        name = string.match(name,"^(.*)#")
+    local name = laserspot.reccename
+    if string.find(name,"#") then
+      name = string.match(name,"^(.*)#")
     end
     local text = string.format("%s is lasing %s code %d\nat %s",name,laserspot.unittype,laserspot.lasercode,laserspot.location)
     self:NotifyPilots(text,self.reporttimeshort+5)
@@ -125754,6 +125875,20 @@ end
 -- @return #AUTOLASE self
 function AUTOLASE:onbeforeCancel(From,Event,To)
   self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+  -- Before, Cancel only stopped INTEL: Monitor kept running, lasers stayed on and the menus stayed.
+  self.cancelled = true
+  for _,_entry in pairs(self.CurrentLasing or {}) do
+    if _entry.laserspot then _entry.laserspot:LaseOff() end
+  end
+  self.CurrentLasing = {}
+  for _,_menu in pairs(self.playermenus or {}) do
+    _menu:Remove()
+  end
+  self.playermenus = {}
+  if self.Menu then
+    self.Menu:Remove()
+    self.Menu = nil
+  end
   self:__Stop(2)
   return self
 end
