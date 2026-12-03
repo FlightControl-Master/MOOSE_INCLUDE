@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-02T20:25:43+01:00-df02857483757c9c4aaa5b0d7cc6600d5eda0d8a ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-03T07:01:34+01:00-4d2918538ca7ea74cefad4e1a4d9750f4cedc786 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -12871,6 +12871,13 @@ for i,_point in pairs(points)do
 local point=_point
 points[i]=UTILS.Vec2Add(point,vec2)
 end
+if objectData.closed==true then
+local first=points[1]
+local last=points[#points]
+if first.x~=last.x or first.y~=last.y then
+table.insert(points,{x=first.x,y=first.y})
+end
+end
 self:I(string.format("Register PATHLINE: %s (Line drawing with %d points)",Name,#points))
 local Pathline=PATHLINE:NewFromVec2Array(Name,points)
 self:AddPathline(Name,Pathline)
@@ -23711,7 +23718,8 @@ PATHLINE.version="0.2.0"
 function PATHLINE:New(Name)
 local self=BASE:Inherit(self,BASE:New())
 self.name=Name or"Unknown Path"
-self.lid=string.format("PATHLINE %s | ",Name)
+self.lid=string.format("PATHLINE %s | ",self.name)
+self.points={}
 return self
 end
 function PATHLINE:NewFromVec2Array(Name,Vec2Array)
@@ -23758,7 +23766,7 @@ return self.points
 end
 function PATHLINE:GetPoints3D()
 local vecs={}
-for _,_point in pairs(self.points)do
+for _,_point in ipairs(self.points)do
 local point=_point
 table.insert(vecs,point.vec3)
 end
@@ -23766,7 +23774,7 @@ return vecs
 end
 function PATHLINE:GetPoints2D()
 local vecs={}
-for _,_point in pairs(self.points)do
+for _,_point in ipairs(self.points)do
 local point=_point
 table.insert(vecs,point.vec2)
 end
@@ -23774,7 +23782,7 @@ return vecs
 end
 function PATHLINE:GetCoordinates()
 local vecs={}
-for _,_point in pairs(self.points)do
+for _,_point in ipairs(self.points)do
 local point=_point
 local coord=COORDINATE:NewFromVec3(point.vec3)
 table.insert(vecs,coord)
@@ -23821,11 +23829,12 @@ end
 return l
 end
 function PATHLINE:MarkPoints(Switch)
-for i,_point in pairs(self.points)do
+for i,_point in ipairs(self.points)do
 local point=_point
 if Switch==false then
 if point.markerID then
 UTILS.RemoveMark(point.markerID)
+point.markerID=nil
 end
 else
 if point.markerID then
@@ -23833,7 +23842,7 @@ UTILS.RemoveMark(point.markerID)
 end
 point.markerID=UTILS.GetMarkID()
 local text=string.format("Pathline %s: Point #%d\nSurface Type=%d\nHeight=%.1f m\nDepth=%.1f m",self.name,i,point.surfaceType,point.landHeight,point.depth)
-trigger.action.markToAll(point.markerID,text,point.vec3,"")
+trigger.action.markToAll(point.markerID,text,point.vec3,false,"")
 end
 end
 return self
@@ -23843,6 +23852,7 @@ Recipient=Recipient or-1
 Color=Color or{1,0,0,1.0}
 LineType=LineType or 1
 local ReadOnly=false
+self:UnDrawLine()
 local np=#self.points
 for i=1,np-1 do
 local p1=self.points[i]
@@ -23853,11 +23863,11 @@ end
 return self
 end
 function PATHLINE:UnDrawLine(Delay)
-local np=#self.points
-for _,_point in pairs(self.points)do
+for _,_point in ipairs(self.points)do
 local p=_point
 if p.lineID then
 UTILS.RemoveMark(p.lineID,Delay)
+p.lineID=nil
 end
 end
 return self
