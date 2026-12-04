@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-04T16:24:42+01:00-a13ad8154e45b417a58faaee6aa54fd6f4f26c70 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-04T16:26:18+01:00-35626afdef5ab0301671fb4469d2932caa05a30d ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -19431,7 +19431,7 @@ function ZONE_RADIUS:Scan( ObjectCategories, UnitCategories, UseZoneCenterSnapsh
         self.ScanData.Scenery[SceneryType] = self.ScanData.Scenery[SceneryType] or {}
         self.ScanData.Scenery[SceneryType][SceneryName] = SCENERY:Register( tostring(SceneryName), ZoneObject)
         table.insert(self.ScanData.SceneryTable,self.ScanData.Scenery[SceneryType][SceneryName] )
-        --self:T( { SCENERY =  self.ScanData.Scenery[SceneryType][SceneryName] } )
+        --BASE:I( { SCENERY =  self.ScanData.Scenery[SceneryType][SceneryName] } )
       end
 
     end
@@ -19613,12 +19613,27 @@ end
 
 --- Get set of scanned scenery objects
 -- @param #ZONE_RADIUS self
+-- @param #boolean HasKey If true, the zone has a property name "Skey" which "Value" part will be searched in the Scenery type name.
 -- @return #table Table of Wrapper.Scenery#SCENERY scenery objects.
-function ZONE_RADIUS:GetScannedSetScenery()
+function ZONE_RADIUS:GetScannedSetScenery(HasKey)
   local scenery = SET_SCENERY:New()
   local objects = self:GetScannedSceneryObjects()
-  for _,_obj in pairs (objects) do
-    scenery:AddScenery(_obj)
+  local skey = self:GetProperty("SKey")
+  
+  if HasKey ~= true then
+    for _,_obj in pairs (objects) do
+      scenery:AddScenery(_obj)
+    end
+  elseif skey ~= nil then    
+    for _,_obj in pairs (objects) do
+      local tname = _obj:GetTypeName() or "none"
+      tname = string.lower(tname)
+      skey = string.lower(skey)      
+      if string.find(tname,skey,1,true) then
+        --BASE:I("Add to SET: "..tname.." (key="..skey..")")
+        scenery:AddScenery(_obj)
+      end
+    end
   end
   return scenery
 end
@@ -33064,18 +33079,19 @@ do -- SET_SCENERY
     
     return self
   end
-  
+ 
   --- Creates a new SET_SCENERY object. Scenery is **not** auto-registered in the Moose database, there are too many objects on each map. Hence we need to find them first. For this we scan the zone. 
   -- @param #SET_SCENERY self
   -- @param Core.Zone#ZONE Zone The zone to be scanned. Can be a ZONE_RADIUS (round) or a ZONE_POLYGON (e.g. Quad-Point)
+  -- @param #boolean HasKey If true, the zone has a property name "SKey" which "Value" part will be searched in the Scenery type name.
   -- @return #SET_SCENERY
-  function SET_SCENERY:NewFromZone(Zone)
+  function SET_SCENERY:NewFromZone(Zone,HasKey)
     local zone = Zone -- Core.Zone#ZONE_RADIUS
     if type(Zone) == "string" then
       zone = ZONE:FindByName(Zone)
     end
     zone:Scan({Object.Category.SCENERY})
-    return zone:GetScannedSetScenery()
+    return zone:GetScannedSetScenery(HasKey)
   end
   
   --- Add SCENERY(s) to SET_SCENERY.
@@ -68750,7 +68766,7 @@ end
 --- [INTERNAL] Update data 
 -- @param Wrapper.Scenery#SCENERY Scenery The object to update.
 function SCENERY._UpdateFromDCSObject(Scenery)
-  env.info("APPLE _UpdateFromDCSObject "..tostring(Scenery.SceneryName))
+  --env.info("APPLE _UpdateFromDCSObject "..tostring(Scenery.SceneryName))
   local self=Scenery
   if self.Vec2 == nil and self.SceneryObject ~= nil then
     self.Vec3 = self.SceneryObject:getPoint()
@@ -68760,7 +68776,7 @@ function SCENERY._UpdateFromDCSObject(Scenery)
     end
   end
   if not self.Life0 or self.Life0 == 1 then 
-    if self.SceneryObject and self.SceneryObject.getLife() then
+    if self.SceneryObject and self.SceneryObject.getLife then
       self.Life = self.SceneryObject:getLife() or 1
       self.Life0 = self.Life
     end
@@ -68864,8 +68880,8 @@ end
 function SCENERY:GetLife()
   local life = 1
   if self.SceneryObject and self.SceneryObject.getLife then
-    life = self.SceneryObject:getLife()
-    if life > self.Life0 then
+    life = self.SceneryObject:getLife() or 0
+    if life > (self.Life0 or 1) then
       self.Life0 = math.floor(life * 1.2)
     end
   elseif self.Life then
@@ -68928,52 +68944,72 @@ end
 -- to find the correct object.
 --@param #SCENERY self
 --@param #string Name The name/id of the scenery object as taken from the ME. Ex. '595785449'.
---@param Core.Point#COORDINATE Coordinate Where to find the scenery object.
---@param #number Radius (optional) Search radius around coordinate, defaults to 100.
+--@param Core.Point#COORDINATE Coordinate (optional) Where to find the scenery object. If given, a circle with Radius around it is scanned.
+--@param #number Radius (optional) Search radius around coordinate, defaults to 100. Not used when only a Zone is given.
 --@param #string Role (optional) The role if set on the zone object.
---@param Core.Zone#ZONE_POLYGON Zone (optional) The Zone where the scenery is located.
+--@param Core.Zone#ZONE_RADIUS Zone (optional) The Zone where the scenery is located (ZONE_RADIUS or ZONE_POLYGON). If no Coordinate is given, the zone itself is scanned.
+-- If the Zone has a property called "SKey", its value is searched (case-insensitive) in the scenery type names, but only if no object matches the Name exactly.
+-- If several objects match the key, the one closest to the scan center is returned.
 --@return #SCENERY Scenery Object or `nil` if it cannot be found.
 function SCENERY:FindByName(Name, Coordinate, Radius, Role, Zone)
   
   --BASE:I("Coordinate x = "..Coordinate.x .. " y = "..Coordinate.y.." z = "..Coordinate.z)
   
-  local findme = self:_FindByName(Name)
+  local findme = SCENERY._FindByName(nil,Name)
   if findme and findme:GetDCSObject() then return findme end
   
   local radius = Radius or 100
   local name = Name or "unknown"
-  local scenery = nil
-  
+  local scenery = nil -- Wrapper.Scenery#SCENERY
+
   ---
-  -- @param Core.Point#COORDINATE coordinate
-  -- @param #number radius
-  -- @param #string name
-  local function SceneryScan(scoordinate, sradius, sname)
-    if scoordinate ~= nil then
-      local Vec2 = scoordinate:GetVec2()
-      local scanzone = ZONE_RADIUS:New("Zone-"..sname,Vec2,sradius)
-      scanzone:Scan({Object.Category.SCENERY})
-      local scanned = scanzone:GetScannedSceneryObjects()
-      local rscenery = nil -- Wrapper.Scenery#SCENERY
-      for _,_scenery in pairs(scanned) do
-        local scenery = _scenery -- Wrapper.Scenery#SCENERY
-        --BASE:I({tostring(scenery.SceneryName),tostring(sname)})
-        if tostring(scenery.SceneryName) == tostring(sname) then
-          rscenery = scenery
-          if Role then rscenery:SetProperty("ROLE",Role) end
-          break
+  -- Pick the matching object from a scan result.
+  -- 1st pass: exact name/ID match. 2nd pass (only if no exact match and a key is given): object whose type name contains the key (case-insensitive, plain text);
+  -- if several objects match, the one closest to the center wins.
+  -- @param #table scanned Table of Wrapper.Scenery#SCENERY objects.
+  -- @param #string sname Name/ID to match exactly.
+  -- @param #string skey (Optional) Keyword to search in the type name.
+  -- @param DCS#Vec2 center (Optional) Center of the scan, used to pick the closest keyword match.
+  -- @return Wrapper.Scenery#SCENERY Matching object or nil.
+  local function MatchScenery(scanned, sname, skey, center)
+    if not scanned then return nil end
+    for _,_scenery in pairs(scanned) do
+      if tostring(_scenery.SceneryName) == tostring(sname) then
+        return _scenery
+      end
+    end
+    if skey == nil then return nil end
+    local key = string.lower(tostring(skey))
+    local best, bestdist = nil, math.huge
+    for _,_scenery in pairs(scanned) do
+      local tname = _scenery:GetTypeName()
+      --BASE:I({tostring(_scenery.SceneryName),tostring(sname),tostring(tname),tostring(skey)})
+      if tname and string.find(string.lower(tname), key, 1, true) then
+        local dist = UTILS.VecDist2D(center, _scenery:GetVec2())
+        if best == nil or dist < bestdist then
+          best, bestdist = _scenery, dist
         end
       end
-      return rscenery
     end
-    return nil
+    return best
   end
-  
+
   if Coordinate then
-    scenery = SceneryScan(Coordinate, radius, name)
+    -- Scan a circle around the coordinate. The zone (if given) only provides the keyword.
+    local Vec2 = Coordinate:GetVec2()
+    local skey = Zone and Zone:GetProperty("SKey") or nil
+    local scanzone = ZONE_RADIUS:New("Zone-"..name, Vec2, radius)
+    scanzone:Scan({Object.Category.SCENERY})
+    scenery = MatchScenery(scanzone:GetScannedSceneryObjects(), name, skey, Vec2)
+  elseif Zone then
+    -- Scan the zone itself (needs to be a ZONE_RADIUS or ZONE_POLYGON). Radius is not used here.
+    Zone:Scan({Object.Category.SCENERY})
+    scenery = MatchScenery(Zone:GetScannedSceneryObjects(), name, Zone:GetProperty("SKey"), Zone:GetVec2())
   end
-    
-  return scenery  
+
+  if scenery and Role then scenery:SetProperty("ROLE", Role) end
+
+  return scenery
 end
 
 --- Find a SCENERY object that was previously registered(!) by it's ID.
@@ -69012,7 +69048,7 @@ function SCENERY:FindByNameInZone(Name, Zone, Radius)
     Zone = ZONE:FindByName(Zone)
   end
   local coordinate = Zone:GetCoordinate():SetAlt()
-  return self:FindByName(Name,coordinate,Radius,Zone:GetProperty("ROLE"),Zone)
+  return SCENERY.FindByName(nil,Name,coordinate,Radius,Zone:GetProperty("ROLE"),Zone)
 end
 
 --- Find a SCENERY object from its zone name. Since SCENERY isn't registered in the Moose database (just too many objects per map), we need to do a scan first
@@ -69028,18 +69064,24 @@ function SCENERY:FindByZoneName( ZoneName )
   if type(ZoneName) == "string" then
     zone = ZONE:FindByName(ZoneName)  -- Core.Zone#ZONE_POLYGON
   end
-
+  
+  local ZName = zone:GetName()
+  
   local _id = zone:GetProperty('OBJECT ID')
 
   --BASE:I("Object ID ".._id)
 
   if not _id then
     -- this zone has no object ID
-    BASE:E("**** Zone without object ID: "..ZoneName.." | Type: "..tostring(zone.ClassName))
+    BASE:E("**** Zone without object ID: "..ZName.." | Type: "..tostring(zone.ClassName))
     if string.find(zone.ClassName,"POLYGON") then
+      if zone:GetProperty("SKey") then
+        -- Zone has a keyword: scan the polygon and pick the object by type name
+        return SCENERY.FindByName(nil, nil, nil, nil, zone:GetProperty("ROLE"), zone)
+      end
       zone:Scan({Object.Category.SCENERY})
       local scanned = zone:GetScannedSceneryObjects()
-      for _,_scenery in (scanned) do
+      for _,_scenery in pairs(scanned) do
         local scenery = _scenery -- Wrapper.Scenery#SCENERY
         --if scenery:IsAlive() then
           local role = zone:GetProperty("ROLE")
@@ -69051,12 +69093,12 @@ function SCENERY:FindByZoneName( ZoneName )
     else
       local coordinate = zone:GetCoordinate()
       coordinate:SetAlt()
-      return self:FindByName(_id, coordinate,nil,zone:GetProperty("ROLE"),zone)
+      return SCENERY.FindByName(nil,_id, coordinate,nil,zone:GetProperty("ROLE"),zone)
     end
   else
     local coordinate = zone:GetCoordinate()
     coordinate:SetAlt()
-    return self:FindByName(_id, coordinate,nil,zone:GetProperty("ROLE"),zone)
+    return SCENERY.FindByName(nil,_id, coordinate,nil,zone:GetProperty("ROLE"),zone)
   end
 end
 
@@ -69083,7 +69125,7 @@ function SCENERY:FindAllByZoneName( ZoneName )
       return nil
     end
   else
-    local obj = self:FindByName(_id, zone:GetCoordinate():SetAlt(),nil,zone:GetProperty("ROLE"), zone)
+    local obj = SCENERY.FindByName(nil,_id, zone:GetCoordinate():SetAlt(),nil,zone:GetProperty("ROLE"), zone)
     if obj then
       return {obj}
     else

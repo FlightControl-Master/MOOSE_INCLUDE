@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T16:24:42+01:00-a13ad8154e45b417a58faaee6aa54fd6f4f26c70 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T16:26:18+01:00-35626afdef5ab0301671fb4469d2932caa05a30d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -11035,11 +11035,23 @@ end
 function ZONE_RADIUS:GetScannedSceneryObjects()
 return self.ScanData.SceneryTable
 end
-function ZONE_RADIUS:GetScannedSetScenery()
+function ZONE_RADIUS:GetScannedSetScenery(HasKey)
 local scenery=SET_SCENERY:New()
 local objects=self:GetScannedSceneryObjects()
+local skey=self:GetProperty("SKey")
+if HasKey~=true then
 for _,_obj in pairs(objects)do
 scenery:AddScenery(_obj)
+end
+elseif skey~=nil then
+for _,_obj in pairs(objects)do
+local tname=_obj:GetTypeName()or"none"
+tname=string.lower(tname)
+skey=string.lower(skey)
+if string.find(tname,skey,1,true)then
+scenery:AddScenery(_obj)
+end
+end
 end
 return scenery
 end
@@ -17606,13 +17618,13 @@ self:AddSceneryByName(zonenames)
 end
 return self
 end
-function SET_SCENERY:NewFromZone(Zone)
+function SET_SCENERY:NewFromZone(Zone,HasKey)
 local zone=Zone
 if type(Zone)=="string"then
 zone=ZONE:FindByName(Zone)
 end
 zone:Scan({Object.Category.SCENERY})
-return zone:GetScannedSetScenery()
+return zone:GetScannedSetScenery(HasKey)
 end
 function SET_SCENERY:AddScenery(AddScenery)
 self:Add(AddScenery:GetName(),AddScenery)
@@ -34772,7 +34784,6 @@ _SCENERY[self.ID]=self
 return self
 end
 function SCENERY._UpdateFromDCSObject(Scenery)
-env.info("APPLE _UpdateFromDCSObject "..tostring(Scenery.SceneryName))
 local self=Scenery
 if self.Vec2==nil and self.SceneryObject~=nil then
 self.Vec3=self.SceneryObject:getPoint()
@@ -34782,7 +34793,7 @@ self.Vector=VECTOR:NewFromVec(self.Vec3)
 end
 end
 if not self.Life0 or self.Life0==1 then
-if self.SceneryObject and self.SceneryObject.getLife()then
+if self.SceneryObject and self.SceneryObject.getLife then
 self.Life=self.SceneryObject:getLife()or 1
 self.Life0=self.Life
 end
@@ -34831,8 +34842,8 @@ end
 function SCENERY:GetLife()
 local life=1
 if self.SceneryObject and self.SceneryObject.getLife then
-life=self.SceneryObject:getLife()
-if life>self.Life0 then
+life=self.SceneryObject:getLife()or 0
+if life>(self.Life0 or 1)then
 self.Life0=math.floor(life*1.2)
 end
 elseif self.Life then
@@ -34868,33 +34879,43 @@ function SCENERY:GetThreatLevel()
 return 0,"Scenery"
 end
 function SCENERY:FindByName(Name,Coordinate,Radius,Role,Zone)
-local findme=self:_FindByName(Name)
+local findme=SCENERY._FindByName(nil,Name)
 if findme and findme:GetDCSObject()then return findme end
 local radius=Radius or 100
 local name=Name or"unknown"
 local scenery=nil
-local function SceneryScan(scoordinate,sradius,sname)
-if scoordinate~=nil then
-local Vec2=scoordinate:GetVec2()
-local scanzone=ZONE_RADIUS:New("Zone-"..sname,Vec2,sradius)
-scanzone:Scan({Object.Category.SCENERY})
-local scanned=scanzone:GetScannedSceneryObjects()
-local rscenery=nil
+local function MatchScenery(scanned,sname,skey,center)
+if not scanned then return nil end
 for _,_scenery in pairs(scanned)do
-local scenery=_scenery
-if tostring(scenery.SceneryName)==tostring(sname)then
-rscenery=scenery
-if Role then rscenery:SetProperty("ROLE",Role)end
-break
+if tostring(_scenery.SceneryName)==tostring(sname)then
+return _scenery
 end
 end
-return rscenery
+if skey==nil then return nil end
+local key=string.lower(tostring(skey))
+local best,bestdist=nil,math.huge
+for _,_scenery in pairs(scanned)do
+local tname=_scenery:GetTypeName()
+if tname and string.find(string.lower(tname),key,1,true)then
+local dist=UTILS.VecDist2D(center,_scenery:GetVec2())
+if best==nil or dist<bestdist then
+best,bestdist=_scenery,dist
 end
-return nil
+end
+end
+return best
 end
 if Coordinate then
-scenery=SceneryScan(Coordinate,radius,name)
+local Vec2=Coordinate:GetVec2()
+local skey=Zone and Zone:GetProperty("SKey")or nil
+local scanzone=ZONE_RADIUS:New("Zone-"..name,Vec2,radius)
+scanzone:Scan({Object.Category.SCENERY})
+scenery=MatchScenery(scanzone:GetScannedSceneryObjects(),name,skey,Vec2)
+elseif Zone then
+Zone:Scan({Object.Category.SCENERY})
+scenery=MatchScenery(Zone:GetScannedSceneryObjects(),name,Zone:GetProperty("SKey"),Zone:GetVec2())
 end
+if scenery and Role then scenery:SetProperty("ROLE",Role)end
 return scenery
 end
 function SCENERY:FindByID(ID)
@@ -34916,20 +34937,24 @@ if type(Zone)=="string"then
 Zone=ZONE:FindByName(Zone)
 end
 local coordinate=Zone:GetCoordinate():SetAlt()
-return self:FindByName(Name,coordinate,Radius,Zone:GetProperty("ROLE"),Zone)
+return SCENERY.FindByName(nil,Name,coordinate,Radius,Zone:GetProperty("ROLE"),Zone)
 end
 function SCENERY:FindByZoneName(ZoneName)
 local zone=ZoneName
 if type(ZoneName)=="string"then
 zone=ZONE:FindByName(ZoneName)
 end
+local ZName=zone:GetName()
 local _id=zone:GetProperty('OBJECT ID')
 if not _id then
-BASE:E("**** Zone without object ID: "..ZoneName.." | Type: "..tostring(zone.ClassName))
+BASE:E("**** Zone without object ID: "..ZName.." | Type: "..tostring(zone.ClassName))
 if string.find(zone.ClassName,"POLYGON")then
+if zone:GetProperty("SKey")then
+return SCENERY.FindByName(nil,nil,nil,nil,zone:GetProperty("ROLE"),zone)
+end
 zone:Scan({Object.Category.SCENERY})
 local scanned=zone:GetScannedSceneryObjects()
-for _,_scenery in(scanned)do
+for _,_scenery in pairs(scanned)do
 local scenery=_scenery
 local role=zone:GetProperty("ROLE")
 if role then scenery:SetProperty("ROLE",role)end
@@ -34939,12 +34964,12 @@ return nil
 else
 local coordinate=zone:GetCoordinate()
 coordinate:SetAlt()
-return self:FindByName(_id,coordinate,nil,zone:GetProperty("ROLE"),zone)
+return SCENERY.FindByName(nil,_id,coordinate,nil,zone:GetProperty("ROLE"),zone)
 end
 else
 local coordinate=zone:GetCoordinate()
 coordinate:SetAlt()
-return self:FindByName(_id,coordinate,nil,zone:GetProperty("ROLE"),zone)
+return SCENERY.FindByName(nil,_id,coordinate,nil,zone:GetProperty("ROLE"),zone)
 end
 end
 function SCENERY:FindAllByZoneName(ZoneName)
@@ -34962,7 +34987,7 @@ else
 return nil
 end
 else
-local obj=self:FindByName(_id,zone:GetCoordinate():SetAlt(),nil,zone:GetProperty("ROLE"),zone)
+local obj=SCENERY.FindByName(nil,_id,zone:GetCoordinate():SetAlt(),nil,zone:GetProperty("ROLE"),zone)
 if obj then
 return{obj}
 else
