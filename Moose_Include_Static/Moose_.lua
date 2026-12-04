@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T12:28:12+01:00-73b2bfdaa0b3724be98913db3ca289d7443632f4 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T14:48:03+01:00-3e3e7d51af8652ff0ebb080fc47e0aa04db0b1f7 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -20190,7 +20190,7 @@ end
 end
 MESSAGE={
 ClassName="MESSAGE",
-MessageCategory=0,
+MessageCategory="",
 MessageID=0,
 }
 MESSAGE.Type={
@@ -20205,6 +20205,7 @@ local self=BASE:Inherit(self,BASE:New())
 self:F({Text,Duration,Category})
 self.MessageType=nil
 if Category and Category~=""then
+Category=tostring(Category)
 if Category:sub(-1)~="\n"then
 self.MessageCategory=Category..": "
 else
@@ -20219,7 +20220,7 @@ self.ClearScreen=ClearScreen
 end
 self.MessageDuration=Duration or 5
 self.MessageTime=timer.getTime()
-self.MessageText=Text:gsub("^\n","",1):gsub("\n$","",1)
+self.MessageText=self:_CleanText(Text)
 self.MessageSent=false
 self.MessageGroup=false
 self.MessageCoalition=false
@@ -20229,31 +20230,51 @@ function MESSAGE:NewType(MessageText,MessageType,ClearScreen)
 local self=BASE:Inherit(self,BASE:New())
 self:F({MessageText})
 self.MessageType=MessageType
+self.MessageCategory=""
 self.ClearScreen=false
 if ClearScreen~=nil then
 self.ClearScreen=ClearScreen
 end
 self.MessageTime=timer.getTime()
-self.MessageText=MessageText:gsub("^\n","",1):gsub("\n$","",1)
+self.MessageText=self:_CleanText(MessageText)
 return self
+end
+function MESSAGE:_CleanText(Text)
+if Text==nil then
+self:E("MESSAGE: No text given, using an empty text.")
+return""
+end
+return(tostring(Text):gsub("^\n","",1):gsub("\n+$",""))
 end
 function MESSAGE:Clear()
 self:F()
 self.ClearScreen=true
 return self
 end
+function MESSAGE:_GetDisplayText(Settings)
+if self.MessageType then
+Settings=Settings or _SETTINGS
+self.MessageDuration=Settings:GetMessageTime(self.MessageType)
+self.MessageCategory=""
+end
+if self.MessageDuration==0 then
+return nil
+end
+local Text=self.MessageCategory..self.MessageText
+self:T(Text.." / "..self.MessageDuration)
+return Text
+end
 function MESSAGE:ToClient(Client,Settings)
-self:F(Client)
 self:ToUnit(Client,Settings)
 return self
 end
 function MESSAGE:ToSet(Set,Settings)
-for _,_obj in pairs(Set:GetSetObjects()or{})do
-if _obj and _obj:IsAlive()then
-if _obj:IsInstanceOf("SET_GROUP")then
-self:ToGroup(_obj,Settings)
-elseif _obj:IsInstanceOf("SET_CLIENT")or _obj:IsInstanceOf("SET_UNIT")then
-self:ToUnit(_obj,Settings)
+if Set then
+for _,Object in pairs(Set:GetSetObjects())do
+if Object:IsInstanceOf("GROUP")then
+self:ToGroup(Object,Settings)
+elseif Object:IsInstanceOf("UNIT")then
+self:ToUnit(Object,Settings)
 end
 end
 end
@@ -20266,32 +20287,27 @@ end
 return self
 end
 function MESSAGE:ToGroup(Group,Settings)
-self:F(Group.GroupName)
 if Group and Group:IsAlive()then
-if self.MessageType then
-local Settings=Settings or(Group and _DATABASE:GetPlayerSettings(Group:GetPlayerName()))or _SETTINGS
-self.MessageDuration=Settings:GetMessageTime(self.MessageType)
-self.MessageCategory=""
+self:F(Group.GroupName)
+if self.MessageType and not Settings then
+Settings=_DATABASE:GetPlayerSettings(Group:GetPlayerName())
 end
-if self.MessageDuration~=0 then
-self:T(self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$","").." / "..self.MessageDuration)
-trigger.action.outTextForGroup(Group:GetID(),self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$",""),self.MessageDuration,self.ClearScreen)
+local Text=self:_GetDisplayText(Settings)
+if Text then
+trigger.action.outTextForGroup(Group:GetID(),Text,self.MessageDuration,self.ClearScreen)
 end
 end
 return self
 end
 function MESSAGE:ToUnit(Unit,Settings)
-self:F(Unit.IdentifiableName)
 if Unit and Unit:IsAlive()then
-if self.MessageType then
-local Settings=Settings or(Unit and _DATABASE:GetPlayerSettings(Unit:GetPlayerName()))or _SETTINGS
-self.MessageDuration=Settings:GetMessageTime(self.MessageType)
-self.MessageCategory=""
+self:F(Unit.IdentifiableName)
+if self.MessageType and not Settings then
+Settings=_DATABASE:GetPlayerSettings(Unit:GetPlayerName())
 end
-if self.MessageDuration~=0 then
-self:T(self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$","").." / "..self.MessageDuration)
-local ID=Unit:GetID()
-trigger.action.outTextForUnit(Unit:GetID(),self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$",""),self.MessageDuration,self.ClearScreen)
+local Text=self:_GetDisplayText(Settings)
+if Text then
+trigger.action.outTextForUnit(Unit:GetID(),Text,self.MessageDuration,self.ClearScreen)
 end
 end
 return self
@@ -20299,14 +20315,9 @@ end
 function MESSAGE:ToCountry(Country,Settings)
 self:F(Country)
 if Country then
-if self.MessageType then
-local Settings=Settings or _SETTINGS
-self.MessageDuration=Settings:GetMessageTime(self.MessageType)
-self.MessageCategory=""
-end
-if self.MessageDuration~=0 then
-self:T(self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$","").." / "..self.MessageDuration)
-trigger.action.outTextForCountry(Country,self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$",""),self.MessageDuration,self.ClearScreen)
+local Text=self:_GetDisplayText(Settings)
+if Text then
+trigger.action.outTextForCountry(Country,Text,self.MessageDuration,self.ClearScreen)
 end
 end
 return self
@@ -20318,36 +20329,31 @@ self:ToCountry(Country,Settings)
 end
 return self
 end
-function MESSAGE:ToBlue()
+function MESSAGE:ToBlue(Settings)
 self:F()
-self:ToCoalition(coalition.side.BLUE)
+self:ToCoalition(coalition.side.BLUE,Settings)
 return self
 end
-function MESSAGE:ToRed()
+function MESSAGE:ToRed(Settings)
 self:F()
-self:ToCoalition(coalition.side.RED)
+self:ToCoalition(coalition.side.RED,Settings)
 return self
 end
 function MESSAGE:ToCoalition(CoalitionSide,Settings)
 self:F(CoalitionSide)
-if self.MessageType then
-local Settings=Settings or _SETTINGS
-self.MessageDuration=Settings:GetMessageTime(self.MessageType)
-self.MessageCategory=""
-end
 if CoalitionSide then
-if self.MessageDuration~=0 then
-self:T(self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$","").." / "..self.MessageDuration)
-trigger.action.outTextForCoalition(CoalitionSide,self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$",""),self.MessageDuration,self.ClearScreen)
+local Text=self:_GetDisplayText(Settings)
+if Text then
+trigger.action.outTextForCoalition(CoalitionSide,Text,self.MessageDuration,self.ClearScreen)
 end
 end
 self.CoalitionSide=CoalitionSide
 return self
 end
-function MESSAGE:ToCoalitionIf(CoalitionSide,Condition)
+function MESSAGE:ToCoalitionIf(CoalitionSide,Condition,Settings)
 self:F(CoalitionSide)
-if Condition and Condition==true then
-self:ToCoalition(CoalitionSide)
+if Condition==true then
+self:ToCoalition(CoalitionSide,Settings)
 end
 return self
 end
@@ -20356,31 +20362,26 @@ self:F()
 if Delay and Delay>0 then
 self:ScheduleOnce(Delay,MESSAGE.ToAll,self,Settings,0)
 else
-if self.MessageType then
-local Settings=Settings or _SETTINGS
-self.MessageDuration=Settings:GetMessageTime(self.MessageType)
-self.MessageCategory=""
-end
-if self.MessageDuration~=0 then
-self:T(self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$","").." / "..self.MessageDuration)
-trigger.action.outText(self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$",""),self.MessageDuration,self.ClearScreen)
+local Text=self:_GetDisplayText(Settings)
+if Text then
+trigger.action.outText(Text,self.MessageDuration,self.ClearScreen)
 end
 end
 return self
 end
-function MESSAGE:ToAllIf(Condition)
-if Condition and Condition==true then
-self:ToAll()
+function MESSAGE:ToAllIf(Condition,Settings,Delay)
+if Condition==true then
+self:ToAll(Settings,Delay)
 end
 return self
 end
 function MESSAGE:ToLog()
-env.info(self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$",""))
+env.info(self.MessageCategory..self.MessageText)
 return self
 end
 function MESSAGE:ToLogIf(Condition)
-if Condition and Condition==true then
-env.info(self.MessageCategory..self.MessageText:gsub("\n$",""):gsub("\n$",""))
+if Condition==true then
+self:ToLog()
 end
 return self
 end
