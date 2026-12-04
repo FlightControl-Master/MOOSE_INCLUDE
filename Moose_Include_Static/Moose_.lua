@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T16:26:18+01:00-35626afdef5ab0301671fb4469d2932caa05a30d ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T17:24:39+01:00-323ac71231c83cd643c109be7b7bce62e39088d1 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -123993,7 +123993,7 @@ PLAYERRECCE={
 ClassName="PLAYERRECCE",
 verbose=true,
 lid=nil,
-version="0.1.26",
+version="0.1.27",
 ViewZone={},
 ViewZoneVisual={},
 ViewZoneLaser={},
@@ -124078,9 +124078,9 @@ function PLAYERRECCE:New(Name,Coalition,PlayerSet)
 local self=BASE:Inherit(self,FSM:New())
 self.Name=Name or"Blue FACA"
 self.Coalition=Coalition or coalition.side.BLUE
-self.CoalitionName=UTILS.GetCoalitionName(Coalition)
+self.CoalitionName=UTILS.GetCoalitionName(self.Coalition)
 self.PlayerSet=PlayerSet
-self.lid=string.format("PlayerForwardController %s %s | ",self.Name,self.version)
+self.lid=string.format("PLAYERRECCE %s %s | ",self.Name,self.version)
 self:SetLaserCodes({1688,1130,4785,6547,1465,4578})
 self.lasingtime=60
 self.minthreatlevel=0
@@ -124122,6 +124122,10 @@ if self.ClientMenus[EventData.IniPlayerName]then
 self.ClientMenus[EventData.IniPlayerName]:Remove()
 end
 self.ClientMenus[EventData.IniPlayerName]=nil
+local laser=self.LaserSpots[EventData.IniPlayerName]
+if laser and laser:IsLasing()then
+laser:LaseOff()
+end
 self.LaserSpots[EventData.IniPlayerName]=nil
 self.OnStation[EventData.IniPlayerName]=false
 self.LaserFOV[EventData.IniPlayerName]=nil
@@ -124140,7 +124144,6 @@ self.ClientMenus[EventData.IniPlayerName]=nil
 self.LaserSpots[EventData.IniPlayerName]=nil
 self.OnStation[EventData.IniPlayerName]=false
 self.LaserFOV[EventData.IniPlayerName]=nil
-self.UnitLaserCodes[EventData.IniPlayerName]=nil
 self.LaserTarget[EventData.IniPlayerName]=nil
 self.AutoLase[EventData.IniPlayerName]=false
 if self.ViewZone[EventData.IniPlayerName]then self.ViewZone[EventData.IniPlayerName]:UndrawZone()end
@@ -124345,7 +124348,7 @@ local targets=self.TargetCache:GetDataTable()
 local playername=client:GetPlayerName()
 for _,_target in pairs(targets)do
 local targetdata=_target.PlayerRecceDetected
-if targetdata.playername==playername then
+if targetdata and targetdata.playername==playername then
 finaltargets:Add(_target:GetName(),_target)
 end
 end
@@ -124492,14 +124495,16 @@ else
 laser=self.LaserSpots[playername]
 end
 if self.LaserTarget[playername]then
-local target=self.LaserTarget[playername]
-local oldtarget=target:GetObject()
-self:T("Targetstate: "..target:GetState())
+local oldtarget=self.LaserTarget[playername]
+local isalive=oldtarget:IsAlive()and true or false
+local life=isalive and(oldtarget:GetLife()or 0)or 0
+local life0=oldtarget:GetLife0()or 0
+local damage=(life0>0)and(1-life/life0)*100 or 100
 self:T("Laser State: "..tostring(laser:IsLasing()))
-if(not oldtarget)or targetset:IsNotInSet(oldtarget)or target:IsDead()or target:IsDestroyed()then
+if(not isalive)or targetset:IsNotInSet(oldtarget)or life<=1 then
 laser:LaseOff()
-self:T(self.lid.."Target Life Points: "..target:GetLife()or"none")
-if target:IsDead()or target:IsDestroyed()or target:GetDamage()>79 or target:GetLife()<=1 then
+self:T(self.lid.."Target Life Points: "..tostring(life))
+if(not isalive)or damage>79 or life<=1 then
 self:__Shack(-1,client,oldtarget)
 else
 self:__TargetLOSLost(-1,client,oldtarget)
@@ -124521,7 +124526,7 @@ laser:SetRelativeStartPosition(relativecam)
 local lasercode=self.UnitLaserCodes[playername]or laser.LaserCode or 1688
 local lasingtime=self.lasingtime or 60
 laser:LaseOn(target,lasercode,lasingtime)
-self.LaserTarget[playername]=TARGET:New(target)
+self.LaserTarget[playername]=target
 self:__TargetLasing(-1,client,target,lasercode,lasingtime)
 end
 return self
@@ -124553,7 +124558,7 @@ self:_BuildMenus(client)
 return self
 end
 function PLAYERRECCE:_SwitchSmoke(client,group,playername)
-self:T(self.lid.."_SwitchLasing")
+self:T(self.lid.."_SwitchSmoke")
 if not self.SmokeOwn[playername]then
 self.SmokeOwn[playername]=true
 MESSAGE:New("Smoke self is now ON",10,self.Name or"FACA"):ToClient(client)
@@ -124604,7 +124609,7 @@ else
 self.LaserFOV[playername].min=mind
 self.LaserFOV[playername].max=maxd
 end
-MESSAGE:New(string.format("Laser distance set to %d-%dm!",mindist,maxdist),10,"FACA"):ToClient(client)
+MESSAGE:New(string.format("Laser distance set to %d-%dm!",mind,maxd),10,self.Name or"FACA"):ToClient(client)
 if self.ClientMenus[playername]then
 self.ClientMenus[playername]:Remove()
 self.ClientMenus[playername]=nil
@@ -124620,8 +124625,11 @@ function PLAYERRECCE:_SmokeTargets(client,group,playername)
 self:T(self.lid.."_SmokeTargets")
 local cameraset=self:_GetTargetSet(client,true)
 local visualset=self:_GetTargetSet(client,false)
-if cameraset:CountAlive()>0 or visualset:CountAlive()>0 then
-self:__TargetsSmoked(-1,client,playername,cameraset)
+if visualset:CountAlive()==0 then
+visualset=cameraset
+end
+if visualset:CountAlive()>0 then
+self:__TargetsSmoked(-1,client,playername,visualset)
 else
 return self
 end
@@ -124723,9 +124731,12 @@ end
 function PLAYERRECCE:_ReportLaserTargets(client,group,playername)
 self:T(self.lid.."_ReportLaserTargets")
 local targetset,number=self:_GetTargetSet(client,true,true)
-if number>0 and self.AutoLase[playername]then
+local target=self.LaserTarget[playername]
+if not(target and target:IsAlive())then
+target=(number>0)and self:_GetHVTTarget(targetset)or nil
+end
+if target and self.AutoLase[playername]then
 local Settings=(client and _DATABASE:GetPlayerSettings(playername))or _SETTINGS
-local target=self:_GetHVTTarget(targetset)
 local ThreatLevel=target:GetThreatLevel()or 1
 local ThreatLevelText="high"
 if ThreatLevel>3 and ThreatLevel<8 then
@@ -124736,7 +124747,7 @@ end
 local ThreatGraph="["..string.rep("■",ThreatLevel)..string.rep("□",10-ThreatLevel).."]: "..ThreatLevel
 local report=REPORT:New("Lasing Report")
 report:Add(string.rep("-",15))
-report:Add("Target type: "..target:GetTypeName()or"unknown")
+report:Add("Target type: "..(target:GetTypeName()or"unknown"))
 report:Add("Threat Level: "..ThreatGraph.." ("..ThreatLevelText..")")
 if not self.ReferencePoint then
 report:Add("Location: "..client:GetCoordinate():ToStringBULLS(self.Coalition,Settings))
@@ -124746,7 +124757,7 @@ end
 else
 report:Add("Location: "..client:GetCoordinate():ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings))
 end
-report:Add("Laser Code: "..self.UnitLaserCodes[playername]or 1688)
+report:Add("Laser Code: "..tostring(self.UnitLaserCodes[playername]or 1688))
 report:Add(string.rep("-",15))
 local text=report:Text()
 self:__TargetReport(1,client,targetset,target,text)
@@ -124808,11 +124819,11 @@ local clientset=clients:GetSetObjects()
 if Client then clientset={Client}end
 for _,_client in pairs(clientset)do
 local client=_client
-if client and client:IsAlive()then
-local playername=client:GetPlayerName()
+local playername=client and client:IsAlive()and client:GetPlayerName()or nil
+if playername then
 self:T("Menu for "..playername)
 if not self.UnitLaserCodes[playername]then
-self:_SetClientLaserCode(nil,nil,playername,1688)
+self.UnitLaserCodes[playername]=1688
 end
 if self.SmokeOwn[playername]==nil then
 self.SmokeOwn[playername]=self.smokeownposition
@@ -124868,10 +124879,11 @@ if canlase then
 local lasecodemenu=MENU_GROUP:New(group,"Set Laser Code",self.ClientMenus[playername])
 local codemenu={}
 for _,_code in pairs(self.LaserCodes)do
+local codetext=tostring(_code)
 if _code==self.UnitLaserCodes[playername]then
-_code=tostring(_code).."(*)"
+codetext=codetext.."(*)"
 end
-codemenu[playername.._code]=MENU_GROUP_COMMAND:New(group,tostring(_code),lasecodemenu,self._SetClientLaserCode,self,client,group,playername,_code)
+codemenu[playername..tostring(_code)]=MENU_GROUP_COMMAND:New(group,codetext,lasecodemenu,self._SetClientLaserCode,self,client,group,playername,_code)
 end
 end
 end
@@ -124986,7 +124998,7 @@ end
 return self
 end
 function PLAYERRECCE:SetMenuName(Name)
-self:T(self.lid.."SetMenuName: "..Name)
+self:T(self.lid.."SetMenuName: "..tostring(Name))
 self.MenuName=Name
 return self
 end
@@ -125011,7 +125023,7 @@ self.smokeownposition=false
 return self
 end
 function PLAYERRECCE:EnableSmokeAverageTargetPosition()
-self:T(self.lid.."ENableSmokeOwnPosition")
+self:T(self.lid.."EnableSmokeAverageTargetPosition")
 self.smokeaveragetargetpos=true
 return self
 end
@@ -125031,6 +125043,7 @@ return text
 end
 function PLAYERRECCE:onafterStatus(From,Event,To)
 self:T({From,Event,To})
+if self:Is("Stopped")then return self end
 if not self.timestamp then
 self.timestamp=timer.getTime()
 else
@@ -125073,7 +125086,7 @@ if lzone then
 if self.ViewZoneLaser[playername]then
 self.ViewZoneLaser[playername]:UndrawZone()
 end
-if self.debug and tzone then
+if self.debug then
 self.ViewZoneLaser[playername]=lzone:DrawZone(self.Coalition,{0,1,0},nil,nil,nil,1)
 end
 end
@@ -125173,20 +125186,20 @@ return self
 end
 function PLAYERRECCE:onafterTargetDetected(From,Event,To,Targetsbyclock,Client,Playername)
 self:T({From,Event,To})
-local dunits="meters"
 local Settings=Client and _DATABASE:GetPlayerSettings(Playername)or _SETTINGS
 local clientcoord=Client:GetCoordinate()
 for i=1,12 do
 local targets=Targetsbyclock[i]
 local targetno=#targets
+local dunits="meters"
 if targetno==1 then
 local targetdistance=clientcoord:Get2DDistance(targets[1]:GetCoordinate())or 100
 local Threatlvl=targets[1]:GetThreatLevel()
 local ThreatTxt="Low"
 if Threatlvl>=7 then
-ThreatTxt="Medium"
-elseif Threatlvl>=3 then
 ThreatTxt="High"
+elseif Threatlvl>=3 then
+ThreatTxt="Medium"
 end
 if Settings:IsMetric()then
 targetdistance=UTILS.Round(targetdistance,-2)
@@ -125333,10 +125346,10 @@ for _,_client in pairs(self.AttackSet.Set)do
 local client=_client
 if client and client:IsAlive()then
 local Settings=client and _DATABASE:GetPlayerSettings(client:GetPlayerName())or _SETTINGS
+local coordtext=coord:ToStringA2G(client,Settings)
 if self.ReferencePoint then
 coordtext=coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
 end
-local coordtext=coord:ToStringA2G(client,Settings)
 local text=string.format("All stations, %s flared targets\nat %s!",callsign,coordtext)
 MESSAGE:New(text,15,self.Name or"FACA"):ToClient(client)
 end
@@ -125371,10 +125384,10 @@ for _,_client in pairs(self.AttackSet.Set)do
 local client=_client
 if client and client:IsAlive()then
 local Settings=client and _DATABASE:GetPlayerSettings(client:GetPlayerName())or _SETTINGS
+local coordtext=coord:ToStringA2G(client,Settings)
 if self.ReferencePoint then
 coordtext=coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
 end
-local coordtext=coord:ToStringA2G(client,Settings)
 local text=string.format("All stations, %s lasing %s\nat %s!\nCode %d, Duration %d plus seconds!",callsign,targettype,coordtext,Lasercode,Lasingtime)
 MESSAGE:New(text,15,self.Name or"FACA"):ToClient(client)
 end
@@ -125409,10 +125422,10 @@ for _,_client in pairs(self.AttackSet.Set)do
 local client=_client
 if client and client:IsAlive()then
 local Settings=client and _DATABASE:GetPlayerSettings(client:GetPlayerName())or _SETTINGS
+local coordtext=coord:ToStringA2G(client,Settings)
 if self.ReferencePoint then
 coordtext=coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
 end
-local coordtext=coord:ToStringA2G(client,Settings)
 local text=string.format("All stations, %s good hit on %s\nat %s!",callsign,targettype,coordtext)
 MESSAGE:New(text,15,self.Name or"FACA"):ToClient(client)
 end
@@ -125447,10 +125460,10 @@ for _,_client in pairs(self.AttackSet.Set)do
 local client=_client
 if client and client:IsAlive()then
 local Settings=client and _DATABASE:GetPlayerSettings(client:GetPlayerName())or _SETTINGS
+local coordtext=coord:ToStringA2G(client,Settings)
 if self.ReferencePoint then
 coordtext=coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
 end
-local coordtext=coord:ToStringA2G(client,Settings)
 local text=string.format("All stations, %s lost sight of %s\nat %s!",callsign,targettype,coordtext)
 MESSAGE:New(text,15,self.Name or"FACA"):ToClient(client)
 end
@@ -125505,6 +125518,16 @@ self:UnHandleEvent(EVENTS.Ejection)
 self:UnHandleEvent(EVENTS.Crash)
 self:UnHandleEvent(EVENTS.PilotDead)
 self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+for _playername,_laser in pairs(self.LaserSpots)do
+local laser=_laser
+if laser and laser:IsLasing()then laser:LaseOff()end
+end
+self.LaserSpots={}
+self.LaserTarget={}
+for _playername,_menu in pairs(self.ClientMenus)do
+if _menu then _menu:Remove()end
+end
+self.ClientMenus={}
 return self
 end
 SQUADRON={
@@ -126703,12 +126726,15 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Air"},
 }
-EASYGCICAP.version="0.1.39"
-function EASYGCICAP:New(Alias,AirbaseName,Coalition,EWRName)
+EASYGCICAP.version="0.1.40"
+function EASYGCICAP:New(Alias,AirbaseName,Coalition,EWRName,NoStart)
 local self=BASE:Inherit(self,FSM:New())
-self.alias=Alias or AirbaseName.." CAP Wing"
+self.alias=Alias or tostring(AirbaseName).." CAP Wing"
 self.lid=string.format("EASYGCICAP %s | ",self.alias)
-self.coalitionname=string.lower(Coalition)or"blue"
+if type(Coalition)=="number"then
+Coalition=Coalition==coalition.side.RED and"red"or"blue"
+end
+self.coalitionname=string.lower(Coalition or"blue")
 self.coalition=self.coalitionname=="blue"and coalition.side.BLUE or coalition.side.RED
 self.wings={}
 if type(EWRName)=="string"then EWRName={EWRName}end
@@ -126746,6 +126772,9 @@ self:AddTransition("Stopped","Start","Running")
 self:AddTransition("Stopped","Restart","Running")
 self:AddTransition("Running","Stop","Stopped")
 self:AddTransition("*","Status","*")
+if NoStart==true then
+return self
+end
 self:AddAirwing(self.airbasename,self.alias,self.CapZoneName)
 self:I(self.lid.."Created new instance (v"..self.version..")")
 self:__Start(math.random(6,12))
@@ -126883,7 +126912,7 @@ return self
 end
 function EASYGCICAP:SetDefaultNumberAlert5Standby(Airframes)
 self:T(self.lid.."SetDefaultNumberAlert5Standby")
-self.noalert5=math.abs(Airframes)or 2
+self.noalert5=math.abs(Airframes or 2)
 return self
 end
 function EASYGCICAP:SetDefaultEngageRange(Range)
@@ -126903,7 +126932,7 @@ self.DespawnAfterHolding=false
 return self
 end
 function EASYGCICAP:SetDefaultDespawnAfterHolding()
-self:T(self.lid.."SetDefaultDespawnAfterLanding")
+self:T(self.lid.."SetDefaultDespawnAfterHolding")
 self.DespawnAfterLanding=false
 self.DespawnAfterHolding=true
 return self
@@ -126937,12 +126966,8 @@ return self
 end
 function EASYGCICAP:_AddAirwing(Airbasename,Alias)
 self:T(self.lid.."_AddAirwing "..Airbasename)
-local function counttable(tbl)
-local count=0
-for _,_data in pairs(tbl)do
-count=count+1
-end
-return count
+local function countpoints(tbl)
+return self:_CountPoints(tbl,Airbasename)
 end
 local CapFormation=self.CapFormation
 local DespawnAfterLanding=self.DespawnAfterLanding
@@ -126958,8 +126983,8 @@ CAP_Wing:SetReportOff()
 CAP_Wing:SetMarker(false)
 CAP_Wing:SetAirbase(AIRBASE:FindByName(Airbasename))
 CAP_Wing:SetRespawnAfterDestroyed()
-local nCapPoints=counttable(self.ManagedCP)
-if nCapPoints>0 then
+local nCapPoints=countpoints(self.ManagedCP)
+if nCapPoints>0 and self.ClassName=="EASYGCICAP"then
 CAP_Wing:SetNumberCAP(nCapPoints,self.capgrouping)
 end
 CAP_Wing:SetCapCloseRaceTrack(true)
@@ -126972,14 +126997,10 @@ end
 if CapFormation then
 CAP_Wing:SetCAPFormation(CapFormation)
 end
-if#self.ManagedTK>0 then
-CAP_Wing:SetNumberTankerBoom(1)
-CAP_Wing:SetNumberTankerProbe(1)
-end
-if#self.ManagedEWR>0 then
+if countpoints(self.ManagedEWR)>0 then
 CAP_Wing:SetNumberAWACS(1)
 end
-if#self.ManagedREC>0 then
+if countpoints(self.ManagedREC)>0 then
 CAP_Wing:SetNumberRecon(1)
 end
 CAP_Wing:SetTakeoffType(self.defaulttakeofftype)
@@ -127072,7 +127093,7 @@ end
 return self
 end
 function EASYGCICAP:AddPatrolPointRecon(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
-self:T(self.lid.."AddPatrolPointRecon "..Coordinate:ToStringLLDDM())
+self:T(self.lid.."AddPatrolPointRecon")
 local EntryCAP={}
 EntryCAP.AirbaseName=AirbaseName
 EntryCAP.Coordinate=Coordinate
@@ -127082,12 +127103,12 @@ EntryCAP.Heading=Heading or 90
 EntryCAP.LegLength=LegLength or 15
 self.ManagedREC[#self.ManagedREC+1]=EntryCAP
 if self.debug then
-local mark=MARKER:New(Coordinate,self.lid.."Patrol Point Recon"):ToAll()
+local mark=MARKER:New(self:_GetPointCoordinate(Coordinate),self.lid.."Patrol Point Recon"):ToAll()
 end
 return self
 end
 function EASYGCICAP:AddPatrolPointTanker(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
-self:T(self.lid.."AddPatrolPointTanker "..Coordinate:ToStringLLDDM())
+self:T(self.lid.."AddPatrolPointTanker")
 local EntryCAP={}
 EntryCAP.AirbaseName=AirbaseName
 EntryCAP.Coordinate=Coordinate
@@ -127097,12 +127118,12 @@ EntryCAP.Heading=Heading or 90
 EntryCAP.LegLength=LegLength or 15
 self.ManagedTK[#self.ManagedTK+1]=EntryCAP
 if self.debug then
-local mark=MARKER:New(Coordinate,self.lid.."Patrol Point Tanker"):ToAll()
+local mark=MARKER:New(self:_GetPointCoordinate(Coordinate),self.lid.."Patrol Point Tanker"):ToAll()
 end
 return self
 end
 function EASYGCICAP:AddPatrolPointAwacs(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
-self:T(self.lid.."AddPatrolPointAwacs "..Coordinate:ToStringLLDDM())
+self:T(self.lid.."AddPatrolPointAwacs")
 local EntryCAP={}
 EntryCAP.AirbaseName=AirbaseName
 EntryCAP.Coordinate=Coordinate
@@ -127112,26 +127133,24 @@ EntryCAP.Heading=Heading or 90
 EntryCAP.LegLength=LegLength or 15
 self.ManagedEWR[#self.ManagedEWR+1]=EntryCAP
 if self.debug then
-local mark=MARKER:New(Coordinate,self.lid.."Patrol Point AWACS"):ToAll()
+local mark=MARKER:New(self:_GetPointCoordinate(Coordinate),self.lid.."Patrol Point AWACS"):ToAll()
 end
 return self
+end
+function EASYGCICAP:_GetPointCoordinate(Coordinate)
+if Coordinate and Coordinate.IsInstanceOf and Coordinate:IsInstanceOf("ZONE_BASE")then
+return Coordinate:GetCoordinate()
+end
+return Coordinate
 end
 function EASYGCICAP:_SetTankerPatrolPoints()
 self:T(self.lid.."_SetTankerPatrolPoints")
 for _,_data in pairs(self.ManagedTK)do
 local data=_data
-self:T("Airbasename = "..data.AirbaseName)
-if not self.wings[data.AirbaseName]then
-MESSAGE:New(self.lid.."You are trying to create a TANKER point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-return
+local Wing=self:_GetWingForPoint(data,"TANKER point")
+if Wing then
+Wing:AddPatrolPointTANKER(data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
 end
-local Wing=self.wings[data.AirbaseName][1]
-local Coordinate=data.Coordinate
-local Altitude=data.Altitude
-local Speed=data.Speed
-local Heading=data.Heading
-local LegLength=data.LegLength
-Wing:AddPatrolPointTANKER(Coordinate,Altitude,Speed,Heading,LegLength)
 end
 return self
 end
@@ -127139,18 +127158,10 @@ function EASYGCICAP:_SetAwacsPatrolPoints()
 self:T(self.lid.."_SetAwacsPatrolPoints")
 for _,_data in pairs(self.ManagedEWR)do
 local data=_data
-self:T("Airbasename = "..data.AirbaseName)
-if not self.wings[data.AirbaseName]then
-MESSAGE:New(self.lid.."You are trying to create an AWACS point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-return
+local Wing=self:_GetWingForPoint(data,"AWACS point")
+if Wing then
+Wing:AddPatrolPointAWACS(data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
 end
-local Wing=self.wings[data.AirbaseName][1]
-local Coordinate=data.Coordinate
-local Altitude=data.Altitude
-local Speed=data.Speed
-local Heading=data.Heading
-local LegLength=data.LegLength
-Wing:AddPatrolPointAWACS(Coordinate,Altitude,Speed,Heading,LegLength)
 end
 return self
 end
@@ -127158,22 +127169,9 @@ function EASYGCICAP:_SetCAPPatrolPoints()
 self:T(self.lid.."_SetCAPPatrolPoints")
 for _,_data in pairs(self.ManagedCP)do
 local data=_data
-self:T("Airbasename = "..data.AirbaseName)
-if not self.wings[data.AirbaseName]then
-MESSAGE:New(self.lid.."You are trying to create a CAP point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-return
-end
-local Wing=self.wings[data.AirbaseName][1]
-local Coordinate=data.Coordinate
-local Altitude=data.Altitude
-local Speed=data.Speed
-local Heading=data.Heading
-local LegLength=data.LegLength
-local Zone=_data.Zone
-if Zone then
-Wing:AddPatrolPointCAP(Zone,Altitude,Speed,Heading,LegLength)
-else
-Wing:AddPatrolPointCAP(Coordinate,Altitude,Speed,Heading,LegLength)
+local Wing=self:_GetWingForPoint(data,"CAP point")
+if Wing then
+Wing:AddPatrolPointCAP(data.Zone or data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
 end
 end
 return self
@@ -127182,20 +127180,30 @@ function EASYGCICAP:_SetReconPatrolPoints()
 self:T(self.lid.."_SetReconPatrolPoints")
 for _,_data in pairs(self.ManagedREC)do
 local data=_data
-self:T("Airbasename = "..data.AirbaseName)
-if not self.wings[data.AirbaseName]then
-MESSAGE:New(self.lid.."You are trying to create a RECON point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-return
+local Wing=self:_GetWingForPoint(data,"RECON point")
+if Wing then
+Wing:AddPatrolPointRecon(data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
 end
-local Wing=self.wings[data.AirbaseName][1]
-local Coordinate=data.Coordinate
-local Altitude=data.Altitude
-local Speed=data.Speed
-local Heading=data.Heading
-local LegLength=data.LegLength
-Wing:AddPatrolPointRecon(Coordinate,Altitude,Speed,Heading,LegLength)
 end
 return self
+end
+function EASYGCICAP:_CountPoints(List,Airbasename)
+local count=0
+for _,_data in pairs(List or{})do
+if _data.AirbaseName==Airbasename then
+count=count+1
+end
+end
+return count
+end
+function EASYGCICAP:_GetWingForPoint(data,Type)
+local name=data and data.AirbaseName
+self:T("Airbasename = "..tostring(name))
+if name and self.wings[name]then
+return self.wings[name][1]
+end
+MESSAGE:New(self.lid..string.format("You are trying to create a %s for which there is no wing! Airbase: %s",tostring(Type),tostring(name)),30,"CHECK"):ToAllIf(self.debug):ToLog()
+return nil
 end
 function EASYGCICAP:_CreateSquads()
 self:T(self.lid.."_CreateSquads")
@@ -127211,7 +127219,8 @@ local Livery=squad.Livery
 local Frequeny=squad.Frequency
 local Modulation=squad.Modulation
 local TACAN=squad.TACAN
-if squad.Tanker then
+if not self:_GetWingForPoint(squad,"squadron "..tostring(SquadName))then
+elseif squad.Tanker then
 self:_AddTankerSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Skill,Modex,Livery,Frequeny,Modulation,TACAN)
 elseif squad.AWACS then
 self:_AddAWACSSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Skill,Modex,Livery,Frequeny,Modulation)
@@ -127261,7 +127270,7 @@ EntrySQ.Skill=Skill or AI.Skill.AVERAGE
 EntrySQ.Modex=Modex or 602
 EntrySQ.Livery=Livery
 EntrySQ.Frequency=Frequency
-EntrySQ.Modulation=Livery
+EntrySQ.Modulation=Modulation
 EntrySQ.TACAN=TACAN
 EntrySQ.Tanker=true
 self.ManagedSQ[SquadName]=EntrySQ
@@ -127278,7 +127287,7 @@ EntrySQ.Skill=Skill or AI.Skill.AVERAGE
 EntrySQ.Modex=Modex or 702
 EntrySQ.Livery=Livery
 EntrySQ.Frequency=Frequency
-EntrySQ.Modulation=Livery
+EntrySQ.Modulation=Modulation
 EntrySQ.AWACS=true
 self.ManagedSQ[SquadName]=EntrySQ
 return self
@@ -127330,6 +127339,18 @@ end
 local wing=self.wings[AirbaseName][1]
 wing:AddSquadron(Squadron_One)
 wing:NewPayload(TemplateName,-1,{AUFTRAG.Type.TANKER},75)
+if self:_CountPoints(self.ManagedTK,AirbaseName)>0 then
+local system=Squadron_One.tankerSystem
+if system==Unit.RefuelingSystem.BOOM_AND_RECEPTACLE then
+wing:SetNumberTankerBoom(1)
+elseif system==Unit.RefuelingSystem.PROBE_AND_DROGUE then
+wing:SetNumberTankerProbe(1)
+else
+self:E(self.lid..string.format("Could not determine the refueling system of tanker template %s - requesting boom and probe tanker!",tostring(TemplateName)))
+wing:SetNumberTankerBoom(1)
+wing:SetNumberTankerProbe(1)
+end
+end
 return self
 end
 function EASYGCICAP:_AddAWACSSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Skill,Modex,Livery,Frequency,Modulation)
@@ -127392,10 +127413,9 @@ self.corridorceiling=Ceiling
 return self
 end
 function EASYGCICAP:_TryAssignIntercept(ReadyFlightGroups,InterceptAuftrag,Group,WingSize)
-self:T("_TryAssignIntercept for size "..WingSize or 1)
+self:T("_TryAssignIntercept for size "..tostring(WingSize or 1))
 local assigned=false
 local wingsize=WingSize or 1
-local mindist=0
 local disttable={}
 if Group and Group:IsAlive()then
 local gcoord=Group:GetCoordinate()or COORDINATE:New(0,0,0)
@@ -127403,26 +127423,32 @@ self:T(self.lid..string.format("Assignment for %s",Group:GetName()))
 for _name,_FG in pairs(ReadyFlightGroups or{})do
 local FG=_FG
 local fcoord=FG:GetCoordinate()
+if fcoord then
 local dist=math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
 self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
-disttable[#disttable+1]={FG=FG,dist=dist}
-if dist>mindist then mindist=dist end
+disttable[#disttable+1]={FG=FG,dist=dist,name=_name}
+end
 end
 local function sortDistance(a,b)
 return a.dist<b.dist
 end
 table.sort(disttable,sortDistance)
 for _,_entry in ipairs(disttable)do
+if wingsize<=0 then
+assigned=true
+break
+end
 local FG=_entry.FG
 FG:AddMission(InterceptAuftrag)
 local cm=FG:GetMissionCurrent()
 if cm then cm:Cancel()end
+if ReadyFlightGroups then ReadyFlightGroups[_entry.name]=nil end
 wingsize=wingsize-1
 self:T(self.lid..string.format("Assigned to FG %s Distance %dkm",FG:GetName(),_entry.dist))
-if wingsize==0 then
-assigned=true
-break
 end
+if wingsize<=0 then
+assigned=true
+wingsize=0
 end
 end
 return assigned,wingsize
@@ -127442,6 +127468,7 @@ local conflictzoneset=self.ConflictZoneSet
 local ReadyFlightGroups=self.ReadyFlightGroups
 if Cluster.ctype~=INTEL.Ctype.AIRCRAFT then return end
 local contact=self.Intel:GetHighestThreatContact(Cluster)
+if not(contact and contact.group)then return end
 local name=contact.groupname
 local threat=contact.threatlevel
 local position=self.Intel:CalcClusterFuturePosition(Cluster,300)
@@ -127449,14 +127476,11 @@ local bestdistance=2000*1000
 local targetairwing=nil
 local targetawname=""
 local clustersize=self.Intel:ClusterCountUnits(Cluster)or 1
-local wingsize=math.abs(overhead*(clustersize+1))
+local wingsize=math.ceil(math.abs(overhead*(clustersize+1)))
 if wingsize>maxsize then wingsize=maxsize end
-local retrymission=true
-if Cluster.mission and(not Cluster.mission:IsOver())then
-retrymission=false
-end
+local retrymission=self:_ClusterNeedsMission(Cluster,contact)
 if(retrymission)and(wingsize>=1)then
-MESSAGE:New(string.format("**** %s Interceptors need wingsize %d",UTILS.GetCoalitionName(self.coalition),wingsize),15,"CAPGCI"):ToAllIf(self.debug):ToLog()
+MESSAGE:New(string.format("**** %s Interceptors need wingsize %d",UTILS.GetCoalitionName(self.coalition),wingsize),15,"CAPGCI"):ToAllIf(self.debug):ToLogIf(self.debug)
 for _,_data in pairs(wings)do
 local airwing=_data[1]
 local zone=_data[2]
@@ -127479,6 +127503,7 @@ local zonecoord=data.Coordinate
 if data.Zone then
 zonecoord=data.Zone:GetCoordinate()
 end
+if wings[name]then
 local airwing=wings[name][1]
 local coa=AIRBASE:FindByName(name):GetCoalition()
 local samecoalitionab=coa==self.coalition and true or false
@@ -127490,10 +127515,11 @@ targetairwing=airwing
 targetawname=name
 end
 end
+end
 local text=string.format("Closest Airwing is %s",targetawname)
-local m=MESSAGE:New(text,10,"CAPGCI"):ToAllIf(self.debug):ToLog()
+local m=MESSAGE:New(text,10,"CAPGCI"):ToAllIf(self.debug):ToLogIf(self.debug)
 if targetairwing then
-local AssetCount=targetairwing:CountAssetsOnMission(MissionTypes,Cohort)
+local AssetCount=targetairwing:CountAssetsOnMission()
 local missioncount=self:_CountAliveAuftrags()
 self:T(self.lid.." Assets on Mission "..AssetCount)
 if missioncount<MaxAliveMissions then
@@ -127541,11 +127567,39 @@ InterceptAuftrag:SetRequiredAssets(rest)
 targetairwing:AddMission(InterceptAuftrag)
 end
 Cluster.mission=InterceptAuftrag
+Cluster.missiongroupname=name
 end
 else
-MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"CAPGCI"):ToAllIf(self.debug):ToLog()
+MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"CAPGCI"):ToAllIf(self.debug):ToLogIf(self.debug)
 end
 end
+end
+function EASYGCICAP:_ClusterNeedsMission(Cluster,Contact)
+local mission=Cluster.mission
+if mission==nil then return true end
+if not mission:IsOver()then return false end
+if mission:IsSuccess()and Cluster.missiongroupname==Contact.groupname then return false end
+local group=Contact.group
+if not(group and group:IsAlive())then return false end
+local coord=group:GetCoordinate()
+if coord and self.NoGoZoneSet:Count()>0 and self.NoGoZoneSet:IsCoordinateInZone(coord)then
+if not(self.ConflictZoneSet:Count()>0 and self.ConflictZoneSet:IsCoordinateInZone(coord))then
+return false
+end
+end
+return true
+end
+function EASYGCICAP:_CheckClusters()
+if self.Intel and self.Intel.Clusters then
+for _,_cluster in pairs(self.Intel.Clusters)do
+if self.ClassName=="EASYA2G"then
+self:_AssignMission(_cluster)
+else
+self:_AssignIntercept(_cluster)
+end
+end
+end
+return self
 end
 function EASYGCICAP:_StartIntel()
 self:T(self.lid.."_StartIntel")
@@ -127627,9 +127681,10 @@ local interceptmission=0
 local reconmission=0
 local awacsmission=0
 local tankermission=0
+self.ReadyFlightGroups={}
 for _,_wing in pairs(self.wings)do
-local count=_wing[1]:CountAssetsOnMission(MissionTypes,Cohort)
-local count2=_wing[1]:CountAssets(true,MissionTypes,Attributes)
+local count=_wing[1]:CountAssetsOnMission()
+local count2=_wing[1]:CountAssets(true)
 capmission=capmission+_wing[1]:CountMissionsInQueue({AUFTRAG.Type.GCICAP,AUFTRAG.Type.PATROLRACETRACK})
 interceptmission=interceptmission+_wing[1]:CountMissionsInQueue({AUFTRAG.Type.INTERCEPT})
 reconmission=reconmission+_wing[1]:CountMissionsInQueue({AUFTRAG.Type.RECON})
@@ -127638,15 +127693,13 @@ tankermission=tankermission+_wing[1]:CountMissionsInQueue({AUFTRAG.Type.TANKER})
 assets=assets+count
 instock=instock+count2
 local assetsonmission=_wing[1]:GetAssetsOnMission({AUFTRAG.Type.ALERT5,AUFTRAG.Type.GCICAP,AUFTRAG.Type.PATROLRACETRACK})
-self.ReadyFlightGroups=nil
-self.ReadyFlightGroups={}
 for _,_asset in pairs(assetsonmission or{})do
 local asset=_asset
 local FG=asset.flightgroup
 if FG then
 local name=FG:GetName()
 local engage=FG:IsEngaging()
-local hasmissiles=FG:IsOutOfMissiles()==nil and true or false
+local hasmissiles=not FG:IsOutOfMissiles()
 local isalert5=(FG:GetMissionCurrent()~=nil and FG:GetMissionCurrent().type==AUFTRAG.Type.ALERT5)and true or false
 local ready=hasmissiles and FG:IsFuelGood()and(FG:IsAirborne()or isalert5)
 if ready then
@@ -127655,6 +127708,7 @@ end
 end
 end
 end
+self:_CheckClusters()
 if self.Monitor then
 local threatcount=#self.Intel.Clusters or 0
 local text="GCICAP "..self.alias
@@ -127675,23 +127729,17 @@ return self
 end
 function EASYGCICAP:onafterStop(From,Event,To)
 self:T({From,Event,To})
-self.Intel:Stop()
+if self.Intel then self.Intel:Stop()end
 for _,_wing in pairs(self.wings or{})do
-for _,_aw in pairs(_wing)do
 _wing[1]:Stop()
-end
 end
 return self
 end
 function EASYGCICAP:onafterRestart(From,Event,To)
 self:T({From,Event,To})
-if self:Is("Stopped")then
-self.Intel:Start()
+if self.Intel then self.Intel:Start()end
 for _,_wing in pairs(self.wings or{})do
-for _,_aw in pairs(_wing)do
 _wing[1]:Restart()
-end
-end
 end
 self:__Status(5)
 return self
@@ -127740,12 +127788,15 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Ground"},
 }
-EASYA2G.version="0.1.4"
+EASYA2G.version="0.1.5"
 function EASYA2G:New(Alias,AirbaseName,Coalition,ScoutName)
-local self=BASE:Inherit(self,EASYGCICAP:New(Alias,AirbaseName,Coalition,ScoutName))
-self.alias=Alias or AirbaseName.." A2G Wing"
+local self=BASE:Inherit(self,EASYGCICAP:New(Alias,AirbaseName,Coalition,ScoutName,true))
+self.alias=Alias or tostring(AirbaseName).." A2G Wing"
 self.lid=string.format("EASYA2G %s | ",self.alias)
-self.coalitionname=string.lower(Coalition)or"blue"
+if type(Coalition)=="number"then
+Coalition=Coalition==coalition.side.RED and"red"or"blue"
+end
+self.coalitionname=string.lower(Coalition or"blue")
 self.coalition=self.coalitionname=="blue"and coalition.side.BLUE or coalition.side.RED
 self.wings={}
 if type(ScoutName)=="string"then ScoutName={ScoutName}end
@@ -127867,10 +127918,9 @@ wing:NewPayload(TemplateName,-1,{AUFTRAG.Type.CAS,AUFTRAG.Type.CASENHANCED,AUFTR
 return self
 end
 function EASYA2G:_TryAssignMission(ReadyFlightGroups,Auftrag,Group,WingSize)
-self:T("_TryAssignMission for size "..WingSize or 1)
+self:T("_TryAssignMission for size "..tostring(WingSize or 1))
 local assigned=false
 local wingsize=WingSize or 1
-local mindist=0
 local disttable={}
 if Group and Group:IsAlive()then
 local gcoord=Group:GetCoordinate()or COORDINATE:New(0,0,0)
@@ -127878,42 +127928,49 @@ self:T(self.lid..string.format("Assignment for %s",Group:GetName()))
 for _name,_FG in pairs(ReadyFlightGroups or{})do
 local FG=_FG
 local fcoord=FG:GetCoordinate()
+if fcoord then
 local dist=math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
 self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
-disttable[#disttable+1]={FG=FG,dist=dist}
-if dist>mindist then mindist=dist end
+disttable[#disttable+1]={FG=FG,dist=dist,name=_name}
+end
 end
 local function sortDistance(a,b)
 return a.dist<b.dist
 end
 table.sort(disttable,sortDistance)
 for _,_entry in ipairs(disttable)do
+if wingsize<=0 then
+assigned=true
+break
+end
 local FG=_entry.FG
 FG:AddMission(Auftrag)
 local cm=FG:GetMissionCurrent()
 if cm then cm:Cancel()end
+if ReadyFlightGroups then ReadyFlightGroups[_entry.name]=nil end
 wingsize=wingsize-1
 self:T(self.lid..string.format("Assigned to FG %s Distance %dkm",FG:GetName(),_entry.dist))
-if wingsize==0 then
-assigned=true
-break
 end
+if wingsize<=0 then
+assigned=true
+wingsize=0
 end
 end
 return assigned,wingsize
 end
 function EASYA2G:_GetClosestHoldingPoint(Group)
 local point=nil
-local mindist=0
+local mindist=math.huge
 if Group and Group:IsAlive()then
 local gcoord=Group:GetCoordinate()or COORDINATE:New(0,0,0)
 for _,_data in pairs(self.ManagedCP or{})do
 local data=_data
-local dist=math.floor(UTILS.Round(data.Coordinate:Get2DDistance(gcoord)/1000,1))
+local coord=data.Zone and data.Zone:GetCoordinate()or data.Coordinate
+local dist=math.floor(UTILS.Round(coord:Get2DDistance(gcoord)/1000,1))
 self:T(self.lid..string.format("Holding Point Distance %dkm",dist))
-if dist>mindist then
+if dist<mindist then
 mindist=dist
-point=data.Coordinate
+point=coord
 end
 end
 end
@@ -127934,6 +127991,7 @@ local conflictzoneset=self.ConflictZoneSet
 local ReadyFlightGroups=self.ReadyFlightGroups
 if Cluster.ctype==INTEL.Ctype.AIRCRAFT then return end
 local contact=self.Intel:GetHighestThreatContact(Cluster)
+if not(contact and contact.group)then return end
 local name=contact.groupname
 local threat=contact.threatlevel
 local position=self.Intel:CalcClusterFuturePosition(Cluster,300)
@@ -127941,14 +127999,11 @@ local bestdistance=2000*1000
 local targetairwing=nil
 local targetawname=""
 local clustersize=self.Intel:ClusterCountUnits(Cluster)or 1
-local wingsize=math.abs(overhead*(clustersize+1))
+local wingsize=math.ceil(math.abs(overhead*(clustersize+1)))
 if wingsize>maxsize then wingsize=maxsize end
-local retrymission=true
-if Cluster.mission and(not Cluster.mission:IsOver())then
-retrymission=false
-end
+local retrymission=self:_ClusterNeedsMission(Cluster,contact)
 if(retrymission)and(wingsize>=1)then
-MESSAGE:New(string.format("**** %s Attackers need wingsize %d",UTILS.GetCoalitionName(self.coalition),wingsize),15,"A2G"):ToAllIf(self.debug):ToLog()
+MESSAGE:New(string.format("**** %s Attackers need wingsize %d",UTILS.GetCoalitionName(self.coalition),wingsize),15,"A2G"):ToAllIf(self.debug):ToLogIf(self.debug)
 for _,_data in pairs(wings)do
 local airwing=_data[1]
 local zone=_data[2]
@@ -127971,6 +128026,7 @@ local zonecoord=data.Coordinate
 if data.Zone then
 zonecoord=data.Zone:GetCoordinate()
 end
+if wings[name]then
 local airwing=wings[name][1]
 local coa=AIRBASE:FindByName(name):GetCoalition()
 local samecoalitionab=coa==self.coalition and true or false
@@ -127982,10 +128038,11 @@ targetairwing=airwing
 targetawname=name
 end
 end
+end
 local text=string.format("Closest Airwing is %s",targetawname)
-local m=MESSAGE:New(text,10,"EasyA2G"):ToAllIf(self.debug):ToLog()
+local m=MESSAGE:New(text,10,"EasyA2G"):ToAllIf(self.debug):ToLogIf(self.debug)
 if targetairwing then
-local AssetCount=targetairwing:CountAssetsOnMission(MissionTypes,Cohort)
+local AssetCount=targetairwing:CountAssetsOnMission()
 local missioncount=self:_CountAliveAuftrags()
 self:T(self.lid.." Assets on Mission "..AssetCount)
 if missioncount<MaxAliveMissions then
@@ -128041,9 +128098,10 @@ InterceptAuftrag:SetRequiredAssets(rest)
 targetairwing:AddMission(InterceptAuftrag)
 end
 Cluster.mission=InterceptAuftrag
+Cluster.missiongroupname=name
 end
 else
-MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"EasyA2G"):ToAllIf(self.debug):ToLog()
+MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"EasyA2G"):ToAllIf(self.debug):ToLogIf(self.debug)
 end
 end
 end
@@ -128062,7 +128120,7 @@ BlueIntel:SetVerbosity(0)
 if self.usecorridors==true then
 BlueIntel:SetCorridorZones(self.corridorzones)
 if self.corridorfloor or self.corridorceiling then
-BlueIntel:SetCorridorLimitsFeet(self.corridorfloor,self.corridorceiling)
+BlueIntel:SetCorridorLimits(self.corridorfloor,self.corridorceiling)
 end
 end
 BlueIntel:Start()
@@ -128122,9 +128180,10 @@ local reconmission=0
 local awacsmission=0
 local tankermission=0
 local alert5mission=0
+self.ReadyFlightGroups={}
 for _,_wing in pairs(self.wings)do
-local count=_wing[1]:CountAssetsOnMission(MissionTypes,Cohort)
-local count2=_wing[1]:CountAssets(true,MissionTypes,Attributes)
+local count=_wing[1]:CountAssetsOnMission()
+local count2=_wing[1]:CountAssets(true)
 interceptmission=interceptmission+_wing[1]:CountMissionsInQueue({AUFTRAG.Type.BAI})
 reconmission=reconmission+_wing[1]:CountMissionsInQueue({AUFTRAG.Type.RECON})
 awacsmission=awacsmission+_wing[1]:CountMissionsInQueue({AUFTRAG.Type.AWACS})
@@ -128133,8 +128192,6 @@ alert5mission=alert5mission+_wing[1]:CountMissionsInQueue({AUFTRAG.Type.ALERT5})
 assets=assets+count
 instock=instock+count2
 local assetsonmission=_wing[1]:GetAssetsOnMission({AUFTRAG.Type.BAI,AUFTRAG.Type.ALERT5})
-self.ReadyFlightGroups=nil
-self.ReadyFlightGroups={}
 for _,_asset in pairs(assetsonmission or{})do
 local asset=_asset
 local FG=asset.flightgroup
@@ -128151,6 +128208,7 @@ end
 end
 end
 end
+self:_CheckClusters()
 if self.Monitor then
 local threatcount=#self.Intel.Clusters or 0
 local text=self.alias
