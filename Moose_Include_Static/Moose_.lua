@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T11:40:26+01:00-08a31de388b56bc3d8e01e7d9c7e3e72246334b3 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T11:41:08+01:00-eec59eca34e6a2d5f5ffec87cea5ca9e58780fab ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -8306,6 +8306,7 @@ SimulationFreeze=world.event.S_EVENT_SIMULATION_FREEZE or-1,
 SimulationUnfreeze=world.event.S_EVENT_SIMULATION_UNFREEZE or-1,
 HumanAircraftRepairStart=world.event.S_EVENT_HUMAN_AIRCRAFT_REPAIR_START or-1,
 HumanAircraftRepairFinish=world.event.S_EVENT_HUMAN_AIRCRAFT_REPAIR_FINISH or-1,
+GroupChangeOption=world.event.S_EVENT_GROUP_CHANGE_OPTION or-1,
 NewDynamicCargo=world.event.S_EVENT_NEW_DYNAMIC_CARGO or-1,
 DynamicCargoLoaded=world.event.S_EVENT_DYNAMIC_CARGO_LOADED or-1,
 DynamicCargoUnloaded=world.event.S_EVENT_DYNAMIC_CARGO_UNLOADED or-1,
@@ -8490,66 +8491,79 @@ Text="S_EVENT_DELETE_ZONE_GOAL"
 },
 [EVENTS.RemoveUnit]={
 Order=-1,
+Side="I",
 Event="OnEventRemoveUnit",
 Text="S_EVENT_REMOVE_UNIT"
 },
 [EVENTS.PlayerEnterAircraft]={
 Order=1,
+Side="I",
 Event="OnEventPlayerEnterAircraft",
 Text="S_EVENT_PLAYER_ENTER_AIRCRAFT"
 },
 [EVENTS.DetailedFailure]={
 Order=1,
+Side="I",
 Event="OnEventDetailedFailure",
 Text="S_EVENT_DETAILED_FAILURE"
 },
 [EVENTS.Kill]={
 Order=1,
+Side="I",
 Event="OnEventKill",
 Text="S_EVENT_KILL"
 },
 [EVENTS.Score]={
 Order=1,
+Side="I",
 Event="OnEventScore",
 Text="S_EVENT_SCORE"
 },
 [EVENTS.UnitLost]={
 Order=1,
+Side="I",
 Event="OnEventUnitLost",
 Text="S_EVENT_UNIT_LOST"
 },
 [EVENTS.LandingAfterEjection]={
 Order=1,
+Side="I",
 Event="OnEventLandingAfterEjection",
 Text="S_EVENT_LANDING_AFTER_EJECTION"
 },
 [EVENTS.ParatrooperLanding]={
 Order=1,
+Side="I",
 Event="OnEventParatrooperLanding",
 Text="S_EVENT_PARATROOPER_LENDING"
 },
 [EVENTS.DiscardChairAfterEjection]={
 Order=1,
+Side="I",
 Event="OnEventDiscardChairAfterEjection",
 Text="S_EVENT_DISCARD_CHAIR_AFTER_EJECTION"
 },
 [EVENTS.WeaponAdd]={
 Order=1,
+Side="I",
 Event="OnEventWeaponAdd",
 Text="S_EVENT_WEAPON_ADD"
 },
 [EVENTS.TriggerZone]={
 Order=1,
+Side="I",
 Event="OnEventTriggerZone",
 Text="S_EVENT_TRIGGER_ZONE"
 },
 [EVENTS.LandingQualityMark]={
 Order=1,
+Side="I",
 Event="OnEventLandingQualityMark",
-Text="S_EVENT_LANDING_QUALITYMARK"
+Text="S_EVENT_LANDING_QUALITY_MARK"
 },
 [EVENTS.BDA]={
 Order=1,
+Side="I",
 Event="OnEventBDA",
 Text="S_EVENT_BDA"
 },
@@ -8566,6 +8580,7 @@ Text="S_EVENT_DAYNIGHT"
 },
 [EVENTS.FlightTime]={
 Order=1,
+Side="I",
 Event="OnEventFlightTime",
 Text="S_EVENT_FLIGHT_TIME"
 },
@@ -8577,6 +8592,7 @@ Text="S_EVENT_PLAYER_SELF_KILL_PILOT"
 },
 [EVENTS.PlayerCaptureAirfield]={
 Order=1,
+Side="I",
 Event="OnEventPlayerCaptureAirfield",
 Text="S_EVENT_PLAYER_CAPTURE_AIRFIELD"
 },
@@ -8588,11 +8604,13 @@ Text="S_EVENT_EMERGENCY_LANDING"
 },
 [EVENTS.UnitCreateTask]={
 Order=1,
+Side="I",
 Event="OnEventUnitCreateTask",
 Text="S_EVENT_UNIT_CREATE_TASK"
 },
 [EVENTS.UnitDeleteTask]={
 Order=1,
+Side="I",
 Event="OnEventUnitDeleteTask",
 Text="S_EVENT_UNIT_DELETE_TASK"
 },
@@ -8613,17 +8631,23 @@ Side="I",
 Event="OnEventWeaponDrop",
 Text="S_EVENT_WEAPON_DROP"
 },
+[EVENTS.UnitTaskComplete]={
+Order=1,
+Side="I",
+Event="OnEventUnitTaskComplete",
+Text="S_EVENT_UNIT_TASK_COMPLETE"
+},
 [EVENTS.UnitTaskStage]={
 Order=1,
 Side="I",
 Event="OnEventUnitTaskStage",
-Text="S_EVENT_UNIT_TASK_STAGE "
+Text="S_EVENT_UNIT_TASK_STAGE"
 },
 [EVENTS.MacExtraScore]={
 Order=1,
 Side="I",
 Event="OnEventMacExtraScore",
-Text="S_EVENT_MAC_EXTRA_SCOREP"
+Text="S_EVENT_MAC_EXTRA_SCORE"
 },
 [EVENTS.MissionRestart]={
 Order=1,
@@ -8679,6 +8703,11 @@ Side="I",
 Event="OnEventHumanAircraftRepairFinish",
 Text="S_EVENT_HUMAN_AIRCRAFT_REPAIR_FINISH"
 },
+[EVENTS.GroupChangeOption]={
+Order=1,
+Event="OnEventGroupChangeOption",
+Text="S_EVENT_GROUP_CHANGE_OPTION"
+},
 [EVENTS.NewDynamicCargo]={
 Order=1,
 Side="I",
@@ -8715,43 +8744,78 @@ if not self.Events[EventID]then
 self.Events[EventID]={}
 end
 local EventPriority=EventClass:GetEventPriority()
+for Priority,EventClasses in pairs(self.Events[EventID])do
+if Priority~=EventPriority then
+EventClasses[EventClass]=nil
+end
+end
 if not self.Events[EventID][EventPriority]then
 self.Events[EventID][EventPriority]=setmetatable({},{__mode="k"})
 end
 if not self.Events[EventID][EventPriority][EventClass]then
 self.Events[EventID][EventPriority][EventClass]={}
 end
+self:_ForgetDeadEvent(EventClass,EventID)
 return self.Events[EventID][EventPriority][EventClass]
 end
 function EVENT:RemoveEvent(EventClass,EventID)
 self:F2({"Removing subscription for class: ",EventClass:GetClassNameAndID()})
-local EventPriority=EventClass:GetEventPriority()
-self.Events=self.Events or{}
-self.Events[EventID]=self.Events[EventID]or{}
-self.Events[EventID][EventPriority]=self.Events[EventID][EventPriority]or{}
-self.Events[EventID][EventPriority][EventClass]=nil
+local EventPriorities=self.Events and self.Events[EventID]
+if EventPriorities then
+for EventPriority,EventClasses in pairs(EventPriorities)do
+EventClasses[EventClass]=nil
+end
+end
+self:_ForgetDeadEvent(EventClass,EventID)
+return self
+end
+function EVENT:_RemoveDeadEvent(EventClass,EventID,EventPriority)
+local EventClasses=self.Events[EventID]and self.Events[EventID][EventPriority]
+local EventData=EventClasses and EventClasses[EventClass]
+if EventData then
+self.EventsDead=self.EventsDead or{}
+self.EventsDead[EventID]=self.EventsDead[EventID]or{}
+self.EventsDead[EventID][EventPriority]=self.EventsDead[EventID][EventPriority]or setmetatable({},{__mode="k"})
+self.EventsDead[EventID][EventPriority][EventClass]=EventData
+EventClasses[EventClass]=nil
+end
+return self
+end
+function EVENT:_ForgetDeadEvent(EventClass,EventID)
+local EventPriorities=self.EventsDead and self.EventsDead[EventID]
+if EventPriorities then
+for EventPriority,EventClasses in pairs(EventPriorities)do
+EventClasses[EventClass]=nil
+end
+end
 return self
 end
 function EVENT:Reset(EventObject)
 self:F({"Resetting subscriptions for class: ",EventObject:GetClassNameAndID()})
-local EventPriority=EventObject:GetEventPriority()
-for EventID,EventData in pairs(self.Events)do
-if self.EventsDead then
-if self.EventsDead[EventID]then
-if self.EventsDead[EventID][EventPriority]then
-if self.EventsDead[EventID][EventPriority][EventObject]then
-self.Events[EventID][EventPriority][EventObject]=self.EventsDead[EventID][EventPriority][EventObject]
+for EventID,EventPriorities in pairs(self.EventsDead or{})do
+for EventPriority,EventClasses in pairs(EventPriorities)do
+local EventData=EventClasses[EventObject]
+if EventData then
+EventClasses[EventObject]=nil
+local Subscribed=false
+for _,ActiveClasses in pairs(self.Events[EventID]or{})do
+if ActiveClasses[EventObject]then
+Subscribed=true
+end
+end
+if not Subscribed then
+self.Events[EventID]=self.Events[EventID]or{}
+self.Events[EventID][EventPriority]=self.Events[EventID][EventPriority]or setmetatable({},{__mode="k"})
+self.Events[EventID][EventPriority][EventObject]=EventData
 end
 end
 end
 end
-end
+return self
 end
 function EVENT:RemoveAll(EventClass)
-local EventClassName=EventClass:GetClassNameAndID()
-local EventPriority=EventClass:GetEventPriority()
 for EventID,EventData in pairs(self.Events)do
-self.Events[EventID][EventPriority][EventClass]=nil
+self:RemoveEvent(EventClass,EventID)
 end
 return self
 end
@@ -8779,7 +8843,7 @@ function EVENT:OnEventForGroup(GroupName,EventFunction,EventClass,EventID,...)
 local Event=self:Init(EventID,EventClass)
 Event.EventGroup=true
 Event.EventFunction=EventFunction
-Event.Params=arg
+Event.Params={n=select("#",...),...}
 return self
 end
 do
@@ -8922,7 +8986,7 @@ end
 end
 function EVENT:onEvent(Event)
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..errmsg)
+env.info(string.format("Error in EVENT handler function for event ID %s: %s",tostring(Event and Event.id),tostring(errmsg)))
 if BASE.Debug~=nil then
 env.info(debug.traceback())
 end
@@ -8930,10 +8994,11 @@ return errmsg
 end
 local EventMeta=_EVENTMETA[Event.id]
 if EventMeta then
-if self and self.Events and self.Events[Event.id]and self.MissionEnd==false and(Event.initiator~=nil or(Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit))then
-if Event.id and Event.id==EVENTS.MissionEnd then
+local MissionEnded=self.MissionEnd
+if Event.id==EVENTS.MissionEnd then
 self.MissionEnd=true
 end
+if self and self.Events and self.Events[Event.id]and MissionEnded==false and(Event.initiator~=nil or(Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit))then
 if Event.initiator then
 Event.IniObjectCategory=Object.getCategory(Event.initiator)
 if Event.IniObjectCategory==Object.Category.STATIC then
@@ -9141,12 +9206,25 @@ if Event.zone then
 Event.Zone=Event.zone
 Event.ZoneName=Event.zone.ZoneName
 end
+if Event.id==EVENTS.Birth and Event.IniUnit and self.EventsDead then
+self:Reset(Event.IniUnit)
+end
 local PriorityOrder=EventMeta.Order
-local PriorityBegin=PriorityOrder==-1 and 5 or 1
-local PriorityEnd=PriorityOrder==-1 and 1 or 5
+local PriorityBegin=PriorityOrder==-1 and 10 or 1
+local PriorityEnd=PriorityOrder==-1 and 1 or 10
+local Subscriptions={}
 for EventPriority=PriorityBegin,PriorityEnd,PriorityOrder do
-if self.Events[Event.id][EventPriority]then
-for EventClass,EventData in pairs(self.Events[Event.id][EventPriority])do
+local EventClasses=self.Events[Event.id][EventPriority]
+if EventClasses then
+for EventClass in pairs(EventClasses)do
+Subscriptions[#Subscriptions+1]={EventClasses=EventClasses,EventClass=EventClass,EventData=EventClasses[EventClass],EventPriority=EventPriority}
+end
+end
+end
+for _,Subscription in ipairs(Subscriptions)do
+local EventClass=Subscription.EventClass
+local EventData=Subscription.EventData
+if Subscription.EventClasses[EventClass]==EventData then
 Event.IniGroup=Event.IniGroup or GROUP:FindByName(Event.IniDCSGroupName)
 Event.TgtGroup=Event.TgtGroup or GROUP:FindByName(Event.TgtDCSGroupName)
 if EventData.EventUnit then
@@ -9175,7 +9253,7 @@ end
 end
 end
 else
-self:RemoveEvent(EventClass,Event.id)
+self:_RemoveDeadEvent(EventClass,Event.id,Subscription.EventPriority)
 end
 else
 if EventData.EventGroup then
@@ -9191,14 +9269,14 @@ if(EventMeta.Side=="I"and GroupName==Event.IniDCSGroupName)or
 if EventData.EventFunction then
 local Result,Value=xpcall(
 function()
-return EventData.EventFunction(EventClass,Event,unpack(EventData.Params))
+return EventData.EventFunction(EventClass,Event,unpack(EventData.Params,1,EventData.Params.n))
 end,ErrorHandler)
 else
 local EventFunction=EventClass[EventMeta.Event]
 if EventFunction and type(EventFunction)=="function"then
 local Result,Value=xpcall(
 function()
-return EventFunction(EventClass,Event,unpack(EventData.Params))
+return EventFunction(EventClass,Event,unpack(EventData.Params,1,EventData.Params.n))
 end,ErrorHandler)
 end
 end
@@ -9227,13 +9305,12 @@ end
 end
 end
 end
-end
 else
 self:T({EventMeta.Text,Event})
 end
 else
 if Event.id~=61 then
-self:E(string.format("WARNING: Could not get EVENTMETA data for event ID=%d! Is this an unknown/new DCS event?",tostring(Event.id)))
+self:E(string.format("WARNING: Could not get EVENTMETA data for event ID=%s! Is this an unknown/new DCS event?",tostring(Event.id)))
 end
 end
 Event=nil
@@ -24117,13 +24194,13 @@ end
 return self
 end
 function CLIENTMENUMANAGER:InitAutoPropagation()
+self:SetEventPriority(6)
 self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventHandler)
 self:HandleEvent(EVENTS.Ejection,self._EventHandler)
 self:HandleEvent(EVENTS.Crash,self._EventHandler)
 self:HandleEvent(EVENTS.PilotDead,self._EventHandler)
 self:HandleEvent(EVENTS.PlayerEnterAircraft,self._EventHandler)
 self:HandleEvent(EVENTS.PlayerEnterUnit,self._EventHandler)
-self:SetEventPriority(6)
 return self
 end
 function CLIENTMENUMANAGER:NewEntry(Text,Parent,Function,...)
@@ -30823,8 +30900,10 @@ self:Destroy(false)
 if self.ValidateAndRepositionGroundUnits then
 UTILS.ValidateAndRepositionGroundUnits(Template.units)
 end
-self:ScheduleOnce(0.1,_DATABASE.Spawn,_DATABASE,Template)
+self:ScheduleOnce(0.1,function()
+_DATABASE:Spawn(Template)
 self:ResetEvents()
+end)
 self:ResetOptionCache()
 return self
 end
