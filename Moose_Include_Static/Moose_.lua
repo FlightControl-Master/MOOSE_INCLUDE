@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T11:40:17+01:00-c5e865c128ba48d4ac98d1205f2d9d3ad8e2ac7b ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T12:28:12+01:00-73b2bfdaa0b3724be98913db3ca289d7443632f4 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -23961,7 +23961,7 @@ end
 CLIENTMENU={
 ClassName="CLIENTMENU",
 lid="",
-version="0.1.3",
+version="0.1.4",
 name=nil,
 path=nil,
 group=nil,
@@ -23999,9 +23999,17 @@ end
 end
 self.Parent=Parent
 self.Function=Function
-self.Functionargs=arg or{}
-table.insert(self.Functionargs,self.group)
-table.insert(self.Functionargs,self.client)
+local args=arg or{}
+local nargs=args.n or#args
+self.Functionargs={n=nargs}
+for i=1,nargs do
+self.Functionargs[i]=args[i]
+end
+if not self.Generic then
+self.Functionargs[nargs+1]=self.group
+self.Functionargs[nargs+2]=self.client
+self.Functionargs.n=nargs+2
+end
 if self.Functionargs and self.debug then
 self:T({"Functionargs",self.Functionargs})
 end
@@ -24016,11 +24024,15 @@ return errmsg
 end
 self.CallHandler=function()
 local function MenuFunction()
-return self.Function(unpack(self.Functionargs))
+return self.Function(unpack(self.Functionargs,1,self.Functionargs.n))
 end
 local Status,Result=xpcall(MenuFunction,ErrorHandler)
 if self.Once==true then
+if self.Controller then
+self.Controller:_RemoveOnceEntry(self)
+else
 self:Clear()
+end
 end
 end
 self.path=missionCommands.addCommandForGroup(self.GroupID,Text,self.parentpath,self.CallHandler)
@@ -24047,7 +24059,7 @@ end
 function CLIENTMENU:CreateUUID(Parent,Text)
 local path={}
 if Parent and Parent.path then
-path=Parent.path
+path=UTILS.DeepCopy(Parent.path)
 end
 path[#path+1]=Text
 local UUID=table.concat(path,";")
@@ -24086,12 +24098,12 @@ return self.UUID
 end
 function CLIENTMENU:AddChild(Child)
 self:T(self.lid.."AddChild "..Child.ID)
-table.insert(self.Children,Child.ID,Child)
+self.Children[Child.ID]=Child
 return self
 end
 function CLIENTMENU:RemoveChild(Child)
 self:T(self.lid.."RemoveChild "..Child.ID)
-table.remove(self.Children,Child.ID)
+self.Children[Child.ID]=nil
 return self
 end
 function CLIENTMENU:RemoveSubEntries()
@@ -24102,23 +24114,16 @@ self:T("Removing ".._id)
 if _entry then
 _entry:RemoveSubEntries()
 _entry:RemoveF10()
-if _entry.Parent then
-_entry.Parent:RemoveChild(self)
 end
-end
+self.Children[_id]=nil
 end
 return self
 end
 function CLIENTMENU:Clear()
 self:T(self.lid.."Clear")
-for _id,_entry in pairs(self.Children)do
-if _entry then
-_entry:RemoveSubEntries()
-_entry=nil
-end
-end
+self:RemoveSubEntries()
 self:RemoveF10()
-if self.Parent then
+if self.Parent and self.Parent.ClassName=="CLIENTMENU"then
 self.Parent:RemoveChild(self)
 end
 return self
@@ -24126,7 +24131,7 @@ end
 CLIENTMENUMANAGER={
 ClassName="CLIENTMENUMANAGER",
 lid="",
-version="0.1.7",
+version="0.1.9",
 name=nil,
 clientset=nil,
 menutree={},
@@ -24143,7 +24148,7 @@ local self=BASE:Inherit(self,BASE:New())
 self.clientset=ClientSet
 self.PlayerMenu={}
 self.name=Alias or"Nightshift"
-self.Coalition=Coalition or coalition.side.BLUE
+self.Coalition=Coalition
 self.lid=string.format("CLIENTMENUMANAGER %s | %s | ",self.version,self.name)
 if self.debug then
 self:I(self.lid.."Created")
@@ -24152,27 +24157,32 @@ return self
 end
 function CLIENTMENUMANAGER:_EventHandler(EventData,Retry)
 self:T(self.lid.."_EventHandler: "..EventData.id)
+local coalitionOK=(self.Coalition==nil)or(EventData.IniCoalition==self.Coalition)
 if EventData.id==EVENTS.PlayerLeaveUnit or EventData.id==EVENTS.Ejection or EventData.id==EVENTS.Crash or EventData.id==EVENTS.PilotDead then
 self:T(self.lid.."Leave event for player: "..tostring(EventData.IniPlayerName))
+if EventData.IniPlayerName then
+self:_ResetMenuForPlayer(EventData.IniPlayerName)
+else
 local Client=_DATABASE:FindClient(EventData.IniUnitName)
 if Client then
 self:ResetMenu(Client)
 end
-elseif(EventData.id==EVENTS.PlayerEnterAircraft)and EventData.IniCoalition==self.Coalition then
+end
+elseif(EventData.id==EVENTS.PlayerEnterAircraft)and coalitionOK then
 if EventData.IniPlayerName and EventData.IniGroup then
-if(not self.clientset:IsIncludeObject(_DATABASE:FindClient(EventData.IniUnitName)))then
-self:T(self.lid.."Client not in SET: "..EventData.IniPlayerName)
+local player=_DATABASE:FindClient(EventData.IniUnitName)
+if(not player)or(not self.clientset:IsIncludeObject(player))then
+self:T(self.lid.."Client not (yet) in SET: "..EventData.IniPlayerName)
 if not Retry then
 self:ScheduleOnce(2,CLIENTMENUMANAGER._EventHandler,self,EventData,true)
 end
 return self
 end
-local player=_DATABASE:FindClient(EventData.IniUnitName)
 self:Propagate(player)
 end
-elseif EventData.id==EVENTS.PlayerEnterUnit then
-local grp=GROUP:FindByName(EventData.IniGroupName)
-if grp:IsGround()then
+elseif EventData.id==EVENTS.PlayerEnterUnit and coalitionOK then
+local grp=EventData.IniGroupName and GROUP:FindByName(EventData.IniGroupName)or nil
+if grp and grp:IsGround()and EventData.IniDCSUnit then
 self:T(string.format("Player %s entered GROUND unit %s!",EventData.IniPlayerName,EventData.IniUnitName))
 local IsPlayer=EventData.IniDCSUnit:getPlayerName()
 if IsPlayer then
@@ -24187,7 +24197,9 @@ end
 local Settings=SETTINGS:Set(EventData.IniPlayerName)
 Settings:SetPlayerMenu(EventData.IniUnit)
 end
+if client and self.clientset:IsIncludeObject(client)then
 self:Propagate(client)
+end
 end
 end
 end
@@ -24204,42 +24216,71 @@ self:HandleEvent(EVENTS.PlayerEnterUnit,self._EventHandler)
 return self
 end
 function CLIENTMENUMANAGER:NewEntry(Text,Parent,Function,...)
-self:T(self.lid.."NewEntry "..Text or"None")
-self.entrycount=self.entrycount+1
-local entry=CLIENTMENU:NewEntry(nil,Text,Parent,Function,unpack(arg))
-if not Parent then
-self.rootentries[self.entrycount]=entry
-end
-local depth=#entry.path
-if not self.menutree[depth]then self.menutree[depth]={}end
-table.insert(self.menutree[depth],entry.UUID)
-self.flattree[entry.UUID]=entry
+self:T(self.lid.."NewEntry "..(Text or"None"))
+local entry=CLIENTMENU:NewEntry(nil,Text,Parent,Function,unpack(arg,1,arg.n))
+self:_RegisterEntry(entry)
 return entry
+end
+function CLIENTMENUMANAGER:_RegisterEntry(Entry)
+self.entrycount=self.entrycount+1
+if not(Entry.Parent and Entry.Parent.ClassName=="CLIENTMENU")then
+self.rootentries[self.entrycount]=Entry
+end
+local depth=#Entry.path
+if not self.menutree[depth]then self.menutree[depth]={}end
+table.insert(self.menutree[depth],Entry.UUID)
+self.flattree[Entry.UUID]=Entry
+return self
+end
+function CLIENTMENUMANAGER:_GetClientParent(Entry,PlayerName)
+local parent=Entry.Parent
+if parent and parent.UUID then
+parent=self.playertree[PlayerName][parent.UUID]or self.flattree[parent.UUID]or parent
+end
+return parent
+end
+function CLIENTMENUMANAGER:_CreateClientEntry(Entry,Client,PlayerName)
+local parent=self:_GetClientParent(Entry,PlayerName)
+local centry=CLIENTMENU:NewEntry(Client,Entry.name,parent,Entry.Function,unpack(Entry.Functionargs,1,Entry.Functionargs.n))
+centry.Once=Entry.Once
+centry:SetController(self)
+self.playertree[PlayerName][Entry.UUID]=centry
+return centry
+end
+function CLIENTMENUMANAGER:_RemoveOnceEntry(ClientEntry)
+self:T(self.lid.."_RemoveOnceEntry")
+local generic=self.flattree[ClientEntry.UUID]
+if generic then
+self:DeleteF10Entry(generic)
+self:DeleteGenericEntry(generic)
+end
+if ClientEntry.active then
+ClientEntry:Clear()
+end
+return self
 end
 function CLIENTMENUMANAGER:EntryUUIDExists(UUID)
 local exists=self.flattree[UUID]and true or false
 return exists
 end
 function CLIENTMENUMANAGER:FindEntryByUUID(UUID)
-self:T(self.lid.."FindEntryByUUID "..UUID or"None")
-local entry=nil
-for _gid,_entry in pairs(self.flattree)do
-local Entry=_entry
-if Entry and Entry.UUID==UUID then
-entry=Entry
+self:T(self.lid.."FindEntryByUUID "..(UUID or"None"))
+if UUID==nil then return nil end
+return self.flattree[UUID]
 end
-end
-return entry
+function CLIENTMENUMANAGER:_IsSelfOrDescendant(UUID,ParentUUID)
+if UUID==nil or ParentUUID==nil then return false end
+return UUID==ParentUUID or string.sub(UUID,1,#ParentUUID+1)==ParentUUID..";"
 end
 function CLIENTMENUMANAGER:FindUUIDsByText(Text,Parent)
-self:T(self.lid.."FindUUIDsByText "..Text or"None")
+self:T(self.lid.."FindUUIDsByText "..(Text or"None"))
 local matches={}
 local entries={}
 local n=0
 for _uuid,_entry in pairs(self.flattree)do
 local Entry=_entry
 if Parent then
-if Entry and string.find(Entry.name,Text,1,true)and string.find(Entry.UUID,Parent.UUID,1,true)then
+if Entry and string.find(Entry.name,Text,1,true)and self:_IsSelfOrDescendant(Entry.UUID,Parent.UUID)then
 table.insert(matches,_uuid)
 table.insert(entries,Entry)
 n=n+1
@@ -24255,7 +24296,7 @@ end
 return matches,entries,n
 end
 function CLIENTMENUMANAGER:FindEntriesByText(Text,Parent)
-self:T(self.lid.."FindEntriesByText "..Text or"None")
+self:T(self.lid.."FindEntriesByText "..(Text or"None"))
 local matches,objects,number=self:FindUUIDsByText(Text,Parent)
 return objects,number
 end
@@ -24267,7 +24308,7 @@ local n=0
 for _uuid,_entry in pairs(self.flattree)do
 local Entry=_entry
 if Parent then
-if Entry and string.find(Entry.UUID,Parent.UUID,1,true)then
+if Entry and self:_IsSelfOrDescendant(Entry.UUID,Parent.UUID)then
 table.insert(matches,_uuid)
 table.insert(entries,Entry)
 n=n+1
@@ -24282,19 +24323,14 @@ local matches,objects,number=self:FindUUIDsByParent(Parent)
 return objects,number
 end
 function CLIENTMENUMANAGER:ChangeEntryText(Entry,Text,Client)
-self:T(self.lid.."ChangeEntryText "..Text or"None")
-local newentry=CLIENTMENU:NewEntry(nil,Text,Entry.Parent,Entry.Function,unpack(Entry.Functionargs))
+self:T(self.lid.."ChangeEntryText "..(Text or"None"))
 self:DeleteF10Entry(Entry,Client)
 self:DeleteGenericEntry(Entry)
-if not Entry.Parent then
-self.rootentries[self.entrycount]=newentry
-end
-local depth=#newentry.path
-if not self.menutree[depth]then self.menutree[depth]={}end
-table.insert(self.menutree[depth],newentry.UUID)
-self.flattree[newentry.UUID]=newentry
+local args=Entry.Functionargs or{}
+local newentry=self:NewEntry(Text,Entry.Parent,Entry.Function,unpack(args,1,args.n or#args))
+newentry.Once=Entry.Once
 self:AddEntry(newentry,Client)
-return self
+return self,newentry
 end
 function CLIENTMENUMANAGER:Propagate(Client)
 self:T(self.lid.."Propagate")
@@ -24304,35 +24340,33 @@ if Client then
 Set={Client}
 end
 self:ResetMenu(Client)
+local maxlevel=table.maxn(self.menutree)
 for _,_client in pairs(Set)do
 local client=_client
 if client and client:IsAlive()then
 local playerunit=client:GetName()
 local playername=client:GetPlayerName()or"none"
-if not knownunits[playerunit]then
-knownunits[playerunit]=true
-else
+if knownunits[playerunit]then
 self:I("Player in multi seat unit: "..playername)
-break
-end
+else
+knownunits[playerunit]=true
 if not self.playertree[playername]then
 self.playertree[playername]={}
 end
-for level,branch in pairs(self.menutree)do
+for level=1,maxlevel do
+local branch=self.menutree[level]
+if branch then
 self:T("Building branch:"..level)
 for _,leaf in pairs(branch)do
 self:T("Building leaf:"..leaf)
-local entry=self:FindEntryByUUID(leaf)
+local entry=self.flattree[leaf]
 if entry then
 self:T("Found generic entry:"..entry.UUID)
-local parent=nil
-if entry.Parent and entry.Parent.UUID then
-parent=self.playertree[playername][entry.Parent.UUID]or self:FindEntryByUUID(entry.Parent.UUID)
-end
-self.playertree[playername][entry.UUID]=CLIENTMENU:NewEntry(client,entry.name,parent,entry.Function,unpack(entry.Functionargs))
-self.playertree[playername][entry.UUID].Once=entry.Once
+self:_CreateClientEntry(entry,client,playername)
 else
 self:T("NO generic entry for:"..leaf)
+end
+end
 end
 end
 end
@@ -24342,6 +24376,13 @@ return self
 end
 function CLIENTMENUMANAGER:AddEntry(Entry,Client)
 self:T(self.lid.."AddEntry")
+if not Entry then
+self:T("NO generic entry given")
+return self
+end
+if Entry.Generic and not self.flattree[Entry.UUID]then
+self:_RegisterEntry(Entry)
+end
 local Set=self.clientset.Set
 local knownunits={}
 if Client then
@@ -24350,27 +24391,17 @@ end
 for _,_client in pairs(Set)do
 local client=_client
 if client and client:IsAlive()then
-local playername=client:GetPlayerName()or"None"
+local playername=client:GetPlayerName()or"none"
 local unitname=client:GetName()
-if not knownunits[unitname]then
-knownunits[unitname]=true
-else
+if knownunits[unitname]then
 self:I("Player in multi seat unit: "..playername)
-break
-end
-if Entry then
+else
+knownunits[unitname]=true
 self:T("Adding generic entry:"..Entry.UUID)
-local parent=nil
 if not self.playertree[playername]then
 self.playertree[playername]={}
 end
-if Entry.Parent and Entry.Parent.UUID then
-parent=self.playertree[playername][Entry.Parent.UUID]or self:FindEntryByUUID(Entry.Parent.UUID)
-end
-self.playertree[playername][Entry.UUID]=CLIENTMENU:NewEntry(client,Entry.name,parent,Entry.Function,unpack(Entry.Functionargs))
-self.playertree[playername][Entry.UUID].Once=Entry.Once
-else
-self:T("NO generic entry given")
+self:_CreateClientEntry(Entry,client,playername)
 end
 end
 end
@@ -24392,17 +24423,58 @@ if _entry then
 self:DeleteF10Entry(_entry)
 end
 end
-self.playertree=nil
 self.playertree={}
-self.rootentries=nil
 self.rootentries={}
-self.menutree=nil
 self.menutree={}
+self.flattree={}
+return self
+end
+function CLIENTMENUMANAGER:_ResetMenuForPlayer(PlayerName)
+self:T(self.lid.."_ResetMenuForPlayer "..tostring(PlayerName))
+if PlayerName and self.playertree[PlayerName]then
+for _,_entry in pairs(self.rootentries)do
+if _entry then
+self:_DeleteF10EntryForPlayer(_entry,PlayerName)
+end
+end
+self.playertree[PlayerName]=nil
+end
 return self
 end
 function CLIENTMENUMANAGER:DeleteEntry(Entry,Client)
 self:T(self.lid.."DeleteEntry")
-return self:DeleteF10Entry(Entry,Client)
+self:DeleteF10Entry(Entry,Client)
+if not Client then
+self:DeleteGenericEntry(Entry)
+end
+return self
+end
+function CLIENTMENUMANAGER:RemoveSubEntries(Entry,Client)
+self:T(self.lid.."RemoveSubEntries")
+self:RemoveF10SubEntries(Entry,Client)
+if not Client then
+self:RemoveGenericSubEntries(Entry)
+end
+return self
+end
+function CLIENTMENUMANAGER:_DeleteF10EntryForPlayer(Entry,PlayerName,KeepEntry)
+local tree=PlayerName and self.playertree[PlayerName]
+if tree then
+local centry=tree[Entry.UUID]
+if centry then
+if KeepEntry then
+centry:RemoveSubEntries()
+else
+centry:Clear()
+end
+end
+for _uuid,_ in pairs(tree)do
+if self:_IsSelfOrDescendant(_uuid,Entry.UUID)and not(KeepEntry and _uuid==Entry.UUID)then
+tree[_uuid]=nil
+end
+end
+end
+return self
 end
 function CLIENTMENUMANAGER:DeleteF10Entry(Entry,Client)
 self:T(self.lid.."DeleteF10Entry")
@@ -24412,71 +24484,55 @@ Set={Client}
 end
 for _,_client in pairs(Set)do
 if _client and _client:IsAlive()then
-local playername=_client:GetPlayerName()
-if self.playertree[playername]then
-local centry=self.playertree[playername][Entry.UUID]
-if centry then
-centry:Clear()
-end
-end
+self:_DeleteF10EntryForPlayer(Entry,_client:GetPlayerName())
 end
 end
 return self
 end
 function CLIENTMENUMANAGER:DeleteGenericEntry(Entry)
 self:T(self.lid.."DeleteGenericEntry")
-if Entry.Children and#Entry.Children>0 then
-self:RemoveGenericSubEntries(Entry)
-end
-local depth=#Entry.path
 local uuid=Entry.UUID
-local tbl=UTILS.DeepCopy(self.menutree)
-if tbl[depth]then
-for i=depth,#tbl do
-for _id,_uuid in pairs(tbl[i])do
-self:T(_uuid)
-if string.find(_uuid,uuid,1,true)or _uuid==uuid then
-self.menutree[i][_id]=nil
+for _,branch in pairs(self.menutree)do
+for _id,_uuid in pairs(branch)do
+if self:_IsSelfOrDescendant(_uuid,uuid)then
+branch[_id]=nil
 self.flattree[_uuid]=nil
 end
 end
 end
+for _key,_entry in pairs(self.rootentries)do
+if _entry==Entry then
+self.rootentries[_key]=nil
+end
+end
+if Entry.Parent and Entry.Parent.ClassName=="CLIENTMENU"then
+Entry.Parent:RemoveChild(Entry)
 end
 return self
 end
 function CLIENTMENUMANAGER:RemoveGenericSubEntries(Entry)
 self:T(self.lid.."RemoveGenericSubEntries")
-local depth=#Entry.path+1
 local uuid=Entry.UUID
-local tbl=UTILS.DeepCopy(self.menutree)
-if tbl[depth]then
-for i=depth,#tbl do
-self:T("Level = "..i)
-for _id,_uuid in pairs(tbl[i])do
-self:T(_uuid)
-if string.find(_uuid,uuid,1,true)then
-self:T("Match for ".._uuid)
-self.menutree[i][_id]=nil
+for _,branch in pairs(self.menutree)do
+for _id,_uuid in pairs(branch)do
+if _uuid~=uuid and self:_IsSelfOrDescendant(_uuid,uuid)then
+branch[_id]=nil
 self.flattree[_uuid]=nil
 end
 end
 end
-end
+Entry.Children={}
 return self
 end
 function CLIENTMENUMANAGER:RemoveF10SubEntries(Entry,Client)
-self:T(self.lid.."RemoveSubEntries")
+self:T(self.lid.."RemoveF10SubEntries")
 local Set=self.clientset.Set
 if Client then
 Set={Client}
 end
 for _,_client in pairs(Set)do
 if _client and _client:IsAlive()then
-local playername=_client:GetPlayerName()
-if self.playertree[playername]then
-local centry=self.playertree[playername][Entry.UUID]
-centry:RemoveSubEntries()
-end
+self:_DeleteF10EntryForPlayer(Entry,_client:GetPlayerName(),true)
 end
 end
 return self
@@ -120769,7 +120825,7 @@ CanSmoke=true,
 ShowThreatDetails=true,
 PersistMe=false,
 }
-PLAYERTASK.version="0.1.31"
+PLAYERTASK.version="0.1.32"
 function PLAYERTASK:New(Type,Target,Repeat,Times,TTSType)
 local self=BASE:Inherit(self,FSM:New())
 self.Type=Type
@@ -120785,9 +120841,9 @@ self.TaskController=nil
 self.timestamp=timer.getAbsTime()
 self.TTSType=TTSType or"close air support"
 self.lastsmoketime=0
-if type(Repeat)=="boolean"and Repeat==true and type(Times)=="number"and Times>1 then
+if Repeat==true then
 self.Repeat=true
-self.RepeatNo=Times or 1
+self.RepeatNo=(type(Times)=="number"and Times>=1)and Times or 1
 end
 _PlayerTaskNr=_PlayerTaskNr+1
 self.PlayerTaskNr=_PlayerTaskNr
@@ -120820,11 +120876,22 @@ self:__Status(-5)
 return self
 end
 function PLAYERTASK:NewFromTarget(Target,Repeat,Times,TTSType)
-return PLAYERTASK:New(self:_GetTaskTypeForTarget(Target),Target,Repeat,Times,TTSType)
+local tasktype=PLAYERTASK:_GetTaskTypeForTarget(Target)
+if tasktype==nil then
+BASE:E("PLAYERTASK | NewFromTarget: Could not determine a task type for the given target!")
+end
+return PLAYERTASK:New(tasktype,Target,Repeat,Times,TTSType)
 end
 function PLAYERTASK:_GetTaskTypeForTarget(Target)
 local group=nil
 local auftrag=nil
+if Target==nil or Target.ClassName==nil then
+return nil
+end
+if Target:IsInstanceOf("TARGET")then
+Target=Target:GetObject()
+if Target==nil then return nil end
+end
 if Target:IsInstanceOf("GROUP")then
 group=Target
 elseif Target:IsInstanceOf("SET_GROUP")then
@@ -120832,7 +120899,8 @@ group=Target:GetFirst()
 elseif Target:IsInstanceOf("UNIT")then
 group=Target:GetGroup()
 elseif Target:IsInstanceOf("SET_UNIT")then
-group=Target:GetFirst():GetGroup()
+local unit=Target:GetFirst()
+group=unit and unit:GetGroup()or nil
 elseif Target:IsInstanceOf("AIRBASE")then
 auftrag=AUFTRAG.Type.BOMBRUNWAY
 elseif Target:IsInstanceOf("STATIC")
@@ -120870,29 +120938,34 @@ end
 elseif category==Group.Category.SHIP then
 auftrag=AUFTRAG.Type.ANTISHIP
 else
-self:T(self.lid.."ERROR: Unknown Group category!")
+BASE:T("PLAYERTASK | ERROR: Unknown Group category!")
 end
 end
 return auftrag
 end
+function PLAYERTASK:_IsAnyClientInZone(Zone)
+if Zone==nil then return false end
+for _,client in pairs(self:GetClientObjects())do
+local clientCoord=client:IsAlive()and client:GetCoordinate()or nil
+if clientCoord and Zone:IsCoordinateInZone(clientCoord)then
+return true
+end
+end
+return false
+end
 function PLAYERTASK:_CheckCaptureOpsZoneSuccess(OpsZone,CaptureSquadGroupNamePrefix,Coalition,CheckClientInZone)
 local isClientInZone=true
 if CheckClientInZone then
-isClientInZone=false
-for _,client in ipairs(self:GetClientObjects())do
-local clientCoord=client:GetCoordinate()
-if OpsZone.zone:IsCoordinateInZone(clientCoord)then
-isClientInZone=true
-break
+isClientInZone=self:_IsAnyClientInZone(OpsZone.zone)
 end
-end
-end
-local isCaptureGroupInZone=false
+local isCaptureGroupInZone=CaptureSquadGroupNamePrefix==nil
+if not isCaptureGroupInZone then
 OpsZone:GetScannedGroupSet():ForEachGroup(function(group)
-if string.find(group:GetName(),CaptureSquadGroupNamePrefix)then
+if string.find(group:GetName(),CaptureSquadGroupNamePrefix,1,true)then
 isCaptureGroupInZone=true
 end
 end)
+end
 return OpsZone:GetOwner()==Coalition and isClientInZone and isCaptureGroupInZone
 end
 function PLAYERTASK:CanJoinTask(Group,Client)
@@ -120939,13 +121012,13 @@ self.TaskSubType=Type
 return self
 end
 function PLAYERTASK:SetCanSmoke(OnOff)
-self:T(self.lid.."AddSSetCanSmokeubType")
-self.CanSmoke=OnOff
+self:T(self.lid.."SetCanSmoke")
+self.CanSmoke=OnOff~=false
 return self
 end
 function PLAYERTASK:SetShowThreatDetails(OnOff)
 self:T(self.lid.."SetShowThreatDetails")
-self.ShowThreatDetails=OnOff
+self.ShowThreatDetails=OnOff~=false
 return self
 end
 function PLAYERTASK:GetSubType()
@@ -120974,52 +121047,67 @@ function PLAYERTASK:AddStaticObjectSuccessCondition()
 local task=self
 task:AddConditionSuccess(
 function(target)
-if target==nil then return false end
-local isDead=false
-if target:IsInstanceOf("STATIC")
-or target:IsInstanceOf("SCENERY")
-or target:IsInstanceOf("SET_SCENERY")then
-isDead=(not target)or target:GetLife()<1 or target:GetLife()<0.2*target:GetLife0()
-elseif target:IsInstanceOf("SET_STATIC")then
+if target==nil or target.ClassName==nil then return false end
+local objects={}
+if target:IsInstanceOf("TARGET")then
+objects=target:GetObjects()or{}
+elseif target:IsInstanceOf("SET_STATIC")or target:IsInstanceOf("SET_SCENERY")then
+for _,object in pairs(target.Set or{})do
+table.insert(objects,object)
+end
+else
+objects={target}
+end
+local relevant=0
 local deadCount=0
-target:ForEachStatic(function(static)
-if static:GetLife()<1 or static:GetLife()<0.2*static:GetLife0()then
+for _,object in pairs(objects)do
+if object and object.ClassName and(object:IsInstanceOf("STATIC")or object:IsInstanceOf("SCENERY"))then
+relevant=relevant+1
+local life=object:GetLife()or 0
+local life0=object:GetLife0()or 0
+if life<1 or life<0.2*life0 then
 deadCount=deadCount+1
 end
-end)
-if deadCount==target:Count()then
-isDead=true
 end
 end
-return isDead
+return relevant>0 and deadCount==relevant
 end,task:GetTarget()
 )
 return self
 end
 function PLAYERTASK:AddOpsZoneCaptureSuccessCondition(CaptureSquadGroupNamePrefix,Coalition,CheckClientInZone)
 local task=self
+local checkClient=CheckClientInZone~=false
 task:AddConditionSuccess(
 function(target)
-if target:IsInstanceOf("OPSZONE")then
-return task:_CheckCaptureOpsZoneSuccess(target,CaptureSquadGroupNamePrefix,Coalition,CheckClientInZone or true)
+if target==nil or target.ClassName==nil then return false end
+local zones={}
+local objects={}
+if target:IsInstanceOf("TARGET")then
+objects=target:GetObjects()or{}
 elseif target:IsInstanceOf("SET_OPSZONE")then
-local successes=0
-local isClientInZone=false
-target:ForEachZone(function(opszone)
-if task:_CheckCaptureOpsZoneSuccess(opszone,CaptureSquadGroupNamePrefix,Coalition,CheckClientInZone or true)then
-successes=successes+1
+for _,object in pairs(target.Set or{})do
+table.insert(objects,object)
 end
-for _,client in ipairs(task:GetClientObjects())do
-local clientCoord=client:GetCoordinate()
-if opszone.zone:IsCoordinateInZone(clientCoord)then
-isClientInZone=true
-break
+else
+objects={target}
+end
+for _,object in pairs(objects)do
+if object and object.ClassName and object:IsInstanceOf("OPSZONE")then
+table.insert(zones,object)
 end
 end
-end)
-return successes==target:Count()and isClientInZone
-end
+if#zones==0 then return false end
+local isClientInZone=not checkClient
+for _,opszone in pairs(zones)do
+if not task:_CheckCaptureOpsZoneSuccess(opszone,CaptureSquadGroupNamePrefix,Coalition,false)then
 return false
+end
+if not isClientInZone then
+isClientInZone=task:_IsAnyClientInZone(opszone.zone)
+end
+end
+return isClientInZone
 end,task:GetTarget()
 )
 return self
@@ -121028,14 +121116,17 @@ function PLAYERTASK:AddReconSuccessCondition(MinDistance)
 local task=self
 task:AddConditionSuccess(
 function(target)
+if target==nil then return false end
 local targetLocation=target:GetCoordinate()
+if targetLocation==nil then return false end
 local minD=MinDistance or UTILS.NMToMeters(5)
-for _,client in ipairs(task:GetClientObjects())do
-local clientCoord=client:GetCoordinate()
+for _,client in pairs(task:GetClientObjects())do
+local clientCoord=client:IsAlive()and client:GetCoordinate()or nil
+if clientCoord then
 local distance=clientCoord:Get2DDistance(targetLocation)
-local isLos=land.isVisible(clientCoord:GetVec3(),targetLocation:GetVec3())
-if distance<minD and isLos then
+if distance<minD and land.isVisible(clientCoord:GetVec3(),targetLocation:GetVec3())then
 return true
+end
 end
 end
 return false
@@ -121046,10 +121137,13 @@ function PLAYERTASK:AddTimeLimitFailureCondition(TimeLimit)
 local task=self
 TimeLimit=TimeLimit or 0
 task.StartTime=-1
+if task:GetState()=="Executing"then
+task.StartTime=timer.getTime()
+end
 task:AddConditionFailure(
 function()
-if task.StartTime==-1 then
-task.StartTime=timer.getTime()
+if task.StartTime==nil or task.StartTime==-1 then
+return false
 end
 return TimeLimit>0 and timer.getTime()-task.StartTime>TimeLimit
 end)
@@ -121181,7 +121275,7 @@ end
 return self
 end
 function PLAYERTASK:FlareTarget(Color)
-self:T(self.lid.."SmokeTarget")
+self:T(self.lid.."FlareTarget")
 local color=Color or FLARECOLOR.Red
 if self.Target then
 local coordinate=self.Target:GetAverageCoordinate()
@@ -121241,7 +121335,9 @@ local status=self:GetState()
 if status=="Stopped"then return self end
 if self.TargetMarker then
 local coordinate=self.Target:GetCoordinate()
+if coordinate then
 self.TargetMarker:UpdateCoordinate(coordinate,0.5)
+end
 end
 local targetdead=false
 if self.Type~=AUFTRAG.Type.CTLD and self.Type~=AUFTRAG.Type.CSAR then
@@ -121272,7 +121368,7 @@ local failureCondition=self:_EvalConditionsAny(self.conditionFailure)
 if failureCondition and status~="Failed"then
 self:__Failed(-2)
 status="Failed"
-elseif successCondition then
+elseif successCondition and status~="Failed"then
 self:__Success(-2)
 status="Success"
 end
@@ -121310,6 +121406,9 @@ end
 function PLAYERTASK:onafterPlanned(From,Event,To)
 self:T({From,Event,To})
 self.timestamp=timer.getAbsTime()
+if self.StartTime~=nil then
+self.StartTime=self:HasClients()and timer.getTime()or-1
+end
 return self
 end
 function PLAYERTASK:onafterRequested(From,Event,To)
@@ -121320,6 +121419,9 @@ end
 function PLAYERTASK:onafterExecuting(From,Event,To)
 self:T({From,Event,To})
 self.timestamp=timer.getAbsTime()
+if self.StartTime==-1 then
+self.StartTime=timer.getTime()
+end
 return self
 end
 function PLAYERTASK:onafterStop(From,Event,To)
@@ -121367,8 +121469,7 @@ if self.TaskController and self.TaskController.Scoring then
 local clients,count=self:GetClientObjects()
 if count>0 then
 for _,_client in pairs(clients)do
-local auftrag=self:GetSubType()
-self.TaskController.Scoring:AddGoalScore(_client,self.Type,nil,self.TaskController.Scores[self.Type])
+self.TaskController.Scoring:AddGoalScore(_client,self.Type,nil,self.TaskController.Scores[self.Type]or 0)
 end
 end
 end
@@ -121396,12 +121497,11 @@ self.TaskController:__TaskFailed(-1,self)
 end
 self:__Done(-1.5)
 end
-if self.TaskController.Scoring then
+if self.TaskController and self.TaskController.Scoring then
 local clients,count=self:GetClientObjects()
 if count>0 then
 for _,_client in pairs(clients)do
-local auftrag=self:GetSubType()
-self.TaskController.Scoring:AddGoalScore(_client,self.Type,nil,-self.TaskController.Scores[self.Type])
+self.TaskController.Scoring:AddGoalScore(_client,self.Type,nil,-(self.TaskController.Scores[self.Type]or 0))
 end
 end
 end
@@ -121553,7 +121653,7 @@ TASKSUCCESSTTS="%s, task %03d %s completed successfully!",
 TASKFAILED="Task #%03d %s was a failure!",
 TASKFAILEDTTS="%s, task %03d %s was a failure!",
 TASKFAILEDREPLAN="Task #%03d %s available for reassignment!",
-TASKFAILEDREPLANTTS="%s, task %03d %s vailable for reassignment!",
+TASKFAILEDREPLANTTS="%s, task %03d %s available for reassignment!",
 TASKADDED="%s has a new %s task available!",
 PILOTS="\nPilot(s): ",
 PILOTSTTS=". Pilot(s): ",
@@ -121650,7 +121750,7 @@ NO="Nein",
 NONE="Keine",
 POINTEROVERTARGET="%s, %s, Marker im Zielbereich für %03d, Laser an!",
 POINTERTARGETREPORT="\nMarker im Zielbereich: %s\nLaser an: %s",
-RECCETARGETREPORT="\nSpäher % im Zielbereich: %s\nLasing: %s",
+RECCETARGETREPORT="\nSpäher %s im Zielbereich: %s\nLasing: %s",
 POINTERTARGETLASINGTTS=". Marker im Zielbereich, Laser is an.",
 TARGET="Ziel",
 FLASHON="%s - Richtungsangaben einblenden ist EIN!",
@@ -121677,12 +121777,12 @@ RADIOS="Frequenzen",
 INTERCEPTCOURSE="Abfangkurs",
 },
 }
-PLAYERTASKCONTROLLER.version="0.1.73"
+PLAYERTASKCONTROLLER.version="0.1.74"
 function PLAYERTASKCONTROLLER:New(Name,Coalition,Type,ClientFilter)
 local self=BASE:Inherit(self,FSM:New())
 self.Name=Name or"CentCom"
 self.Coalition=Coalition or coalition.side.BLUE
-self.CoalitionName=UTILS.GetCoalitionName(Coalition)
+self.CoalitionName=UTILS.GetCoalitionName(self.Coalition)
 self.Type=Type or PLAYERTASKCONTROLLER.Type.A2G
 self.usecluster=false
 if self.Type==PLAYERTASKCONTROLLER.Type.A2A then
@@ -122018,7 +122118,7 @@ self.activehasinfomenu=InfoMenu or false
 if self.activehasinfomenu then
 self:EnableTaskInfoMenu()
 end
-self.menuitemlimit=ItemLimit+1 or 6
+self.menuitemlimit=(ItemLimit or 5)+1
 self.holdmenutime=HoldTime or 30
 return self
 end
@@ -122247,9 +122347,6 @@ local clients=task:GetClientObjects()
 for _,client in pairs(clients)do
 self:_RemoveMenuEntriesForTask(task,client)
 end
-for _,client in pairs(clients)do
-self:_SwitchMenuForClient(client,"Info",5)
-end
 local nexttasks={}
 if task.FinalState=="Success"then
 nexttasks=task.NextTaskSuccess
@@ -122257,6 +122354,8 @@ elseif task.FinalState=="Failed"then
 nexttasks=task.NextTaskFailure
 end
 local clientlist,count=task:GetClientObjects()
+if task.NextTasksAssigned==true then count=0 end
+task.NextTasksAssigned=true
 if count>0 then
 for _,_client in pairs(clientlist)do
 local client=_client
@@ -122264,6 +122363,12 @@ local group=client:GetGroup()
 for _,task in pairs(nexttasks)do
 self:_JoinTask(task,true,group,client)
 end
+end
+end
+for _,client in pairs(clients)do
+local pname=client:GetPlayerName()
+if not(pname and self.TasksPerPlayer:HasUniqueID(pname))then
+self:_SwitchMenuForClient(client,"Info",5)
 end
 end
 local TNow=timer.getAbsTime()
@@ -122295,10 +122400,10 @@ end
 local function SelectDrone(coord)
 local selected=nil
 local mindist=math.huge
-local dist=math.huge
 self.LasingDroneSet:ForEachGroup(
 function(grp)
 if grp.playertask and(not grp.playertask.busy)then
+local dist=math.huge
 local gc=grp:GetCoordinate()
 if coord and gc then
 dist=coord:Get2DDistance(gc)
@@ -122314,7 +122419,10 @@ return selected
 end
 local task=self.PrecisionTasks:Pull()
 local taskpt=task.Target:GetCoordinate()
-local SelectedDrone=SelectDrone(taskpt)
+local SelectedDrone=nil
+if not task:IsDone()then
+SelectedDrone=SelectDrone(taskpt)
+end
 if SelectedDrone and SelectedDrone:IsAlive()then
 if SelectedDrone.playertask and(not SelectedDrone.playertask.busy)then
 self:T(self.lid.."Sending lasing unit to target")
@@ -122363,11 +122471,15 @@ self:T(self.lid.."Lasing unit too far from target")
 end
 end
 end
+if(not task:IsDone())or self:_FindLasingDroneForTaskID(task.PlayerTaskNr)then
 self.PrecisionTasks:Push(task,task.PlayerTaskNr)
+end
 local function DronesWithTask(SelectedDrone)
 if SelectedDrone.playertask and SelectedDrone.playertask.busy then
 local task=self.PrecisionTasks:ReadByID(SelectedDrone.playertask.id)
+if task then
 self:T("Looking at Task: "..task.PlayerTaskNr.." Type: "..task.Type.." State: "..task:GetState())
+end
 if(not task)or task:GetState()=="Done"or task:GetState()=="Stopped"then
 local task=self.PrecisionTasks:PullByID(SelectedDrone.playertask.id)
 self:_CheckTaskQueue()
@@ -122384,8 +122496,11 @@ else
 self:T(self.lid.."Not done yet")
 local dcoord=SelectedDrone:GetCoordinate()
 local tcoord=task.Target:GetCoordinate()
+local dist=math.huge
+if dcoord and tcoord then
 tcoord.y=tcoord.y+2
-local dist=dcoord:Get2DDistance(tcoord)
+dist=dcoord:Get2DDistance(tcoord)
+end
 self:T(self.lid.."Dist "..dist)
 if dist<3000 and not SelectedDrone:IsLasing()then
 self:T(self.lid.."Laser On")
@@ -122460,8 +122575,6 @@ Outcome=true
 break
 end
 end
-else
-return true
 end
 return Outcome
 end
@@ -122505,40 +122618,28 @@ local ttstype=self.gettext:GetEntry("CASTTS",self.locale)
 if cat==TARGET.Category.GROUND then
 type=AUFTRAG.Type.CAS
 local targetobject=Target:GetObject()
-if targetobject:IsInstanceOf("UNIT")then
-self:T("SEAD Check UNIT")
-if targetobject:HasSEAD()then
+if targetobject==nil then
+self:T(self.lid.."No alive target object found, no task created!")
+return self
+end
+if targetobject:IsInstanceOf("UNIT")or targetobject:IsInstanceOf("GROUP")then
+self:T("SEAD Check UNIT/GROUP")
+for _,_object in pairs(Target:GetObjects()or{})do
+local object=_object
+local isSead=false
+if object and object.ClassName and object:IsAlive()then
+if object:IsInstanceOf("UNIT")then
+isSead=object:HasSEAD()
+elseif object:IsInstanceOf("GROUP")then
+isSead=self:_IsAttributeSead(object:GetAttribute())
+end
+end
+if isSead then
 type=AUFTRAG.Type.SEAD
 ttstype=self.gettext:GetEntry("SEADTTS",self.locale)
-end
-elseif targetobject:IsInstanceOf("GROUP")then
-self:T("SEAD Check GROUP")
-local attribute=targetobject:GetAttribute()
-if self:_IsAttributeSead(attribute)then
-type=AUFTRAG.Type.SEAD
-ttstype=self.gettext:GetEntry("SEADTTS",self.locale)
-end
-elseif targetobject:IsInstanceOf("SET_GROUP")then
-self:T("SEAD Check SET_GROUP")
-targetobject:ForEachGroup(
-function(group)
-local attribute=group:GetAttribute()
-if self:_IsAttributeSead(attribute)then
-type=AUFTRAG.Type.SEAD
-ttstype=self.gettext:GetEntry("SEADTTS",self.locale)
+break
 end
 end
-)
-elseif targetobject:IsInstanceOf("SET_UNIT")then
-self:T("SEAD Check SET_UNIT")
-targetobject:ForEachUnit(
-function(unit)
-if unit:HasSEAD()then
-type=AUFTRAG.Type.SEAD
-ttstype=self.gettext:GetEntry("SEADTTS",self.locale)
-end
-end
-)
 elseif targetobject:IsInstanceOf("SET_STATIC")or targetobject:IsInstanceOf("STATIC")then
 self:T("(PRECISION-)BOMBING SET_STATIC or STATIC")
 if self.precisionbombing then
@@ -122630,21 +122731,34 @@ if type==AUFTRAG.Type.BOMBRUNWAY then
 task:HandleEvent(EVENTS.Shot)
 function task:OnEventShot(EventData)
 local data=EventData
-local wcat=Object.getCategory(data.Weapon)
-local coord=data.IniUnit:GetCoordinate()or data.IniGroup:GetCoordinate()
-local vec2=coord:GetVec2()or{x=0,y=0}
-local coal=data.IniCoalition
-local afbzone=AIRBASE:FindByName(Target:GetName()):GetZone()
-local runways=AIRBASE:FindByName(Target:GetName()):GetRunways()or{}
+if task:IsDone()then
+task:UnHandleEvent(EVENTS.Shot)
+return
+end
+if data.IniCoalition~=task.coalition then return end
+local wcat=data.WeaponCategory
+if wcat==nil and data.Weapon and data.Weapon.getDesc then
+local desc=data.Weapon:getDesc()
+wcat=desc and desc.category
+end
+if wcat~=Weapon.Category.ROCKET and wcat~=Weapon.Category.BOMB then return end
+local coord=(data.IniUnit and data.IniUnit:GetCoordinate())or(data.IniGroup and data.IniGroup:GetCoordinate())
+if coord==nil then return end
+local vec2=coord:GetVec2()
+local airbase=AIRBASE:FindByName(Target:GetName())
+if airbase==nil then return end
+local afbzone=airbase:GetZone()
+local runways=airbase:GetRunways()or{}
 local inrunwayzone=false
 for _,_runway in pairs(runways)do
 local runway=_runway
-if runway.zone:IsVec2InZone(vec2)then
+if runway.zone and runway.zone:IsVec2InZone(vec2)then
 inrunwayzone=true
+break
 end
 end
-local inzone=afbzone:IsVec2InZone(vec2)
-if coal==task.coalition and(wcat==2 or wcat==3)and(inrunwayzone or inzone)then
+local inzone=afbzone and afbzone:IsVec2InZone(vec2)or false
+if inrunwayzone or inzone then
 task:__Success(-20)
 end
 end
@@ -122694,7 +122808,7 @@ local playername,ttsplayername=self:_GetPlayerName(Client)
 if self.TasksPerPlayer:HasUniqueID(playername)and not force then
 if not self.NoScreenOutput then
 local text=self.gettext:GetEntry("HAVEACTIVETASK",self.locale)
-local m=MESSAGE:New(text,"10","Tasking"):ToClient(Client)
+local m=MESSAGE:New(text,10,"Tasking"):ToClient(Client)
 end
 return self
 end
@@ -122764,8 +122878,9 @@ return self
 end
 function PLAYERTASKCONTROLLER:_CalcGroupFuturePosition(group,seconds)
 local p=group:GetCoordinate()
-local v=group:GetVelocityVec3()
-local t=seconds or self.prediction
+if p==nil then return nil end
+local v=group:GetVelocityVec3()or{x=0,y=0,z=0}
+local t=seconds or self.prediction or 60
 local Vec3={x=p.x+v.x*t,y=p.y+v.y*t,z=p.z+v.z*t}
 local futureposition=COORDINATE:NewFromVec3(Vec3)
 if self.verbose==true then
@@ -122773,7 +122888,7 @@ local markerID=group:GetProperty("PLAYERTASK_ARROW")
 if markerID then
 COORDINATE:RemoveMark(markerID)
 end
-markerID=p:ArrowToAll(futureposition,self.coalition,{1,0,0},1,{1,1,0},0.5,2,true,"Position Calc")
+markerID=p:ArrowToAll(futureposition,self.Coalition,{1,0,0},1,{1,1,0},0.5,2,true,"Position Calc")
 group:SetProperty("PLAYERTASK_ARROW",markerID)
 end
 return futureposition
@@ -122786,7 +122901,8 @@ if self.TasksPerPlayer:HasUniqueID(_playername)then
 local task=self.TasksPerPlayer:ReadByID(_playername)
 local Coordinate=task.Target:GetCoordinate()
 local CoordText=""
-if self.Type~=PLAYERTASKCONTROLLER.Type.A2A and task.Type~=AUFTRAG.Type.INTERCEPT then
+if Coordinate==nil then
+elseif self.Type~=PLAYERTASKCONTROLLER.Type.A2A and task.Type~=AUFTRAG.Type.INTERCEPT then
 CoordText=Coordinate:ToStringA2G(_client,nil,self.ShowMagnetic)
 local targettxt=self.gettext:GetEntry("TARGET",self.locale)
 local text=targettxt..": "..CoordText
@@ -122799,15 +122915,17 @@ local name=task.Target:GetName()
 local group=GROUP:FindByName(name)
 local clientcoord=_client:GetCoordinate()
 if group and clientcoord and group:IsAlive()and task.Type==AUFTRAG.Type.INTERCEPT then
-local speed=math.max(UTILS.KnotsToMps(350)or _client:GetVelocityMPS())
+local speed=math.max(UTILS.KnotsToMps(350),_client:GetVelocityMPS()or 0)
 local dist=Coordinate:Get3DDistance(clientcoord)
 local iTime=math.floor(dist/speed)+5
 if iTime<10 then iTime=10
 elseif iTime>600 then iTime=600 end
 local npos=self:_CalcGroupFuturePosition(group,iTime)
+if npos then
 local BR=npos:ToStringBearing(clientcoord,nil,self.ShowMagnetic,0)
 local Intercepttext=self.gettext:GetEntry("INTERCEPTCOURSE",self.locale)
 text=text.."\n"..Intercepttext.." "..BR
+end
 end
 local m=MESSAGE:New(text,10,"Tasking"):ToClient(_client)
 end
@@ -122902,7 +123020,7 @@ local pset=self.PlayerRecce.PlayerSet:GetAliveSet()
 for _,_player in pairs(pset)do
 local player=_player
 local pcoord=player:GetCoordinate()
-if pcoord:Get2DDistance(Coordinate)<=reachdist then
+if pcoord and pcoord:Get2DDistance(Coordinate)<=reachdist then
 inreach=true
 local callsign=player:GetGroup():GetCustomCallSign(self.ShortCallsign,self.Keepnumber,self.CallsignTranslations,self.CallsignCustomFunc,self.CallsignCustomArgs)
 local playername=player:GetPlayerName()
@@ -122961,7 +123079,7 @@ if string.find(CoordText," BR, ")then
 CoordText=string.gsub(CoordText," BR, "," Bee, Arr; ")
 end
 if self.ShowMagnetic then
-text=string.gsub(text,"°M|","° magnetic; ")
+CoordText=string.gsub(CoordText,"°M|","° magnetic; ")
 end
 if string.find(CoordText,"MGRS")then
 local Text=string.gsub(CoordText,"MGRS ","")
@@ -122989,7 +123107,7 @@ end
 elseif task.Type==AUFTRAG.Type.CTLD or task.Type==AUFTRAG.Type.CSAR then
 ttstext=textTTS
 if string.find(ttstext," BR, ")then
-CoordText=string.gsub(ttstext," BR, "," Bee, Arr, ")
+ttstext=string.gsub(ttstext," BR, "," Bee, Arr, ")
 end
 elseif task:HasFreetext()then
 local brieftxt=self.gettext:GetEntry("BRIEFING",self.locale)
@@ -123023,7 +123141,7 @@ else
 text=self.gettext:GetEntry("NOACTIVETASK",self.locale)
 end
 if not self.NoScreenOutput then
-local m=MESSAGE:New(text,"10","Tasking"):ToClient(Client)
+local m=MESSAGE:New(text,10,"Tasking"):ToClient(Client)
 end
 return self
 end
@@ -123086,7 +123204,7 @@ local playername,ttsplayername=self:_GetPlayerName(Client)
 local text=""
 if self.TasksPerPlayer:HasUniqueID(playername)then
 local task=self.TasksPerPlayer:ReadByID(playername)
-task:FlareTarget()
+task:IlluminateTarget()
 local textmark=self.gettext:GetEntry("FLARETASK",self.locale)
 text=string.format(textmark,ttsplayername,self.MenuName or self.Name,task.PlayerTaskNr)
 self:T(self.lid..text)
@@ -123127,42 +123245,68 @@ return self
 end
 function PLAYERTASKCONTROLLER:_UpdateJoinMenuTemplate()
 self:T("_UpdateJoinMenuTemplate")
-if self.TaskQueue:Count()>0 then
-local taskpertype=self:_GetTasksPerType()
-local JoinMenu=self.JoinMenu
 local controller=self.JoinTaskMenuTemplate
-local actcontroller=self.ActiveTaskMenuTemplate
-local actinfomenu=self.ActiveInfoMenu
-if self.TaskQueue:Count()==0 and self.MenuNoTask==nil then
+if not controller then return self end
+local opentasks=0
+self.TaskQueue:ForEach(
+function(_task)
+local task=_task
+if not task:IsDone()then opentasks=opentasks+1 end
+end
+)
+if opentasks==0 and self.MenuNoTask==nil then
 local menunotasks=self.gettext:GetEntry("MENUNOTASKS",self.locale)
 self.MenuNoTask=controller:NewEntry(menunotasks,self.JoinMenu)
 controller:AddEntry(self.MenuNoTask)
-end
-if self.TaskQueue:Count()>0 and self.MenuNoTask~=nil then
-controller:DeleteGenericEntry(self.MenuNoTask)
+elseif opentasks>0 and self.MenuNoTask~=nil then
 controller:DeleteF10Entry(self.MenuNoTask)
+controller:DeleteGenericEntry(self.MenuNoTask)
 self.MenuNoTask=nil
 end
-local maxn=self.menuitemlimit
-for _type,_ in pairs(taskpertype)do
-local found=controller:FindEntriesByText(_type)
-if#found==0 then
-local newentry=controller:NewEntry(_type,JoinMenu)
-controller:AddEntry(newentry)
+local taskpertype=self:_GetTasksPerType()
+local actcontroller=self.ActiveTaskMenuTemplate
+local actinfomenu=self.ActiveInfoMenu
+self.TypeMenuEntries=self.TypeMenuEntries or{}
+for _type,_entries in pairs(self.TypeMenuEntries)do
+if taskpertype[_type]==nil or#taskpertype[_type]==0 then
+self:T("**** Removing empty type menu: ".._type)
+if _entries.Join then
+controller:DeleteF10Entry(_entries.Join)
+controller:DeleteGenericEntry(_entries.Join)
+end
+if _entries.JoinInfo then
+controller:DeleteF10Entry(_entries.JoinInfo)
+controller:DeleteGenericEntry(_entries.JoinInfo)
+end
+if _entries.ActiveInfo and actcontroller then
+actcontroller:DeleteF10Entry(_entries.ActiveInfo)
+actcontroller:DeleteGenericEntry(_entries.ActiveInfo)
+end
+self.TypeMenuEntries[_type]=nil
+end
+end
+if opentasks>0 then
+local JoinMenu=self.JoinMenu
+for _type,_tasks in pairs(taskpertype)do
+if#_tasks>0 and self.TypeMenuEntries[_type]==nil then
+local entries={}
+entries.Join=controller:NewEntry(_type,JoinMenu)
+controller:AddEntry(entries.Join)
 if self.JoinInfoMenu then
-local newentry=controller:NewEntry(_type,self.JoinInfoMenu)
-controller:AddEntry(newentry)
+entries.JoinInfo=controller:NewEntry(_type,self.JoinInfoMenu)
+controller:AddEntry(entries.JoinInfo)
 end
-if actinfomenu then
-local newentry=actcontroller:NewEntry(_type,self.ActiveInfoMenu)
-actcontroller:AddEntry(newentry)
+if actinfomenu and actcontroller then
+entries.ActiveInfo=actcontroller:NewEntry(_type,self.ActiveInfoMenu)
+actcontroller:AddEntry(entries.ActiveInfo)
+end
+self.TypeMenuEntries[_type]=entries
 end
 end
-end
-local typelist=self:_GetAvailableTaskTypes()
-for _tasktype,_data in pairs(typelist)do
+for _tasktype,_tasklist in pairs(taskpertype)do
 self:T("**** Building for TaskType: ".._tasktype)
-for _,_task in pairs(taskpertype[_tasktype])do
+local typeentries=self.TypeMenuEntries[_tasktype]or{}
+for _,_task in pairs(_tasklist)do
 _task=_task
 self:T("**** Building for Task: ".._task.Target:GetName())
 if _task.InMenu then
@@ -123176,9 +123320,8 @@ if name~="Unknown"then
 text=string.format("%s (%03d)",name,_task.PlayerTaskNr)
 end
 end
-local parenttable,number=controller:FindEntriesByText(_tasktype,JoinMenu)
-if number>0 then
-local Parent=parenttable[1]
+if typeentries.Join then
+local Parent=typeentries.Join
 local matches,count=controller:FindEntriesByParent(Parent)
 self:T("***** Join Menu ".._tasktype.." # of entries: "..count)
 if count<self.menuitemlimit then
@@ -123190,9 +123333,8 @@ table.insert(_task.UUIDS,taskentry.UUID)
 end
 end
 if self.JoinInfoMenu then
-local parenttable,number=controller:FindEntriesByText(_tasktype,self.JoinInfoMenu)
-if number>0 then
-local Parent=parenttable[1]
+if typeentries.JoinInfo then
+local Parent=typeentries.JoinInfo
 local matches,count=controller:FindEntriesByParent(Parent)
 self:T("***** Join Info Menu ".._tasktype.." # of entries: "..count)
 if count<self.menuitemlimit then
@@ -123205,9 +123347,8 @@ end
 end
 end
 if actinfomenu then
-local parenttable,number=actcontroller:FindEntriesByText(_tasktype,self.ActiveInfoMenu)
-if number>0 then
-local Parent=parenttable[1]
+if typeentries.ActiveInfo then
+local Parent=typeentries.ActiveInfo
 local matches,count=actcontroller:FindEntriesByParent(Parent)
 self:T("***** Active Info Menu ".._tasktype.." # of entries: "..count)
 if count<self.menuitemlimit then
@@ -123254,7 +123395,7 @@ end
 return self
 end
 function PLAYERTASKCONTROLLER:_CreateJoinMenuTemplate()
-self:T("_CreateActiveTaskMenuTemplate")
+self:T("_CreateJoinMenuTemplate")
 local menujoin=self.gettext:GetEntry("MENUJOIN",self.locale)
 local menunotasks=self.gettext:GetEntry("MENUNOTASKS",self.locale)
 local flashtext=self.gettext:GetEntry("FLASHMENU",self.locale)
@@ -123513,7 +123654,7 @@ return self
 end
 function PLAYERTASKCONTROLLER:SetupIntel(RecceName)
 self:T(self.lid.."SetupIntel")
-self.RecceSet=SET_GROUP:New():FilterCoalitions(self.CoalitionName):FilterPrefixes(RecceName):FilterStart()
+self.RecceSet=SET_GROUP:New():FilterCoalitions(string.lower(self.CoalitionName)):FilterPrefixes(RecceName):FilterStart()
 self.Intel=INTEL:New(self.RecceSet,self.Coalition,self.Name.."-Intel")
 self.Intel:SetClusterAnalysis(true,false,false)
 self.Intel:SetClusterRadius(self.ClusterRadius or 0.5)
@@ -123639,25 +123780,52 @@ self.BCModulation=Modulation
 end
 return self
 end
+function PLAYERTASKCONTROLLER:_GetPersistenceKey(Type,Name)
+return string.format("%s|%s",tostring(Type),tostring(Name))
+end
 function PLAYERTASKCONTROLLER:_UpdateTargetsAlive(Task,TargetsLeft)
 self:T(self.lid.."_UpdateTargetsAlive")
-local delta=Task.Target:CountTargets()-TargetsLeft
+local delta=Task.Target:CountTargets()-(TargetsLeft or 0)
 if delta>0 then
 self:T("Delta targets to be removed: "..delta)
 local count=0
-local targets=Task.Target:GetObjects()
-for _,_object in pairs(targets or{})do
-if _object and _object.ClassName and(_object:IsInstanceOf("GROUP")or _object:IsInstanceOf("UNIT")or _object:IsInstanceOf("STATIC")or _object:IsInstanceOf("SCENERY"))then
-if count<delta then
-count=count+1
-if not _object:IsInstanceOf("SCENERY")then
-_object:Destroy(true)
+local function Remove(Object)
+if count>=delta then return end
+if Object:IsInstanceOf("SCENERY")then
+Object:Explode(self.SceneryExplosivesAmount)
 else
-_object:Explode(self.SceneryExplosivesAmount)
+Object:Destroy(true)
+end
+count=count+1
+end
+for _,_object in pairs(Task.Target:GetObjects()or{})do
+if count>=delta then break end
+if _object and _object.ClassName then
+if _object:IsInstanceOf("GROUP")then
+if _object:IsAlive()then
+for _,_unit in pairs(_object:GetUnits()or{})do
+if count>=delta then break end
+if _unit and _unit:IsAlive()then
+Remove(_unit)
+end
+end
+end
+elseif _object:IsInstanceOf("UNIT")or _object:IsInstanceOf("STATIC")or _object:IsInstanceOf("SCENERY")then
+if _object:IsAlive()then
+Remove(_object)
 end
 end
 end
 end
+end
+return self
+end
+function PLAYERTASKCONTROLLER:_ApplyPersistenceData(Taskdata)
+if Taskdata.Task and Taskdata.updated~=true then
+if Taskdata.InitialTargets~=Taskdata.Targetsleft then
+self:_UpdateTargetsAlive(Taskdata.Task,Taskdata.Targetsleft)
+end
+Taskdata.updated=true
 end
 return self
 end
@@ -123668,7 +123836,7 @@ local foundtask
 self.TaskQueue:ForEach(
 function(_task)
 local task=_task
-if task.Type==Type and task.Target.name and task.Target.name==Name then
+if foundtask==nil and task.PersistMe==true and task.Type==Type and task.Target and task.Target.name==Name then
 foundtask=task
 end
 end
@@ -123681,24 +123849,26 @@ if ok==true then
 table.remove(data,1)
 for _,_entry in pairs(data)do
 local dataset=UTILS.Split(_entry,";;")
+if#dataset>=5 and tonumber(dataset[1])then
 local Taskdata={}
 Taskdata.ID=tonumber(dataset[1])
 Taskdata.Name=tostring(dataset[2])
-Taskdata.InitialTargets=tonumber(dataset[3])
-Taskdata.Targetsleft=tonumber(dataset[4])
+Taskdata.InitialTargets=tonumber(dataset[3])or 0
+Taskdata.Targetsleft=tonumber(dataset[4])or 0
 Taskdata.Type=tostring(dataset[5])
-Taskdata.Task=MatchTask(Taskdata.Type,Taskdata.Name)
-if Taskdata.Task==nil then
-self:E(self.lid.."No actual task found for "..Taskdata.Name)
-else
+Taskdata.updated=false
+local key=self:_GetPersistenceKey(Taskdata.Type,Taskdata.Name)
+local existing=self.TaskPersistance[key]
+Taskdata.Task=(existing and existing.Task)or MatchTask(Taskdata.Type,Taskdata.Name)
+if Taskdata.Task then
 self:T(self.lid.."Task loaded and match found for "..Taskdata.Name)
+Taskdata.ID=Taskdata.Task.PlayerTaskNr
+self:_ApplyPersistenceData(Taskdata)
+else
+self:T(self.lid.."No task (yet) found for "..Taskdata.Name.." - data will be applied when the task is added.")
 end
-Taskdata.updated=Taskdata.InitialTargets==Taskdata.Targetsleft and true or false
-if Taskdata.Task and Taskdata.updated==false then
-self:_UpdateTargetsAlive(Taskdata.Task,Taskdata.Targetsleft)
-Taskdata.updated=true
+self.TaskPersistance[key]=Taskdata
 end
-self.TaskPersistance[Taskdata.ID]=Taskdata
 end
 end
 end
@@ -123716,9 +123886,14 @@ if lfs and io then
 local text="--ID;;Name;;InitialTargets;;Targetsleft;;Type\n"
 for _,_data in pairs(self.TaskPersistance)do
 local data=_data
+if data.Task then
+if data.Task:IsDone()and data.Task.FinalState=="Success"then
+data.Targetsleft=0
+else
 data.Targetsleft=data.Task.Target:CountTargets()
-if data.Task and data.Task:IsDone()then data.Targetsleft=0 end
-local tasktext=string.format("%d;;%s;;%d;;%d;;%s\n",data.ID,data.Name,data.InitialTargets,data.Targetsleft,data.Type)
+end
+end
+local tasktext=string.format("%d;;%s;;%d;;%d;;%s\n",data.ID or 0,tostring(data.Name),data.InitialTargets or 0,data.Targetsleft or 0,tostring(data.Type))
 text=text..tasktext
 end
 UTILS.SaveToFile(self.TaskPersistancePath,self.TaskPersistanceFilename,text)
@@ -123726,16 +123901,26 @@ end
 return self
 end
 function PLAYERTASKCONTROLLER:_AddPersistenceData(Task)
+local name=Task.Target.name or"none"
+local key=self:_GetPersistenceKey(Task.Type,name)
+local existing=self.TaskPersistance[key]
+if existing==nil or(existing.Task and existing.Task~=Task and existing.Task:IsDone())then
 local Taskdata={}
-if not self.TaskPersistance[Task.PlayerTaskNr]then
 Taskdata.ID=Task.PlayerTaskNr
-Taskdata.Name=Task.Target.name or"none"
+Taskdata.Name=name
 Taskdata.InitialTargets=Task.Target:CountTargets()
 Taskdata.Targetsleft=Taskdata.InitialTargets
 Taskdata.Type=Task.Type
 Taskdata.updated=true
 Taskdata.Task=Task
-self.TaskPersistance[Task.PlayerTaskNr]=Taskdata
+self.TaskPersistance[key]=Taskdata
+elseif existing.Task==nil then
+self:T(self.lid.."Persistence data found for "..key)
+existing.Task=Task
+existing.ID=Task.PlayerTaskNr
+self:_ApplyPersistenceData(existing)
+elseif existing.Task~=Task then
+self:E(self.lid..string.format("Persistence: Task #%03d has the same type and name (%s) as task #%03d and will not be persisted! Use PLAYERTASK:SetMenuName() to set a unique name.",Task.PlayerTaskNr,key,existing.Task.PlayerTaskNr))
 end
 return self
 end
@@ -123904,6 +124089,7 @@ self:UnHandleEvent(EVENTS.Ejection)
 self:UnHandleEvent(EVENTS.Crash)
 self:UnHandleEvent(EVENTS.PilotDead)
 self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+self:UnHandleEvent(EVENTS.UnitLost)
 return self
 end
 end
