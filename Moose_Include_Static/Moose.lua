@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-03T18:24:28+01:00-29493f94eec2ef27479bb520e8fce15b4e98d4cc ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-04T11:40:26+01:00-08a31de388b56bc3d8e01e7d9c7e3e72246334b3 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -52140,7 +52140,7 @@ end
 --   * @{#CONTROLLABLE.TaskHold}: (GROUND) Hold ground controllable from moving.
 --   * @{#CONTROLLABLE.TaskHoldPosition}: (AIR) Hold position at the current position of the first unit of the controllable.
 --   * @{#CONTROLLABLE.TaskLandAtVec2}: (AIR HELICOPTER) Landing at the ground. For helicopters only.
---   * @{#CONTROLLABLE.TaskLandAtZone}: (AIR) Land the controllable at a @{Core.Zone#ZONE_RADIUS).
+--   * @{#CONTROLLABLE.TaskLandAtZone}: (AIR) Land the controllable at a @{Core.Zone#ZONE_RADIUS}.
 --   * @{#CONTROLLABLE.TaskOrbitCircle}: (AIR) Orbit at the current position of the first unit of the controllable at a specified altitude.
 --   * @{#CONTROLLABLE.TaskOrbitCircleAtVec2}: (AIR) Orbit at a specified position at a specified altitude during a specified duration with a specified speed.
 --   * @{#CONTROLLABLE.TaskStrafing}: (AIR) Strafe a point Vec2 with onboard weapons.
@@ -52220,16 +52220,16 @@ end
 --   * @{#CONTROLLABLE.OptionROEWeaponFree}
 --   * @{#CONTROLLABLE.OptionROEOpenFire}
 --   * @{#CONTROLLABLE.OptionROEReturnFire}
---   * @{#CONTROLLABLE.OptionROEEvadeFire}
+--   * @{#CONTROLLABLE.OptionROEHoldFire}
 --
 -- To check whether an ROE option is valid for a specific controllable, use:
 --
 --   * @{#CONTROLLABLE.OptionROEWeaponFreePossible}
 --   * @{#CONTROLLABLE.OptionROEOpenFirePossible}
 --   * @{#CONTROLLABLE.OptionROEReturnFirePossible}
---   * @{#CONTROLLABLE.OptionROEEvadeFirePossible}
+--   * @{#CONTROLLABLE.OptionROEHoldFirePossible}
 --
--- ## 5.2) Reaction On Thread:
+-- ## 5.2) Reaction On Threat:
 --
 --   * @{#CONTROLLABLE.OptionROTNoReaction}
 --   * @{#CONTROLLABLE.OptionROTPassiveDefense}
@@ -52256,9 +52256,19 @@ end
 --
 -- ## 5.5) [AIR] Air-2-Air missile attack range:
 --   * @{#CONTROLLABLE.OptionAAAttackRange}(): Defines the usage of A2A missiles against possible targets.
---   
+--
+-- ## 5.6) Option cache
+--
+-- Options set with @{#CONTROLLABLE.SetOption}() (and all Option... methods, which use it) are cached per CONTROLLABLE object. Setting an option
+-- to the value it already has is skipped, to avoid the DCS option change event (EVENT 61) being spammed.
+-- **Caveat:** The cache only knows what MOOSE has set. Options changed elsewhere - by your own scripts via the DCS controller, or by
+-- option actions in the route of the group (mission editor waypoint actions or option tasks) - are not seen. If MOOSE then sets the value
+-- it has cached before, the call is skipped and the option stays as changed elsewhere. In such cases, call @{#CONTROLLABLE.ResetOptionCache}()
+-- before, or use `SetOption(OptionID, OptionValue, true)` to force the option.
+-- The cache is reset automatically when the DCS object behind the CONTROLLABLE changes (e.g. respawn with the same name).
+--
 -- # 6) [GROUND] IR Maker Beacons for GROUPs and UNITs
---  * @{#CONTROLLABLE:NewIRMarker}(): Create a blinking IR Marker on a GROUP or UNIT.
+--  * @{#CONTROLLABLE.NewIRMarker}(): Create a blinking IR Marker on a GROUP or UNIT.
 --  
 -- # 7) [HELICOPTER] Units prefer vertical landing and takeoffs:
 --  * @{#CONTROLLABLE.OptionPreferVerticalLanding}(): Set aircraft to prefer vertical landing and takeoff.
@@ -52319,8 +52329,10 @@ function CONTROLLABLE:GetLife()
 
   if DCSControllable then
     local UnitLife = 0
-    local Units = self:GetUnits()
-    if #Units == 1 then
+    local Units = self:GetUnits() or {}
+    if #Units == 0 then
+      return 0 -- avoid 0/0 = NaN
+    elseif #Units == 1 then
       local Unit = Units[1] -- Wrapper.Unit#UNIT
       UnitLife = Unit:GetLife()
     else
@@ -52347,8 +52359,10 @@ function CONTROLLABLE:GetLife0()
 
   if DCSControllable then
     local UnitLife = 0
-    local Units = self:GetUnits()
-    if #Units == 1 then
+    local Units = self:GetUnits() or {}
+    if #Units == 0 then
+      return 0 -- avoid 0/0 = NaN
+    elseif #Units == 1 then
       local Unit = Units[1] -- Wrapper.Unit#UNIT
       UnitLife = Unit:GetLife0()
     else
@@ -52431,6 +52445,8 @@ end
 
 --- Pushing Task on the queue from the controllable.
 -- @param #CONTROLLABLE self
+-- @param DCS#Task DCSTask DCS Task array.
+-- @param #number WaitTime (Optional) Time in seconds, before the task is pushed.
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:PushTask( DCSTask, WaitTime )
   self:F2()
@@ -52538,7 +52554,7 @@ end
 -- @param #string condition Lua string.
 -- @param DCS#Time duration Duration in seconds.
 -- @param #number lastWayPoint Last waypoint.
--- return DCS#Task
+-- @return DCS#DCSStopCondition
 function CONTROLLABLE:TaskCondition( time, userFlag, userFlagValue, condition, duration, lastWayPoint )
 
   --[[
@@ -52558,7 +52574,7 @@ function CONTROLLABLE:TaskCondition( time, userFlag, userFlagValue, condition, d
   DCSStopCondition.userFlagValue = userFlagValue
   DCSStopCondition.condition = condition
   DCSStopCondition.duration = duration
-  DCSStopCondition.lastWayPoint = lastWayPoint
+  DCSStopCondition.lastWaypoint = lastWayPoint -- DCS key is "lastWaypoint", was "lastWayPoint" and ignored by DCS
 
   return DCSStopCondition
 end
@@ -52788,7 +52804,7 @@ end
 -- @param #CONTROLLABLE self
 -- @param #number UnitID (Optional) The DCS UNIT ID of the unit the ACLS system is attached to. Defaults to the UNIT itself.
 -- @param #string Name (Optional) Name of the ACLS Beacon
--- @param #number Delay (Optional) Delay in seconds before the ICLS is activated.
+-- @param #number Delay (Optional) Delay in seconds before the ACLS is activated.
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:CommandActivateACLS( UnitID, Name, Delay )
 
@@ -52806,8 +52822,7 @@ function CONTROLLABLE:CommandActivateACLS( UnitID, Name, Delay )
   if Delay and Delay > 0 then
     SCHEDULER:New( nil, self.CommandActivateACLS, { self, UnitID, Name }, Delay )
   else
-    local controller = self:_GetController()
-    controller:setCommand( CommandActivateACLS )
+    self:SetCommand( CommandActivateACLS ) -- nil-safe, the controller is nil for a dead object
   end
 
   return self
@@ -52815,11 +52830,11 @@ end
 
 --- Deactivate ACLS system of the CONTROLLABLE. The controllable should be an aircraft carrier!
 -- @param #CONTROLLABLE self
--- @param #number Delay (Optional) Delay in seconds before the ICLS is deactivated.
+-- @param #number Delay (Optional) Delay in seconds before the ACLS is deactivated.
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:CommandDeactivateACLS( Delay )
 
-  -- Command to activate ACLS system.
+  -- Command to deactivate ACLS system.
   local CommandDeactivateACLS= {
   id = 'DeactivateACLS',
   params = { }
@@ -52828,8 +52843,7 @@ function CONTROLLABLE:CommandDeactivateACLS( Delay )
   if Delay and Delay > 0 then
     SCHEDULER:New( nil, self.CommandDeactivateACLS, { self }, Delay )
   else
-    local controller = self:_GetController()
-    controller:setCommand( CommandDeactivateACLS )
+    self:SetCommand( CommandDeactivateACLS )
   end
 
   return self
@@ -52890,8 +52904,7 @@ function CONTROLLABLE:CommandActivateLink4(Frequency, UnitID, Callsign, Delay)
   if Delay and Delay>0 then
     SCHEDULER:New(nil, self.CommandActivateLink4, {self, Frequency, UnitID, Callsign}, Delay)
   else
-    local controller = self:_GetController()
-    controller:setCommand(CommandActivateLink4)
+    self:SetCommand(CommandActivateLink4)
   end
 
   return self
@@ -52905,8 +52918,6 @@ function CONTROLLABLE:CommandDeactivateBeacon( Delay )
 
   -- Command to deactivate
   local CommandDeactivateBeacon = { id = 'DeactivateBeacon', params = {} }
-
-  local CommandDeactivateBeacon={id='DeactivateBeacon', params={}}
 
   if Delay and Delay>0 then
     SCHEDULER:New(nil, self.CommandDeactivateBeacon, {self}, Delay)
@@ -52929,8 +52940,7 @@ function CONTROLLABLE:CommandDeactivateLink4(Delay)
   if Delay and Delay>0 then
     SCHEDULER:New(nil, self.CommandDeactivateLink4, {self}, Delay)
   else
-    local controller = self:_GetController()
-    controller:setCommand(CommandDeactivateLink4)
+    self:SetCommand(CommandDeactivateLink4)
   end
 
   return self
@@ -53449,7 +53459,7 @@ end
 -- @param #CONTROLLABLE self
 -- @param Core.Point#COORDINATE Coordinate Coordinates where AI is expecting to be picked up.
 -- @param #number Radius (Optional) Radius in meters. Default 200 m.
--- @param #string UnitType The unit type name of the carrier, e.g. "UH-1H". Must not be specified.
+-- @param #string UnitType (Optional) The unit type name of the carrier, e.g. "UH-1H".
 -- @return DCS#Task Embark to transport task.
 function CONTROLLABLE:TaskEmbarkToTransport( Coordinate, Radius, UnitType )
 
@@ -53468,8 +53478,9 @@ end
 
 --- Specifies the location infantry groups that is being transported by helicopters will be unloaded at. Used in conjunction with the EmbarkToTransport task.
 -- @param #CONTROLLABLE self
--- @param Core.Point#COORDINATE Coordinate Coordinates where AI is expecting to be picked up.
--- @return DCS#Task Embark to transport task.
+-- @param Core.Point#COORDINATE Coordinate Coordinates where the troops are unloaded.
+-- @param Core.Set#SET_GROUP GroupSetToDisembark Set of groups to disembark.
+-- @return DCS#Task Disembarking task.
 function CONTROLLABLE:TaskDisembarking( Coordinate, GroupSetToDisembark )
 
   -- Table of group IDs for disembarking.
@@ -53502,7 +53513,7 @@ end
 -- @param DCS#Vec2 Point The point to hold the position.
 -- @param #number Altitude The altitude AGL in meters to hold the position.
 -- @param #number Speed The speed [m/s] flying when holding the position.
--- @return #CONTROLLABLE self
+-- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:TaskOrbitCircleAtVec2( Point, Altitude, Speed )
   --self:F2( { self.ControllableName, Point, Altitude, Speed } )
 
@@ -53522,10 +53533,10 @@ end
 --- (AIR) Orbit at a position with at a given altitude and speed. Optionally, a race track pattern can be specified.
 -- @param #CONTROLLABLE self
 -- @param Core.Point#COORDINATE Coord Coordinate at which the CONTROLLABLE orbits. Can also be given as a `DCS#Vec3` or `DCS#Vec2` object.
--- @param #number Altitude (Optional) Altitude in meters of the orbit pattern. Default y component of Coord.
+-- @param #number Altitude (Optional) Altitude in meters ASL of the orbit pattern. Default y component of Coord, for a `DCS#Vec2` 1000 m above ground.
 -- @param #number Speed (Optional) Speed [m/s] flying the orbit pattern. Default 128 m/s = 250 knots.
 -- @param Core.Point#COORDINATE CoordRaceTrack (Optional) If this coordinate is specified, the CONTROLLABLE will fly a race-track pattern using this and the initial coordinate.
--- @return #CONTROLLABLE self
+-- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:TaskOrbit( Coord, Altitude, Speed, CoordRaceTrack )
 
   local Pattern = AI.Task.OrbitPattern.CIRCLE
@@ -53537,6 +53548,15 @@ function CONTROLLABLE:TaskOrbit( Coord, Altitude, Speed, CoordRaceTrack )
     P2 = {x=CoordRaceTrack.x, y=CoordRaceTrack.z or CoordRaceTrack.y}
   end
 
+  -- Default altitude. For a Vec2, y is the 2D position - it was used as altitude before.
+  if not Altitude then
+    if Coord.z then
+      Altitude = Coord.y
+    else
+      Altitude = land.getHeight( P1 ) + 1000
+    end
+  end
+
   local Task = {
     id = 'Orbit',
     params = {
@@ -53544,7 +53564,7 @@ function CONTROLLABLE:TaskOrbit( Coord, Altitude, Speed, CoordRaceTrack )
       point    = P1,
       point2   = P2,
       speed    = Speed or UTILS.KnotsToMps(250),
-      altitude = Altitude or Coord.y,
+      altitude = Altitude,
     },
   }
 
@@ -53553,10 +53573,10 @@ end
 
 --- (AIR) Orbit at the current position of the first unit of the controllable at a specified altitude.
 -- @param #CONTROLLABLE self
--- @param #number Altitude The altitude [m] to hold the position.
+-- @param #number Altitude The altitude [m] AGL to hold the position.
 -- @param #number Speed The speed [m/s] flying when holding the position.
 -- @param Core.Point#COORDINATE Coordinate (Optional) The coordinate where to orbit. If the coordinate is not given, then the current position of the controllable is used.
--- @return #CONTROLLABLE self
+-- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:TaskOrbitCircle( Altitude, Speed, Coordinate )
   self:F2( { self.ControllableName, Altitude, Speed } )
 
@@ -53570,10 +53590,9 @@ function CONTROLLABLE:TaskOrbitCircle( Altitude, Speed, Coordinate )
   return nil
 end
 
---- (AIR) Hold position at the current position of the first unit of the controllable.
+--- (AIR) Hold position at the current position of the first unit of the controllable. Orbits 30 m AGL at 10 m/s, i.e. intended for helicopters.
 -- @param #CONTROLLABLE self
--- @param #number Duration The maximum duration in seconds to hold the position.
--- @return #CONTROLLABLE self
+-- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:TaskHoldPosition()
   self:F2( { self.ControllableName } )
 
@@ -53681,7 +53700,7 @@ function CONTROLLABLE:TaskLandAtVec2( Vec2, Duration , CombatLanding, DirectionA
   return DCSTask
 end
 
---- (AIR) Land the controllable at a @{Core.Zone#ZONE_RADIUS).
+--- (AIR) Land the controllable at a @{Core.Zone#ZONE_RADIUS}.
 -- @param #CONTROLLABLE self
 -- @param Core.Zone#ZONE Zone The zone where to land.
 -- @param #number Duration The duration in seconds to stay on the ground.
@@ -53945,7 +53964,7 @@ function CONTROLLABLE:TaskFAC_AttackGroup( AttackGroup, WeaponType, Designation,
       groupId     = AttackGroup:GetID(),
       weaponType  = WeaponType or ENUMS.WeaponFlag.AutoDCS,
       designation = Designation or "Auto",
-      datalink    = Datalink and Datalink or true,
+      datalink    = Datalink ~= false, -- was "Datalink and Datalink or true", i.e. always true
       frequency   = (Frequency or 133)*1000000,
       modulation  = Modulation or radio.modulation.AM,
       callname    = CallsignName,
@@ -54071,9 +54090,9 @@ end
 -- @param #number WeaponType (optional) Bitmask of weapon types those allowed to use. If parameter is not defined that means no limits on weapon usage.
 -- @param DCS#AI.Task.WeaponExpend WeaponExpend (optional) Determines how much weapon will be released at each attack. If parameter is not defined the unit / controllable will choose expend on its own discretion.
 -- @param #number AttackQty (optional) This parameter limits maximal quantity of attack. The aircraft/controllable will not make more attack than allowed even if the target controllable not destroyed and the aircraft/controllable still have ammo. If not defined the aircraft/controllable will attack target until it will be destroyed or until the aircraft/controllable will run out of ammo.
--- @param DCS#Azimuth Direction (optional) Desired ingress direction from the target to the attacking aircraft. Controllable/aircraft will make its attacks from the direction. Of course if there is no way to attack from the direction due the terrain controllable/aircraft will choose another direction.
+-- @param #number Direction (optional) Desired ingress direction from the target to the attacking aircraft in **degrees** (same as all other attack tasks). Controllable/aircraft will make its attacks from the direction. Of course if there is no way to attack from the direction due the terrain controllable/aircraft will choose another direction.
 -- @param DCS#Distance Altitude (optional) Desired attack start altitude. Controllable/aircraft will make its attacks from the altitude. If the altitude is too low or too high to use weapon aircraft/controllable will choose closest altitude to the desired attack start altitude. If the desired altitude is defined controllable/aircraft will not attack from safe altitude.
--- @param #boolean AttackQtyLimit (optional) The flag determines how to interpret attackQty parameter. If the flag is true then attackQty is a limit on maximal attack quantity for "AttackGroup" and "AttackUnit" tasks. If the flag is false then attackQty is a desired attack quantity for "Bombing" and "BombingRunway" tasks.
+-- @param #boolean AttackQtyLimit (optional) Not used. attackQtyLimit is set when AttackQty is given.
 -- @return DCS#Task The DCS task structure.
 function CONTROLLABLE:EnRouteTaskEngageGroup( AttackGroup, Priority, WeaponType, WeaponExpend, AttackQty, Direction, Altitude, AttackQtyLimit )
 
@@ -54084,7 +54103,7 @@ function CONTROLLABLE:EnRouteTaskEngageGroup( AttackGroup, Priority, WeaponType,
       weaponType       = WeaponType,
       expend           = WeaponExpend or "Auto",
       directionEnabled = Direction and true or false,
-      direction        = Direction,
+      direction        = Direction and math.rad(Direction) or nil, -- was passed unconverted, unlike all other attack tasks
       altitudeEnabled  = Altitude and true or false,
       altitude         = Altitude,
       attackQtyLimit   = AttackQty and true or false,
@@ -54188,6 +54207,8 @@ end
 -- @param #number WeaponType (Optional) Bitmask of weapon types those allowed to use. Default is "Auto".
 -- @param DCS#AI.Task.Designation Designation (Optional) Designation type.
 -- @param #boolean Datalink (optional) Allows to use datalink to send the target information to attack aircraft. Enabled by default.
+-- @param #number Frequency (Optional) Frequency in MHz. Default 133 MHz.
+-- @param #number Modulation (Optional) Radio modulation. Default `radio.modulation.AM`.
 -- @param #number CallsignID CallsignID, e.g. `CALLSIGN.JTAC.Anvil` for ground or `CALLSIGN.Aircraft.Ford` for air.
 -- @param #number CallsignNumber Callsign first number, e.g. 2 for `Ford-2`.
 -- @return DCS#Task The DCS task structure.
@@ -54199,7 +54220,7 @@ function CONTROLLABLE:EnRouteTaskFAC_EngageGroup( AttackGroup, Priority, WeaponT
       groupId     = AttackGroup:GetID(),
       weaponType  = WeaponType or "Auto",
       designation = Designation,
-      datalink    = Datalink and Datalink or false,
+      datalink    = Datalink ~= false, -- default true as documented (was false)
       frequency   = (Frequency or 133)*1000000,
       modulation  = Modulation or radio.modulation.AM,
       callname    = CallsignID,
@@ -54243,7 +54264,7 @@ end
 -- @param #CONTROLLABLE self
 -- @param #string FunctionString The function name embedded as a string that will be called.
 -- @param ... The variable arguments passed to the function when called! These arguments can be of any type!
--- @return #CONTROLLABLE
+-- @return DCS#Task The DCS task structure.
 -- @usage
 --
 --  local ZoneList = {
@@ -54295,7 +54316,8 @@ function CONTROLLABLE:TaskFunction( FunctionString, ... )
     local ArgumentKey = '_' .. tostring( arg ):match( "table: (.*)" )
     self:SetState( self, ArgumentKey, arg )
     DCSScript[#DCSScript + 1] = "local Arguments = MissionControllable:GetState( MissionControllable, '" .. ArgumentKey .. "' ) "
-    DCSScript[#DCSScript + 1] = FunctionString .. "( MissionControllable, unpack( Arguments ) )"
+    -- unpack up to arg.n: plain unpack() stops at the first nil, i.e. arguments after an optional nil argument were lost.
+    DCSScript[#DCSScript + 1] = FunctionString .. "( MissionControllable, unpack( Arguments, 1, Arguments.n or #Arguments ) )"
     --DCSScript[#DCSScript + 1] = FunctionString .. "( MissionControllable, ((type(Arguments)=='table') and unpack(Arguments) or nil))" -- this doesn't work
   else
     DCSScript[#DCSScript + 1] = FunctionString .. "( MissionControllable )"
@@ -54341,6 +54363,10 @@ do -- Patrol methods
     if PatrolGroup:IsGround() or PatrolGroup:IsShip() then
 
       local Waypoints = PatrolGroup:GetTemplateRoutePoints()
+      if not Waypoints or #Waypoints == 0 then
+        self:E( "PatrolRoute: no template route points for " .. PatrolGroup:GetName() )
+        return self
+      end
 
       -- Calculate the new Route.
       local FromCoord = PatrolGroup:GetCoordinate()
@@ -54358,8 +54384,9 @@ do -- Patrol methods
 
 
       local Waypoint = Waypoints[1]
-      local Speed = Waypoint.speed or (20 / 3.6)
-       local From = FromCoord:WaypointGround( Speed )
+      -- Template speed is in m/s, WaypointGround/WaypointNaval expect km/h. Before, m/s was passed (3.6 times too slow, default 5.6 km/h).
+      local Speed = Waypoint.speed and Waypoint.speed * 3.6 or 20
+      local From = FromCoord:WaypointGround( Speed )
 
       if IsSub then
          From = FromCoord:WaypointNaval( Speed, Waypoint.alt )
@@ -54382,7 +54409,7 @@ do -- Patrol methods
   -- @param #CONTROLLABLE self
   -- @param #number Speed Speed in km/h.
   -- @param #string Formation The formation the group uses.
-  -- @param Core.Point#COORDINATE ToWaypoint The waypoint where the group should move to.
+  -- @param #number ToWaypoint (Optional) Index of the template waypoint the group is currently at (used internally), this one is not selected as next waypoint. Default 1.
   -- @return #CONTROLLABLE
   function CONTROLLABLE:PatrolRouteRandom( Speed, Formation, ToWaypoint )
 
@@ -54397,6 +54424,11 @@ do -- Patrol methods
     if PatrolGroup:IsGround() or PatrolGroup:IsShip() then
 
       local Waypoints = PatrolGroup:GetTemplateRoutePoints()
+      -- At least 2 waypoints are needed, else the selection loop below never ends (1 waypoint) or errors (0 waypoints).
+      if not Waypoints or #Waypoints < 2 then
+        self:E( "PatrolRouteRandom: at least 2 template route points needed for " .. PatrolGroup:GetName() )
+        return self
+      end
 
       -- Calculate the new Route.
       local FromCoord = PatrolGroup:GetCoordinate()
@@ -54536,13 +54568,14 @@ do -- Route methods
 
   --- (AIR + GROUND) Make the Controllable move to fly to a given point.
   -- @param #CONTROLLABLE self
-  -- @param DCS#Vec3 Point The destination point in Vec3 format.
+  -- @param DCS#Vec2 Point The destination point in Vec2 format.
   -- @param #number Speed The speed [m/s] to travel.
   -- @return #CONTROLLABLE self
   function CONTROLLABLE:RouteToVec2( Point, Speed )
     self:F2( { Point, Speed } )
 
-    local ControllablePoint = self:GetUnit( 1 ):GetVec2()
+    local ControllablePoint = self:GetVec2() -- was GetUnit(1), which crashed if unit #1 was dead
+    if not ControllablePoint then return nil end
 
     local PointFrom = {}
     PointFrom.x = ControllablePoint.x
@@ -54591,7 +54624,8 @@ do -- Route methods
   function CONTROLLABLE:RouteToVec3( Point, Speed )
     self:F2( { Point, Speed } )
 
-    local ControllableVec3 = self:GetUnit( 1 ):GetVec3()
+    local ControllableVec3 = self:GetVec3() -- was GetUnit(1), which crashed if unit #1 was dead
+    if not ControllableVec3 then return nil end
 
     local PointFrom = {}
     PointFrom.x = ControllableVec3.x
@@ -54681,6 +54715,7 @@ do -- Route methods
     local CommandStop = self:CommandStopRoute( true )
     self:SetCommand( CommandStop )
 
+    return self
   end
 
   --- Resumes the movement of the vehicle on the route.
@@ -54692,6 +54727,7 @@ do -- Route methods
     local CommandResume = self:CommandStopRoute( false )
     self:SetCommand( CommandResume )
 
+    return self
   end
 
   --- Make the GROUND Controllable to drive towards a specific point.
@@ -54833,7 +54869,7 @@ do -- Route methods
     local canroad = false
 
     -- Check if a valid path on road could be found.
-    if GotPath and LengthRoad and LengthDirect > 2000 then -- if the length of the movement is less than 1 km, drive directly.
+    if GotPath and LengthRoad and LengthDirect > 2000 then -- if the length of the movement is less than 2 km, drive directly.
       -- Check whether the road is very long compared to direct path.
       if LongRoad and Shortcut then
 
@@ -55094,23 +55130,44 @@ function CONTROLLABLE:CommandDoScript( DoScript )
   return DCSDoScript
 end
 
+--- [Internal] Get the (group) template of the controllable from the database. For a UNIT, the template of its group is returned.
+-- For spawned groups ("Name#001"), the template of the spawn template group is used if there is no own template.
+-- @param #CONTROLLABLE self
+-- @return #table The group template or nil.
+function CONTROLLABLE:_GetGroupTemplate()
+  local GroupName = self.GroupName or self.ControllableName -- UNIT stores the name of its group
+  local Template = _DATABASE:GetGroupTemplate( GroupName )
+  if not Template then
+    local SpawnName = string.match( GroupName or "", "(.*)#" )
+    if SpawnName then
+      Template = _DATABASE:GetGroupTemplate( SpawnName )
+    end
+  end
+  return Template
+end
+
 --- Return the mission template of the controllable.
 -- @param #CONTROLLABLE self
--- @return #table The MissionTemplate
--- TODO: Rework the method how to retrieve a template ...
+-- @return #table The MissionTemplate (deep copy) or nil.
 function CONTROLLABLE:GetTaskMission()
   self:F2( self.ControllableName )
 
-  return UTILS.DeepCopy( _DATABASE.Templates.Controllables[self.ControllableName].Template )
+  -- Was _DATABASE.Templates.Controllables[...], which does not exist - this method always crashed.
+  local Template = self:_GetGroupTemplate()
+  return Template and UTILS.DeepCopy( Template ) or nil
 end
 
 --- Return the mission route of the controllable.
 -- @param #CONTROLLABLE self
--- @return #table The mission route defined by points.
+-- @return #table The mission route defined by points (deep copy) or nil.
 function CONTROLLABLE:GetTaskRoute()
   self:F2( self.ControllableName )
 
-  return UTILS.DeepCopy( _DATABASE.Templates.Controllables[self.ControllableName].Template.route.points )
+  local Template = self:_GetGroupTemplate()
+  if Template and Template.route and Template.route.points then
+    return UTILS.DeepCopy( Template.route.points )
+  end
+  return nil
 end
 
 --- Return the route of a controllable by using the @{Core.Database#DATABASE} class.
@@ -55119,24 +55176,16 @@ end
 -- @param #number End The route point where the copy will end. The End point is the last point - the End point. The last point has base 0.
 -- @param #boolean Randomize Randomization of the route, when true.
 -- @param #number Radius When randomization is on, the randomization is within the radius.
+-- @return #table Route points (copies) or nil if no template was found.
 function CONTROLLABLE:CopyRoute( Begin, End, Randomize, Radius )
   self:F2( { Begin, End } )
 
   local Points = {}
 
-  -- Could be a Spawned Controllable
-  local ControllableName = string.match( self:GetName(), ".*#" )
-  if ControllableName then
-    ControllableName = ControllableName:sub( 1, -2 )
-  else
-    ControllableName = self:GetName()
-  end
+  -- Was _DATABASE.Templates.Controllables[...], which does not exist - this method always crashed.
+  local Template = self:_GetGroupTemplate()
 
-  self:T3( { ControllableName } )
-
-  local Template = _DATABASE.Templates.Controllables[ControllableName].Template
-
-  if Template then
+  if Template and Template.route and Template.route.points then
     if not Begin then
       Begin = 0
     end
@@ -55158,7 +55207,7 @@ function CONTROLLABLE:CopyRoute( Begin, End, Randomize, Radius )
     end
     return Points
   else
-    error( "Template not found for Controllable : " .. ControllableName )
+    self:E( "ERROR: Template not found for Controllable : " .. tostring( self:GetName() ) )
   end
 
   return nil
@@ -55255,6 +55304,7 @@ function CONTROLLABLE:IsTargetDetected( DCSObject, DetectVisual, DetectOptical, 
     local DetectionDLINK = (DetectDLINK and DetectDLINK == true) and Controller.Detection.DLINK or nil
 
     local Controller = self:_GetController()
+    if not Controller then return nil end -- e.g. trains have no controller
 
     local TargetIsDetected, TargetIsVisible, TargetKnowType, TargetKnowDistance, TargetLastTime, TargetLastPos, TargetLastVelocity
       = Controller:isTargetDetected( DCSObject, DetectionVisual, DetectionOptical, DetectionRadar, DetectionIRST, DetectionRWR, DetectionDLINK )
@@ -55407,28 +55457,47 @@ end
 
 -- Options
 
---- Set option.
+--- Set option. The value is cached: setting an option to the value MOOSE has set before is skipped (avoids EVENT 61 spam).
+-- See the "Option cache" section in the class documentation for the caveats.
 -- @param #CONTROLLABLE self
 -- @param #number OptionID ID/Type of the option.
 -- @param #number OptionValue Value of the option
--- @return #CONTROLLABLE self
-function CONTROLLABLE:SetOption( OptionID, OptionValue )
-  local ID = tostring(OptionID)
-  if OptionValue ~= nil and self.ControllableOptions and self.ControllableOptions[ID] == OptionValue then
-    return self
-  end
+-- @param #boolean Force (Optional) If true, set the option even if the cached value is the same.
+-- @return #CONTROLLABLE self or nil if the controllable does not exist (or has no controller).
+function CONTROLLABLE:SetOption( OptionID, OptionValue, Force )
 
   local DCSControllable = self:GetDCSObject()
-  if DCSControllable then
-    local Controller = DCSControllable:getController()
-    Controller:setOption( OptionID, OptionValue )
-    self.ControllableOptions = self.ControllableOptions or {}
-    self.ControllableOptions[ID] = OptionValue
-    self.ControllableOptionDCSObject = DCSControllable
+  if not DCSControllable then
+    return nil
+  end
+
+  local Controller = DCSControllable:getController()
+  if not Controller then
+    return nil -- e.g. trains have no controller
+  end
+
+  -- Cache belongs to another (previous) DCS object with the same name, e.g. after a respawn.
+  self:ResetOptionCacheIfDCSObjectChanged( DCSControllable )
+
+  local ID = tostring(OptionID)
+  if Force ~= true and OptionValue ~= nil and self.ControllableOptions[ID] == OptionValue then
     return self
   end
 
-  return nil
+  Controller:setOption( OptionID, OptionValue )
+  self.ControllableOptions[ID] = OptionValue
+
+  return self
+end
+
+--- [Internal] Identifier of a DCS object to detect a changed object behind the wrapper. DCS can return a new Lua table on each
+-- Group.getByName() call, so the tables are not compared directly; the object id `id_` is unique per spawned object.
+-- @param #CONTROLLABLE self
+-- @param DCS#Object DCSObject The DCS object.
+-- @return The identifier or nil.
+function CONTROLLABLE:_GetOptionCacheKey( DCSObject )
+  if DCSObject == nil then return nil end
+  return DCSObject.id_ or DCSObject
 end
 
 --- Query a (cached) option. Requires the option has been set with Moose(!) before.
@@ -55448,18 +55517,21 @@ end
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:ResetOptionCache()
   self.ControllableOptions = {}
-  self.ControllableOptionDCSObject = self:GetDCSObject()
+  self.ControllableOptionDCSObject = self:_GetOptionCacheKey( self:GetDCSObject() )
   return self
 end
 
 --- Reset cached options when the underlying DCS object has changed.
 -- @param #CONTROLLABLE self
+-- @param DCS#Object DCSControllable (Optional) The current DCS object, if already known.
 -- @return #CONTROLLABLE self
-function CONTROLLABLE:ResetOptionCacheIfDCSObjectChanged()
-  local DCSControllable = self:GetDCSObject()
-  if self.ControllableOptionDCSObject ~= DCSControllable then
+function CONTROLLABLE:ResetOptionCacheIfDCSObjectChanged( DCSControllable )
+  local Key = self:_GetOptionCacheKey( DCSControllable or self:GetDCSObject() )
+  -- Before, the DCS tables were compared directly. Group.getByName() can return a new table on each call, i.e. the comparison
+  -- could report a change (and reset the cache) although the object was the same.
+  if self.ControllableOptions == nil or self.ControllableOptionDCSObject ~= Key then
     self.ControllableOptions = {}
-    self.ControllableOptionDCSObject = DCSControllable
+    self.ControllableOptionDCSObject = Key
   end
   return self
 end
@@ -56268,7 +56340,8 @@ end
 -- @param #CONTROLLABLE self
 -- @param #number WayPoint The waypoint number. Note that the start waypoint on the route is WayPoint 1!
 -- @param #number WayPointIndex When defining multiple WayPoint functions for one WayPoint, use WayPointIndex to set the sequence of actions.
--- @param #function WayPointFunction The waypoint function to be called when the controllable moves over the waypoint. The waypoint function takes variable parameters.
+-- @param #string WayPointFunction The **name** of the (global) waypoint function to be called when the controllable moves over the waypoint, see @{#CONTROLLABLE.TaskFunction}(). The function is called with the controllable and the variable parameters.
+-- @param ... Variable parameters passed to the waypoint function.
 -- @return #CONTROLLABLE self
 -- @usage Intended Workflow is:
 -- mygroup:WayPointInitialize()
@@ -56279,8 +56352,20 @@ function CONTROLLABLE:WayPointFunction( WayPoint, WayPointIndex, WayPointFunctio
   if not self.WayPoints then
     self:WayPointInitialize()
   end
-  table.insert( self.WayPoints[WayPoint].task.params.tasks, WayPointIndex )
-  self.WayPoints[WayPoint].task.params.tasks[WayPointIndex] = self:TaskFunction( WayPointFunction, arg )
+  local Point = self.WayPoints and self.WayPoints[WayPoint]
+  if not Point then
+    self:E( string.format( "ERROR: WayPointFunction - waypoint %s does not exist for %s", tostring( WayPoint ), tostring( self:GetName() ) ) )
+    return self
+  end
+  -- Make sure the waypoint has a combo task to add to.
+  if not ( Point.task and Point.task.id == "ComboTask" and Point.task.params and Point.task.params.tasks ) then
+    Point.task = self:TaskCombo( Point.task and { Point.task } or {} )
+  end
+  local Tasks = Point.task.params.tasks
+  -- Before: table.insert(Tasks, WayPointIndex) inserted the *number* WayPointIndex at the end of the list (a broken task entry), and the
+  -- function task then overwrote the task at WayPointIndex. Also, the argument table was passed as one parameter instead of the variable parameters.
+  local Task = self:TaskFunction( WayPointFunction, unpack( arg, 1, arg.n ) )
+  table.insert( Tasks, math.max( 1, math.min( WayPointIndex or ( #Tasks + 1 ), #Tasks + 1 ) ), Task )
   return self
 end
 
@@ -56349,6 +56434,7 @@ end
 --- Sets Controllable Option for Restriction of Afterburner.
 -- @param #CONTROLLABLE self
 -- @param #boolean RestrictBurner If true, restrict burner. If false or nil, allow (unrestrict) burner.
+-- @return #CONTROLLABLE self
 function CONTROLLABLE:OptionRestrictBurner( RestrictBurner )
   self:F2( { self.ControllableName } )
 
@@ -56373,6 +56459,7 @@ function CONTROLLABLE:OptionRestrictBurner( RestrictBurner )
     end
   end
 
+  return self
 end
 
 --- [AIR] Sets Controllable Option for A2A attack range for AIR FIGHTER units.
@@ -56486,11 +56573,12 @@ end
 
 --- [AIR] Set if aircraft is allowed to drop empty fuel tanks - set to true to allow, and false to forbid it.
 -- @param #CONTROLLABLE self
+-- @param #boolean Switch (Optional) If true or nil, allow. If false, forbid.
 -- @return #CONTROLLABLE self
 function CONTROLLABLE:SetOptionJettisonEmptyTanks(Switch)
   self:F2( { self.ControllableName } )
-  -- Set default if not specified.
-  Switch = Switch or true
+  -- Set default if not specified. Was "Switch or true", i.e. false could not be set.
+  Switch = Switch ~= false
   if self:IsAir() then
     self:SetOption( AI.Option.Air.id.JETT_TANKS_IF_EMPTY, Switch )
   end
@@ -56503,7 +56591,7 @@ end
 function CONTROLLABLE:SetOptionLandingStraightIn()
   self:F2( { self.ControllableName } )
   if self:IsAir() then
-    self:SetOption("36","0")
+    self:SetOption(36,0)
   end
   return self
 end
@@ -56514,7 +56602,7 @@ end
 function CONTROLLABLE:SetOptionLandingForcePair()
   self:F2( { self.ControllableName } )
   if self:IsAir() then
-    self:SetOption("36","1")
+    self:SetOption(36,1)
   end
   return self
 end
@@ -56525,7 +56613,7 @@ end
 function CONTROLLABLE:SetOptionLandingRestrictPair()
   self:F2( { self.ControllableName } )
   if self:IsAir() then
-    self:SetOption("36","2")
+    self:SetOption(36,2)
   end
   return self
 end
@@ -56536,7 +56624,7 @@ end
 function CONTROLLABLE:SetOptionLandingOverheadBreak()
   self:F2( { self.ControllableName } )
   if self:IsAir() then
-    self:SetOption("36","3")
+    self:SetOption(36,3)
   end
   return self
 end
@@ -56667,9 +56755,11 @@ end
 
 --- (GROUND) Relocate controllable to a random point within a given radius; use e.g.for evasive actions; Note that not all ground controllables can actually drive, also the alarm state of the controllable might stop it from moving.
 -- @param #CONTROLLABLE self
--- @param #number speed (Optional) Speed of the controllable, default 20
+-- Ships are not relocated (the sailing route would be replaced by a ground route).
+-- @param #CONTROLLABLE self
+-- @param #number speed (Optional) Speed of the controllable in km/h, default 20. Before, the off road path used m/s (3.6 times faster).
 -- @param #number radius (Optional) Radius of the relocation zone, default 500
--- @param #boolean onroad (Optional) If true, route on road (less problems with AI way finding), default true
+-- @param #boolean onroad (Optional) If true, route on road (less problems with AI way finding), default false (off road)
 -- @param #boolean shortcut (Optional) If true and onroad is set, take a shorter route - if available - off road, default false
 -- @param #string formation (Optional) Formation string as in the mission editor, e.g. "Vee", "Diamond", "Line abreast", etc. Defaults to "Off Road"
 -- @param #boolean onland (Optional) If true, try up to 50 times to get a coordinate on land.SurfaceType.LAND. Note - this descriptor value is not reliably implemented on all maps.
@@ -56677,9 +56767,14 @@ end
 function CONTROLLABLE:RelocateGroundRandomInRadius( speed, radius, onroad, shortcut, formation, onland )
   self:F2( { self.ControllableName } )
 
+  -- Ships: a ground route would replace the sailing route (and with onland the target could be on land near the coast).
+  if self:IsShip() then
+    return self
+  end
+
   local _coord = self:GetCoordinate()
   if not _coord then
-  return self
+    return self
   end
   local _radius = radius or 500
   local _speed = speed or 20
@@ -56691,7 +56786,6 @@ function CONTROLLABLE:RelocateGroundRandomInRadius( speed, radius, onroad, short
       _tocoord = _coord:GetRandomCoordinateInRadius( _radius, 100 )
     end
   end
-  local _onroad = onroad or true
   local _grptsk = {}
   local _candoroad = false
   local _shortcut = shortcut or false
@@ -56699,10 +56793,10 @@ function CONTROLLABLE:RelocateGroundRandomInRadius( speed, radius, onroad, short
 
   -- create a DCS Task an push it on the group
   if onroad then
-    _grptsk, _candoroad = self:TaskGroundOnRoad( _tocoord, _speed, _formation, _shortcut )
+    _grptsk, _candoroad = self:TaskGroundOnRoad( _tocoord, _speed, _formation, _shortcut ) -- km/h
     self:Route( _grptsk, 5 )
   else
-    self:TaskRouteToVec2( _tocoord:GetVec2(), _speed, _formation )
+    self:TaskRouteToVec2( _tocoord:GetVec2(), _speed / 3.6, _formation ) -- TaskRouteToVec2 takes m/s
   end
 
   return self
@@ -56831,7 +56925,7 @@ function CONTROLLABLE:TaskAerobaticsCandle(TaskAerobatics,Repeats,InitAltitude,I
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -56886,7 +56980,7 @@ function CONTROLLABLE:TaskAerobaticsEdgeFlight(TaskAerobatics,Repeats,InitAltitu
   local maxrepeats = 10
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -56955,7 +57049,7 @@ function CONTROLLABLE:TaskAerobaticsWingoverFlight(TaskAerobatics,Repeats,InitAl
   local maxrepeats = 10
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57018,7 +57112,7 @@ function CONTROLLABLE:TaskAerobaticsLoop(TaskAerobatics,Repeats,InitAltitude,Ini
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57072,7 +57166,7 @@ function CONTROLLABLE:TaskAerobaticsHorizontalEight(TaskAerobatics,Repeats,InitA
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57138,7 +57232,7 @@ function CONTROLLABLE:TaskAerobaticsHammerhead(TaskAerobatics,Repeats,InitAltitu
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57196,7 +57290,7 @@ function CONTROLLABLE:TaskAerobaticsSkewedLoop(TaskAerobatics,Repeats,InitAltitu
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57260,7 +57354,7 @@ function CONTROLLABLE:TaskAerobaticsTurn(TaskAerobatics,Repeats,InitAltitude,Ini
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57334,7 +57428,7 @@ function CONTROLLABLE:TaskAerobaticsDive(TaskAerobatics,Repeats,InitAltitude,Ini
 
   if angle < 15 then angle = 15 elseif angle > 90 then angle = 90 end
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57397,7 +57491,7 @@ function CONTROLLABLE:TaskAerobaticsMilitaryTurn(TaskAerobatics,Repeats,InitAlti
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57449,7 +57543,7 @@ function CONTROLLABLE:TaskAerobaticsImmelmann(TaskAerobatics,Repeats,InitAltitud
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57502,11 +57596,11 @@ function CONTROLLABLE:TaskAerobaticsStraightFlight(TaskAerobatics,Repeats,InitAl
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local flighttime = FlightTime or 10
 
@@ -57571,7 +57665,7 @@ function CONTROLLABLE:TaskAerobaticsClimb(TaskAerobatics,Repeats,InitAltitude,In
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57639,7 +57733,7 @@ function CONTROLLABLE:TaskAerobaticsSpiral(TaskAerobatics,Repeats,InitAltitude,I
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57717,11 +57811,11 @@ function CONTROLLABLE:TaskAerobaticsSplitS(TaskAerobatics,Repeats,InitAltitude,I
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local finalspeed = FinalSpeed or 500
 
@@ -57783,11 +57877,11 @@ function CONTROLLABLE:TaskAerobaticsAileronRoll(TaskAerobatics,Repeats,InitAltit
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local maxflight = 200
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57868,7 +57962,7 @@ function CONTROLLABLE:TaskAerobaticsForcedTurn(TaskAerobatics,Repeats,InitAltitu
   local maxtime = 200
   if flighttime > 200 then maxtime = flighttime end
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -57945,7 +58039,7 @@ function CONTROLLABLE:TaskAerobaticsBarrelRoll(TaskAerobatics,Repeats,InitAltitu
 
   local maxrepeats = 10
 
-  if Repeats > maxrepeats then maxrepeats = Repeats end
+  if (Repeats or 1) > maxrepeats then maxrepeats = Repeats end -- Repeats is optional, was a nil comparison error
 
   local usesmoke = UseSmoke and 1 or 0
 
@@ -58018,7 +58112,7 @@ function CONTROLLABLE:PatrolRaceTrack(Point1, Point2, Altitude, Speed, Formation
     PatrolGroup = self:GetGroup() -- Wrapper.Group#GROUP
   end
 
-  local delay = Delay or 1
+  if not PatrolGroup then return self end
 
   self:F( { PatrolGroup = PatrolGroup:GetName() } )
 
@@ -58028,7 +58122,7 @@ function CONTROLLABLE:PatrolRaceTrack(Point1, Point2, Altitude, Speed, Formation
    end
 
    local FromCoord = PatrolGroup:GetCoordinate()
-   local ToCoord = Point1:GetCoordinate()
+   local ToCoord = COORDINATE:NewFromVec3( Point1:GetVec3() ) -- copy, SetAltitude would change the caller's coordinate
 
    -- Calculate the new Route
    if Altitude then
@@ -58038,12 +58132,17 @@ function CONTROLLABLE:PatrolRaceTrack(Point1, Point2, Altitude, Speed, Formation
      ToCoord:SetAltitude(Altitude, asl)
    end
 
+   -- SetAltitude always results in an altitude ASL (for AGL it adds the land height), as does the coordinate altitude itself. So the waypoints
+   -- must be BARO. Before, AltType was an undefined (nil) variable and WaypointAir defaulted to RADIO, i.e. the land height was counted twice.
+   local AltType = COORDINATE.WaypointAltType.BARO
+
    -- Create a "air waypoint", which is a "point" structure that can be given as a parameter to a Task
    local Route = {}
-   Route[#Route + 1] = FromCoord:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.TurningPoint, Speed, true, nil, DCSTasks, description, timeReFuAr )
-   Route[#Route + 1] = ToCoord:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.TurningPoint, Speed, true, nil, DCSTasks, description, timeReFuAr )
+   Route[#Route + 1] = FromCoord:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.TurningPoint, Speed, true )
+   Route[#Route + 1] = ToCoord:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.TurningPoint, Speed, true )
 
-   local TaskRouteToZone = PatrolGroup:TaskFunction( "CONTROLLABLE.PatrolRaceTrack", Point2, Point1, Altitude, Speed, Formation, Delay )
+   -- Was called without AGL, i.e. Delay was passed as AGL and AGL was lost after the first leg.
+   local TaskRouteToZone = PatrolGroup:TaskFunction( "CONTROLLABLE.PatrolRaceTrack", Point2, Point1, Altitude, Speed, Formation, AGL, Delay )
    PatrolGroup:SetTaskWaypoint( Route[#Route], TaskRouteToZone ) -- Set for the given Route at Waypoint 2 the TaskRouteToZone.
    PatrolGroup:Route( Route, Delay ) -- Move after delay seconds to the Route. See the Route method for details.
   end
@@ -58061,11 +58160,11 @@ end
 function CONTROLLABLE:NewIRMarker(EnableImmediately, Runtime)
   self:T2("NewIRMarker")
     if self:IsInstanceOf("GROUP") then
-      if self.IRMarkerGroup == true then return end
+      if self.IRMarkerGroup == true then return self end
       self.IRMarkerGroup = true
       self.IRMarkerUnit = false
     elseif self:IsInstanceOf("UNIT") then
-      if self.IRMarkerUnit == true then return end
+      if self.IRMarkerUnit == true then return self end
       self.IRMarkerGroup = false
       self.IRMarkerUnit = true
     end
@@ -58198,11 +58297,13 @@ function CONTROLLABLE:_MarkerBlink()
 
     local _, _, unitBBHeight, _ = self:GetObjectSize()
     local unitPos = self:GetPositionVec3()
+    -- Current DCS unit. self.DCSUnit is only set when the UNIT is registered, i.e. stale after a respawn with the same name.
+    local DCSUnit = self:GetDCSObject()
 
-    if self.timer:IsRunning() then
+    if self.timer:IsRunning() and DCSUnit and unitBBHeight and unitPos then
         self:T2("Create Spot")
         local spot = Spot.createInfraRed(
-            self.DCSUnit,
+            DCSUnit,
             { x = 0, y = (unitBBHeight + 1), z = 0 },
             { x = unitPos.x, y = (unitPos.y + unitBBHeight), z = unitPos.z }
         )
@@ -76169,7 +76270,7 @@ end
 --
 -- ### Authors: **applevangelist**, **FlightControl**
 --
--- Last Update: November 2026
+-- Last Update: December 2026
 --
 -- ===
 --
@@ -76195,6 +76296,8 @@ end
 -- @field #number FarShot Shots with an estimated flight time above this many seconds count as "from afar".
 -- @field #number GlideRatio Glide weapons (AGM-154) without target data: assumed range = release height x this ratio.
 -- @field #number StaticTargetRadius Shots at a static: only SEAD groups within this radius (meters) count as attacked.
+-- @field #number SeekerHalfAngle Weapons without target data: seeker half-angle in degrees of the target corridor, default 10.
+-- @field #number CorridorMinWidth Weapons without target data: minimum half-width of the target corridor in meters, default 2000.
 -- @extends Core.Base#BASE
 
 --- Make SAM sites execute evasive and defensive behaviour when being fired upon.
@@ -76232,6 +76335,8 @@ SEAD = {
   StayActive = 90,
   FarShot = 600,
   GlideRatio = 10,
+  SeekerHalfAngle = 10,
+  CorridorMinWidth = 2000,
   StaticTargetRadius = 3000,
   EngagementRange = 75, --  default 75% engagement range Feature Request #1355
   Padding = 15,
@@ -76325,7 +76430,7 @@ function SEAD:New( SEADGroupPrefixes, Padding )
   self:AddTransition("*",             "ManageEvasion",                "*")
   self:AddTransition("*",             "CalculateHitZone",             "*")
   
-  self:I("*** SEAD - Started Version 0.5.1")
+  self:I("*** SEAD - Started Version 0.5.2")
   return self
 end
 
@@ -76453,7 +76558,8 @@ end
 -- @param #number GlideRatio (Optional) Glide ratio for AGM-154, defaults to SEAD.GlideRatio.
 -- @return #number Ropt Predicted range in meters.
 -- @return #number Velocity Weapon velocity in m/s.
--- @return #number ZoneRadius Radius of the search zones around the predicted points, 20km or half the max range for short range weapons.
+-- @return #number ZoneRadius Radius of a search zone around the predicted point, 20km or half the max range for short range weapons (not used by SEAD/SHORAD any more).
+-- @return #number MaxRange Max range of the weapon in meters.
 function SEAD.PredictHitRange(WeaponName,Height,GlideRatio)
   local name = WeaponName or ""
   local wpndata = SEAD.HarmData["AGM_88"]
@@ -76487,16 +76593,144 @@ function SEAD.PredictHitRange(WeaponName,Height,GlideRatio)
   end
   Ropt = math.min(Ropt, maxrange)
   local zoneradius = math.min(20000, maxrange * 0.5)
-  return Ropt, mveloc, zoneradius
+  return Ropt, mveloc, zoneradius, maxrange
+end
+
+--- [INTERNAL] Check if a group has at least one unit with an operating (emitting) radar. Only those can be the target of an ARM.
+-- @param Wrapper.Group#GROUP Group The group.
+-- @return #boolean Emitting
+function SEAD.IsEmitting(Group)
+  if not (Group and Group:IsAlive()) then return false end
+  for _,_unit in pairs(Group:GetUnits() or {}) do
+    local unit = _unit -- Wrapper.Unit#UNIT
+    if unit and unit:IsAlive() and unit:GetRadar() == true then
+      return true
+    end
+  end
+  return false
+end
+
+--- [INTERNAL] Candidates for the target of a weapon fired without target data (e.g. HARM in range known/pre-briefed mode). Shared with SHORAD.
+-- Such a weapon is fired on a **bearing** with a rough range estimate, its seeker homes on an emitter close to that bearing. Hence:
+--
+--   * Only groups with an emitting radar are candidates (@{#SEAD.IsEmitting}) - dark sites cannot be the target.
+--   * Corridor along the weapon's ground track, from the origin (current weapon position, see @{#SEAD.HitZoneTrack}) up to the remaining
+--     range of the weapon. Half-width: `max(MinHalfWidth, along x tan(HalfAngle))`,
+--     i.e. roughly the seeker field of view. The range is not used for the selection, it is the uncertain part.
+--   * The candidate closest to the track line is the primary target and reacts for sure (Probability 1). The others react with a
+--     probability that falls linearly with their cross-track distance, from 1 on the line to 0 at the corridor edge.
+--
+-- @param Core.Point#COORDINATE pos0 Origin of the corridor, i.e. the current weapon position.
+-- @param #number Heading Weapon heading in degrees (ground track).
+-- @param #number MaxRange Remaining range of the weapon in meters.
+-- @param #table Groups List of Wrapper.Group#GROUP objects to check.
+-- @param #number HalfAngle (Optional) Seeker half-angle in degrees, defaults to SEAD.SeekerHalfAngle.
+-- @param #number MinHalfWidth (Optional) Minimum corridor half-width in meters, defaults to SEAD.CorridorMinWidth.
+-- @return #table List of { group=GROUP, cross=meters, along=meters, prob=0..1 }, sorted by cross-track distance (primary target first).
+function SEAD.HitZoneCandidates(pos0, Heading, MaxRange, Groups, HalfAngle, MinHalfWidth)
+  local candidates = {}
+  local p0 = pos0 and pos0:GetVec3()
+  if not p0 then return candidates end
+  local hdg = math.rad(Heading or 0)
+  local dx, dz = math.cos(hdg), math.sin(hdg) -- DCS: x north, z east, same convention as COORDINATE:Translate()
+  local tanA = math.tan(math.rad(HalfAngle or SEAD.SeekerHalfAngle))
+  local minw = MinHalfWidth or SEAD.CorridorMinWidth
+  for _,_grp in pairs(Groups or {}) do
+    local grp = _grp -- Wrapper.Group#GROUP
+    local unit = grp and grp:IsAlive() and grp:GetFirstUnitAlive()
+    local vec3 = unit and unit:GetVec3()
+    if vec3 then
+      local rx, rz = vec3.x - p0.x, vec3.z - p0.z
+      local along = rx*dx + rz*dz
+      if along > 0 and along <= MaxRange then
+        local cross = math.abs(rx*dz - rz*dx)
+        local halfwidth = math.max(minw, along * tanA)
+        if cross <= halfwidth and SEAD.IsEmitting(grp) then
+          candidates[#candidates+1] = { group = grp, cross = cross, along = along, prob = 1 - cross/halfwidth }
+        end
+      end
+    end
+  end
+  table.sort(candidates, function(a,b) return a.cross < b.cross end)
+  if candidates[1] then candidates[1].prob = 1 end -- primary target
+  return candidates
+end
+
+--- [INTERNAL] Debug: draw the hit zone corridor and mark the candidates. Shared with SHORAD.
+-- @param Core.Point#COORDINATE pos0 Launch position.
+-- @param #number Heading Weapon heading in degrees.
+-- @param #number MaxRange Max range of the weapon in meters.
+-- @param #number HalfAngle Seeker half-angle in degrees.
+-- @param #number MinHalfWidth Minimum corridor half-width in meters.
+-- @param #table Candidates Result of @{#SEAD.HitZoneCandidates}().
+-- @param #string Text Label for the corridor.
+function SEAD.DrawHitZone(pos0, Heading, MaxRange, HalfAngle, MinHalfWidth, Candidates, Text)
+  local tanA = math.tan(math.rad(HalfAngle))
+  local kink = math.min(MaxRange, MinHalfWidth / math.max(tanA, 0.001)) -- corridor starts to widen here
+  local function Edge(side)
+    local p1 = pos0:Translate(MinHalfWidth, Heading + 90*side)
+    local p2 = pos0:Translate(kink, Heading):Translate(MinHalfWidth, Heading + 90*side)
+    local p3 = pos0:Translate(MaxRange, Heading):Translate(math.max(MinHalfWidth, MaxRange*tanA), Heading + 90*side)
+    p1:LineToAll(p2, coalition.side.BLUE, {0,0,1}, 0.6, 2, true)
+    p2:LineToAll(p3, coalition.side.BLUE, {0,0,1}, 0.6, 2, true)
+  end
+  pos0:LineToAll(pos0:Translate(MaxRange, Heading), coalition.side.BLUE, {0,0,1}, 0.8, 1, true, Text)
+  Edge(1)
+  Edge(-1)
+  for i,_cand in ipairs(Candidates or {}) do
+    local coord = _cand.group:GetCoordinate()
+    if coord then
+      coord:MarkToAll(string.format("%s %s | cross %dm | along %dkm | p=%.2f", i==1 and "PRIMARY" or "candidate",
+        _cand.group:GetName(), _cand.cross, _cand.along/1000, _cand.prob), true)
+    end
+  end
 end
 
 --- [INTERNAL] Delay in seconds before the hit zone of a weapon without target data is calculated. The weapon needs some time to
 -- settle on its course; the AGM-45 (12km, ~18s flight time) was already gone after the former fixed 20 seconds.
+-- This is the first check; the corridor is evaluated once the weapon flies straight, i.e. at the earliest 1 second later (@{#SEAD.HitZoneTrack}).
 -- @param #string WeaponName DCS weapon type name.
 -- @return #number Delay in seconds.
 function SEAD.HitZoneDelay(WeaponName)
   if string.find(WeaponName or "","AGM_45",1,true) then return 3 end
   return 20
+end
+
+--- [INTERNAL] Current ground track of a weapon for the hit zone corridor. Shared with SHORAD.
+-- Off-boresight shots: the weapon turns hard after launch. Hence the corridor starts at the weapon's **current** position (not the
+-- launch point - after the turn, a line from there is offset by up to the turn radius, a few km) and uses the heading of the
+-- **velocity** vector (flight path, not the nose, which has angle of attack/sideslip in the turn). The heading is compared with the
+-- one of the previous call: if the weapon is still turning, the caller waits and checks again.
+-- @param DCS#Weapon Weapon The DCS weapon.
+-- @param Core.Point#COORDINATE pos0 Launch position.
+-- @param #number MaxRange Max range of the weapon in meters.
+-- @param #number LastHeading (Optional) Heading in degrees of the previous call, 1 second ago.
+-- @return Core.Point#COORDINATE Origin Current weapon position (ground), nil if the weapon is gone.
+-- @return #number Heading Ground track in degrees.
+-- @return #number Remaining Remaining range in meters (max range minus distance flown, at least 1km).
+-- @return #boolean Settled True if the weapon is not turning any more (less than 2 degrees per second).
+function SEAD.HitZoneTrack(Weapon, pos0, MaxRange, LastHeading)
+  if not (Weapon and Weapon:isExist()) then return nil end
+  local p = Weapon:getPoint()
+  local v = Weapon:getVelocity()
+  local hx, hz
+  if v and (v.x^2 + v.z^2) > 100 then
+    hx, hz = v.x, v.z
+  else
+    local pos = Weapon:getPosition() -- (almost) vertical flight path, use the nose
+    hx, hz = pos.x.x, pos.x.z
+  end
+  local heading = math.deg(math.atan2(hz, hx))
+  if heading < 0 then heading = heading + 360 end
+  local origin = COORDINATE:NewFromVec3(p)
+  local flown = pos0 and pos0:Get2DDistance(origin) or 0
+  local remaining = math.max(MaxRange - flown, 1000)
+  local settled = false
+  if LastHeading then
+    local dh = math.abs(((heading - LastHeading + 540) % 360) - 180)
+    settled = dh < 2
+  end
+  return origin, heading, remaining, settled
 end
 
 --- (Internal) Calculate hit zone of an AGM-88, AGM-45 or AGM-154 fired without target data
@@ -76506,55 +76740,67 @@ end
 -- @param #number height Height when the missile was fired
 -- @param Wrapper.Group#GROUP SEADGroup Attacker group
 -- @param #string SEADWeaponName Weapon Name
--- @return #SEAD self 
-function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName)
+-- @param #number Tshot (Optional) Mission time of the shot.
+-- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
+-- @param #number Tries (Internal) Number of checks so far.
+-- @return #SEAD self
+function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries)
   self:T("**** Calculating hit zone for " .. (SEADWeaponName or "None"))
-  if SEADWeapon and SEADWeapon:isExist() then
-    --local pos = SEADWeapon:getPoint()
-    
-    -- postion and height
-    local position = SEADWeapon:getPosition()
-    local mheight = height
-    -- heading
-    local wph = math.atan2(position.x.z, position.x.x)      
-    if wph < 0 then
-      wph=wph+2*math.pi
-    end   
-    wph=math.deg(wph)
-    
-    -- predicted range (capped at max range), velocity, search zone radius
-    local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
+  if SEADWeapon and SEADWeapon:isExist() and pos0 then
+
+    local mheight = height or 0
+    -- predicted range (capped at max range), velocity, max range
+    local Ropt, mveloc, _, maxrange = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
+
+    -- current ground track; wait until the weapon flies straight (off-boresight shots turn hard after launch), max 10s
+    local origin, wph, remaining, settled = SEAD.HitZoneTrack(SEADWeapon, pos0, maxrange, LastHeading)
+    if not origin then return self end
+    Tries = Tries or 0
+    if (not settled) and Tries < 10 then
+      self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1)
+      return self
+    end
+
     local WeaponWrapper = WEAPON:New(SEADWeapon)
-    -- look at a couple of zones across the trajectory - only ahead of the launch point
-    for n=1,3 do
-      local dist = Ropt - ((n-1)*zoneradius)
-      local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
-      if predpos then
 
-        local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
+    -- Candidates: emitting SEAD groups in the seeker corridor ahead of the weapon along its flight path, same selection as SHORAD.
+    -- The primary target (closest to the track line) reacts for sure, the others with a probability falling with their
+    -- distance from the line - each still with its skill roll in ManageEvasion.
+    -- Before: first one random group per 20km zone (others did not react), then all groups in three 20km circles (incl. dark
+    -- sites), i.e. one shot could suppress a whole SAM belt.
+    local seadset = SET_GROUP:New():FilterPrefixes(self.SEADGroupPrefixes):FilterOnce()
+    local candidates = SEAD.HitZoneCandidates(origin, wph, remaining, seadset:GetAliveSet(), self.SeekerHalfAngle, self.CorridorMinWidth)
+    if self.debug then
+      SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
+        string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
+    end
 
-        if self.debug then
-          predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
-          targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
-        end  
-        
-        local seadset = SET_GROUP:New():FilterPrefixes(self.SEADGroupPrefixes):FilterZones({targetzone}):FilterOnce()
-          local tgtgrp = seadset:GetRandom()
-          local _targetgroup = nil
-          local _targetgroupname = "none"
-          local _targetskill = "Random"
-          if tgtgrp and tgtgrp:IsAlive() then
-            _targetgroup = tgtgrp
-            _targetgroupname = tgtgrp:GetName() -- group name
-            local unit = tgtgrp:GetFirstUnitAlive() -- unit #1 can be dead
-            _targetskill = unit and unit:GetSkill() or "Random"
-            self:T("*** Found Target = ".. _targetgroupname)
-            self:ManageEvasion(_targetskill,_targetgroup,pos0,SEADWeaponName,SEADGroup, 20, WeaponWrapper)
-          end
-        --end
+    -- time offset = seconds since the shot (TTI is estimated from the launch position);
+    -- was fixed 20, too much for the AGM-45 (calculated after 3s), i.e. its TTI was 17s short
+    local timeoffset = Tshot and (timer.getTime() - Tshot) or SEAD.HitZoneDelay(SEADWeaponName)
+    for _,_cand in ipairs(candidates) do
+      local tgtgrp = _cand.group -- Wrapper.Group#GROUP
+      if math.random() <= _cand.prob then
+        local unit = tgtgrp:GetFirstUnitAlive() -- unit #1 can be dead
+        local _targetskill = unit and unit:GetSkill() or "Random"
+        self:T(string.format("*** Found Target = %s | cross %dm | p=%.2f", tgtgrp:GetName(), _cand.cross, _cand.prob))
+        self:ManageEvasion(_targetskill,tgtgrp,pos0,SEADWeaponName,SEADGroup,timeoffset,WeaponWrapper)
       end
-    end     
+    end
   end
+  return self
+end
+
+--- [User] Set the seeker corridor for weapons fired without target data (AGM-88, AGM-45, AGM-154 in range known/pre-briefed mode).
+-- Emitting SEAD groups in this corridor along the weapon's bearing are candidates: the one closest to the bearing line reacts,
+-- the others with a probability falling with their distance from the line.
+-- @param #SEAD self
+-- @param #number HalfAngle (Optional) Seeker half-angle in degrees, defaults to 10.
+-- @param #number MinHalfWidth (Optional) Minimum half-width of the corridor in meters, defaults to 2000.
+-- @return #SEAD self
+function SEAD:SetHitZoneCorridor(HalfAngle, MinHalfWidth)
+  self.SeekerHalfAngle = HalfAngle or 10
+  self.CorridorMinWidth = MinHalfWidth or 2000
   return self
 end
 
@@ -76571,7 +76817,7 @@ function SEAD:_SuppressionStart(Rec)
       grp:EnableEmission(false)
     end
     grp:OptionAlarmStateGreen() -- needed else we cannot move around
-    grp:RelocateGroundRandomInRadius(20,300,false,false,"Diamond",true)
+    grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
   end
   if self.UseCallBack then
     self.CallBack:SeadSuppressionStart(grp, Rec.name, Rec.attacker)
@@ -76872,14 +77118,17 @@ function SEAD:HandleEventShot( EventData )
     local _targetgroupname = "none"
     local _target = EventData.Weapon:getTarget() -- Identify target
     if not _target or self.debug  then -- AGM-88, 45 or 154 w/o target data
-      self:E("***** SEAD - No target data for " .. (SEADWeaponName or "None"))
+      self:T("***** SEAD - No target data for " .. (SEADWeaponName or "None")) -- was self:E, i.e. an error log line for every shot without target data
       if string.find(SEADWeaponName,"AGM_88",1,true) or string.find(SEADWeaponName,"AGM_154",1,true) or string.find(SEADWeaponName,"AGM_45",1,true) then
         self:T("**** Tracking AGM-45/88/154 with no target data.")
         local pos0 = SEADPlane:GetCoordinate()
         local fheight = SEADPlane:GetHeight()
-        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName)
+        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime())
       end
-      return self
+      -- Before, debug mode returned here for ALL shots, i.e. the normal path never ran in debug mode (fixed in SHORAD 0.3.7 already).
+      if not _target then
+        return self
+      end
     end
     local targetcat = Object.getCategory(_target) -- Identify category
     local _targetUnit = nil -- Wrapper.Unit#UNIT
@@ -76891,9 +77140,7 @@ function SEAD:HandleEventShot( EventData )
       if _targetUnit and _targetUnit:IsAlive() then
         _targetgroup = _targetUnit:GetGroup()
         _targetgroupname = _targetgroup:GetName() -- group name
-        local _targetUnitName = _targetUnit:GetName()
-        _targetUnit:GetSkill()
-        _targetskill = _targetUnit:GetSkill()
+        _targetskill = _targetUnit:GetSkill() or "Random"
       end
     elseif targetcat == Object.Category.STATIC then
       self:T("*** Target Category STATIC")
@@ -76906,7 +77153,8 @@ function SEAD:HandleEventShot( EventData )
       if tgtgrp and tgtgrp:IsAlive() then
         _targetgroup = tgtgrp
         _targetgroupname = tgtgrp:GetName() -- group name
-        _targetskill = tgtgrp:GetUnit(1):GetSkill()
+        local unit = tgtgrp:GetFirstUnitAlive() -- unit #1 can be dead (crash, missed in 0.5.1)
+        _targetskill = unit and unit:GetSkill() or "Random"
         self:T("*** Found Target = ".. _targetgroupname)
       end
     end
@@ -79840,9 +80088,9 @@ do -- DETECTION_BASE
   --  
   -- ## **DETECTION_ derived classes** group the detected units into a **DetectedItems[]** list
   --
-  -- DETECTION_BASE derived classes build a list called DetectedItems[], which is essentially a first later
+  -- DETECTION_BASE derived classes build a list called DetectedItems[], which is essentially a first layer
   -- of grouping of detected units. Each DetectedItem within the DetectedItems[] list contains
-  -- a SET_UNIT object that contains the  detected units that belong to that group.
+  -- a SET_UNIT object that contains the detected units that belong to that group.
   --
   -- Derived classes will apply different methods to group the detected units.
   -- Examples are per area, per quadrant, per distance, per type.
@@ -79851,11 +80099,23 @@ do -- DETECTION_BASE
   -- Various methods exist how to retrieve the grouped items from a DETECTION_BASE derived class:
   --
   --   * The method @{Functional.Detection#DETECTION_BASE.GetDetectedItems}() retrieves the DetectedItems[] list.
-  --   * A DetectedItem from the DetectedItems[] list can be retrieved using the method @{Functional.Detection#DETECTION_BASE.GetDetectedItem}( DetectedItemIndex ).
+  --   * A DetectedItem from the DetectedItems[] list can be retrieved using the method @{Functional.Detection#DETECTION_BASE.GetDetectedItemByIndex}( DetectedItemIndex )
+  --     or @{Functional.Detection#DETECTION_BASE.GetDetectedItemByKey}( Key ).
   --     Note that this method returns a DetectedItem element from the list, that contains a Set variable and further information
   --     about the DetectedItem that is set by the DETECTION_BASE derived classes, used to group the DetectedItem.
-  --   * A DetectedSet from the DetectedItems[] list can be retrieved using the method @{Functional.Detection#DETECTION_BASE.GetDetectedSet}( DetectedItemIndex ).
-  --     This method retrieves the Set from a DetectedItem element from the DetectedItem list (DetectedItems[ DetectedItemIndex ].Set ).
+  --   * The Set of a DetectedItem can be retrieved using the method @{Functional.Detection#DETECTION_BASE.GetDetectedItemSet}( DetectedItem ).
+  --     This method retrieves the Set from a DetectedItem element from the DetectedItem list (DetectedItem.Set).
+  --
+  -- ## Detection cycle and persistency
+  --
+  -- Every `RefreshTimeInterval` seconds (default 30, @{#DETECTION_BASE.SetRefreshTimeInterval}()) all alive recce groups are processed, spread over the interval.
+  -- Each recce group detects with its first alive unit. A detected object is accepted when it passes the category filter, the accept range/zones,
+  -- the reject zones, the radar blur and (first detection only) the visual probabilities. Rejected objects are removed from the cache -
+  -- unless another recce accepted them in the same cycle.
+  -- Accepted objects **stay** in the cache (and in the DetectedItems) while they are alive, also when no recce detects them any more:
+  -- `DetectedItem.IsDetected` tells if at least one unit of the item was detected in the last cycle.
+  -- At the end of each cycle, such undetected objects are removed when they entered a reject zone, left all accept zones, or are outside
+  -- the accept range of all alive recce groups.
   --
   -- ## **Visual filters** to fine-tune the probability of the detected objects
   --
@@ -79888,14 +80148,15 @@ do -- DETECTION_BASE
   -- For example, if a probability factor of 0.6 (60%) is given, the extrapolated probabilities over 15 kilometers would like like:
   -- 1 km: 96%, 2 km: 92%, 3 km: 88%, 4 km: 84%, 5 km: 80%, 6 km: 76%, 7 km: 72%, 8 km: 68%, 9 km: 64%, 10 km: 60%, 11 km: 56%, 12 km: 52%, 13 km: 48%, 14 km: 44%, 15 km: 40%.
   --
-  -- Note that based on this probability factor, not only the detection but also the **type** of the unit will be applied!
+  -- The probabilities are applied when an object is detected for the first time. If it fails, it gets a new chance in the next detection cycle,
+  -- i.e. the probabilities also model how fast a target is detected.
   --
   -- Use the method @{Functional.Detection#DETECTION_BASE.SetDistanceProbability}() to set the probability factor upon a 10 km distance.
   --
   -- ### Alpha Angle visual detection probability
   --
   -- Upon a **visual** detection, the higher the unit is during the detecting process, the more likely the detected unit is to be detected properly.
-  -- A detection at a 90% alpha angle is the most optimal, a detection at 10% is less and a detection at 0% is less likely to be correct.
+  -- The alpha angle is the elevation angle from the target up to the recce: 90° (straight above) is optimal, 10° is less and 0° (same height) is the least likely.
   --
   -- A probability factor between 0 and 1 can be given, that will model a progressive extrapolated probability if the target would be detected at a 0° angle.
   --
@@ -79917,7 +80178,10 @@ do -- DETECTION_BASE
   -- Especially for ZONE_POLYGON, try to limit the amount of nodes of the polygon!
   --
   -- Typically, this kind of filter would be applied for very specific areas where a detection needs to be very realistic for
-  -- AI not to detect so easily targets within a forrest or village rich area.
+  -- AI not to detect so easily targets within a forest or village rich area.
+  --
+  --      -- 30% chance to detect a unit in the forest zone, 50% in the village zone (per detection cycle, until detected)
+  --      Detection:SetZoneProbability( { { ZONE:New( "Forest" ), 0.3 }, { ZONE:New( "Village" ), 0.5 } } )
   --
   -- ## Accept / Reject detected units
   --
@@ -79948,7 +80212,7 @@ do -- DETECTION_BASE
   --
   --      local SetGroup = SET_GROUP:New():FilterPrefixes( "FAC" ):FilterStart() -- Build a SetGroup of Forward Air Controllers.
   --
-  --      -- Search fo the zones where units are to be accepted.
+  --      -- Search for the zones where units are to be accepted.
   --      local ZoneAccept1 = ZONE:New( "AcceptZone1" )
   --      local ZoneAccept2 = ZONE:New( "AcceptZone2" )
   --
@@ -79969,7 +80233,7 @@ do -- DETECTION_BASE
   --
   --      local SetGroup = SET_GROUP:New():FilterPrefixes( "FAC" ):FilterStart() -- Build a SetGroup of Forward Air Controllers.
   --
-  --      -- Search fo the zones where units are to be rejected.
+  --      -- Search for the zones where units are to be rejected.
   --      local ZoneReject1 = ZONE:New( "RejectZone1" )
   --      local ZoneReject2 = ZONE:New( "RejectZone2" )
   --
@@ -80309,14 +80573,19 @@ do -- DETECTION_BASE
       -- Count alive(!) groups only. Solves issue #1173 https://github.com/FlightControl-Master/MOOSE/issues/1173
       self.DetectionCount = self:CountAliveRecce()
 
-      local DetectionInterval = self.DetectionCount / (self.RefreshTimeInterval - 1)
+      -- Spread the recce groups over the refresh interval. Before: Count / (Interval - 1), i.e. the total spread grew with Count^2 and
+      -- exceeded the interval for about 30+ recce groups - the next Detect then reset DetectionRun while calls were still pending, and
+      -- the detected items were not updated reliably. Small counts keep the former (short) spacing.
+      local interval = math.max( self.RefreshTimeInterval or 30, 2 )
+      local count = math.max( self.DetectionCount, 1 )
+      local DetectionInterval = math.min( count / (interval - 1), (interval - 1) / count )
 
       self:ForEachAliveRecce( function( DetectionGroup )
         self:__Detection( DetectDelay, DetectionGroup, DetectionTimeStamp ) -- Process each detection asynchronously.
         DetectDelay = DetectDelay + DetectionInterval
       end )
 
-      self:__Detect( -self.RefreshTimeInterval )
+      self:__Detect( -interval )
 
     end
 
@@ -80336,7 +80605,82 @@ do -- DETECTION_BASE
 
       return self
     end
-    
+
+    --- [Internal] Called after the last recce of a detection run. Objects which were not accepted by any recce in this run persist in the
+    -- cache (persistency of detected targets). Before the rework of the detection loop, every recce applied its filters to every cached
+    -- object, which removed persisting objects leaving the accept zones or the accept range. This keeps that behaviour, independent of
+    -- the recce order: an object is removed if it is dead, entered a reject zone, left all accept zones, or is out of the accept range
+    -- of **all** alive recce. Entries that were never accepted are removed too.
+    -- @param #DETECTION_BASE self
+    -- @param #number DetectionTimeStamp Time stamp of the detection run.
+    function DETECTION_BASE:_CleanUndetectedObjects( DetectionTimeStamp )
+
+      -- Recce positions, only needed with an accept range.
+      local ReccePositions = nil
+      if self.AcceptRange then
+        ReccePositions = {}
+        self.DetectionSet:ForEachGroupAlive( function( RecceGroup )
+          local RecceUnit = RecceGroup:GetFirstUnitAlive()
+          local RecceVec3 = RecceUnit and RecceUnit:GetVec3()
+          if RecceVec3 then
+            table.insert( ReccePositions, RecceVec3 )
+          end
+        end )
+      end
+
+      for ObjectName, ObjectData in pairs( self.DetectedObjects ) do
+        if ObjectData.DetectionTimeStamp ~= DetectionTimeStamp then
+
+          local Object = ObjectData.Object -- DCS#Object
+          local Keep = ObjectData.DetectionTimeStamp ~= nil and Object ~= nil and Object:isExist()
+
+          if Keep then
+            local Vec3 = Object:getPoint()
+            local Vec2 = { x = Vec3.x, y = Vec3.z }
+
+            if self.AcceptZones then
+              local InZone = false
+              for _, AcceptZone in pairs( self.AcceptZones ) do
+                if AcceptZone:IsVec2InZone( Vec2 ) then
+                  InZone = true
+                  break
+                end
+              end
+              Keep = InZone
+            end
+
+            if Keep and self.RejectZones then
+              for _, RejectZone in pairs( self.RejectZones ) do
+                if RejectZone:IsVec2InZone( Vec2 ) then
+                  Keep = false
+                  break
+                end
+              end
+            end
+
+            if Keep and ReccePositions then
+              local InRange = false
+              local Range2 = self.AcceptRange * self.AcceptRange
+              for _, RecceVec3 in pairs( ReccePositions ) do
+                local dx, dy, dz = Vec3.x - RecceVec3.x, Vec3.y - RecceVec3.y, Vec3.z - RecceVec3.z
+                if dx * dx + dy * dy + dz * dz <= Range2 then
+                  InRange = true
+                  break
+                end
+              end
+              Keep = InRange
+            end
+          end
+
+          if not Keep then
+            self:F( { DetectedObject = "Removing undetected object " .. ObjectName } )
+            self.DetectedObjects[ObjectName] = nil
+          end
+        end
+      end
+
+    end
+
     ---
     -- @param #DETECTION_BASE self
     -- @param #string From The From State string.
@@ -80352,12 +80696,13 @@ do -- DETECTION_BASE
 
       local HasDetectedObjects = false
 
-      if Detection and Detection:IsAlive() then
+      local DetectionUnit = Detection and Detection:IsAlive() and Detection:GetFirstUnitAlive() -- Wrapper.Unit#UNIT
+
+      if DetectionUnit then
 
         self:T( { "DetectionGroup is Alive", Detection:GetName() } )
 
         local DetectionGroupName = Detection:GetName()
-        local DetectionUnit = Detection:GetFirstUnitAlive()
 
         local DetectedUnits = {}
 
@@ -80372,26 +80717,34 @@ do -- DETECTION_BASE
 
         --self:T( { DetectedTargets = DetectedTargets } )
         --self:T(UTILS.PrintTableToLog(DetectedTargets))
-        
-        
-        for DetectionObjectID, Detection in pairs( DetectedTargets or {}) do
-          local DetectedObject = Detection.object -- DCS#Object
+
+        -- Objects that are new in the cache, i.e. detected for the first time (or again after a rejection).
+        -- Only those get the visual probability checks. Before, the check was `not self.DetectedObjects[Name]` AFTER this loop had
+        -- added every detected object to the cache - the distance, alpha angle and zone probabilities were never applied.
+        local NewObjects = {}
+
+        for DetectionObjectID, DetectedTarget in pairs( DetectedTargets or {}) do -- was named "Detection", shadowing the recce group
+          local DetectedObject = DetectedTarget.object -- DCS#Object
 
           if DetectedObject and DetectedObject:isExist() and DetectedObject.id_ < 50000000 then -- and ( DetectedObject:getCategory() == Object.Category.UNIT or DetectedObject:getCategory() == Object.Category.STATIC ) then
             local DetectedObjectName = DetectedObject:getName()
             if not self.DetectedObjects[DetectedObjectName] then
-              self.DetectedObjects[DetectedObjectName] = self.DetectedObjects[DetectedObjectName] or {}
-              self.DetectedObjects[DetectedObjectName].Name = DetectedObjectName 
-              self.DetectedObjects[DetectedObjectName].Object = DetectedObject
+              self.DetectedObjects[DetectedObjectName] = { Name = DetectedObjectName, Object = DetectedObject }
+              NewObjects[DetectedObjectName] = true
             end
           end
         end
+
+        -- Recce position: the detecting unit. Before: Detection:GetVec3(), i.e. unit #1 of the group - {0,0,0} if unit #1 was dead,
+        -- which put every target thousands of km away (AcceptRange, probabilities, reported distance).
+        local DetectionGroupVec3 = DetectionUnit:GetVec3() or {x=0,y=0,z=0}
+        local DetectionGroupVec2 = { x = DetectionGroupVec3.x, y = DetectionGroupVec3.z }
 
         for DetectionObjectName, DetectedObjectData in pairs( self.DetectedObjects or {}) do
 
           local DetectedObject = DetectedObjectData.Object
 
-          if DetectedObject:isExist() then
+          if DetectedObject and DetectedObject:isExist() then
 
             local TargetIsDetected, TargetIsVisible, TargetKnowType, TargetKnowDistance, TargetLastTime, TargetLastPos, TargetLastVelocity = DetectionUnit:IsTargetDetected(
               DetectedObject,
@@ -80405,19 +80758,21 @@ do -- DETECTION_BASE
 
             -- self:T2( { TargetIsDetected = TargetIsDetected, TargetIsVisible = TargetIsVisible, TargetLastTime = TargetLastTime, TargetKnowType = TargetKnowType, TargetKnowDistance = TargetKnowDistance, TargetLastPos = TargetLastPos, TargetLastVelocity = TargetLastVelocity } )
 
-            -- Only process if the target is visible. Detection also returns invisible units.
-            --if Detection.visible == true then
-            
+            -- Only objects THIS recce detects are evaluated. Objects detected by other recces (or earlier) are left alone: they stay
+            -- in the cache (persistency of detected targets), IsDetected tells if any recce detected them in this run.
+            -- Before, every recce processed every cached object: a recce NOT detecting it overwrote KnowDistance/LastTime/LastPos
+            -- (result depended on the recce order), its filters (range, zones) were applied with the object's true position, and a
+            -- recce out of AcceptRange deleted an object another recce had just accepted.
+            if TargetIsDetected then
+
               local DetectionAccepted = true
-              
+
               local DetectedObjectName = DetectedObject:getName()
               local DetectedObjectType = DetectedObject:getTypeName()
-      
+
               local DetectedObjectVec3 = DetectedObject:getPoint()
               local DetectedObjectVec2 = { x = DetectedObjectVec3.x, y = DetectedObjectVec3.z }
-              local DetectionGroupVec3 = Detection:GetVec3() or {x=0,y=0,z=0}
-              local DetectionGroupVec2 = { x = DetectionGroupVec3.x, y = DetectionGroupVec3.z }
-      
+
               local Distance = ( ( DetectedObjectVec3.x - DetectionGroupVec3.x )^2 +
                 ( DetectedObjectVec3.y - DetectionGroupVec3.y )^2 +
                 ( DetectedObjectVec3.z - DetectionGroupVec3.z )^2
@@ -80467,68 +80822,76 @@ do -- DETECTION_BASE
               
               -- Calculate radar blur probability
               
-              if self.RadarBlur then
-                MESSAGE:New("Radar Blur",10):ToLogIf(self.debug):ToAllIf(self.verbose)
+              -- Radar blur is rolled for every detection, i.e. also persisting contacts can be lost (and re-detected) in a cycle.
+              if self.RadarBlur and DetectionAccepted then
                 local minheight = self.RadarBlurMinHeight or 250 -- meters
                 local thresheight = self.RadarBlurThresHeight or 90 -- 10% chance to find a low flying group
-                local thresblur = self.RadarBlurThresBlur or 85 -- 25% chance to escape the radar overall
-                local dist = math.floor(Distance)
-                if dist <= self.RadarBlurClosing  then
-                  thresheight = (((dist*dist)/self.RadarBlurClosingSquare)*thresheight)
-                  thresblur = (((dist*dist)/self.RadarBlurClosingSquare)*thresblur)
+                local thresblur = self.RadarBlurThresBlur or 85 -- 15% chance to escape the radar overall
+                local closing = self.RadarBlurClosing or 20
+                local dist = math.floor(Distance) -- km
+                if dist <= closing then
+                  -- Closing in: harder to escape. Before, thresblur was scaled towards 0, i.e. close targets were rejected almost always.
+                  -- Same formula as INTEL.
+                  local f = (dist*dist)/(closing*closing)
+                  thresheight = f*thresheight
+                  thresblur = 100 - f*(100 - thresblur)
                 end
                 local fheight = math.floor(math.random(1,10000)/100)
                 local fblur = math.floor(math.random(1,10000)/100)
                 local unit = UNIT:FindByName(DetectedObjectName)
                 if unit and unit:IsAlive() then
                   local AGL = unit:GetAltitude(true)
-                  MESSAGE:New("Unit "..DetectedObjectName.." is at "..math.floor(AGL).."m. Distance "..math.floor(Distance).."km.",10):ToLogIf(self.debug):ToAllIf(self.verbose)
-                  MESSAGE:New(string.format("fheight = %d/%d | fblur = %d/%d",fheight,thresheight,fblur,thresblur),10):ToLogIf(self.debug):ToAllIf(self.verbose)
                   if fblur > thresblur then DetectionAccepted = false end
-                  if AGL <= minheight and fheight < thresheight then DetectionAccepted = false end  
-                  MESSAGE:New("Detection Accepted = "..tostring(DetectionAccepted),10):ToLogIf(self.debug):ToAllIf(self.verbose)              
+                  if AGL <= minheight and fheight < thresheight then DetectionAccepted = false end
+                  if self.debug or self.verbose then -- avoid creating messages for every target and recce otherwise
+                    MESSAGE:New("Radar Blur",10):ToLogIf(self.debug):ToAllIf(self.verbose)
+                    MESSAGE:New("Unit "..DetectedObjectName.." is at "..math.floor(AGL).."m. Distance "..dist.."km.",10):ToLogIf(self.debug):ToAllIf(self.verbose)
+                    MESSAGE:New(string.format("fheight = %d/%d | fblur = %d/%d",fheight,thresheight,fblur,thresblur),10):ToLogIf(self.debug):ToAllIf(self.verbose)
+                    MESSAGE:New("Detection Accepted = "..tostring(DetectionAccepted),10):ToLogIf(self.debug):ToAllIf(self.verbose)
+                  end
                 end
               end
               
-              -- Calculate additional probabilities
-              
-              if not self.DetectedObjects[DetectedObjectName] and TargetIsVisible and self.DistanceProbability then
-                local DistanceFactor = Distance / 4
-                local DistanceProbabilityReversed = ( 1 - self.DistanceProbability ) * DistanceFactor
-                local DistanceProbability = 1 - DistanceProbabilityReversed
-                DistanceProbability = DistanceProbability * 30 / 300
+              -- Calculate additional probabilities (visual, first detection only). A rejected object is removed from the cache and
+              -- gets a new chance in the next run, i.e. the probabilities also model how fast a target is detected.
+              -- Before: dead code (see NewObjects), and the formulas did not match the documentation (distance / 4 instead of / 10,
+              -- azimuth instead of elevation angle, every probability scaled by 30/300).
+              local IsNew = NewObjects[DetectedObjectName] == true
+
+              if IsNew and TargetIsVisible and self.DistanceProbability then
+                -- linear over 10 km: P = 1 - (1 - factor) * Distance[km] / 10, e.g. factor 0.6: 96% at 1 km, 60% at 10 km
+                local DistanceProbability = 1 - ( 1 - self.DistanceProbability ) * Distance / 10
+                DistanceProbability = math.max( math.min( DistanceProbability, 1 ), 0 )
                 local Probability = math.random() -- Selects a number between 0 and 1
                 --self:T( { Probability, DistanceProbability } )
                 if Probability > DistanceProbability then
                   DetectionAccepted = false
                 end
               end
-              
-              if not self.DetectedObjects[DetectedObjectName] and TargetIsVisible and self.AlphaAngleProbability then
-                local NormalVec2 = { x = DetectedObjectVec2.x - DetectionGroupVec2.x, y = DetectedObjectVec2.y - DetectionGroupVec2.y }
-                local AlphaAngle = math.atan2( NormalVec2.y, NormalVec2.x )
-                local Sinus = math.sin( AlphaAngle )
-                local AlphaAngleProbabilityReversed = ( 1 - self.AlphaAngleProbability ) * ( 1 - Sinus )
-                local AlphaAngleProbability = 1 - AlphaAngleProbabilityReversed
-                
-                AlphaAngleProbability = AlphaAngleProbability * 30 / 300
-                
+
+              if IsNew and TargetIsVisible and self.AlphaAngleProbability then
+                -- alpha = elevation angle from the target up to the recce: P = 1 - (1 - factor) * (1 - sin(alpha)), e.g. factor 0.7: 70% at 0°, 85% at 30°, 100% at 90°
+                local dx = DetectedObjectVec2.x - DetectionGroupVec2.x
+                local dz = DetectedObjectVec2.y - DetectionGroupVec2.y
+                local dy = DetectionGroupVec3.y - DetectedObjectVec3.y
+                local AlphaAngle = math.max( math.atan2( dy, math.sqrt( dx * dx + dz * dz ) ), 0 )
+                local AlphaAngleProbability = 1 - ( 1 - self.AlphaAngleProbability ) * ( 1 - math.sin( AlphaAngle ) )
+
                 local Probability =  math.random() -- Selects a number between 0 and 1
                 --self:T( { Probability, AlphaAngleProbability } )
                 if Probability > AlphaAngleProbability then
                   DetectionAccepted = false
                 end
-                 
+
               end
-              
-              if not self.DetectedObjects[DetectedObjectName] and TargetIsVisible and self.ZoneProbability then
-              
+
+              if IsNew and TargetIsVisible and self.ZoneProbability then
+
                 for ZoneDataID, ZoneData in pairs( self.ZoneProbability ) do
                   self:F({ZoneData})
                   local ZoneObject = ZoneData[1] -- Core.Zone#ZONE_BASE
                   local ZoneProbability = ZoneData[2] -- #number
-                  ZoneProbability = ZoneProbability * 30 / 300
-                  
+
                   if ZoneObject:IsVec2InZone( DetectedObjectVec2 ) == true then
                     local Probability =  math.random() -- Selects a number between 0 and 1
                     --self:T( { Probability, ZoneProbability } )
@@ -80557,30 +80920,34 @@ do -- DETECTION_BASE
                 
                 if TargetIsDetected and not self.DetectedObjects[DetectedObjectName].KnowType then
                   self.DetectedObjects[DetectedObjectName].KnowType = TargetIsDetected and TargetKnowType
+                end
+                -- Known distance: true if any recce knows it in this run (reset at the start of the run), not the last recce processed.
+                self.DetectedObjects[DetectedObjectName].KnowDistance = self.DetectedObjects[DetectedObjectName].KnowDistance or TargetKnowDistance
+                self.DetectedObjects[DetectedObjectName].LastTime = (TargetIsDetected and TargetIsVisible == false) and TargetLastTime
+                self.DetectedObjects[DetectedObjectName].LastPos = (TargetIsDetected and TargetIsVisible == false) and TargetLastPos
+                self.DetectedObjects[DetectedObjectName].LastVelocity = (TargetIsDetected and TargetIsVisible == false) and TargetLastVelocity
+
+                if not self.DetectedObjects[DetectedObjectName].Distance or (Distance and self.DetectedObjects[DetectedObjectName].Distance > Distance) then
+                  self.DetectedObjects[DetectedObjectName].Distance = Distance
+                end
+
+                self.DetectedObjects[DetectedObjectName].DetectionTimeStamp = DetectionTimeStamp
+
+                self:F( { DetectedObject = self.DetectedObjects[DetectedObjectName] } )
+
+                local DetectedUnit = UNIT:FindByName( DetectedObjectName )
+
+                DetectedUnits[DetectedObjectName] = DetectedUnit
+              else
+                -- Rejected by this recce (range, zones, blur, probability): remove from the cache - unless another recce accepted it in this run.
+                local entry = self.DetectedObjects[DetectedObjectName]
+                if entry and entry.DetectionTimeStamp ~= DetectionTimeStamp then
+                  self:F( { DetectedObject = "No more detection for " .. DetectedObjectName } )
+                  self.DetectedObjects[DetectedObjectName] = nil
+                end
               end
-              self.DetectedObjects[DetectedObjectName].KnowDistance = TargetKnowDistance -- Detection.distance   -- TargetKnowDistance
-              self.DetectedObjects[DetectedObjectName].LastTime = (TargetIsDetected and TargetIsVisible == false) and TargetLastTime
-              self.DetectedObjects[DetectedObjectName].LastPos = (TargetIsDetected and TargetIsVisible == false) and TargetLastPos
-              self.DetectedObjects[DetectedObjectName].LastVelocity = (TargetIsDetected and TargetIsVisible == false) and TargetLastVelocity
 
-              if not self.DetectedObjects[DetectedObjectName].Distance or (Distance and self.DetectedObjects[DetectedObjectName].Distance > Distance) then
-                self.DetectedObjects[DetectedObjectName].Distance = Distance
-              end
-
-              self.DetectedObjects[DetectedObjectName].DetectionTimeStamp = DetectionTimeStamp
-
-              self:F( { DetectedObject = self.DetectedObjects[DetectedObjectName] } )
-
-              local DetectedUnit = UNIT:FindByName( DetectedObjectName )
-
-              DetectedUnits[DetectedObjectName] = DetectedUnit
-            else
-              -- if beyond the DetectionRange then nullify...
-              self:F( { DetectedObject = "No more detection for " .. DetectedObjectName } )
-              if self.DetectedObjects[DetectedObjectName] then
-                self.DetectedObjects[DetectedObjectName] = nil
-              end
-            end
+            end -- TargetIsDetected
 
             -- self:T2( self.DetectedObjects )
           else
@@ -80598,16 +80965,10 @@ do -- DETECTION_BASE
 
       if self.DetectionCount > 0 and self.DetectionRun == self.DetectionCount then
 
-        -- First check if all DetectedObjects were detected.
-        -- This is important. When there are DetectedObjects in the list, but were not detected,
-        -- And these remain undetected for more than 60 seconds, then these DetectedObjects will be flagged as not Detected.
-        -- IsDetected = false!
-        -- This is used in A2A_TASK_DISPATCHER to initiate fighter sweeping! The TASK_A2A_INTERCEPT tasks will be replaced with TASK_A2A_SWEEP tasks.
-        for DetectedObjectName, DetectedObject in pairs( self.DetectedObjects ) do
-          if self.DetectedObjects[DetectedObjectName].IsDetected == true and self.DetectedObjects[DetectedObjectName].DetectionTimeStamp + 300 <= DetectionTimeStamp then
-            self.DetectedObjects[DetectedObjectName].IsDetected = false
-          end
-        end
+        -- Objects not detected in this run keep IsDetected = false (reset in Detect). This is used in AI_A2A_DISPATCHER to initiate
+        -- fighter sweeping. The former "undetected for 300 seconds" check here could never trigger, because IsDetected is reset every run.
+        -- Apply the target based filters to the persisting (not detected) objects.
+        self:_CleanUndetectedObjects( DetectionTimeStamp )
 
         self:CreateDetectionItems() -- Polymorphic call to Create/Update the DetectionItems list for the DETECTION_ class grouping method.
 
@@ -80801,7 +81162,7 @@ do -- DETECTION_BASE
       self.RadarBlur = true
       self.RadarBlurMinHeight = minheight or 250 -- meters
       self.RadarBlurThresHeight = thresheight or 90 -- 10% chance to find a low flying group
-      self.RadarBlurThresBlur = thresblur or 85 -- 25% chance to escape the radar overall
+      self.RadarBlurThresBlur = thresblur or 85 -- 15% chance to escape the radar overall
       self.RadarBlurClosing = closing or 20 -- 20km
       self.RadarBlurClosingSquare = self.RadarBlurClosing * self.RadarBlurClosing 
       return self
@@ -80846,7 +81207,7 @@ do -- DETECTION_BASE
     --- Set the parameters to calculate to optimal intercept point.
     -- @param #DETECTION_BASE self
     -- @param #boolean Intercept (Optional) Intercept is true if an intercept point is calculated. Intercept is false if it is disabled. The default Intercept is false.
-    -- @param #number InterceptDelay If Intercept is true, then InterceptDelay is the average time it takes to get airplanes airborne.
+    -- @param #number InterceptDelay (Optional) If Intercept is true, then InterceptDelay is the average time in seconds it takes to get airplanes airborne. Default 0.
     -- @return #DETECTION_BASE self
     function DETECTION_BASE:SetIntercept( Intercept, InterceptDelay )
       self:F2()
@@ -80938,7 +81299,7 @@ do -- DETECTION_BASE
     end
 
     --- Upon a **visual** detection, the higher the unit is during the detecting process, the more likely the detected unit is to be detected properly.
-    -- A detection at a 90% alpha angle is the most optimal, a detection at 10% is less and a detection at 0% is less likely to be correct.
+    -- The alpha angle is the elevation angle from the target up to the recce: 90° (straight above) is optimal, 0° (same height) the least likely.
     -- 
     -- A probability factor between 0 and 1 can be given, that will model a progressive extrapolated probability if the target would be detected at a 0° angle.
     -- 
@@ -80959,7 +81320,8 @@ do -- DETECTION_BASE
     -- The Cloudy Zones work with the ZONE_BASE derived classes. The mission designer can define within the mission
     -- zones that reflect cloudy areas where detected units may not be so easily visually detected.
     -- @param #DETECTION_BASE self
-    -- @param ZoneArray Aray of a The ZONE_BASE object and a ZoneProbability pair..
+    -- @param #table ZoneArray List of { ZONE_BASE, Probability } pairs, e.g. `{ { ZONE:New("Forest"), 0.3 }, { ZONE:New("Village"), 0.5 } }`.
+    -- Probability (0..1) to detect a unit inside the zone, applied per detection cycle until it is detected.
     -- @return #DETECTION_BASE self
     function DETECTION_BASE:SetZoneProbability( ZoneArray )
       self:F2()
@@ -81053,12 +81415,33 @@ do -- DETECTION_BASE
     end
 
     --- This will allow during friendly search only units of the specified list of categories.
+    -- (Before, this function was documented, but did not exist.)
     -- @param #DETECTION_BASE self
-    -- @param #string FriendlyCategories A list of unit categories.
-    -- @return #DETECTION_BASE 
+    -- @param #table FriendlyCategories A list of unit categories (DCS Unit.Category), or a single category.
+    -- @return #DETECTION_BASE
     -- @usage
     --    -- Only allow Ships and Vehicles to be part of the friendly team.
     --    Detection:SetFriendlyCategories( { Unit.Category.SHIP, Unit.Category.GROUND_UNIT } )
+    function DETECTION_BASE:SetFriendlyCategories( FriendlyCategories )
+      if type( FriendlyCategories ) ~= "table" then
+        FriendlyCategories = { FriendlyCategories }
+      end
+      self.FriendlyCategories = {}
+      for _, Category in pairs( FriendlyCategories ) do
+        self.FriendlyCategories[Category] = true
+      end
+      return self
+    end
+
+    --- (Internal) Check if a unit category is allowed as friendly, see @{#DETECTION_BASE.SetFriendlyCategories}().
+    -- @param #DETECTION_BASE self
+    -- @param #number Category DCS Unit.Category.
+    -- @return #boolean
+    function DETECTION_BASE:_IsFriendlyCategory( Category )
+      if self.FriendlyCategories and not self.FriendlyCategories[Category] then return false end
+      if self.FriendliesCategory and self.FriendliesCategory ~= Category then return false end -- legacy single category field
+      return true
+    end
 
     --- Returns if there are friendlies nearby the FAC units ...
     -- @param #DETECTION_BASE self
@@ -81136,6 +81519,8 @@ do -- DETECTION_BASE
       local DetectedUnit = DetectedSet:GetFirst() -- Wrapper.Unit#UNIT
 
       DetectedItem.FriendliesNearBy = nil
+      DetectedItem.FriendliesDistance = nil -- was never reset, i.e. friendlies that had left (or died) stayed in this table forever
+      DetectedItem.PlayersNearBy = nil
 
       -- We need to ensure that the DetectedUnit is alive!
       if DetectedUnit and DetectedUnit:IsAlive() then
@@ -81191,7 +81576,7 @@ do -- DETECTION_BASE
 
           -- self:F( { "Friendlies near Target:", FoundUnitName, FoundUnitCoalition, EnemyUnitName, EnemyCoalition, FoundUnitInReportSetGroup } )
 
-          if FoundUnitCoalition ~= EnemyCoalition and FoundUnitInReportSetGroup == false then
+          if FoundUnitCoalition ~= EnemyCoalition and FoundUnitInReportSetGroup == false and self:_IsFriendlyCategory( FoundUnitCategory ) then
             local FriendlyUnit = UNIT:Find( FoundDCSUnit )
             local FriendlyUnitName = FriendlyUnit:GetName()
             local FriendlyUnitCategory = FriendlyUnit:GetDesc().category
@@ -81228,7 +81613,7 @@ do -- DETECTION_BASE
 
               local PlayerUnitCategory = PlayerUnit:GetDesc().category
 
-              if (not self.FriendliesCategory) or (self.FriendliesCategory and (self.FriendliesCategory == PlayerUnitCategory)) then
+              if self:_IsFriendlyCategory( PlayerUnitCategory ) then
 
                 local PlayerUnitName = PlayerUnit:GetName()
 
@@ -81344,10 +81729,8 @@ do -- DETECTION_BASE
         return "Unknown"
       end
     else
-      return "Dead:" .. DetectedUnit:GetName()
+      return "Dead:" .. tostring( DetectedUnit and DetectedUnit:GetName() ) -- crashed for a nil unit
     end
-
-    return "Undetected:" .. DetectedUnit:GetName()
   end
 
   --- Adds a new DetectedItem to the DetectedItems list.
@@ -81520,8 +81903,9 @@ do -- DETECTION_BASE
 
     for UnitName, UnitData in pairs( DetectedItem.Set:GetSet() ) do
       local DetectedObject = self.DetectedObjects[UnitName]
-      self:F( { UnitName = UnitName, IsDetected = DetectedObject.IsDetected } )
-      if DetectedObject.IsDetected then
+      -- the object can be gone from the cache (rejected, destroyed) while the unit is still in the set (crash before)
+      self:F( { UnitName = UnitName, IsDetected = DetectedObject and DetectedObject.IsDetected } )
+      if DetectedObject and DetectedObject.IsDetected then
         IsDetected = true
         break
       end
@@ -81555,8 +81939,6 @@ do -- DETECTION_BASE
       if DetectedZone then
         return DetectedZone
       end
-
-      local Detected
 
       return nil
     end
@@ -81674,10 +82056,8 @@ do -- DETECTION_BASE
   -- @return #DETECTION_BASE
   function DETECTION_BASE:SetDetectedItemThreatLevel( DetectedItem )
 
-    local DetectedSet = DetectedItem.Set
-
-    if DetectedItem then
-      DetectedItem.ThreatLevel, DetectedItem.ThreatText = DetectedSet:CalculateThreatLevelA2G()
+    if DetectedItem and DetectedItem.Set then -- was indexed before the nil check
+      DetectedItem.ThreatLevel, DetectedItem.ThreatText = DetectedItem.Set:CalculateThreatLevelA2G()
     end
   end
 
@@ -81754,10 +82134,11 @@ do -- DETECTION_BASE
 
   end
 
-  --- Schedule the DETECTION construction.
+  --- Schedule the DETECTION construction. **Legacy** - use @{#DETECTION_BASE.SetRefreshTimeInterval}() and `Start()`/`__Start()` instead.
+  -- Before, this crashed: the scheduled function `_DetectionScheduler` does not exist (any more). Now it sets the refresh interval and starts the detection.
   -- @param #DETECTION_BASE self
-  -- @param #number DelayTime The delay in seconds to wait the reporting.
-  -- @param #number RepeatInterval The repeat interval in seconds for the reporting to happen repeatedly.
+  -- @param #number DelayTime (Optional) The delay in seconds before the detection starts, default 1.
+  -- @param #number RepeatInterval (Optional) The detection refresh interval in seconds, default: keep the current one (30).
   -- @return #DETECTION_BASE self
   function DETECTION_BASE:Schedule( DelayTime, RepeatInterval )
     self:F2()
@@ -81765,7 +82146,12 @@ do -- DETECTION_BASE
     self.ScheduleDelayTime = DelayTime
     self.ScheduleRepeatInterval = RepeatInterval
 
-    self.DetectionScheduler = SCHEDULER:New( self, self._DetectionScheduler, { self, "Detection" }, DelayTime, RepeatInterval )
+    if RepeatInterval then
+      self:SetRefreshTimeInterval( RepeatInterval )
+    end
+    if self:Is( "Stopped" ) then
+      self:__Start( DelayTime or 1 )
+    end
     return self
   end
 
@@ -81883,8 +82269,8 @@ do -- DETECTION_UNITS
           DetectedItem.KnowDistance = DetectedObject.KnowDistance
           DetectedItem.Distance = DetectedObject.Distance
         else
-          -- There was no DetectedObject, remove DetectedUnit from the Set.
-          self:AddChangeUnit( DetectedItem, "RU", DetectedUnitName )
+          -- There was no DetectedObject, remove DetectedUnit from the Set. Change is counted per type (was the unit name, i.e. "1 of <unit name>").
+          self:AddChangeUnit( DetectedItem, "RU", DetectedItem.TypeName or DetectedUnitName )
           DetectedItemSet:Remove( DetectedUnitName )
         end
       end
@@ -81996,7 +82382,7 @@ do -- DETECTION_UNITS
 
       local Report = REPORT:New()
       Report:Add( DetectedItemID .. ", " .. DetectedItemCoordText )
-      Report:Add( string.format( "Threat: [%s]", string.rep( "■", ThreatLevelA2G ), string.rep( "□", 10 - ThreatLevelA2G ) ) )
+      Report:Add( string.format( "Threat: [%s%s]", string.rep( "■", ThreatLevelA2G ), string.rep( "□", 10 - ThreatLevelA2G ) ) ) -- was "[%s]", the empty boxes were dropped
       Report:Add( string.format( "Type: %s%s", UnitCategoryText, UnitDistanceText ) )
       Report:Add( string.format( "Visible: %s", DetectedItem.IsVisible and "yes" or "no" ) )
       Report:Add( string.format( "Detected: %s", DetectedItem.IsDetected and "yes" or "no" ) )
@@ -82126,8 +82512,8 @@ do -- DETECTION_TYPES
           -- Yes, the DetectedUnit is still detected or exists. Flag as identified.
           self:IdentifyDetectedObject( DetectedObject )
         else
-          -- There was no DetectedObject, remove DetectedUnit from the Set.
-          self:AddChangeUnit( DetectedItem, "RU", DetectedUnitName )
+          -- There was no DetectedObject, remove DetectedUnit from the Set. Change is counted per type (was the unit name).
+          self:AddChangeUnit( DetectedItem, "RU", DetectedTypeName or DetectedUnitName )
           DetectedItemSet:Remove( DetectedUnitName )
         end
       end
@@ -82242,17 +82628,17 @@ do -- DETECTION_AREAS
 
   --- Detect units within the battle zone for a list of @{Wrapper.Group}s detecting targets following (a) detection method(s),
   -- and will build a list (table) of @{Core.Set#SET_UNIT}s containing the @{Wrapper.Unit#UNIT}s detected.
-  -- The class is group the detected units within zones given a DetectedZoneRange parameter.
+  -- The class groups the detected units within zones given a DetectionZoneRange parameter (default 5000m).
   -- A set with multiple detected zones will be created as there are groups of units detected.
   --
   -- ## 4.1) Retrieve the Detected Unit Sets and Detected Zones
-  -- 
-  -- The methods to manage the DetectedItems[].Set(s) are implemented in @{Functional.Detection#DECTECTION_BASE} and 
+  --
+  -- The methods to manage the DetectedItems[].Set(s) are implemented in @{Functional.Detection#DETECTION_BASE} and
   -- the methods to manage the DetectedItems[].Zone(s) are implemented in @{Functional.Detection#DETECTION_AREAS}.
-  -- 
-  -- Retrieve the DetectedItems[].Set with the method @{Functional.Detection#DETECTION_BASE.GetDetectedSet}(). A @{Core.Set#SET_UNIT} object will be returned.
-  -- 
-  -- Retrieve the formed @{Core.Zone@ZONE_UNIT}s as a result of the grouping the detected units within the DetectionZoneRange, use the method @{Functional.Detection#DETECTION_AREAS.GetDetectionZones}().
+  --
+  -- Retrieve the DetectedItems[].Set with the method @{Functional.Detection#DETECTION_BASE.GetDetectedItemSet}(). A @{Core.Set#SET_UNIT} object will be returned.
+  --
+  -- Retrieve the formed @{Core.Zone#ZONE_UNIT}s as a result of the grouping the detected units within the DetectionZoneRange, use the method @{Functional.Detection#DETECTION_AREAS.GetDetectionZones}().
   -- To understand the amount of zones created, use the method @{Functional.Detection#DETECTION_AREAS.GetDetectionZoneCount}(). 
   -- If you want to obtain a specific zone from the DetectedZones, use the method @{Functional.Detection#DETECTION_AREAS.GetDetectionZoneByID}() with a given index.
   -- 
@@ -82266,7 +82652,7 @@ do -- DETECTION_AREAS
   --
   --   * @{Functional.Detection#DETECTION_AREAS.FlareDetectedZones}() to flare in a color
   --   * @{Functional.Detection#DETECTION_AREAS.SmokeDetectedZones}() to smoke in a color
-  --   * @{Functional.Detection#DETECTION_AREAS.SmokeDetectedZones}() to bound with a tire with a white flag
+  --   * @{Functional.Detection#DETECTION_AREAS.BoundDetectedZones}() to bound with a tire with a white flag
   --
   -- the detected zones when a new detection has taken place.
   --
@@ -82389,7 +82775,6 @@ do -- DETECTION_AREAS
       -- local DetectedZone = self:GetDetectedItemZone( DetectedItem )
       local DetectedItemCoordinate = self:GetDetectedItemCoordinate( DetectedItem )
       local DetectedAir = DetectedSet:HasAirUnits()
-      local DetectedAltitude = self:GetDetectedItemCoordinate( DetectedItem )
       local DetectedItemCoordText = ""
       if DetectedAir > 0 then
         DetectedItemCoordText = DetectedItemCoordinate:ToStringA2A( AttackGroup, Settings )
@@ -82446,7 +82831,7 @@ do -- DETECTION_AREAS
       local DetectedSet = DetectedItem.Set
       -- todo: speed
 
-      local TranslateDistance = DetectedSpeed * self.InterceptDelay
+      local TranslateDistance = ( DetectedSpeed or 0 ) * ( self.InterceptDelay or 0 ) -- crashed with SetIntercept(true) without a delay
 
       local InterceptCoord = DetectedCoord:Translate( TranslateDistance, DetectedHeading )
 
@@ -121193,6 +121578,8 @@ end
 -- @field #number SmokeDecoyColor Smoke color, default SMOKECOLOR.White.
 -- @field #number StaticTargetRadius Weapons targeting a static count as shot at the nearest SAM/SHORAD group within this radius (m), default 3000.
 -- @field #number GlideRatio AGM-154 without target data: assumed range = release height x this ratio, default 10.
+-- @field #number SeekerHalfAngle Weapons without target data: seeker half-angle in degrees of the target corridor, default 10.
+-- @field #number CorridorMinWidth Weapons without target data: minimum half-width of the target corridor in meters, default 2000.
 -- @field #string version Version string.
 -- @extends Core.Base#BASE
 
@@ -121242,8 +121629,10 @@ end
 --  * At start, all SHORAD groups go to sleep: emissions off (alarm state red), or alarm state green with `SetUsingEmOnOff(false)`.
 --  * An enemy HARM or AG missile (detected with a probability between `DefenseLowProb` and `DefenseHighProb`) aimed at a protected SAM or a
 --    SHORAD group wakes up all SHORAD groups within `Radius` around the target for `ActiveTimer` seconds (randomized 75-100%).
---    Further wake-up calls restart this timer. AGM-88, AGM-45 and AGM-154 shots without target data (e.g. range known mode) are
---    handled with a predicted hit zone, same calculation as @{Functional.Sead#SEAD}.
+--    Further wake-up calls restart this timer.
+--  * AGM-88, AGM-45 and AGM-154 shots without target data (e.g. range known mode) are handled like in @{Functional.Sead#SEAD}: groups with an
+--    **emitting** radar in a corridor along the weapon's bearing (`SetHitZoneCorridor()`, 10° seeker half-angle, min. 2km half-width) are
+--    candidates. The one closest to the bearing line counts as shot at, the others with a probability falling with their distance from the line.
 --  * A SHORAD group that is itself the target evades (goes dark and relocates) **only** if a callback object (e.g. MANTIS via `AddCallBack()`)
 --    allows the suppression; without a callback it wakes up and fights. Groups without a working radar (MANTIS ammo data) never evade.
 --  * A weapon aimed at a static object counts as shot at the nearest SAM/SHORAD group within `StaticTargetRadius` (3000m).
@@ -121253,9 +121642,11 @@ end
 -- @field #SHORAD
 SHORAD = {
   ClassName = "SHORAD",
-  version = "0.3.7",
+  version = "0.3.8",
   StaticTargetRadius = 3000, -- a weapon targeting a static object is treated as shot at the nearest SAM/SHORAD group within this radius (m), same as SEAD
   GlideRatio = 10, -- AGM-154 without target data: assumed range = release height x this ratio, same as SEAD
+  SeekerHalfAngle = 10, -- weapons without target data: seeker half-angle (degrees) of the target corridor, same as SEAD
+  CorridorMinWidth = 2000, -- weapons without target data: minimum half-width (m) of the target corridor, same as SEAD
   name = "MyShorad",
   debug = false,
   Prefixes = "",
@@ -121376,17 +121767,20 @@ do
     return self
   end
   
-  --- Initially set all groups to alarm state GREEN
+  --- Put all sleeping groups to sleep state: emission off (alarm state red), or alarm state GREEN. Awake groups are left alone,
+  -- their sleep timer puts them to sleep in the current mode.
   -- @param #SHORAD self
   -- @return #SHORAD self
   function SHORAD:_InitState()
     self:T(self.lid .. " _InitState")
-    local table = {}
     local set = self.Groupset
     self:T({set = set})
     local aliveset = set:GetAliveSet() --#table
     for _,_group in pairs (aliveset) do
-     if self.UseEmOnOff then
+     -- Skip awake groups: SetUsingEmOnOff() during the mission switched them off while their timer kept running and SHORAD_ACTIVE stayed true.
+     if self.ActiveGroups[_group:GetName()] then
+      -- awake, nothing to do
+     elseif self.UseEmOnOff then
       --_group:SetAIOff()
       _group:EnableEmission(false)
       _group:OptionAlarmStateRed() --Wrapper.Group#GROUP
@@ -121522,6 +121916,19 @@ do
     return self
   end
   
+  --- Set the seeker corridor for weapons fired without target data (AGM-88, AGM-45, AGM-154 in range known/pre-briefed mode).
+  -- Emitting SHORAD groups and protected SAMs in this corridor along the weapon's bearing are candidates: the one closest to the
+  -- bearing line counts as shot at, the others with a probability falling with their distance from the line.
+  -- @param #SHORAD self
+  -- @param #number HalfAngle (Optional) Seeker half-angle in degrees, defaults to 10.
+  -- @param #number MinHalfWidth (Optional) Minimum half-width of the corridor in meters, defaults to 2000.
+  -- @return #SHORAD self
+  function SHORAD:SetHitZoneCorridor(HalfAngle, MinHalfWidth)
+    self.SeekerHalfAngle = HalfAngle or 10
+    self.CorridorMinWidth = MinHalfWidth or 2000
+    return self
+  end
+
   --- Set using Emission on/off instead of changing alarm state. Re-initializes all (sleeping) SHORAD groups.
   -- @param #SHORAD self
   -- @param #boolean switch If true, use emission on/off (alarm state stays red), else alarm state red/green.
@@ -121534,7 +121941,7 @@ do
       -- Before, groups initialized with emission OFF stayed silent forever after switching to alarm state mode
       -- (WakeUp then only sets alarm red, it does not switch emissions on).
       for _,_group in pairs(self.Groupset:GetAliveSet()) do
-        if new == false then _group:EnableEmission(true) end
+        if new == false and not self.ActiveGroups[_group:GetName()] then _group:EnableEmission(true) end
       end
       self:_InitState()
     end
@@ -121673,7 +122080,7 @@ do
   
   --- Wake up #SHORADs in a zone with diameter Radius for ActiveTimer seconds
   -- @param #SHORAD self
-  -- @param #string TargetGroup Name of the target group used to build the #ZONE
+  -- @param #string TargetGroup Name of the target group used to build the #ZONE. Can also be a list of names (all handled in one pass).
   -- @param #number Radius Radius of the #ZONE
   -- @param #number ActiveTimer Number of seconds to stay active
   -- @param #number TargetCat (optional) Category, i.e. Object.Category.UNIT or Object.Category.STATIC
@@ -121705,9 +122112,10 @@ do
 
     -- local function to switch off shorad again
     local function SleepShorad(group)
+      -- Clear the entry also for dead groups (called by its own timer, no need to stop it). Before, it was only cleared for
+      -- alive groups, i.e. groups that died while awake stayed in ActiveGroups forever.
+      if group then self.ActiveGroups[group:GetName()] = nil end
       if group and group:IsAlive() then
-        local groupname = group:GetName()
-        self.ActiveGroups[groupname] = nil -- called by its own timer, no need to stop it
         if self.UseEmOnOff then
           group:EnableEmission(false)
         else
@@ -121738,8 +122146,10 @@ do
       end
       _group:OptionAlarmStateRed()
       _group:SetProperty("SHORAD_ACTIVE",true)
-      self:_SmokeUnits(_group)
       local firstwake = (self.ActiveGroups[groupname] == nil)
+      -- Smoke decoy only when getting activated. MANTIS calls WakeUpShorad every cycle while a threat is near its SAM,
+      -- i.e. before, the decoys were thrown again every cycle.
+      if firstwake then self:_SmokeUnits(_group) end
       -- (Re-)start the sleep timer. Before, a wake-up call for an active group did not extend its timer, i.e. under continued
       -- attack (or MANTIS wake-up calls every cycle) the group went to sleep after the first ActiveTimer anyway.
       -- Note: TIMER:Start() takes a delay in seconds - the old code passed timer.getTime() + ActiveTimer, i.e. the absolute mission time.
@@ -121774,41 +122184,59 @@ do
         if self.shootandscoot then
           self:__ShootAndScoot(1,_group)
         else
-          _group:RelocateGroundRandomInRadius(30,500,false,true,"Diamond",true)
+          _group:RelocateGroundRandomInRadius(108,500,false,true,"Diamond",true) -- km/h now (was 30, interpreted as m/s off road)
         end
       end
     end
 
     local targetcat = TargetCat or Object.Category.UNIT
-    local targetgroup = TargetGroup
-    local targetvec2 = nil
-    -- Unknown or dead targets crashed here before (nil:GetVec2()).
-    if targetcat == Object.Category.UNIT then
-      local grp = GROUP:FindByName(targetgroup)
-      targetvec2 = grp and grp:GetVec2() or nil
-    elseif targetcat == Object.Category.STATIC then
-      local static = STATIC:FindByName(targetgroup,false)
-      targetvec2 = static and static:GetVec2() or nil
-    else
-      local sam = self.Samset:GetRandom()
-      targetvec2 = sam and sam:GetVec2() or nil
+    -- TargetGroup is a name, or a list of names (hit zone prediction: all groups in the predicted zones in ONE pass, so a group that
+    -- evades is not woken up again by the wake-up call for its neighbour).
+    local targetlist = (type(TargetGroup) == "table") and TargetGroup or { TargetGroup }
+    local targetnames = {}
+    local targetzones = {}
+    for _,targetgroup in pairs(targetlist) do
+      targetnames[targetgroup] = true
+      local targetvec2 = nil
+      -- Unknown or dead targets crashed here before (nil:GetVec2()).
+      if targetcat == Object.Category.UNIT then
+        local grp = GROUP:FindByName(targetgroup)
+        targetvec2 = grp and grp:GetVec2() or nil
+      elseif targetcat == Object.Category.STATIC then
+        local static = STATIC:FindByName(targetgroup,false)
+        targetvec2 = static and static:GetVec2() or nil
+      else
+        local sam = self.Samset:GetRandom()
+        targetvec2 = sam and sam:GetVec2() or nil
+      end
+      if targetvec2 then
+        -- defense zone to check, not registered in the database
+        targetzones[#targetzones+1] = ZONE_RADIUS:New("Shorad",targetvec2,Radius or self.Radius,true)
+      else
+        self:T(self.lid.."WakeUpShorad - no position for target "..tostring(targetgroup))
+      end
     end
-    if not targetvec2 then
-      self:T(self.lid.."WakeUpShorad - no position for target "..tostring(targetgroup))
+    if #targetzones == 0 then
       return self
     end
-    local targetzone = ZONE_RADIUS:New("Shorad",targetvec2,Radius or self.Radius,true)  -- create a defense zone to check, not registered in the database
     ActiveTimer = ActiveTimer or self.ActiveTimer
     local groupset = self.Groupset --Core.Set#SET_GROUP
     local shoradset = groupset:GetAliveSet() --#table
-    
+
+    local function IsInAnyZone(_group)
+      for _,_zone in pairs(targetzones) do
+        if _group:IsAnyInZone(_zone) then return true end
+      end
+      return false
+    end
+
     -- go through set and find the one(s) to activate
-   
+
     for _,_group in pairs (shoradset) do
-      
+
       local groupname = _group:GetName()
-      
-      if groupname == TargetGroup and ShotAt==true then
+
+      if targetnames[groupname] and ShotAt==true then
         -- Shot at a SHORAD group
         local ammo = _group:GetProperty("MANTIS_AMMO") -- #table
         local radarless = TargetedShot and ammo and (not ammo.trUnits or next(ammo.trUnits) == nil or ammo.trLost)
@@ -121837,7 +122265,7 @@ do
             WakeUp(_group,groupname)
           end
         end
-      elseif _group:IsAnyInZone(targetzone) or groupname == TargetGroup then
+      elseif targetnames[groupname] or IsInAnyZone(_group) then
         WakeUp(_group,groupname)
       end -- end if
     end -- end in pairs
@@ -121851,53 +122279,60 @@ do
   -- @param #number height Height when the missile was fired
   -- @param Wrapper.Group#GROUP SEADGroup Attacker group
   -- @param #string SEADWeaponName (Optional) Weapon type name, defaults to AGM-88 data.
+  -- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
+  -- @param #number Tries (Internal) Number of checks so far.
   -- @return #SHORAD self
-  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName)
+  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries)
     self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
     if SEADWeapon and SEADWeapon:isExist() and pos0 and height then
 
-      -- postion and height
-      local position = SEADWeapon:getPosition()
       local mheight = height
-      -- heading
-      local wph = math.atan2(position.x.z, position.x.x)
-      if wph < 0 then
-        wph=wph+2*math.pi
+
+      -- Predicted range, velocity and max range - shared with SEAD. Before: always AGM-88 data and no cap at the max range.
+      local Ropt, mveloc, _, maxrange = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
+
+      -- Current ground track (weapon position, velocity heading), same as SEAD. Wait until the weapon flies straight
+      -- (off-boresight shots turn hard after launch), max 10s. Before: nose heading, corridor from the launch point.
+      local origin, wph, remaining, settled = SEAD.HitZoneTrack(SEADWeapon, pos0, maxrange, LastHeading)
+      if not origin then return self end
+      Tries = Tries or 0
+      if (not settled) and Tries < 10 then
+        self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1)
+        return self
       end
-      wph=math.deg(wph)
 
-      -- Predicted range, velocity and zone radius - shared with SEAD. Before: always AGM-88 data and no cap at the max range.
-      local Ropt, mveloc, zoneradius = SEAD.PredictHitRange(SEADWeaponName, mheight, self.GlideRatio)
-
-      -- look at a couple of zones across the trajectory, only ahead of the launch point
-      -- Before: the nearest SHORAD to a RANDOM point in the zone was taken, without checking that it is inside the zone at all,
-      -- i.e. a SHORAD 200km away could be "shot at". The same group could also be triggered up to three times.
-      local done = {}
-      for n=1,3 do
-        local dist = Ropt - ((n-1)*zoneradius)
-        local predpos = (dist > 0) and pos0:Translate(dist,wph) or nil
-        if predpos then
-
-          if self.debug then
-            local targetzone = ZONE_RADIUS:New("Target Zone",predpos:GetVec2(),zoneradius,true)
-            predpos:MarkToAll(string.format("height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm",mheight,wph,mveloc,Ropt),false)
-            targetzone:DrawZone(coalition.side.BLUE,{0,0,1},0.2,nil,nil,3,true)
-          end
-
-          -- nearest SHORAD (evades or wakes up) and nearest protected SAM (SHORADs around it wake up) inside the zone
-          for _,set in pairs({self.Groupset, self.Samset}) do
-            local tgtgrp = set:FindNearestGroupFromPointVec2(predpos)
-            if tgtgrp and tgtgrp:IsAlive() then
-              local name = tgtgrp:GetName()
-              local tcoord = tgtgrp:GetCoordinate()
-              if (not done[name]) and tcoord and tcoord:Get2DDistance(predpos) <= zoneradius then
-                done[name] = true
-                self:T("*** Found Target = ".. name)
-                self:WakeUpShorad(name, self.Radius, self.ActiveTimer, Object.Category.UNIT, true)
-              end
-            end
+      -- SHORAD groups (evade or wake up) and protected SAMs (SHORADs around them wake up), each once (Samset can contain the SHORADs)
+      local groups, done = {}, {}
+      for _,set in pairs({self.Groupset, self.Samset}) do
+        for _,_grp in pairs(set:GetAliveSet()) do
+          local name = _grp:GetName()
+          if not done[name] then
+            done[name] = true
+            groups[#groups+1] = _grp
           end
         end
+      end
+
+      -- Candidates: emitting groups in the seeker corridor ahead of the weapon along its flight path, same selection as SEAD (SEAD.HitZoneCandidates).
+      -- The primary target (closest to the track line) for sure, the others with a probability falling with their distance from the line.
+      -- Sleeping SHORADs do not emit and are no candidates, they are woken up if an emitting candidate near them is shot at.
+      -- Before: the nearest group per 20km zone (others did not react), then all groups in three 20km circles (incl. dark sites).
+      local candidates = SEAD.HitZoneCandidates(origin, wph, remaining, groups, self.SeekerHalfAngle, self.CorridorMinWidth)
+      if self.debug then
+        SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
+          string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
+      end
+      local targets = {}
+      for _,_cand in ipairs(candidates) do
+        if math.random() <= _cand.prob then
+          local name = _cand.group:GetName()
+          targets[#targets+1] = name
+          self:T(string.format("*** Found Target = %s | cross %dm | p=%.2f", name, _cand.cross, _cand.prob))
+        end
+      end
+      -- one pass for all, see onafterWakeUpShorad()
+      if #targets > 0 then
+        self:WakeUpShorad(targets, self.Radius, self.ActiveTimer, Object.Category.UNIT, true)
       end
     end
     return self
@@ -122269,7 +122704,7 @@ end
 -- @field #AICSAR
 AICSAR = {
   ClassName = "AICSAR",
-  version = "0.1.19",
+  version = "0.1.20",
   lid = "",
   coalition = coalition.side.BLUE,
   template = "",
@@ -122394,6 +122829,7 @@ function AICSAR:New(Alias,Coalition,Pilottemplate,Helotemplate,FARP,MASHZone,Hel
   
     --set Coalition
   if Coalition and type(Coalition)=="string" then
+    Coalition = string.lower(Coalition) -- accept "Blue"/"BLUE" too
     if Coalition=="blue" then
       self.coalition=coalition.side.BLUE
       self.coalitiontxt = Coalition
@@ -122687,8 +123123,8 @@ end
 -- @param #string Voice (Optional) The voice to be used.
 -- @param #string Culture (Optional) The culture to be used, defaults to "en-GB"
 -- @param #string Gender (Optional)  The gender to be used, defaults to "male"
--- @param #string GoogleCredentials (Optional) Path to the google credentials json file. Switches the provider to Google if no Provider is given.
--- @param #string Provider (Optional) TTS Provider to be used, e.g. MSRS.Provider.GOOGLE. For Google with DCS-gRPC set the API key via `my_aicsar.SRS:SetProviderOptionsGoogle(Credentials, Key)`.
+-- @param #string GoogleCredentials (Optional) Path to the google credentials json file (SRS exe/Hound backend) or the API key (DCS-gRPC backend). Switches the provider to Google if no Provider is given.
+-- @param #string Provider (Optional) TTS Provider to be used, e.g. MSRS.Provider.GOOGLE.
 -- @param #string Speaker (Optional) Use a specific speaker for a voice if Piper is used as provider (only Hound-TTS backend).
 -- @return #AICSAR self
 function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Culture,Gender,GoogleCredentials,Provider,Speaker)
@@ -122712,8 +123148,8 @@ function AICSAR:SetSRSTTSRadio(OnOff,Path,Frequency,Modulation,Port,Voice,Cultur
     self.SRS:SetCulture(Culture)
     self.SRS:SetGender(Gender)
     if GoogleCredentials then
-      -- second parameter is the API key (DCS-gRPC only), not the credentials file
-      self.SRS:SetProviderOptionsGoogle(GoogleCredentials)
+      -- Passed as credentials file (SRS exe/Hound) AND as API key (DCS-gRPC), as before: which one is used depends on the backend.
+      self.SRS:SetProviderOptionsGoogle(GoogleCredentials,GoogleCredentials)
       if not Provider then
         self.SRS:SetProvider(MSRS.Provider.GOOGLE)
         self.SRSGoogle = true
@@ -123268,6 +123704,7 @@ end
 -- @return #AICSAR self
 function AICSAR:_CheckQueue(OpsGroup)
   self:T(self.lid .. "_CheckQueue")
+  local missionstarted = false
   for _index, _pilot in pairs(self.pilotqueue) do
     local playername = "John Doe"
     local helocount = self:_CountHelos()
@@ -123309,17 +123746,16 @@ function AICSAR:_CheckQueue(OpsGroup)
      if self.pilotqueue[_index] then
       -- has no mission assigned?
       if not _pilot.AICSAR then
-        -- helo available?
-        if self.limithelos and helocount >= self.helonumber then
-            -- none free
-            break
-        end -- end limit
-        _pilot.AICSAR = {}
-        _pilot.AICSAR.Status = "Initiated"
-        _pilot.AICSAR.Boarded = false
-        self:_InitMission(_pilot,_index)
-        break
-      else 
+        -- helo available? Start at most one mission per call, but keep looping so that
+        -- the rescued/KIA checks above still run for all other pilots (a "break" here skipped them).
+        if not missionstarted and not (self.limithelos and helocount >= self.helonumber) then
+          _pilot.AICSAR = {}
+          _pilot.AICSAR.Status = "Initiated"
+          _pilot.AICSAR.Boarded = false
+          self:_InitMission(_pilot,_index)
+          missionstarted = true
+        end
+      else
        -- update status from OPSGROUP
        if flightgroup then
          local state = flightgroup:GetState()
@@ -123522,15 +123958,22 @@ function AICSAR:onafterHeloDown(From, Event, To, Helo, Index)
   -- find pilot
   local pilot = (findex > 0) and self.pilotqueue[findex] or nil
   if pilot and not self.rescued[findex] then
-    if (pilot.AICSAR and pilot.AICSAR.Boarded) or Helo.AICSARLoading then
+    local loadingstarted = (pilot.AICSAR and pilot.AICSAR.Boarded) or Helo.AICSARLoading
+    if pilot:IsAlive() then
+      if self:_CheckInMashZone(pilot) then
+        -- already unloaded at the MASH, helo lost on the way home: _CheckQueue() reports the rescue
+        self:T("Helo Down: Pilot ID " .. findex .. " already at the MASH")
+      else
+        -- still on the ground (not yet embarked, or walking to the helo): send a new helo
+        self:T("Helo Down: Found ALIVE Pilot ID " .. findex .. " with name " .. pilot:GetName())
+        if pilot.AICSAR then pilot.AICSAR.Boarded = false end
+        self:_InitMission(pilot,findex)
+      end
+    elseif loadingstarted then
+      -- pilot group despawned = embarked: was on board, also dead
       self:T("Helo Down: Found DEAD Pilot ID " .. findex .. " with name " .. pilot:GetName())
-      -- pilot was on board: also dead
       self:__PilotKIA(2)
       self.pilotqueue[findex] = nil
-    elseif pilot:IsAlive() then
-      -- initiate new mission
-      self:T("Helo Down: Found ALIVE Pilot ID " .. findex .. " with name " .. pilot:GetName())
-      self:_InitMission(pilot,findex)
     end
     -- pilot neither on board nor alive: handled by _CheckQueue()
   end
@@ -123702,7 +124145,8 @@ end
 --            ammotruck.ammothreshold = 5 -- send a truck when down to this many rounds (rockets + missiles + artillery shells)
 --            ammotruck.remunidist = 20000 -- 20km - send a truck only to artillery max this far from the truck's current position
 --            ammotruck.unloadtime = 600 -- 10 minutes - min time to unload ammunition
---            ammotruck.waitingtime = 1800 -- 30 minutes - artillery waits max this long for its truck before it requests a new one;
+--            ammotruck.waitingtime = 1800 -- 30 minutes - artillery waits max this long for its truck before it requests a new one
+--                                         -- (twice as long while its truck is still on the way, then that truck is sent home);
 --                                         -- also the max time a truck stays unloading if the artillery does not get re-armed
 --            ammotruck.monitor = -60 -- 1 minute - AMMOTRUCK checks run every one minute
 --            ammotruck.routeonroad = true -- Trucks will **try** to drive on roads
@@ -123756,7 +124200,7 @@ end
 AMMOTRUCK = {
   ClassName = "AMMOTRUCK",
   lid = "",
-  version = "0.0.13",
+  version = "0.0.14",
   alias = "",
   debug = false,
   trucklist = {},
@@ -123983,24 +124427,58 @@ function AMMOTRUCK:GetAmmoStatus(Group)
   return (rockets or 0)+(missiles or 0)+(narti or 0)
 end
 
+--- [Internal] Find the truck currently serving an artillery group (driving to it, arrived or unloading).
+-- @param #AMMOTRUCK self
+-- @param #string AriName Artillery group name.
+-- @return #AMMOTRUCK.data Truck data or nil.
+function AMMOTRUCK:_GetActiveTruck(AriName)
+  for _,_truck in pairs(self.trucklist) do
+    local truck = _truck -- #AMMOTRUCK.data
+    local state = truck.statusquo
+    if truck.targetname == AriName and truck.group and truck.group:IsAlive()
+      and (state == AMMOTRUCK.State.DRIVING or state == AMMOTRUCK.State.ARRIVED or state == AMMOTRUCK.State.UNLOADING) then
+      return truck
+    end
+  end
+  return nil
+end
+
 --- [Internal] Check artillery waiting for its truck: after `waitingtime` request a new truck (or go idle if re-armed meanwhile).
+-- While the assigned truck is still on its way, the artillery keeps waiting (long drives would otherwise trigger a second truck);
+-- after twice `waitingtime` the assigned truck is considered stuck, sent home, and a new truck is requested.
+-- A destroyed truck releases its artillery at once (see `CheckTrucksAlive`).
 -- @param #AMMOTRUCK self
 -- @param #table dataset table of #AMMOTRUCK.data entries
 -- @return #AMMOTRUCK self
 function AMMOTRUCK:CheckWaitingTargets(dataset)
   self:T(self.lid .. " CheckWaitingTargets")
-  local data = dataset 
+  local data = dataset
   for _,_data in pairs (data) do
-    local truck = _data -- #AMMOTRUCK.data
-    -- see how long we're waiting - maybe ammo truck is dead?
+    local ari = _data -- #AMMOTRUCK.data
     local Tnow = timer.getAbsTime()
-    local Tdiff = Tnow - truck.timestamp
+    local Tdiff = Tnow - ari.timestamp
     if Tdiff > self.waitingtime then
-      local hasammo = self:GetAmmoStatus(truck.group)
-      if hasammo <= self.ammothreshold then
-        truck.statusquo = AMMOTRUCK.State.OUTOFAMMO
-      else
-        truck.statusquo = AMMOTRUCK.State.IDLE
+      local truck = self:_GetActiveTruck(ari.name)
+      local timeout = true
+      if truck then
+        if Tdiff > 2 * self.waitingtime then
+          -- assigned truck stuck: release it
+          self:T(self.lid..truck.name.." did not reach "..ari.name.." in time, returning")
+          truck.statusquo = AMMOTRUCK.State.RETURNING
+          truck.timestamp = Tnow
+          self:__TruckReturning(1,truck)
+        else
+          timeout = false -- truck still on its way
+        end
+      end
+      if timeout then
+        local hasammo = self:GetAmmoStatus(ari.group)
+        if hasammo <= self.ammothreshold then
+          ari.statusquo = AMMOTRUCK.State.OUTOFAMMO
+        else
+          ari.statusquo = AMMOTRUCK.State.IDLE
+        end
+        ari.timestamp = Tnow
       end
     end
   end
@@ -124018,7 +124496,8 @@ function AMMOTRUCK:CheckReturningTrucks(dataset)
     local truck = _data -- #AMMOTRUCK.data
     -- see if we arrived at destination (works for any zone type, polygon zones included)
     local coord = truck.group:GetCoordinate()
-    if coord and self.homezone:IsCoordinateInZone(coord) then
+    -- skip trucks that were re-assigned in this cycle (returning trucks with reloads left are also matched as idle)
+    if truck.statusquo == AMMOTRUCK.State.RETURNING and coord and self.homezone:IsCoordinateInZone(coord) then
       -- arrived
       truck.statusquo = AMMOTRUCK.State.IDLE
       truck.timestamp = timer.getAbsTime()
@@ -124257,6 +124736,7 @@ function AMMOTRUCK:onafterMonitor(From, Event, To)
     local data = _ari -- #AMMOTRUCK.data
     if data.group and data.group:IsAlive() then
       data.ammo = self:GetAmmoStatus(data.group)
+      data.coordinate = data.group:GetCoordinate() or data.coordinate -- artillery may have moved (used for remunidist)
       -- NOTE: do not touch data.timestamp here - it marks the start of the current state (e.g. WAITING).
       -- Overwriting it every cycle meant the waiting timeout in CheckWaitingTargets() never expired.
       local text = string.format("Ari %s | Ammo %d | State %s",data.name,data.ammo,data.statusquo)
@@ -124377,6 +124857,11 @@ function AMMOTRUCK:onafterRouteTruck(From, Event, To, Truckdata, Aridata)
   if not (tgtgrp and tgtgrp:IsAlive()) then
     -- artillery lost between matching and routing: release the truck
     if truckdata.statusquo == AMMOTRUCK.State.REQUESTED then truckdata.statusquo = AMMOTRUCK.State.IDLE end
+    return self
+  end
+  if not (truckdata.group and truckdata.group:IsAlive()) then
+    -- truck lost between matching and routing: artillery requests again in the next cycle
+    if aridata.statusquo == AMMOTRUCK.State.REQUESTED then aridata.statusquo = AMMOTRUCK.State.OUTOFAMMO end
     return self
   end
   -- temporary zone 15..30 m around the artillery, not registered in the database
@@ -124564,7 +125049,8 @@ end
 -- * A spot ends when the target is destroyed, the Recce is killed, the target is out of sight/range (`TargetLost`) or after
 --   `LaseDuration` (300s, `LaserTimeout`). With cooldown on (default, 60s), a laser timeout ends **all** spots of that Recce and
 --   it does not lase again until the cooldown is over. Losing sight does not start a cooldown.
--- * Statics detected by INTEL are reported, but not lased.
+-- * Statics detected by INTEL are ignored (not lased).
+-- * The laser code belongs to the Recce group: if the lasing unit dies, the next unit takes over with the same code.
 -- * `Cancel()` switches all lasers off, removes the menus and stops the monitoring.
 --
 -- ### Author: **applevangelist**
@@ -124625,7 +125111,7 @@ AUTOLASE = {
 
 --- AUTOLASE class version.
 -- @field #string version
-AUTOLASE.version = "0.1.32"
+AUTOLASE.version = "0.1.33"
 
 -------------------------------------------------------------------
 -- Begin Functional.Autolase.lua
@@ -124884,7 +125370,7 @@ function AUTOLASE:SetPilotMenu()
           if self.smokemenu then
             local smoke = (self.smoketargets == true) and "off" or "on"
             local smoketext = string.format("Switch smoke targets to %s",smoke)
-            local smokemenu = MENU_GROUP_COMMAND:New(Group,smoketext,lasetopm,self.SetSmokeTargets,self,(not self.smoketargets))
+            local smokemenu = MENU_GROUP_COMMAND:New(Group,smoketext,lasetopm,self.SetSmokeTargets,self,(not self.smoketargets),nil,true)
           end -- smokement
          if self.threatmenu then
              local threatmenutop = MENU_GROUP:New(Group,"Set min lasing threat",lasetopm)
@@ -125062,7 +125548,7 @@ function AUTOLASE:SetMaxLasingTargets(Number)
   return self
 end
 
---- (Internal) Function set notify pilots on events
+--- (User) Function set notify pilots on events
 -- @param #AUTOLASE self
 -- @param #boolean OnOff Switch messaging on (true) or off (false)
 -- @return #AUTOLASE self 
@@ -125109,7 +125595,7 @@ end
 -- @param #number Seconds (Optional) Number of seconds for cooldown - dafaults to 60 seconds
 -- @return #AUTOLASE self 
 function AUTOLASE:SetLaserCoolDown(OnOff, Seconds)
-  self.forcecooldown = OnOff and true
+  self.forcecooldown = (OnOff ~= false) -- was `OnOff and true`, i.e. nil (off) when omitted, contrary to the doc
   self.cooldowntime = Seconds or 60
   return self
 end
@@ -125140,14 +125626,17 @@ end
 -- @param #AUTOLASE self
 -- @param #boolean OnOff Switch smoking on or off
 -- @param #number Color (Optional) Smokecolor, e.g. SMOKECOLOR.Red. Defaults to the current color (red initially).
+-- @param #boolean Refresh (Optional) If true, refresh the menu entries (used by the F10 menu).
 -- @return #AUTOLASE self
-function AUTOLASE:SetSmokeTargets(OnOff,Color)
+function AUTOLASE:SetSmokeTargets(OnOff,Color,Refresh)
   self.smoketargets = OnOff
   -- was `Color or SMOKECOLOR.Red`: the F10 menu toggle reset a custom color to red
   self.smokecolor = Color or self.smokecolor or SMOKECOLOR.Red
   local smktxt = OnOff == true and "on" or "off"
   local Message = "Smoking targets is now "..smktxt.."!"
   self:NotifyPilots(Message,10)
+  -- Before, the menu text and toggle value were only updated with the next Monitor cycle (30s); a second click in between did the same again.
+  if Refresh then self:SetPilotMenu() end
   return self
 end
 
@@ -125267,8 +125756,18 @@ function AUTOLASE:CleanCurrentLasing()
     if unit then
       local name = unit:GetName()
       if not self.RecceUnits[name] then
+        local gname = _recce:GetName()
+        -- The lasing unit is the first alive unit: when it dies, the next unit takes over. Keep the group's laser code and smoke color,
+        -- else the new unit would draw a random code and the pilots' code would change silently.
+        -- (The dead unit's entry is still here, it is removed at the end of this function.)
+        for _,_old in pairs(self.RecceUnits) do
+          if _old.groupname == gname then
+            if self.RecceLaserCode[name] == nil then self.RecceLaserCode[name] = self.RecceLaserCode[_old.name] end
+            if self.RecceSmokeColor[name] == nil then self.RecceSmokeColor[name] = self.RecceSmokeColor[_old.name] end
+          end
+        end
         local isground = (unit.IsGround and unit:IsGround()) or false
-        self.RecceUnits[name] = { name=name, unit=unit, cooldown = false, timestamp = Tnow, isground=isground, scantime = 0 }
+        self.RecceUnits[name] = { name=name, unit=unit, groupname=gname, cooldown = false, timestamp = Tnow, isground=isground, scantime = 0 }
       end
     end
   end
@@ -125276,7 +125775,8 @@ function AUTOLASE:CleanCurrentLasing()
   -- Pass 1: a timed-out spot puts its Recce into cooldown, which ends ALL spots of that Recce.
   -- Before, the other spots then failed CanLase() (cooldown) in the same loop and were reported as "lost sight".
   -- Also, losing sight no longer starts a cooldown - only a laser timeout does.
-  for _,_entry in pairs(lasingtable) do
+  -- Only with cooldown on: else the flag stayed set forever (and was stale if the cooldown was switched on later).
+  for _,_entry in pairs(self.forcecooldown and lasingtable or {}) do
     local entry = _entry -- #AUTOLASE.LaserSpot
     local data = self.RecceUnits[entry.reccename]
     if data and (not data.cooldown) and Tnow - entry.timestamp >= self.LaseDuration then
@@ -125639,7 +126139,7 @@ function AUTOLASE:onafterMonitor(From, Event, To)
       -- sort out groups beyond sight
       local lasedistance = self:GetLosFromUnit(reccegrp)
       if grp:IsGround() and lasedistance >= distance and threat >= self.minthreatlevel then
-        table.insert(groupsbythreat,{contact.group,contact.threatlevel})
+        table.insert(groupsbythreat,{contact.group,threat}) -- was contact.threatlevel, nil breaks table.sort
         self.RecceNames[contact.groupname] = contact.recce
       end
     end
@@ -125709,16 +126209,17 @@ function AUTOLASE:onafterMonitor(From, Event, To)
   end
   
   for _,_detectingunit in pairs(self.RecceUnits) do
-    
+
     local reccename = _detectingunit.name
     local recce = _detectingunit.unit
     local reccecount = self.targetsperrecce[reccename] or 0
     local targets = 0
-    for _,_entry in pairs(self.UnitsByThreat) do
+    for _,_entry in ipairs(self.UnitsByThreat) do
+      -- Recce full: stop here. Before, CanLase() (LOS check) ran for every Recce x unit pair, also for Recces lasing max targets already.
+      if targets+reccecount >= self.maxlasing then break end
       local unit = _entry[1] -- Wrapper.Unit#UNIT
       local unitname = unit:GetName()
-      local canlase = self:CanLase(recce,unit)
-      if targets+reccecount < self.maxlasing and not self:CheckIsLased(unitname) and unit:IsAlive() and canlase then
+      if unit:IsAlive() and not self:CheckIsLased(unitname) and self:CanLase(recce,unit) then
         targets = targets + 1
         local code = self:GetLaserCode(reccename)
         local spot = SPOT:New(recce)
@@ -125976,7 +126477,9 @@ end
 --     `HeloSwitchRange` (10 NM) of a helicopter or `PlaneSwitchRange` (25 NM) of an airplane are made visible and their AI is switched on.
 --   * Groups that are no longer near any flight are switched off again in the next cycle. Groups that stay near a flight stay on
 --     (they are not toggled every cycle, so they keep their tasks).
---   * Stopping TIRESIAS restores all managed groups (visible, AI on).
+--   * Groups spawned near a flight start switched off and come on with the next status cycle (up to `Interval` seconds).
+--   * Mixed groups with SAM and AAA units (e.g. SA-6 with Shilka escort) are handled as SAM (invisible only, AI stays on).
+--   * Stopping TIRESIAS restores all managed groups (visible, AI on, full AAA engagement range).
 --
 -- ## Setup
 --
@@ -126002,7 +126505,7 @@ end
 TIRESIAS = {
   ClassName         = "TIRESIAS",
   debug             = false,
-  version           = "0.0.9",
+  version           = "0.0.10",
   Interval          = 20,
   GroundSet         = nil,
   VehicleSet        = nil,
@@ -126089,6 +126592,25 @@ function TIRESIAS._NewData(Type, AIOff, Range)
   }
 end
 
+--- [INTERNAL] Undo what TIRESIAS did to a managed group: visible, AI (and AAA emission) on if switched off, full AAA engagement range.
+-- Only touches what TIRESIAS changed, so emission/AI states of SAMs managed by other scripts (e.g. MANTIS) are left alone.
+-- Groups without TIRESIAS data or exceptions are not touched.
+-- @param Wrapper.Group#GROUP Group
+function TIRESIAS._RestoreGroup(Group)
+  local data = Group.Tiresias -- #TIRESIAS.Data
+  if not data or data.exception == true then return end
+  Group:SetCommandInvisible(false)
+  data.invisible = false
+  if data.AIOff then
+    Group:SetAIOn()
+    if data.type == "AAA" then Group:EnableEmission(true) end
+    data.AIOff = false
+  end
+  if data.type == "AAA" then
+    Group:OptionEngageRange(100) -- was reduced to AAARange on init
+  end
+end
+
 --- [INTERNAL] Is this group an exception (not managed by TIRESIAS)?
 -- @param Wrapper.Group#GROUP Group
 -- @return #boolean
@@ -126114,6 +126636,8 @@ end
 -- @param #number FiringRange (Optional) The engagement range that AAA units will be set to. Can be 0 to 100 (percent). Defaults to 60.
 -- @param #boolean SwitchAAA (Optional) Decide if these system will have their AI switched off, too. Defaults to true.
 -- @return #TIRESIAS self
+-- @usage Call right after `:New()` (i.e. before the start 1 second later). Groups already initialized keep their engagement range,
+-- and switching `SwitchAAA` from false to true later only takes effect after they have been switched on near a flight once.
 function TIRESIAS:SetAAARanges(FiringRange, SwitchAAA)
   self.AAARange = FiringRange or 60
   self.SwitchAAA = (SwitchAAA == false) and false or true
@@ -126138,12 +126662,7 @@ function TIRESIAS:AddExceptionSet(Set)
     function(grp)
       -- Also convert groups already managed (before: groups with any Tiresias data were skipped and stayed switched off)
       if grp:IsGround() and not TIRESIAS._IsException(grp) then
-        if grp.Tiresias then
-          -- restore a managed group
-          grp:SetCommandInvisible(false)
-          grp:SetAIOn()
-          grp:EnableEmission(true)
-        end
+        TIRESIAS._RestoreGroup(grp) -- restore a managed group (no-op if not managed yet)
         grp.Tiresias = TIRESIAS._NewData("Exception", false)
         exceptions:AddGroup(grp, true)
         BASE:T("TIRESIAS: Added exception group: " .. grp:GetName())
@@ -126176,7 +126695,7 @@ function TIRESIAS._FilterNotSAM(Group)
   return not grp:IsSAM() -- remove SAM, keep others
 end
 
---- [INTERNAL] Filter Function - only ground AAA groups.
+--- [INTERNAL] Filter Function - only ground AAA groups. Mixed groups (SAM with AAA escort, e.g. SA-6 with Shilka) count as SAM.
 -- @param Wrapper.Group#GROUP Group
 -- @return #boolean isin
 function TIRESIAS._FilterAAA(Group)
@@ -126184,7 +126703,8 @@ function TIRESIAS._FilterAAA(Group)
   if (not grp:IsGround()) or grp:IsShip() then
     return false -- not AAA
   end
-  return grp:IsAAA() -- only AAA
+  -- Before, mixed groups were in the AAA and the SAM set; if typed "AAA", the whole SAM site got its AI switched off.
+  return grp:IsAAA() and not grp:IsSAM() -- only pure AAA
 end
 
 --- [INTERNAL] Filter Function - only ground SAM groups.
@@ -126393,10 +126913,8 @@ function TIRESIAS:onafterStart(From, Event, To)
   function ExceptionSet:OnAfterAdded(From, Event, To, ObjectName, Object)
     BASE:I("TIRESIAS: EXCEPTION Object Added: " .. Object:GetName())
     if Object and Object:IsAlive() then
+      TIRESIAS._RestoreGroup(Object)
       Object.Tiresias = TIRESIAS._NewData("Exception", false)
-      Object:SetAIOn()
-      Object:SetCommandInvisible(false)
-      Object:EnableEmission(true)
     end
   end
 
@@ -126539,11 +127057,7 @@ function TIRESIAS:onafterStop(From, Event, To)
   local function restore(grp)
     local data = grp.Tiresias -- #TIRESIAS.Data
     if data and data.exception ~= true then
-      grp:SetCommandInvisible(false)
-      if data.AIOff then
-        grp:SetAIOn()
-        if data.type == "AAA" then grp:EnableEmission(true) end
-      end
+      TIRESIAS._RestoreGroup(grp)
       grp.Tiresias = nil -- re-initialized on a restart
     end
   end
@@ -126649,7 +127163,8 @@ end
 -- ### How the weights are calculated
 --
 --   * **Base weight** of a node: airbases = number of physical runways (rounded up, at least 1, at most `MaxRunways`), FARPs and ships = 1,
---     ports = `PortWeight` (3), POIs = `POIWeight` (1). Use whole numbers from 1 to `MaxRunways`.
+--     ports = `PortWeight` (3), POIs = `POIWeight` (1). Port/POI weights are rounded and limited to 1..`MaxRunways`, so they behave
+--     exactly like airbases of the same weight. With the defaults, ports rank like the biggest airbases (strategic, not consolidation targets).
 --   * **Routes**: every two nodes closer than `MaxDist` are connected. Each route adds `(base weight A + base weight B) * RouteFactor` to the
 --     **consolidated weight** of both nodes. Nodes without any route are linked to the closest connected node (+1 weight).
 --   * The consolidated weight (@{#STRATEGO.GetNodeWeight}()) is also the **price in points** of a target when using budgets.
@@ -126758,7 +127273,7 @@ STRATEGO = {
   debug = false,
   drawzone = false,
   markzone = false,
-  version = "0.3.2",
+  version = "0.3.3",
   portweight = 3,
   POIweight = 1,
   maxrunways = 3,
@@ -126773,7 +127288,7 @@ STRATEGO = {
   routeset = {},
   routefactor = 5,
   OpsZones = {},
-  NeutralBenefit = 100,
+  NeutralBenefit = 25,
   Budget = 0,
   usebudget = false,
   CaptureUnits = 3,
@@ -126978,26 +127493,35 @@ end
 --- [USER] Set weights for nodes and routes to determine their importance.
 -- @param #STRATEGO self
 -- @param #number MaxRunways (Optional) Set the maximum number of runways the big (equals strategic) airbases on the map have. Defaults to 3. The weight of an airbase node hence equals the number of runways.
--- @param #number PortWeight (Optional) Set what weight a port node has. Defaults to 3.
--- @param #number POIWeight (Optional) Set what weight a POI node has. Defaults to 1.
+-- @param #number PortWeight (Optional) Set what weight a port node has. Defaults to 3. Rounded and limited to 1..MaxRunways.
+-- @param #number POIWeight (Optional) Set what weight a POI node has. Defaults to 1. Rounded and limited to 1..MaxRunways.
 -- @param #number RouteFactor (Optional) Defines which weight each route between two defined nodes gets: Weight * RouteFactor. Defaults to 5.
 -- @return #STRATEGO self
 function STRATEGO:SetWeights(MaxRunways,PortWeight,POIWeight,RouteFactor)
   self:T(self.lid.."SetWeights")
-  self.portweight = PortWeight or 3
-  self.POIweight = POIWeight or 1
   self.maxrunways = MaxRunways or 3
+  -- Port/POI weights act like a runway count: route analysis only knows the classes 1..MaxRunways, so a weight
+  -- above MaxRunways (or a fraction) made these nodes behave differently from airbases of the same weight.
+  local portweight = PortWeight or 3
+  local poiweight = POIWeight or 1
+  self.portweight = self:_WeightClass(portweight)
+  self.POIweight = self:_WeightClass(poiweight)
+  if self.portweight ~= portweight or self.POIweight ~= poiweight then
+    self:E(self.lid..string.format("SetWeights: port/POI weights must be whole numbers 1..%d, using %d/%d",self.maxrunways,self.portweight,self.POIweight))
+  end
   self.routefactor = RouteFactor or 5
   return self
 end
 
 --- [USER] Set neutral benefit, i.e. how many points it is cheaper to decide for a neutral vs an enemy node when taking decisions.
+-- A neutral node always costs at least 1 point. Keep the value in the range of typical node weights (`GetNodeWeight`, usually 10..100),
+-- otherwise most neutral nodes cost only 1 point.
 -- @param #STRATEGO self
--- @param #number NeutralBenefit (Optional) Pointsm defaults to 100.
+-- @param #number NeutralBenefit (Optional) Points, defaults to 25.
 -- @return #STRATEGO self
 function STRATEGO:SetNeutralBenefit(NeutralBenefit)
   self:T(self.lid.."SetNeutralBenefit")
-  self.NeutralBenefit = NeutralBenefit or 100
+  self.NeutralBenefit = NeutralBenefit or 25
   return self
 end
 
@@ -127170,7 +127694,7 @@ function STRATEGO:AnalysePOIs(Set,Weight,Key)
       local opszone = self:GetNewOpsZone(zone)
       local tbl = { -- #STRATEGO.Data
         name = zname,
-        baseweight = Weight,
+        baseweight = self:_WeightClass(Weight), -- same classes 1..MaxRunways as airbases
         weight = 0,
         coalition = coalition.side.NEUTRAL,
         port = true,
@@ -127520,12 +128044,12 @@ end
 --- [USER] Set the base weight of a single node found by its name manually.
 -- @param #STRATEGO self
 -- @param #string Name The name to look for.
--- @param #number Weight The weight to be set.
+-- @param #number Weight The weight to be set, rounded and limited to 1..MaxRunways. Note: routes and consolidated weights are not recalculated.
 -- @return #boolean success
 function STRATEGO:SetNodeBaseWeight(Name,Weight)
   self:T(self.lid.."SetNodeBaseWeight")
   if Name and Weight and self.airbasetable[Name] then
-    self.airbasetable[Name].baseweight = Weight or 0
+    self.airbasetable[Name].baseweight = self:_WeightClass(Weight)
     return true
   else
     return false
@@ -127730,7 +128254,7 @@ end
 --- [USER] Get the next best strategic target node with same or higher Consolidated Weight.
 -- @param #STRATEGO self
 -- @param #string Startpoint Name of start point.
--- @param #number Weight (Optional) Minimum consolidated weight of the target node, i.e. the calculated weight of the node based on number of runways, connections and a weight factor. Defaults to MaxRunways.
+-- @param #number Weight (Optional) Minimum consolidated weight of the target node, i.e. the calculated weight of the node based on number of runways, connections and a weight factor. Defaults to the consolidated weight of the start node.
 -- @return #number ShortestDist Shortest distance found.
 -- @return #string Name Name of the target node.
 -- @return #number Weight Consolidated weight of the target node, zero if none found.
@@ -127742,7 +128266,12 @@ function STRATEGO:FindClosestStrategicTarget(Startpoint,Weight)
   local target = nil
   local weight = 0
   local coa = nil
-  if not Weight then Weight = self.maxrunways end
+  if not Weight then
+    -- Weight is a consolidated weight now (was compared to base weights before). MaxRunways (e.g. 3) as default
+    -- would accept practically every node, so default to the start node's own consolidated weight.
+    local snode = self.airbasetable[Startpoint]
+    Weight = snode and snode.weight or self.maxrunways
+  end
   local startpoint = string.gsub(Startpoint,"[%p%s]",".")
   for _,_route in pairs(self.routexists) do
     local tname = self:_GetRouteTarget(_route,startpoint)
@@ -127766,7 +128295,7 @@ function STRATEGO:FindClosestStrategicTarget(Startpoint,Weight)
   return shortest,target,weight, coa
 end
 
---- [INTERNAL] Build a target entry. Neutral nodes are cheaper by `NeutralBenefit` points (minimum 0).
+--- [INTERNAL] Build a target entry. Neutral nodes are cheaper by `NeutralBenefit` points (minimum 1, so they are never free).
 -- Before, the benefit was **added**, i.e. neutral nodes were more expensive with budgets - contrary to the documentation.
 -- @param #STRATEGO self
 -- @param #string Name Node name.
@@ -127777,7 +128306,7 @@ end
 function STRATEGO:_NewTarget(Name,Dist,Points,Coalition)
   local points = Points
   if Coalition == coalition.side.NEUTRAL then
-    points = math.max(0, Points - self.NeutralBenefit)
+    points = math.max(1, Points - self.NeutralBenefit)
   end
   local tdata = { -- #STRATEGO.Target
     name = Name,
@@ -167707,7 +168236,7 @@ CTLD_ENGINEERING = {
   function CTLD_ENGINEERING:Done()
     self:T(self.lid.."Done")
     local grp = self.Group -- Wrapper.Group#GROUP
-    grp:RelocateGroundRandomInRadius(7,100,false,false,"Diamond")
+    grp:RelocateGroundRandomInRadius(25,100,false,false,"Diamond") -- km/h now (was 7, interpreted as m/s off road)
     self:SetStatus("Running")
     return self
   end
@@ -254205,7 +254734,8 @@ end
 -- @field #number loopID Generation counter of the capture loop. Stale timer callbacks with an old ID are ignored.
 -- @field #table targetList Targets detected this pass, not yet reported. `[unitName] = snap`.
 -- @field #number captureCount Total unique targets captured this sortie.
--- @field #boolean loop `true` while the `TARS.CaptureLoop` timer is scheduled.
+-- @field #boolean loop `true` while the `TARS_SESSION:CaptureLoop` timer is scheduled.
+-- @field #number debriefID Generation counter of the scheduled debrief. Stale debrief timers are ignored.
 -- @field #boolean standby `true` when film is paused without ending the session.
 -- @field #boolean filmExhausted `true` when `duration` reached zero.
 -- @field #boolean sessionEnded `true` after STOP or film exhaustion; awaiting debrief.
@@ -254301,8 +254831,9 @@ TARS_SESSION.debugunitsearch = false
 --   opening angle of `fov` (degrees). On flat ground this projects an ellipse ahead of the aircraft. Units and,
 --   optionally, statics inside the ellipse are captured when AGL is between `minAlt` and `maxAlt` and
 --   roll/pitch are below `maxRoll`/`maxPitch` (degrees).
--- * **Footprint (visual helicopters, `optimalAlt` set):** a circle ahead of the helicopter whose radius is
---   interpolated from `minRange`/`optimalRange`/`maxRange` over `minAlt`/`optimalAlt`/`maxAlt`.
+-- * **Footprint (visual helicopters, `optimalAlt` set):** a circle `AGL * tan(offset)` ahead of the helicopter
+--   (here `offset` is measured from the vertical) whose radius is interpolated from
+--   `minRange`/`optimalRange`/`maxRange` over `minAlt`/`optimalAlt`/`maxAlt`.
 -- * **Capture interval:** each tick uses one exposition (`duration`). The time to the next tick is derived from
 --   footprint size, ground speed and `overlap`, clamped to `min_interval`..120 seconds.
 -- * **Debrief:** after the film is stopped (menu, film exhausted or capture limit reached) land within
@@ -254364,6 +254895,8 @@ TARS_SESSION.debugunitsearch = false
 --          ["OH-6A"]=true,}
 -- 
 -- ### Allowed weapon types on the platforms are - will be validated by the script
+--
+-- Gun ammo is always allowed and does not need to be listed.
 --  
 --        TARS.allowedAmmo = {
 --          ["AIM-9B"]=true,["AIM-9D"]=true,["AIM-9E"]=true,["AIM-9G"]=true,
@@ -254445,7 +254978,8 @@ TARS = {}
 -- @field #number maxPitch Maximum pitch angle (degrees) — camera must be level.
 -- @field #number fov Camera full opening angle (degrees). Not used for visual-recon helis.
 -- @field #number duration Expositions (shots) available per sortie.
--- @field #number offset Camera depression angle below the horizon (radians); the footprint centre is `AGL / tan(offset)` ahead.
+-- @field #number offset Cameras: depression angle below the horizon (radians), footprint centre `AGL / tan(offset)` ahead.
+-- Visual-recon helis: look-ahead angle from the vertical (radians), circle centre `AGL * tan(offset)` ahead.
 -- @field #number min_interval Optional minimum seconds between two capture ticks (default 2).
 -- @field #string name Human-readable label in player messages.
 -- @field #number minRange Detection radius (m) at `minAlt` — visual-recon helis only.
@@ -255239,7 +255773,9 @@ end
 --- [INTERNAL] Calculates the sensor footprint at a given AGL.
 -- Cameras (`fov` set): ellipse of a forward-down looking camera (depression `offset`, full opening angle `fov`);
 -- falls back to a circle if `offset - fov/2` is less than 2°, i.e. the far edge would reach the horizon.
--- Visual-recon helicopters (`optimalAlt` set): circle with radius from `_CalcVisualRange()`.
+-- Visual-recon helicopters (`optimalAlt` set): circle with radius from `_CalcVisualRange()`. For these, `offset` is
+-- the look-ahead angle from the **vertical** (as in the pre-ellipse model), so the circle centre is `AGL * tan(offset)`
+-- ahead, i.e. close to the helicopter (6° → ~0.1 × AGL), not `AGL / tan(offset)` (~9.5 × AGL).
 -- @param #TARS_SESSION self
 -- @param #TARS.PlatformParams params Platform parameter table.
 -- @param #number alt AGL in metres.
@@ -255249,7 +255785,7 @@ end
 function TARS_SESSION:_CalcFootprint(params, alt)
     if params.optimalAlt then
         local r = self:_CalcVisualRange(params, alt)
-        return r, r, 0
+        return r, r, alt * math.tan(params.offset) - alt / math.tan(params.offset)
     end
     local elev     = params.offset
     local half_fov = math.rad((params.fov or 30) / 2)
@@ -255264,7 +255800,7 @@ function TARS_SESSION:_CalcFootprint(params, alt)
 end
 
 --- [INTERNAL] Calculates the capture interval in seconds based on current speed and altitude.
--- Uses the camera footprint width and the configured overlap to determine how long
+-- Uses the footprint length along the flight path and the configured overlap to determine how long
 -- the aircraft needs to travel before the next frame is needed.
 -- Clamped between `min_interval` (default 2) and 120 seconds to prevent extreme values.
 -- @param #TARS_SESSION self
@@ -255277,9 +255813,10 @@ function TARS_SESSION:_CalcInterval(unit, params)
     local alt  = vec3.y - land.getHeight({ x = vec3.x, y = vec3.z })
     alt = math.max(alt, 1)  -- guard against on-ground edge case
 
-    -- Footprint half-width b (cross-track) at current altitude (visual helis: circle radius)
-    local _, b     = self:_CalcFootprint(params, alt)
-    local diameter = 2 * b
+    -- Footprint length along the flight path = 2a (visual helis: circle diameter).
+    -- The aircraft moves along-track, so this is the distance after which a new frame is needed.
+    local a        = self:_CalcFootprint(params, alt)
+    local diameter = 2 * a
 
     -- Current ground speed in m/s
     local vel   = unit:GetVelocityVec3()
@@ -255456,8 +255993,9 @@ end
 -- @return #string Resolved, formatted string.
 function TARS:_Txt(id, ...)
     local locale = self.locale or "en"
-    local text   = (TARS.Messages[locale]   and TARS.Messages[locale][id])
-                or (TARS.Messages["en"]     and TARS.Messages["en"][id])
+    local msgs   = self.Messages or TARS.Messages -- instance copy first, so added/changed texts on the instance work
+    local text   = (msgs[locale]   and msgs[locale][id])
+                or (msgs["en"]     and msgs["en"][id])
     if not text then
         BASE:E("TARS:_T — unknown locale key '" .. tostring(id) .. "'")
         return tostring(id)
@@ -255624,9 +256162,9 @@ function TARS:CheckIfRecon(unit)
     local ammo = unit:GetAmmo()
     if type(ammo) ~= "table" then return true end
 
-    -- NOTE: every ammo entry incl. gun ammo must be whitelisted in `allowedAmmo`.
+    -- Gun ammo (Weapon.Category.SHELL) is always allowed; every other ammo entry must be whitelisted in `allowedAmmo`.
     for _, w in ipairs(ammo) do
-        if w and w.desc then
+        if w and w.desc and w.desc.category ~= Weapon.Category.SHELL then
             local name = w.desc.displayName or w.desc.typeName or w.desc.name
             if name and not self.allowedAmmo[name] then
                 return false, name
@@ -255807,10 +256345,11 @@ end
 function TARS:ProcessLanding(instance)
     if not instance or not instance.unit or not instance.unit:IsAlive() then return end
     local unit = instance.unit
+    -- Reset first, so an aborted debrief (took off again) never blocks the next one
+    instance.landingScheduled = false
     if unit:InAir(false) or not instance.sessionEnded then return end
 
     instance.wasCapturing     = false
-    instance.landingScheduled = false
 
     if not self:IsNearAlliedBase(unit) then
         self:_MsgUnit(self:_Txt("TARS_NOT_AT_BASE"), 10, instance.playerName)
@@ -255822,7 +256361,8 @@ function TARS:ProcessLanding(instance)
 
     if count > 0 then
         if self.mooseScoring then
-            -- MOOSE SCORING backend
+            -- MOOSE SCORING backend (created on demand if mooseScoring was switched on after New())
+            if not self.scoring then self.scoring = SCORING:New("TARS Scoring") end
             if self.scoring then
                 local pts = count * self.valueScoring
                 self.scoring:_AddPlayerFromUnit(unit)
@@ -256285,7 +256825,6 @@ end
 -------------------------------------------------
 
 --- Creates the TARS singleton and wires up all event handlers.
--- @param #TARS self
 -- Note: the returned instance is a copy of the `TARS` class table. Set `TARS.*` options before this call,
 -- or set them on the returned instance afterwards.
 -- @param #TARS self
