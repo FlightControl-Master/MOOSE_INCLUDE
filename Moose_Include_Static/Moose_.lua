@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T17:57:25+01:00-c2bd63bb49a938f7272ffa1a73760131321e8b01 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T18:25:50+01:00-2c6c206c93597c606c2166a8362e5e9857af07d2 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -3450,7 +3450,7 @@ RA=RA/15
 local sinDec=0.39782*sin(L)
 local cosDec=cos(asin(sinDec))
 local cosH=(cos(zenith)-(sinDec*sin(latitude)))/(cosDec*cos(latitude))
-if rising and cosH>1 then
+if cosH>1 then
 return"N/R"
 elseif cosH<-1 then
 return"N/S"
@@ -18212,6 +18212,7 @@ end
 return _coord
 end
 function COORDINATE:IsAtCoordinate2D(Coordinate,Precision)
+Precision=Precision or 0
 self:F({Coordinate=Coordinate:GetVec2()})
 self:F({self=self:GetVec2()})
 local x=Coordinate.x
@@ -18219,6 +18220,7 @@ local z=Coordinate.z
 return x-Precision<=self.x and x+Precision>=self.x and z-Precision<=self.z and z+Precision>=self.z
 end
 function COORDINATE:ScanObjectsSquare(sideLength,scanunits,scanstatics,scanscenery)
+sideLength=sideLength or 100
 self:F(string.format("Scanning cube volume (lower-left corner) with side length %.1f m.",sideLength))
 local CornerVec3=self:GetVec3()
 local CenterY=CornerVec3.y
@@ -18289,7 +18291,8 @@ end
 return gotunits,gotstatics,gotscenery,Units,Statics,Scenery
 end
 function COORDINATE:ScanObjects(radius,scanunits,scanstatics,scanscenery)
-self:F(string.format("Scanning in radius %.1f m.",radius or 100))
+radius=radius or 100
+self:F(string.format("Scanning in radius %.1f m.",radius))
 local SphereSearch={
 id=world.VolumeType.SPHERE,
 params={
@@ -18297,7 +18300,6 @@ point=self:GetVec3(),
 radius=radius,
 }
 }
-radius=radius or 100
 if scanunits==nil then
 scanunits=true
 end
@@ -18489,8 +18491,7 @@ return coord
 end
 function COORDINATE:GetRandomVec3InRadius(OuterRadius,InnerRadius)
 local RandomVec2=self:GetRandomVec2InRadius(OuterRadius,InnerRadius)
-local y=self.y+math.random(InnerRadius,OuterRadius)
-local RandomVec3={x=RandomVec2.x,y=y,z=RandomVec2.y}
+local RandomVec3={x=RandomVec2.x,y=self.y,z=RandomVec2.y}
 return RandomVec3
 end
 function COORDINATE:GetLandHeight()
@@ -18515,7 +18516,7 @@ function COORDINATE:GetHeading()
 return self.Heading
 end
 function COORDINATE:SetVelocity(Velocity)
-self.Velocity=Velocity
+self.Velocity=tonumber(Velocity)or Velocity
 end
 function COORDINATE:GetVelocity()
 local Velocity=self.Velocity
@@ -18579,7 +18580,6 @@ return norm
 end
 function COORDINATE:GetTemperature(height)
 self:F2(height)
-local y=height or self.y
 local point={x=self.x,y=height or self.y,z=self.z}
 local T,P=atmosphere.getTemperatureAndPressure(point)
 return T-273.15
@@ -18605,19 +18605,14 @@ return P/100
 end
 function COORDINATE:GetPressureText(height,Settings)
 local Pressure_hPa=self:GetPressure(height)
-local Pressure_mmHg=Pressure_hPa*0.7500615613030
-local Pressure_inHg=Pressure_hPa*0.0295299830714
 local Settings=Settings or _SETTINGS
-if Pressure_hPa then
 if Settings:IsMetric()then
+local Pressure_mmHg=Pressure_hPa*0.7500615613030
 return string.format(" %4.1f hPa (%3.1f mmHg)",Pressure_hPa,Pressure_mmHg)
 else
+local Pressure_inHg=Pressure_hPa*0.0295299830714
 return string.format(" %4.1f hPa (%3.2f inHg)",Pressure_hPa,Pressure_inHg)
 end
-else
-return" no pressure"
-end
-return nil
 end
 function COORDINATE:HeadingTo(ToCoordinate)
 local dz=ToCoordinate.z-self.z
@@ -18660,9 +18655,6 @@ function COORDINATE:GetX()
 return self.x
 end
 function COORDINATE:GetY()
-if self:IsInstanceOf("POINT_VEC2")then
-return self.z
-end
 return self.y
 end
 function COORDINATE:GetZ()
@@ -18673,11 +18665,7 @@ self.x=x
 return self
 end
 function COORDINATE:SetY(y)
-if self:IsInstanceOf("POINT_VEC2")then
-self.z=y
-else
 self.y=y
-end
 return self
 end
 function COORDINATE:SetZ(z)
@@ -18718,11 +18706,7 @@ self:F2({OuterRadius,InnerRadius})
 return COORDINATE:NewFromVec2(self:GetRandomVec2InRadius(OuterRadius,InnerRadius))
 end
 function COORDINATE:AddY(y)
-if self:IsInstanceOf("POINT_VEC2")then
-return self:AddZ(y)
-else
 self.y=self.y+y
-end
 return self
 end
 function COORDINATE:AddZ(z)
@@ -18734,9 +18718,9 @@ local Direction,Strength=self:GetWind(height)
 local Settings=Settings or _SETTINGS
 if Direction and Strength then
 if Settings:IsMetric()then
-return string.format(" %d ° at %3.2f mps",Direction,UTILS.MpsToKmph(Strength))
+return string.format(" %d ° at %3.2f mps",Direction,Strength)
 else
-return string.format(" %d ° at %3.2f kps",Direction,UTILS.MpsToKnots(Strength))
+return string.format(" %d ° at %3.2f kts",Direction,UTILS.MpsToKnots(Strength))
 end
 else
 return" no wind"
@@ -18751,12 +18735,12 @@ return dist
 end
 function COORDINATE:GetBearingText(AngleRadians,Precision,Settings,MagVar)
 local Settings=Settings or _SETTINGS
-local AngleDegrees=UTILS.Round(UTILS.ToDegree(AngleRadians),Precision)
+local AngleTrue=UTILS.ToDegree(AngleRadians)
+local AngleDegrees=UTILS.Round(AngleTrue,Precision)%360
 local s=string.format('%03d°',AngleDegrees)
 if MagVar then
 local variation=self:GetMagneticDeclination()or 0
-local AngleMagnetic=AngleDegrees-variation
-if AngleMagnetic<0 then AngleMagnetic=360-AngleMagnetic end
+local AngleMagnetic=UTILS.Round(AngleTrue-variation,Precision)%360
 s=string.format('%03d°M|%03d°',AngleMagnetic,AngleDegrees)
 end
 return s
@@ -18768,16 +18752,16 @@ Language=string.lower(Language)
 local Precision=Precision or 0
 local DistanceText
 if Settings:IsMetric()then
-if Language=="en"then
-DistanceText=" for "..UTILS.Round(Distance/1000,Precision).." km"
-elseif Language=="ru"then
+if Language=="ru"then
 DistanceText=" за "..UTILS.Round(Distance/1000,Precision).." километров"
+else
+DistanceText=" for "..UTILS.Round(Distance/1000,Precision).." km"
 end
 else
-if Language=="en"then
-DistanceText=" for "..UTILS.Round(UTILS.MetersToNM(Distance),Precision).." miles"
-elseif Language=="ru"then
+if Language=="ru"then
 DistanceText=" за "..UTILS.Round(UTILS.MetersToNM(Distance),Precision).." миль"
+else
+DistanceText=" for "..UTILS.Round(UTILS.MetersToNM(Distance),Precision).." miles"
 end
 end
 return DistanceText
@@ -18789,16 +18773,16 @@ local Language=Language or Settings.Locale or _SETTINGS.Locale or"EN"
 Language=string.lower(Language)
 if Altitude~=0 then
 if Settings:IsMetric()then
-if Language=="en"then
-return" at "..UTILS.Round(self.y,-3).." meters"
-elseif Language=="ru"then
+if Language=="ru"then
 return" в "..UTILS.Round(self.y,-3).." метры"
+else
+return" at "..UTILS.Round(self.y,-3).." meters"
 end
 else
-if Language=="en"then
+if Language=="ru"then
+return" в "..UTILS.Round(UTILS.MetersToFeet(self.y),-3).." ноги"
+else
 return" at "..UTILS.Round(UTILS.MetersToFeet(self.y),-3).." feet"
-elseif Language=="ru"then
-return" в "..UTILS.Round(self.y,-3).." ноги"
 end
 end
 else
@@ -18808,11 +18792,11 @@ end
 function COORDINATE:GetVelocityText(Settings)
 local Velocity=self:GetVelocity()
 local Settings=Settings or _SETTINGS
-if Velocity then
+if Velocity>0 then
 if Settings:IsMetric()then
 return string.format(" moving at %d km/h",UTILS.MpsToKmph(Velocity))
 else
-return string.format(" moving at %d mi/h",UTILS.MpsToKmph(Velocity)/1.852)
+return string.format(" moving at %d kts",UTILS.MpsToKnots(Velocity))
 end
 else
 return" stationary"
@@ -19116,9 +19100,6 @@ end
 function COORDINATE:IsSurfaceTypeLand()
 return self:GetSurfaceType()==land.SurfaceType.LAND
 end
-function COORDINATE:IsSurfaceTypeLand()
-return self:GetSurfaceType()==land.SurfaceType.LAND
-end
 function COORDINATE:IsSurfaceTypeRoad()
 return self:GetSurfaceType()==land.SurfaceType.ROAD
 end
@@ -19153,7 +19134,7 @@ function COORDINATE:Smoke(SmokeColor,Duration,Delay,Name,Offset,Direction,Distan
 self:F2({SmokeColor,Name,Duration,Delay,Offset})
 SmokeColor=SmokeColor or SMOKECOLOR.Green
 if Delay and Delay>0 then
-self:ScheduleOnce(Delay,COORDINATE.Smoke,self,SmokeColor,Duration,0,Name,Direction,Distance)
+self:ScheduleOnce(Delay,COORDINATE.Smoke,self,SmokeColor,Duration,0,Name,Offset,Direction,Distance)
 else
 self.firename=Name or"Smoke-"..math.random(1,100000)
 if Offset or self.SmokeOffset then
@@ -19305,6 +19286,9 @@ function COORDINATE:FlareRed(Azimuth)
 self:F2(Azimuth)
 self:Flare(FLARECOLOR.Red,Azimuth)
 end
+local function _ColorWithAlpha(Color,Alpha)
+return{Color[1],Color[2],Color[3],Alpha}
+end
 do
 function COORDINATE:MarkToAll(MarkText,ReadOnly,Text)
 local MarkID=UTILS.GetMarkID()
@@ -19349,8 +19333,7 @@ ReadOnly=false
 end
 local vec3=Endpoint:GetVec3()
 Coalition=Coalition or-1
-Color=Color or{1,0,0}
-Color[4]=Alpha or 1.0
+Color=_ColorWithAlpha(Color or{1,0,0},Alpha or 1.0)
 LineType=LineType or 1
 trigger.action.lineToAll(Coalition,MarkID,self:GetVec3(),vec3,Color,LineType,ReadOnly,Text or"")
 return MarkID
@@ -19363,11 +19346,9 @@ end
 local vec3=self:GetVec3()
 Radius=Radius or 1000
 Coalition=Coalition or-1
-Color=Color or{1,0,0}
-Color[4]=Alpha or 1.0
+Color=_ColorWithAlpha(Color or{1,0,0},Alpha or 1.0)
 LineType=LineType or 1
-FillColor=FillColor or UTILS.DeepCopy(Color)
-FillColor[4]=FillAlpha or 0.15
+FillColor=_ColorWithAlpha(FillColor or Color,FillAlpha or 0.15)
 trigger.action.circleToAll(Coalition,MarkID,vec3,Radius,Color,FillColor,LineType,ReadOnly,Text or"")
 return MarkID
 end
@@ -19379,11 +19360,9 @@ ReadOnly=false
 end
 local vec3=Endpoint:GetVec3()
 Coalition=Coalition or-1
-Color=Color or{1,0,0}
-Color[4]=Alpha or 1.0
+Color=_ColorWithAlpha(Color or{1,0,0},Alpha or 1.0)
 LineType=LineType or 1
-FillColor=FillColor or UTILS.DeepCopy(Color)
-FillColor[4]=FillAlpha or 0.15
+FillColor=_ColorWithAlpha(FillColor or Color,FillAlpha or 0.15)
 trigger.action.rectToAll(Coalition,MarkID,self:GetVec3(),vec3,Color,FillColor,LineType,ReadOnly,Text or"")
 return MarkID
 end
@@ -19397,11 +19376,9 @@ local point2=Coord2:GetVec3()
 local point3=Coord3:GetVec3()
 local point4=Coord4:GetVec3()
 Coalition=Coalition or-1
-Color=Color or{1,0,0}
-Color[4]=Alpha or 1.0
+Color=_ColorWithAlpha(Color or{1,0,0},Alpha or 1.0)
 LineType=LineType or 1
-FillColor=FillColor or UTILS.DeepCopy(Color)
-FillColor[4]=FillAlpha or 0.15
+FillColor=_ColorWithAlpha(FillColor or Color,FillAlpha or 0.15)
 trigger.action.quadToAll(Coalition,MarkID,point1,point2,point3,point4,Color,FillColor,LineType,ReadOnly,Text or"")
 return MarkID
 end
@@ -19411,11 +19388,9 @@ if ReadOnly==nil then
 ReadOnly=false
 end
 Coalition=Coalition or-1
-Color=Color or{1,0,0}
-Color[4]=Alpha or 1.0
+Color=_ColorWithAlpha(Color or{1,0,0},Alpha or 1.0)
 LineType=LineType or 1
-FillColor=FillColor or UTILS.DeepCopy(Color)
-FillColor[4]=FillAlpha or 0.15
+FillColor=_ColorWithAlpha(FillColor or Color,FillAlpha or 0.15)
 local vecs={}
 vecs[1]=self:GetVec3()
 for i,coord in ipairs(Coordinates)do
@@ -19469,7 +19444,7 @@ s=s..string.format("{%.3f, %.3f, %.3f, %.3f},",FillColor[1],FillColor[2],FillCol
 s=s..string.format("%d,",LineType or 1)
 s=s..string.format("%s",tostring(ReadOnly))
 if Text and type(Text)=="string"and string.len(Text)>0 then
-s=s..string.format(", \"%s\"",tostring(Text))
+s=s..string.format(", %q",Text)
 end
 s=s..")"
 local success=UTILS.DoString(s)
@@ -19486,10 +19461,8 @@ if ReadOnly==nil then
 ReadOnly=false
 end
 Coalition=Coalition or-1
-Color=Color or{1,0,0}
-Color[4]=Alpha or 1.0
-FillColor=FillColor or UTILS.DeepCopy(Color)
-FillColor[4]=FillAlpha or 0.3
+Color=_ColorWithAlpha(Color or{1,0,0},Alpha or 1.0)
+FillColor=_ColorWithAlpha(FillColor or Color,FillAlpha or 0.3)
 FontSize=FontSize or 14
 trigger.action.textToAll(Coalition,MarkID,self:GetVec3(),Color,FillColor,FontSize,ReadOnly,Text or"Hello World")
 return MarkID
@@ -19501,11 +19474,9 @@ ReadOnly=false
 end
 local vec3=Endpoint:GetVec3()
 Coalition=Coalition or-1
-Color=Color or{1,0,0}
-Color[4]=Alpha or 1.0
+Color=_ColorWithAlpha(Color or{1,0,0},Alpha or 1.0)
 LineType=LineType or 1
-FillColor=FillColor or UTILS.DeepCopy(Color)
-FillColor[4]=FillAlpha or 0.15
+FillColor=_ColorWithAlpha(FillColor or Color,FillAlpha or 0.15)
 trigger.action.arrowToAll(Coalition,MarkID,vec3,self:GetVec3(),Color,FillColor,LineType,ReadOnly,Text or"")
 return MarkID
 end
@@ -19535,7 +19506,7 @@ local DayOfYear=UTILS.GetDayOfYear(Year,Month,Day)
 local Latitude,Longitude=self:GetLLDDM()
 local Tdiff=UTILS.GMTToLocalTimeDifference()
 local sunrise=UTILS.GetSunRiseAndSet(DayOfYear,Latitude,Longitude,true,Tdiff)
-if InSeconds then
+if InSeconds or type(sunrise)=="string"then
 return sunrise
 else
 return UTILS.SecondsToClock(sunrise,true)
@@ -19545,7 +19516,7 @@ function COORDINATE:GetSunriseAtDayOfYear(DayOfYear,InSeconds)
 local Latitude,Longitude=self:GetLLDDM()
 local Tdiff=UTILS.GMTToLocalTimeDifference()
 local sunrise=UTILS.GetSunRiseAndSet(DayOfYear,Latitude,Longitude,true,Tdiff)
-if InSeconds then
+if InSeconds or type(sunrise)=="string"then
 return sunrise
 else
 return UTILS.SecondsToClock(sunrise,true)
@@ -19556,7 +19527,6 @@ local DayOfYear=UTILS.GetMissionDayOfYear()
 local Latitude,Longitude=self:GetLLDDM()
 local Tdiff=UTILS.GMTToLocalTimeDifference()
 local sunrise=UTILS.GetSunRiseAndSet(DayOfYear,Latitude,Longitude,true,Tdiff)
-local date=UTILS.GetDCSMissionDate()
 if InSeconds or type(sunrise)=="string"then
 return sunrise
 else
@@ -19565,19 +19535,21 @@ end
 end
 function COORDINATE:GetMinutesToSunrise(OnlyToday)
 local time=UTILS.SecondsOfToday()
-local sunrise=nil
-local delta=nil
+local sunrise=self:GetSunrise(true)
+if type(sunrise)=="number"and(OnlyToday or sunrise>=time)then
+return(sunrise-time)/60
+end
 if OnlyToday then
-sunrise=self:GetSunrise(true)
-delta=sunrise-time
-else
+return nil
+end
 local DayOfYear=UTILS.GetMissionDayOfYear()+1
 local Latitude,Longitude=self:GetLLDDM()
 local Tdiff=UTILS.GMTToLocalTimeDifference()
 sunrise=UTILS.GetSunRiseAndSet(DayOfYear,Latitude,Longitude,true,Tdiff)
-delta=sunrise+UTILS.SecondsToMidnight()
+if type(sunrise)~="number"then
+return nil
 end
-return delta/60
+return(sunrise+UTILS.SecondsToMidnight())/60
 end
 function COORDINATE:IsDay(Clock)
 if Clock then
@@ -19621,7 +19593,7 @@ local DayOfYear=UTILS.GetDayOfYear(Year,Month,Day)
 local Latitude,Longitude=self:GetLLDDM()
 local Tdiff=UTILS.GMTToLocalTimeDifference()
 local sunset=UTILS.GetSunRiseAndSet(DayOfYear,Latitude,Longitude,false,Tdiff)
-if InSeconds then
+if InSeconds or type(sunset)=="string"then
 return sunset
 else
 return UTILS.SecondsToClock(sunset,true)
@@ -19632,7 +19604,6 @@ local DayOfYear=UTILS.GetMissionDayOfYear()
 local Latitude,Longitude=self:GetLLDDM()
 local Tdiff=UTILS.GMTToLocalTimeDifference()
 local sunrise=UTILS.GetSunRiseAndSet(DayOfYear,Latitude,Longitude,false,Tdiff)
-local date=UTILS.GetDCSMissionDate()
 if InSeconds or type(sunrise)=="string"then
 return sunrise
 else
@@ -19641,19 +19612,21 @@ end
 end
 function COORDINATE:GetMinutesToSunset(OnlyToday)
 local time=UTILS.SecondsOfToday()
-local sunset=nil
-local delta=nil
+local sunset=self:GetSunset(true)
+if type(sunset)=="number"and(OnlyToday or sunset>=time)then
+return(sunset-time)/60
+end
 if OnlyToday then
-sunset=self:GetSunset(true)
-delta=sunset-time
-else
+return nil
+end
 local DayOfYear=UTILS.GetMissionDayOfYear()+1
 local Latitude,Longitude=self:GetLLDDM()
 local Tdiff=UTILS.GMTToLocalTimeDifference()
 sunset=UTILS.GetSunRiseAndSet(DayOfYear,Latitude,Longitude,false,Tdiff)
-delta=sunset+UTILS.SecondsToMidnight()
+if type(sunset)~="number"then
+return nil
 end
-return delta/60
+return(sunset+UTILS.SecondsToMidnight())/60
 end
 function COORDINATE:ToStringBR(FromCoordinate,Settings,MagVar,Precision)
 local DirectionVec3=FromCoordinate:GetDirectionVec3(self)
@@ -19670,7 +19643,6 @@ function COORDINATE:ToStringBRA(FromCoordinate,Settings,MagVar)
 local DirectionVec3=FromCoordinate:GetDirectionVec3(self)
 local AngleRadians=self:GetAngleRadians(DirectionVec3)
 local Distance=FromCoordinate:Get2DDistance(self)
-local Altitude=self:GetAltitudeText()
 return"BRA, "..self:GetBRAText(AngleRadians,Distance,Settings,nil,MagVar)
 end
 function COORDINATE:ToStringBRAANATO(FromCoordinate,Bogey,Spades,SSML,Angels,Zeros)
@@ -19678,9 +19650,8 @@ local BRAANATO="Merged."
 local currentCoord=FromCoordinate
 local DirectionVec3=FromCoordinate:GetDirectionVec3(self)
 local AngleRadians=self:GetAngleRadians(DirectionVec3)
-local bearing=UTILS.Round(UTILS.ToDegree(AngleRadians),0)
 local magnetic=self:GetMagneticDeclination()or 0
-bearing=bearing-magnetic
+local bearing=UTILS.Round(UTILS.ToDegree(AngleRadians)-magnetic,0)%360
 local rangeMetres=self:Get2DDistance(currentCoord)
 local rangeNM=UTILS.Round(UTILS.MetersToNM(rangeMetres),0)
 local aspect=self:ToStringAspect(currentCoord)
@@ -19751,7 +19722,6 @@ local BullsCoordinate=COORDINATE:NewFromVec3(coalition.getMainRefPoint(Coalition
 local DirectionVec3=BullsCoordinate:GetDirectionVec3(self)
 local AngleRadians=self:GetAngleRadians(DirectionVec3)
 local Distance=self:Get2DDistance(BullsCoordinate)
-local Altitude=self:GetAltitudeText()
 return"BULLS, "..self:GetBRText(AngleRadians,Distance,Settings,nil,MagVar)
 end
 function COORDINATE:ToStringAspect(TargetCoordinate)
@@ -19759,7 +19729,7 @@ local Heading=self.Heading
 local DirectionVec3=self:GetDirectionVec3(TargetCoordinate)
 local Angle=self:GetAngleDegrees(DirectionVec3)
 if Heading then
-local Aspect=Angle-Heading
+local Aspect=(Angle-Heading+180)%360-180
 if Aspect>-135 and Aspect<=-45 then
 return"Flanking"
 end
@@ -19801,8 +19771,8 @@ return"MGRS "..UTILS.tostringMGRS(MGRS,MGRS_Accuracy)
 end
 function COORDINATE:NewFromMGRSString(MGRSString)
 local myparts=UTILS.Split(MGRSString," ")
-local northing=tostring(myparts[5])or""
-local easting=tostring(myparts[4])or""
+local northing=tostring(myparts[5]or"")
+local easting=tostring(myparts[4]or"")
 if string.len(easting)<5 then easting=easting..string.rep("0",5-string.len(easting))end
 if string.len(northing)<5 then northing=northing..string.rep("0",5-string.len(northing))end
 local MGRS={
@@ -19868,9 +19838,9 @@ function COORDINATE:ToStringA2G(Controllable,Settings,MagVar)
 self:F2({Controllable=Controllable and Controllable:GetName()})
 local Settings=Settings or(Controllable and _DATABASE:GetPlayerSettings(Controllable:GetPlayerName()))or _SETTINGS
 if Settings:IsA2G_BR()then
-if Controllable then
-local Coordinate=Controllable:GetCoordinate()
-return Controllable and self:ToStringBR(Coordinate,Settings,MagVar)or self:ToStringMGRS(Settings)
+local Coordinate=Controllable and Controllable:GetCoordinate()
+if Coordinate then
+return self:ToStringBR(Coordinate,Settings,MagVar)
 else
 return self:ToStringMGRS(Settings)
 end
@@ -19890,16 +19860,20 @@ function COORDINATE:ToStringA2A(Controllable,Settings,MagVar)
 self:F2({Controllable=Controllable and Controllable:GetName()})
 local Settings=Settings or(Controllable and _DATABASE:GetPlayerSettings(Controllable:GetPlayerName()))or _SETTINGS
 if Settings:IsA2A_BRAA()then
-if Controllable then
-local Coordinate=Controllable:GetCoordinate()
+local Coordinate=Controllable and Controllable:GetCoordinate()
+if Coordinate then
 return self:ToStringBRA(Coordinate,Settings,MagVar)
 else
 return self:ToStringMGRS(Settings)
 end
 end
 if Settings:IsA2A_BULLS()then
-local Coalition=Controllable:GetCoalition()
+local Coalition=Controllable and Controllable:GetCoalition()
+if Coalition then
 return self:ToStringBULLS(Coalition,Settings,MagVar)
+else
+return self:ToStringMGRS(Settings)
+end
 end
 if Settings:IsA2A_LL_DMS()then
 return self:ToStringLLDMS(Settings)
@@ -19948,7 +19922,7 @@ end
 function COORDINATE:IsInSteepArea(Radius,Minelevation)
 local steep=false
 local elev=Minelevation or 8
-local bdelta=0
+local steepness=0
 local h0=self:GetLandHeight()
 local radius=Radius or 50
 local diam=radius*2
@@ -19958,15 +19932,12 @@ local c1=self:Translate(radius,i,false,false)
 local c2=self:Translate(radius,polar,false,false)
 local h1=c1:GetLandHeight()
 local h2=c2:GetLandHeight()
-local d1=math.abs(h1-h2)
-local d2=math.abs(h0-h1)
-local d3=math.abs(h0-h2)
-local dm=d1>d2 and d1 or d2
-local dm1=dm>d3 and dm or d3
-bdelta=dm1>bdelta and dm1 or bdelta
-self:T(string.format("d1=%d, d2=%d, d3=%d, max delta=%d",d1,d2,d3,bdelta))
+local s1=math.abs(h1-h2)/diam*100
+local s2=math.abs(h0-h1)/radius*100
+local s3=math.abs(h0-h2)/radius*100
+steepness=math.max(steepness,s1,s2,s3)
+self:T(string.format("s1=%.1f%%, s2=%.1f%%, s3=%.1f%%, max=%.1f%%",s1,s2,s3,steepness))
 end
-local steepness=bdelta/(radius/100)
 if steepness>=elev then steep=true end
 return steep,math.floor(steepness)
 end
@@ -107541,7 +107512,7 @@ NAVAL="Naval",
 AIRCRAFT="Aircraft",
 STRUCTURE="Structure"
 }
-INTEL.version="0.3.10"
+INTEL.version="0.3.11"
 INTEL.RCS_Table={
 ["A-10C"]=8.0,
 ["A-10C_2"]=8.0,
@@ -108176,13 +108147,7 @@ Contact.maneuvering=true
 else
 Contact.maneuvering=false
 end
-local typename=Contact.group:GetTypeName()
-local base_rcs=INTEL.RCS_Table[typename]
-if not base_rcs then
-local cat=Contact.group:GetCategory()
-base_rcs=(cat and INTEL.RCS_CategoryDefault[cat])or INTEL.RCS_Reference
-end
-Contact.rcs=base_rcs
+Contact.rcs=self:_GetBaseRCS(Contact.group)
 end
 end
 end
@@ -108213,6 +108178,7 @@ item.platform=group:GetNatoReportingName()
 item.heading=group:GetHeading()
 item.maneuvering=false
 item.altitude=group:GetAltitude()
+item.rcs=self:_GetBaseRCS(group)
 else
 item.platform="Unknown"
 item.altitude=group:GetAltitude(true)
@@ -108932,6 +108898,14 @@ function INTEL:SetTypeRCS(TypeName,RCS_m2)
 self:T(self.lid.."SetTypeRCS")
 INTEL.RCS_Table[TypeName]=RCS_m2
 return self
+end
+function INTEL:_GetBaseRCS(Group)
+local base_rcs=Group and INTEL.RCS_Table[Group:GetTypeName()or""]or nil
+if not base_rcs then
+local cat=Group and Group:GetCategory()or nil
+base_rcs=(cat and INTEL.RCS_CategoryDefault[cat])or INTEL.RCS_Reference
+end
+return base_rcs
 end
 function INTEL:_GetAspectRCS(TargetUnit,rpos,spd,tvel)
 self:T(self.lid.."_GetAspectRCS")
