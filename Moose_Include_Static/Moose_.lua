@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T17:58:06+01:00-0b6e6467b403d24c55de3681bdabbf1d734331e9 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T18:24:54+01:00-8dd6e5ef933089af4cdfc76bf84acd904218a2cb ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -107512,7 +107512,7 @@ NAVAL="Naval",
 AIRCRAFT="Aircraft",
 STRUCTURE="Structure"
 }
-INTEL.version="0.3.10"
+INTEL.version="0.3.11"
 INTEL.RCS_Table={
 ["A-10C"]=8.0,
 ["A-10C_2"]=8.0,
@@ -108147,13 +108147,7 @@ Contact.maneuvering=true
 else
 Contact.maneuvering=false
 end
-local typename=Contact.group:GetTypeName()
-local base_rcs=INTEL.RCS_Table[typename]
-if not base_rcs then
-local cat=Contact.group:GetCategory()
-base_rcs=(cat and INTEL.RCS_CategoryDefault[cat])or INTEL.RCS_Reference
-end
-Contact.rcs=base_rcs
+Contact.rcs=self:_GetBaseRCS(Contact.group)
 end
 end
 end
@@ -108184,6 +108178,7 @@ item.platform=group:GetNatoReportingName()
 item.heading=group:GetHeading()
 item.maneuvering=false
 item.altitude=group:GetAltitude()
+item.rcs=self:_GetBaseRCS(group)
 else
 item.platform="Unknown"
 item.altitude=group:GetAltitude(true)
@@ -108903,6 +108898,14 @@ function INTEL:SetTypeRCS(TypeName,RCS_m2)
 self:T(self.lid.."SetTypeRCS")
 INTEL.RCS_Table[TypeName]=RCS_m2
 return self
+end
+function INTEL:_GetBaseRCS(Group)
+local base_rcs=Group and INTEL.RCS_Table[Group:GetTypeName()or""]or nil
+if not base_rcs then
+local cat=Group and Group:GetCategory()or nil
+base_rcs=(cat and INTEL.RCS_CategoryDefault[cat])or INTEL.RCS_Reference
+end
+return base_rcs
 end
 function INTEL:_GetAspectRCS(TargetUnit,rpos,spd,tvel)
 self:T(self.lid.."_GetAspectRCS")

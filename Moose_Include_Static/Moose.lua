@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-04T17:58:06+01:00-0b6e6467b403d24c55de3681bdabbf1d734331e9 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-04T18:24:54+01:00-8dd6e5ef933089af4cdfc76bf84acd904218a2cb ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -213182,6 +213182,7 @@ INTEL = {
 -- @field #number heading [AIR] Heading of the contact, if available.
 -- @field #boolean maneuvering [AIR] Contact has changed direction by >10 deg.
 -- @field #number altitude [AIR] Flight altitude of the contact in meters.
+-- @field #number rcs [AIR] Nominal side-on radar cross section in m² (from #INTEL.RCS_Table, else category default or #INTEL.RCS_Reference).
 
 --- Cluster info.
 -- @type INTEL.Cluster
@@ -213213,7 +213214,7 @@ INTEL.Ctype={
 
 --- INTEL class version.
 -- @field #string version
-INTEL.version="0.3.10"
+INTEL.version="0.3.11"
 
 ---
 -- ══════════════════════════════════════════════════════════════════
@@ -214433,15 +214434,7 @@ function INTEL:_UpdateContact(Contact)
         else
           Contact.maneuvering = false
         end
-        local typename = Contact.group:GetTypeName()
-        local base_rcs = INTEL.RCS_Table[typename]
-    
-        if not base_rcs then
-            -- Fallback: category default
-            local cat = Contact.group:GetCategory()
-            base_rcs = (cat and INTEL.RCS_CategoryDefault[cat]) or INTEL.RCS_Reference
-        end
-        Contact.rcs = base_rcs
+        Contact.rcs = self:_GetBaseRCS(Contact.group)
       end
     end
 
@@ -214485,6 +214478,7 @@ function INTEL:_CreateContact(Positionable, RecceName)
         item.heading = group:GetHeading()
         item.maneuvering = false
         item.altitude = group:GetAltitude()
+        item.rcs = self:_GetBaseRCS(group)  -- set on creation too, not only on the first update
       else
         -- TODO optionally add ground types?
         item.platform="Unknown"
@@ -215861,6 +215855,20 @@ function INTEL:SetTypeRCS(TypeName, RCS_m2)
   self:T(self.lid .. "SetTypeRCS")
     INTEL.RCS_Table[TypeName] = RCS_m2
     return self
+end
+
+--- (Internal) Nominal (side-on) RCS of a group for the contact data.
+-- Lookup by type name in #INTEL.RCS_Table, fallback category default, then #INTEL.RCS_Reference.
+-- @param #INTEL self
+-- @param Wrapper.Group#GROUP Group The contact group.
+-- @return #number RCS in m²
+function INTEL:_GetBaseRCS(Group)
+  local base_rcs = Group and INTEL.RCS_Table[Group:GetTypeName() or ""] or nil
+  if not base_rcs then
+    local cat = Group and Group:GetCategory() or nil
+    base_rcs = (cat and INTEL.RCS_CategoryDefault[cat]) or INTEL.RCS_Reference
+  end
+  return base_rcs
 end
 
 --- (Internal) Compute the aspect-weighted RCS for a target unit as seen
