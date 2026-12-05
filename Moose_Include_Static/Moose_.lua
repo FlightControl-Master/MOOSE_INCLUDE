@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T12:51:06+01:00-51348605a817dc63d9beafab6026f083e4c0b254 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T15:46:04+01:00-bcb6c06f6fd8b788886ce92dc510703f3c413da9 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -23515,101 +23515,166 @@ self.Recce=Recce
 self.RecceName=self.Recce:GetName()
 self.LaseScheduler=SCHEDULER:New(self)
 self:SetEventPriority(5)
-self.Lasing=false
+self.LasingActive=false
 return self
+end
+function SPOT:onbeforeLaseOn(From,Event,To,Target,LaserCode,Duration)
+if not self:_IsRecceAlive()then
+self:E({"Cannot lase, lasing unit is not alive",Recce=self.RecceName})
+return false
+end
+if not(Target and Target:IsAlive())then
+self:E({"Cannot lase, target is not alive",Recce=self.RecceName,Target=Target and Target:GetName()})
+return false
+end
+if type(LaserCode)~="number"then
+self:E({"Cannot lase, laser code is not a number",Recce=self.RecceName,LaserCode=LaserCode})
+return false
+end
+return true
 end
 function SPOT:onafterLaseOn(From,Event,To,Target,LaserCode,Duration)
 self:T({From,Event,To})
 self:T2({"LaseOn",Target,LaserCode,Duration})
+self.Target=Target
+self.TargetName=Target:GetName()
+self.TargetCoord=nil
+local TargetCoordinate=Target:IsAlive()and Target:GetPointVec3()
+local TargetVec3=TargetCoordinate and TargetCoordinate:AddY(1):GetVec3()
+local RelativePosition=self.relstartpos or{x=0,y=2,z=0}
+self:_StartLasing(TargetVec3,RelativePosition,LaserCode,Duration)
+return self
+end
+function SPOT:onbeforeLaseOnCoordinate(From,Event,To,Coordinate,LaserCode,Duration)
+if not self:_IsRecceAlive()then
+self:E({"Cannot lase coordinate, lasing unit is not alive",Recce=self.RecceName})
+return false
+end
+if not Coordinate then
+self:E({"Cannot lase coordinate, no coordinate given",Recce=self.RecceName})
+return false
+end
+if type(LaserCode)~="number"then
+self:E({"Cannot lase coordinate, laser code is not a number",Recce=self.RecceName,LaserCode=LaserCode})
+return false
+end
+return true
+end
+function SPOT:onafterLaseOnCoordinate(From,Event,To,Coordinate,LaserCode,Duration)
+self:T2({"LaseOnCoordinate",Coordinate,LaserCode,Duration})
+self.Target=nil
+self.TargetName=nil
+self.TargetCoord=Coordinate
+local RelativePosition=self.relstartpos or{x=0,y=1,z=0}
+self:_StartLasing(Coordinate:GetVec3(),RelativePosition,LaserCode,Duration)
+return self
+end
+function SPOT:_StartLasing(Vec3,RelativePosition,LaserCode,Duration)
 local function StopLase(self)
 self:LaseOff()
 end
-self.Target=Target
-self.TargetName=Target:GetName()
+local RecceDcsUnit=self:_IsRecceAlive()and self.Recce:GetDCSObject()
+if not(RecceDcsUnit and Vec3)then
+self:E({"Cannot lase, lasing unit or target not available anymore",Recce=self.RecceName,Target=self.TargetName})
+self:LaseOff()
+return
+end
 self.LaserCode=LaserCode
-self.Lasing=true
-local RecceDcsUnit=self.Recce:GetDCSObject()
-local relativespot=self.relstartpos or{x=0,y=2,z=0}
-self.SpotIR=Spot.createInfraRed(RecceDcsUnit,relativespot,Target:GetPointVec3():AddY(1):GetVec3())
-self.SpotLaser=Spot.createLaser(RecceDcsUnit,relativespot,Target:GetPointVec3():AddY(1):GetVec3(),LaserCode)
+self.SpotIR=Spot.createInfraRed(RecceDcsUnit,RelativePosition,Vec3)
+self.SpotLaser=Spot.createLaser(RecceDcsUnit,RelativePosition,Vec3,LaserCode)
+self.LasingActive=true
 if Duration then
 self.ScheduleID=self.LaseScheduler:Schedule(self,StopLase,{self},Duration)
 end
 self:HandleEvent(EVENTS.Dead)
-self:__Lasing(-1)
-return self
+self:_ScheduleLasing(1)
 end
-function SPOT:onafterLaseOnCoordinate(From,Event,To,Coordinate,LaserCode,Duration)
-self:T2({"LaseOnCoordinate",Coordinate,LaserCode,Duration})
-local function StopLase(self)
-self:LaseOff()
+function SPOT:_ScheduleLasing(Delay)
+local function Update(self)
+self.LasingScheduleID=nil
+self:Lasing()
 end
-self.Target=nil
-self.TargetCoord=Coordinate
-self.LaserCode=LaserCode
-self.Lasing=true
-local RecceDcsUnit=self.Recce:GetDCSObject()
-self.SpotIR=Spot.createInfraRed(RecceDcsUnit,{x=0,y=1,z=0},Coordinate:GetVec3())
-self.SpotLaser=Spot.createLaser(RecceDcsUnit,{x=0,y=1,z=0},Coordinate:GetVec3(),LaserCode)
-if Duration then
-self.ScheduleID=self.LaseScheduler:Schedule(self,StopLase,{self},Duration)
+if self.LasingScheduleID then
+self.LaseScheduler:Remove(self.LasingScheduleID)
 end
-self:__Lasing(-1)
-return self
+self.LasingScheduleID=self.LaseScheduler:Schedule(self,Update,{},Delay)
+end
+function SPOT:_IsRecceAlive()
+return self.Recce~=nil and self.Recce:IsAlive()==true
 end
 function SPOT:OnEventDead(EventData)
-self:T2({Dead=EventData.IniDCSUnitName,Target=self.Target})
-if self.Target then
-if EventData.IniDCSUnitName==self.TargetName then
+self:T2({Dead=EventData.IniDCSUnitName,Target=self.TargetName})
+if not self:Is("On")then
+return self
+end
+if self.TargetName and EventData.IniDCSUnitName==self.TargetName then
 self:F({"Target dead ",self.TargetName})
 self:Destroyed()
 self:LaseOff()
-end
-end
-if self.Recce then
-if EventData.IniDCSUnitName==self.RecceName then
+elseif EventData.IniDCSUnitName==self.RecceName then
 self:F({"Recce dead ",self.RecceName})
 self:LaseOff()
-end
 end
 return self
 end
 function SPOT:onafterLasing(From,Event,To)
 self:T({From,Event,To})
-if self.Lasing then
-if self.Target and self.Target:IsAlive()then
-self.SpotIR:setPoint(self.Target:GetPointVec3():AddY(1):AddY(math.random(-100,100)/200):AddX(math.random(-100,100)/200):GetVec3())
-self.SpotLaser:setPoint(self.Target:GetPointVec3():AddY(1):GetVec3())
-self:__Lasing(0.2)
+if not self.LasingActive then
+return self
+end
+if not self:_IsRecceAlive()then
+self:F({"Recce not alive, stop lasing",self.RecceName})
+self:LaseOff()
+return self
+end
+if self.Target then
+if not self.Target:IsAlive()then
+self:F({"Target not alive, stop lasing",self.TargetName})
+self:Destroyed()
+self:LaseOff()
+return self
+end
+local TargetVec3=self.Target:GetPointVec3():AddY(1):GetVec3()
+local irvec3={x=TargetVec3.x+math.random(-100,100)/200,y=TargetVec3.y+math.random(-100,100)/200,z=TargetVec3.z}
+self.SpotIR:setPoint(irvec3)
+self.SpotLaser:setPoint(TargetVec3)
 elseif self.TargetCoord then
 local irvec3={x=self.TargetCoord.x+math.random(-100,100)/200,y=self.TargetCoord.y+math.random(-100,100)/200,z=self.TargetCoord.z}
 local lsvec3={x=self.TargetCoord.x,y=self.TargetCoord.y,z=self.TargetCoord.z}
 self.SpotIR:setPoint(irvec3)
 self.SpotLaser:setPoint(lsvec3)
-self:__Lasing(0.2)
-else
-self:F({"Target is not alive",self.Target:IsAlive()})
 end
-end
+self:_ScheduleLasing(0.2)
 return self
 end
 function SPOT:onafterLaseOff(From,Event,To)
 self:T({From,Event,To})
-self:T2({"Stopped lasing for ",self.Target and self.Target:GetName()or"coord",SpotIR=self.SportIR,SpotLaser=self.SpotLaser})
-self.Lasing=false
+self:T2({"Stopped lasing for ",self.TargetName or"coord",SpotIR=self.SpotIR,SpotLaser=self.SpotLaser})
+self.LasingActive=false
+if self.SpotIR then
 self.SpotIR:destroy()
+end
+if self.SpotLaser then
 self.SpotLaser:destroy()
+end
 self.SpotIR=nil
 self.SpotLaser=nil
 if self.ScheduleID then
-self.LaseScheduler:Stop(self.ScheduleID)
+self.LaseScheduler:Remove(self.ScheduleID)
 end
 self.ScheduleID=nil
+if self.LasingScheduleID then
+self.LaseScheduler:Remove(self.LasingScheduleID)
+end
+self.LasingScheduleID=nil
+self:UnHandleEvent(EVENTS.Dead)
 self.Target=nil
+self.TargetName=nil
+self.TargetCoord=nil
 return self
 end
 function SPOT:IsLasing()
-return self.Lasing
+return self.LasingActive
 end
 function SPOT:SetRelativeStartPosition(position)
 self.relstartpos=position or{x=0,y=2,z=0}
@@ -26109,8 +26174,11 @@ end
 function POSITIONABLE:LaseUnit(Target,LaserCode,Duration)
 self:F2()
 LaserCode=LaserCode or math.random(1000,9999)
-local RecceDcsUnit=self:GetDCSObject()
-local TargetVec3=Target:GetVec3()
+self:LaseOff()
+if self.Spot then
+self:E({"Cannot start lasing, the running spot was not switched off",Positionable=self:GetName()})
+return nil
+end
 self:F("building spot")
 self.Spot=SPOT:New(self)
 self.Spot:LaseOn(Target,LaserCode,Duration)
@@ -26120,6 +26188,11 @@ end
 function POSITIONABLE:LaseCoordinate(Coordinate,LaserCode,Duration)
 self:F2()
 LaserCode=LaserCode or math.random(1000,9999)
+self:LaseOff()
+if self.Spot then
+self:E({"Cannot start lasing, the running spot was not switched off",Positionable=self:GetName()})
+return nil
+end
 self.Spot=SPOT:New(self)
 self.Spot:LaseOnCoordinate(Coordinate,LaserCode,Duration)
 self.LaserCode=LaserCode
@@ -26129,7 +26202,9 @@ function POSITIONABLE:LaseOff()
 self:F2()
 if self.Spot then
 self.Spot:LaseOff()
+if self.Spot:Is("Off")then
 self.Spot=nil
+end
 end
 return self
 end
@@ -42795,7 +42870,7 @@ end
 self.Recces[TargetUnit]=RecceUnit
 MarkingCount=MarkingCount+1
 local TargetUnitType=TargetUnit:GetTypeName()
-RecceUnit:MessageToSetGroup("Marking "..TargetUnitType.." with laser "..RecceUnit:GetSpot().LaserCode.." for "..Duration.."s.",
+RecceUnit:MessageToSetGroup("Marking "..TargetUnitType.." with laser "..LaserCode.." for "..Duration.."s.",
 10,self.AttackSet,DesignateName)
 if not MarkedTypes[TargetUnitType]then
 MarkedTypes[TargetUnitType]=true
@@ -42809,7 +42884,7 @@ if not RecceUnit:IsDetected(TargetUnit)or not RecceUnit:IsLOS(TargetUnit)then
 local Recce=self.Recces[TargetUnit]
 if Recce then
 Recce:LaseOff()
-Recce:MessageToSetGroup("Target "..TargetUnit:GetTypeName()"out of LOS. Cancelling lase!",10,self.AttackSet,self.DesignateName)
+Recce:MessageToSetGroup("Target "..TargetUnit:GetTypeName().." out of LOS. Cancelling lase!",10,self.AttackSet,self.DesignateName)
 end
 else
 local TargetUnitType=TargetUnit:GetTypeName()
@@ -42845,7 +42920,11 @@ local TargetSetUnit=self.Detection:GetDetectedItemSet(DetectedItem)
 local Recces=self.Recces
 for TargetID,RecceData in pairs(Recces)do
 local Recce=RecceData
-Recce:MessageToSetGroup("Stopped lasing "..Recce:GetSpot().Target:GetTypeName()..".",5,self.AttackSet,self.DesignateName)
+local Spot=Recce:GetSpot()
+local TargetTypeName=Spot and Spot.Target and Spot.Target:GetTypeName()
+if TargetTypeName then
+Recce:MessageToSetGroup("Stopped lasing "..TargetTypeName..".",5,self.AttackSet,self.DesignateName)
+end
 Recce:LaseOff()
 end
 Recces=nil
