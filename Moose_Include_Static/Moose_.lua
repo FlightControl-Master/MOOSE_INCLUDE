@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T18:57:08+01:00-23a5f92e6a05d471286388e1b417bf6ced2fb6bc ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T19:45:41+01:00-a77eeb145f051acb8c50d70cd12861e13642fe51 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -20121,7 +20121,7 @@ ClassName="VELOCITY",
 function VELOCITY:New(VelocityMps)
 local self=BASE:Inherit(self,BASE:New())
 self:F({})
-self.Velocity=VelocityMps
+self.Velocity=VelocityMps or 0
 return self
 end
 function VELOCITY:Set(VelocityMps)
@@ -20136,26 +20136,34 @@ self.Velocity=UTILS.KmphToMps(VelocityKmph)
 return self
 end
 function VELOCITY:GetKmph()
-return UTILS.MpsToKmph(self.Velocity)
+return UTILS.MpsToKmph(self:Get())
 end
 function VELOCITY:SetMiph(VelocityMiph)
 self.Velocity=UTILS.MiphToMps(VelocityMiph)
 return self
 end
 function VELOCITY:GetMiph()
-return UTILS.MpsToMiph(self.Velocity)
+return UTILS.MpsToMiph(self:Get())
+end
+function VELOCITY:SetKnots(VelocityKnots)
+self.Velocity=UTILS.KnotsToMps(VelocityKnots)
+return self
+end
+function VELOCITY:GetKnots()
+return UTILS.MpsToKnots(self:Get())
 end
 function VELOCITY:GetText(Settings)
 local Settings=Settings or _SETTINGS
-if self.Velocity~=0 then
+local Value,Unit
 if Settings:IsMetric()then
-return string.format("%d km/h",UTILS.MpsToKmph(self.Velocity))
+Value,Unit=UTILS.Round(self:GetKmph(),0),"km/h"
 else
-return string.format("%d mi/h",UTILS.MpsToMiph(self.Velocity))
+Value,Unit=UTILS.Round(self:GetKnots(),0),"kts"
 end
-else
+if Value==0 then
 return"stationary"
 end
+return string.format("%d %s",Value,Unit)
 end
 function VELOCITY:ToString(VelocityGroup,Settings)
 self:F({Group=VelocityGroup and VelocityGroup:GetName()})
@@ -20176,17 +20184,14 @@ end
 function VELOCITY_POSITIONABLE:Get()
 return self.Positionable:GetVelocityMPS()or 0
 end
-function VELOCITY_POSITIONABLE:GetKmph()
-return UTILS.MpsToKmph(self.Positionable:GetVelocityMPS()or 0)
+function VELOCITY_POSITIONABLE:ToString(Settings)
+local Positionable=self.Positionable
+self:F({Group=Positionable and Positionable:GetName()})
+local PlayerSettings=nil
+if Positionable and(Positionable:IsInstanceOf("UNIT")or Positionable:IsInstanceOf("GROUP"))then
+PlayerSettings=_DATABASE:GetPlayerSettings(Positionable:GetPlayerName())
 end
-function VELOCITY_POSITIONABLE:GetMiph()
-return UTILS.MpsToMiph(self.Positionable:GetVelocityMPS()or 0)
-end
-function VELOCITY_POSITIONABLE:ToString()
-self:F({Group=self.Positionable and self.Positionable:GetName()})
-local Settings=Settings or(self.Positionable and _DATABASE:GetPlayerSettings(self.Positionable:GetPlayerName()))or _SETTINGS
-self.Velocity=self.Positionable:GetVelocityMPS()
-return self:GetText(Settings)
+return self:GetText(Settings or PlayerSettings or _SETTINGS)
 end
 end
 MESSAGE={
@@ -25884,7 +25889,7 @@ function POSITIONABLE:GetVelocity()
 self:F2(self.PositionableName)
 local DCSPositionable=self:GetDCSObject()
 if DCSPositionable then
-local Velocity=VELOCITY:New(self)
+local Velocity=VELOCITY_POSITIONABLE:New(self)
 return Velocity
 end
 BASE:E({"Cannot GetVelocity",Positionable=self,Alive=self:IsAlive()})
@@ -40370,7 +40375,7 @@ self:T(Taxi)
 if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
-Velocity:ToString(),20,"ATC")
+Velocity:ToString(Client),20,"ATC")
 Client:SetState(self,"Taxi",true)
 end
 local Velocity=VELOCITY_POSITIONABLE:New(Client)
@@ -40625,7 +40630,7 @@ self:T(Taxi)
 if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
-Velocity:ToString(),20,"ATC")
+Velocity:ToString(Client),20,"ATC")
 Client:SetState(self,"Taxi",true)
 Client:SetState(self,"Speeding",false)
 Client:SetState(self,"Warnings",0)
