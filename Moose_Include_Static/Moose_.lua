@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T19:45:41+01:00-a77eeb145f051acb8c50d70cd12861e13642fe51 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T20:12:55+01:00-db2f3143ad45d1d04afcb502141528e7aa44d880 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -23566,6 +23566,10 @@ return self
 end
 function GOAL:AddPlayerContribution(PlayerName)
 self:F({PlayerName})
+if PlayerName==nil then
+self:E("GOAL:AddPlayerContribution() called without a player name. The contribution is not counted.")
+return
+end
 self.Players[PlayerName]=self.Players[PlayerName]or 0
 self.Players[PlayerName]=self.Players[PlayerName]+1
 self.TotalContributions=self.TotalContributions+1
@@ -23574,7 +23578,11 @@ function GOAL:GetPlayerContribution(PlayerName)
 return self.Players[PlayerName]or 0
 end
 function GOAL:GetPlayerContributions()
-return self.Players or{}
+local Contributions={}
+for PlayerName,Count in pairs(self.Players)do
+Contributions[PlayerName]=Count
+end
+return Contributions
 end
 function GOAL:GetTotalContributions()
 return self.TotalContributions or 0
