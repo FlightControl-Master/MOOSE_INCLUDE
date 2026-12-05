@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T20:12:55+01:00-db2f3143ad45d1d04afcb502141528e7aa44d880 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T22:36:45+01:00-05d65ac936e26dc0ad326261f67d5f7b45eae664 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -9317,10 +9317,9 @@ Event=nil
 end
 EVENTHANDLER={
 ClassName="EVENTHANDLER",
-ClassID=0,
 }
 function EVENTHANDLER:New()
-self=BASE:Inherit(self,BASE:New())
+local self=BASE:Inherit(self,BASE:New())
 return self
 end
 SETTINGS={
