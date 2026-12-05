@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T18:25:50+01:00-2c6c206c93597c606c2166a8362e5e9857af07d2 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T08:39:50+01:00-53dd47daa2e77b3b3c55d68d5427739b764def18 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -12582,6 +12582,14 @@ local _DATABASECategory=
 ["ship"]=Unit.Category.SHIP,
 ["static"]=Unit.Category.STRUCTURE,
 }
+local function _DrawingColor(ColorString)
+local color=string.gsub(ColorString,"^0x","")
+local r=tonumber(string.sub(color,1,2),16)/255
+local g=tonumber(string.sub(color,3,4),16)/255
+local b=tonumber(string.sub(color,5,6),16)/255
+local a=tonumber(string.sub(color,7,8),16)/255
+return{r,g,b},a
+end
 function DATABASE:New()
 local self=BASE:Inherit(self,BASE:New())
 self:SetEventPriority(1)
@@ -12623,6 +12631,17 @@ end
 function DATABASE:DeleteUnit(DCSUnitName)
 self:T("DeleteUnit "..tostring(DCSUnitName))
 self.UNITS[DCSUnitName]=nil
+end
+function DATABASE:_IsReplaced(Name,ObjectID,DCSClass)
+local DCSObject=(DCSClass or Unit).getByName(Name)
+return DCSObject~=nil and DCSObject.id_~=ObjectID
+end
+function DATABASE:_DeleteUnitIfGone(UnitName,ObjectID)
+if self:_IsReplaced(UnitName,ObjectID)then
+self:T("Keeping UNIT "..tostring(UnitName).." of a new DCS unit with the same name")
+else
+self:DeleteUnit(UnitName)
+end
 end
 function DATABASE:AddStatic(DCSStaticName)
 if not self.STATICS[DCSStaticName]then
@@ -12760,20 +12779,10 @@ local Zone=ZONE_POLYGON:NewFromPointsArray(ZoneName,points)
 Zone:SetColor({1,0,0},0.15)
 Zone:SetFillColor({1,0,0},0.15)
 if objectData.colorString then
-local color=string.gsub(objectData.colorString,"^0x","")
-local r=tonumber(string.sub(color,1,2),16)/255
-local g=tonumber(string.sub(color,3,4),16)/255
-local b=tonumber(string.sub(color,5,6),16)/255
-local a=tonumber(string.sub(color,7,8),16)/255
-Zone:SetColor({r,g,b},a)
+Zone:SetColor(_DrawingColor(objectData.colorString))
 end
 if objectData.fillColorString then
-local color=string.gsub(objectData.colorString,"^0x","")
-local r=tonumber(string.sub(color,1,2),16)/255
-local g=tonumber(string.sub(color,3,4),16)/255
-local b=tonumber(string.sub(color,5,6),16)/255
-local a=tonumber(string.sub(color,7,8),16)/255
-Zone:SetFillColor({r,g,b},a)
+Zone:SetFillColor(_DrawingColor(objectData.fillColorString))
 end
 self.ZONENAMES[ZoneName]=ZoneName
 self:AddZone(ZoneName,Zone)
@@ -12797,20 +12806,10 @@ self:I(string.format("Register ZONE: %s (Polygon (rect) drawing with %d vertices
 local Zone=ZONE_POLYGON:NewFromPointsArray(ZoneName,points)
 Zone:SetColor({1,0,0},0.15)
 if objectData.colorString then
-local color=string.gsub(objectData.colorString,"^0x","")
-local r=tonumber(string.sub(color,1,2),16)/255
-local g=tonumber(string.sub(color,3,4),16)/255
-local b=tonumber(string.sub(color,5,6),16)/255
-local a=tonumber(string.sub(color,7,8),16)/255
-Zone:SetColor({r,g,b},a)
+Zone:SetColor(_DrawingColor(objectData.colorString))
 end
 if objectData.fillColorString then
-local color=string.gsub(objectData.colorString,"^0x","")
-local r=tonumber(string.sub(color,1,2),16)/255
-local g=tonumber(string.sub(color,3,4),16)/255
-local b=tonumber(string.sub(color,5,6),16)/255
-local a=tonumber(string.sub(color,7,8),16)/255
-Zone:SetFillColor({r,g,b},a)
+Zone:SetFillColor(_DrawingColor(objectData.fillColorString))
 end
 self.ZONENAMES[ZoneName]=ZoneName
 self:AddZone(ZoneName,Zone)
@@ -12943,26 +12942,80 @@ local SpawnCategoryID=SpawnTemplate.CategoryID
 SpawnTemplate.CoalitionID=nil
 SpawnTemplate.CountryID=nil
 SpawnTemplate.CategoryID=nil
+local Backup=self:_BackupGroupTemplate(SpawnTemplate,SpawnTemplate.name)
 self:_RegisterGroupTemplate(SpawnTemplate,SpawnCoalitionID,SpawnCategoryID,SpawnCountryID,SpawnTemplate.name)
 self:T3(SpawnTemplate)
-coalition.addGroup(SpawnCountryID,SpawnCategoryID,SpawnTemplate)
+local DCSGroup=coalition.addGroup(SpawnCountryID,SpawnCategoryID,SpawnTemplate)
 SpawnTemplate.CoalitionID=SpawnCoalitionID
 SpawnTemplate.CountryID=SpawnCountryID
 SpawnTemplate.CategoryID=SpawnCategoryID
+if not DCSGroup then
+self:E(string.format("ERROR: DCS could not spawn group %s!",tostring(SpawnTemplate.name)))
+self:_RestoreGroupTemplate(Backup)
+return nil
+end
 local SpawnGroup=self:AddGroup(SpawnTemplate.name)
 for UnitID,UnitData in pairs(SpawnTemplate.units)do
 self:AddUnit(UnitData.name)
 end
 return SpawnGroup
 end
+function DATABASE:_BackupGroupTemplate(GroupTemplate,GroupName)
+local Backup={}
+local function Save(Table,Key)
+if Key~=nil then
+Backup[#Backup+1]={Table=Table,Key=Key,Value=Table[Key]}
+end
+end
+local GroupEntry=self.Templates.Groups[GroupName]
+local GroupCopy=nil
+if GroupEntry then
+GroupCopy={}
+for Key,Value in pairs(GroupEntry)do
+GroupCopy[Key]=Value
+end
+end
+Backup[#Backup+1]={Table=self.Templates.Groups,Key=GroupName,Value=GroupCopy}
+for _,UnitName in pairs(GroupEntry and GroupEntry.UnitNames or{})do
+Save(self.Templates.Units,UnitName)
+end
+for _,UnitTemplate in pairs(GroupEntry and GroupEntry.Units or{})do
+Save(self.Templates.ClientsByName,UnitTemplate.name)
+Save(self.Templates.ClientsByID,UnitTemplate.unitId)
+end
+for _,UnitTemplate in pairs(GroupTemplate.units)do
+local UnitName=env.getValueDictByKey(UnitTemplate.name)
+Save(self.Templates.Units,UnitName)
+Save(self.Templates.ClientsByName,UnitName)
+Save(self.Templates.ClientsByID,UnitTemplate.unitId)
+local AddProps=UnitTemplate.AddPropAircraft
+if AddProps and AddProps.STN_L16 then
+Save(self.STNS,UTILS.OctalToDecimal(AddProps.STN_L16))
+end
+if AddProps and AddProps.SADL_TN then
+Save(self.SADL,UTILS.OctalToDecimal(AddProps.SADL_TN))
+end
+end
+return Backup
+end
+function DATABASE:_RestoreGroupTemplate(Backup)
+for i=#Backup,1,-1 do
+local Entry=Backup[i]
+Entry.Table[Entry.Key]=Entry.Value
+end
+end
 function DATABASE:SetStatusGroup(GroupName,Status)
 self:F2(Status)
+if self.Templates.Groups[GroupName]then
 self.Templates.Groups[GroupName].Status=Status
+else
+self:E("ERROR: Group template does not exist for group "..tostring(GroupName))
+end
 end
 function DATABASE:GetStatusGroup(GroupName)
 self:F2(GroupName)
 if self.Templates.Groups[GroupName]then
-return self.Templates.Groups[GroupName].Status
+return self.Templates.Groups[GroupName].Status or""
 else
 return""
 end
@@ -12972,6 +13025,22 @@ local GroupTemplateName=GroupName or env.getValueDictByKey(GroupTemplate.name)
 if not self.Templates.Groups[GroupTemplateName]then
 self.Templates.Groups[GroupTemplateName]={}
 self.Templates.Groups[GroupTemplateName].Status=nil
+else
+local GroupEntry=self.Templates.Groups[GroupTemplateName]
+for _,UnitName in pairs(GroupEntry.UnitNames or{})do
+local UnitEntry=self.Templates.Units[UnitName]
+if UnitEntry and UnitEntry.GroupName==GroupTemplateName then
+self.Templates.Units[UnitName]=nil
+end
+end
+for _,UnitTemplate in pairs(GroupEntry.Units or{})do
+if self.Templates.ClientsByName[UnitTemplate.name]==UnitTemplate then
+self.Templates.ClientsByName[UnitTemplate.name]=nil
+end
+if UnitTemplate.unitId and self.Templates.ClientsByID[UnitTemplate.unitId]==UnitTemplate then
+self.Templates.ClientsByID[UnitTemplate.unitId]=nil
+end
+end
 end
 if GroupTemplate.route and GroupTemplate.route.spans then
 GroupTemplate.route.spans=nil
@@ -13028,6 +13097,7 @@ end
 end
 UnitNames[#UnitNames+1]=self.Templates.Units[UnitTemplate.name].UnitName
 end
+self.Templates.Groups[GroupTemplateName].UnitNames=UnitNames
 self:T({Group=self.Templates.Groups[GroupTemplateName].GroupName,
 Coalition=self.Templates.Groups[GroupTemplateName].CoalitionID,
 Category=self.Templates.Groups[GroupTemplateName].CategoryID,
@@ -13035,6 +13105,20 @@ Country=self.Templates.Groups[GroupTemplateName].CountryID,
 Units=UnitNames
 }
 )
+end
+function DATABASE:IsSTNUsed(Octal)
+local stn=UTILS.OctalToDecimal(Octal)
+if stn then
+return self.STNS[stn]
+end
+return nil
+end
+function DATABASE:IsSADLUsed(Octal)
+local sadl=UTILS.OctalToDecimal(Octal)
+if sadl then
+return self.SADL[sadl]
+end
+return nil
 end
 function DATABASE:GetNextSTN(octal,unitname)
 local first=UTILS.OctalToDecimal(octal)or 0
@@ -13220,10 +13304,18 @@ self:T("WARNING: Template does not exist for client "..tostring(ClientName))
 return nil
 end
 function DATABASE:GetCoalitionFromAirbase(AirbaseName)
-return self.AIRBASES[AirbaseName]:GetCoalition()
+local airbase=self.AIRBASES[AirbaseName]
+if airbase then
+return airbase:GetCoalition()
+end
+return nil
 end
 function DATABASE:GetCategoryFromAirbase(AirbaseName)
-return self.AIRBASES[AirbaseName]:GetAirbaseCategory()
+local airbase=self.AIRBASES[AirbaseName]
+if airbase then
+return airbase:GetAirbaseCategory()
+end
+return nil
 end
 function DATABASE:_RegisterPlayers()
 local CoalitionsData={AlivePlayersRed=coalition.getPlayers(coalition.side.RED),AlivePlayersBlue=coalition.getPlayers(coalition.side.BLUE),AlivePlayersNeutral=coalition.getPlayers(coalition.side.NEUTRAL)}
@@ -13333,7 +13425,13 @@ function DATABASE:_EventOnBirth(Event)
 self:T({Event})
 if Event.IniDCSUnit then
 if Event.IniObjectCategory==Object.Category.STATIC then
+local Static=self.STATICS[Event.IniDCSUnitName]
+if Static then
+Static.Life0=Event.IniDCSUnit:getLife()or 1
+Static._vec3=Static:GetVec3()
+else
 self:AddStatic(Event.IniDCSUnitName)
+end
 elseif Event.IniObjectCategory==Object.Category.CARGO and string.match(Event.IniUnitName,".+|%d%d:%d%d|PKG%d+")then
 local cargo=self:AddDynamicCargo(Event.IniDCSUnitName)
 self:I(string.format("Adding dynamic cargo %s",tostring(Event.IniDCSUnitName)))
@@ -13341,7 +13439,9 @@ self:CreateEventNewDynamicCargo(cargo)
 else
 if Event.IniObjectCategory==Object.Category.UNIT then
 self:AddUnit(Event.IniDCSUnitName)
+if Event.IniDCSGroupName and Event.IniDCSGroupName~=""then
 self:AddGroup(Event.IniDCSGroupName)
+end
 local DCSAirbase=Airbase.getByName(Event.IniDCSUnitName)
 if DCSAirbase then
 self:I(string.format("Adding airbase %s",tostring(Event.IniDCSUnitName)))
@@ -13378,8 +13478,17 @@ end
 function DATABASE:_EventOnDeadOrCrash(Event)
 if Event.IniDCSUnit then
 local name=Event.IniDCSUnitName
+local replaced=false
+if Event.IniObjectCategory==Object.Category.UNIT then
+replaced=self:_IsReplaced(name,Event.IniDCSUnit.id_,Unit)
+elseif Event.IniObjectCategory==Object.Category.STATIC then
+replaced=self:_IsReplaced(name,Event.IniDCSUnit.id_,StaticObject)
+end
+if replaced then
+self:T("Event of a replaced object "..tostring(name))
+end
 if Event.IniObjectCategory==3 then
-if self.STATICS[Event.IniDCSUnitName]then
+if self.STATICS[Event.IniDCSUnitName]and not replaced then
 self:DeleteStatic(Event.IniDCSUnitName)
 end
 if self.UNITS[Event.IniDCSUnitName]then
@@ -13393,16 +13502,16 @@ end
 else
 if Event.IniObjectCategory==1 then
 if self.UNITS[Event.IniDCSUnitName]then
-self:ScheduleOnce(1,self.DeleteUnit,self,Event.IniDCSUnitName)
+self:ScheduleOnce(1,self._DeleteUnitIfGone,self,Event.IniDCSUnitName,Event.IniDCSUnit.id_)
 end
 local client=self.CLIENTS[name]
-if client then
+if client and not replaced then
 client:RemovePlayers()
 end
 end
 end
 local airbase=self.AIRBASES[Event.IniDCSUnitName]
-if airbase and(airbase:IsHelipad()or airbase:IsShip())then
+if airbase and not replaced and(airbase:IsHelipad()or airbase:IsShip())then
 self:DeleteAirbase(Event.IniDCSUnitName)
 end
 end
@@ -13526,18 +13635,6 @@ function DATABASE:ForEachClient(IteratorFunction,FinalizeFunction,...)
 self:F2(arg)
 self:ForEach(IteratorFunction,FinalizeFunction,arg,self.CLIENTS)
 return self
-end
-function DATABASE:OnEventNewCargo(EventData)
-self:F2({EventData})
-if EventData.Cargo then
-self:AddCargo(EventData.Cargo)
-end
-end
-function DATABASE:OnEventDeleteCargo(EventData)
-self:F2({EventData})
-if EventData.Cargo then
-self:DeleteCargo(EventData.Cargo.Name)
-end
 end
 function DATABASE:OnEventNewZone(EventData)
 self:F2({EventData})
@@ -13722,32 +13819,7 @@ end
 end
 function DATABASE:AccountDestroys(Event)
 self:F({Event})
-local TargetUnit=nil
-local TargetGroup=nil
-local TargetUnitName=""
-local TargetGroupName=""
-local TargetPlayerName=""
-local TargetCoalition=nil
-local TargetCategory=nil
-local TargetType=nil
-local TargetUnitCoalition=nil
-local TargetUnitCategory=nil
-local TargetUnitType=nil
-if Event.IniDCSUnit then
-TargetUnit=Event.IniUnit
-TargetUnitName=Event.IniDCSUnitName
-TargetGroup=Event.IniDCSGroup
-TargetGroupName=Event.IniDCSGroupName
-TargetPlayerName=Event.IniPlayerName
-TargetCoalition=Event.IniCoalition
-TargetCategory=Event.IniCategory
-TargetType=Event.IniTypeName
-TargetUnitType=TargetType
-self:T({TargetUnitName,TargetGroupName,TargetPlayerName,TargetCoalition,TargetCategory,TargetType})
-end
-local Destroyed=false
 if self.HITS[Event.IniUnitName]then
-self.DESTROYS[Event.IniUnitName]=self.DESTROYS[Event.IniUnitName]or{}
 self.DESTROYS[Event.IniUnitName]=true
 end
 end
@@ -21035,8 +21107,9 @@ if num==nil or num<1 then
 self:E("WARNING - STN "..tostring(Octal).." is not valid!")
 return self
 end
-if _DATABASE.STNS[tonumber(Octal)]~=nil then
-self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.STNS[tonumber(Octal)]))
+local UnitName=_DATABASE:IsSTNUsed(Octal)
+if UnitName then
+self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
 end
 return self
 end
@@ -21047,8 +21120,9 @@ if num==nil or num<1 then
 self:E("WARNING - SADL "..tostring(Octal).." is not valid!")
 return self
 end
-if _DATABASE.SADL[tonumber(Octal)]~=nil then
-self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.SADL[tonumber(Octal)]))
+local UnitName=_DATABASE:IsSADLUsed(Octal)
+if UnitName then
+self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
 end
 return self
 end
@@ -21294,6 +21368,11 @@ if self.RepeatOnEngineShutDown then
 self:HandleEvent(EVENTS.EngineShutdown,self._OnEngineShutDown)
 end
 self.SpawnGroups[SpawnGroupID].Group=_DATABASE:Spawn(self.SpawnGroups[SpawnGroupID].SpawnTemplate)
+if not self.SpawnGroups[SpawnGroupID].Group then
+self:E(string.format("ERROR: Spawning group %s of the array failed!",tostring(self.SpawnGroups[SpawnGroupID].SpawnTemplate.name)))
+self.SpawnGroups[SpawnGroupID].Visible=false
+self.SpawnGroups[SpawnGroupID].SpawnTemplate.lateActivation=self.LateActivated or false
+end
 SpawnX=SpawnXIndex*SpawnDeltaX
 SpawnY=SpawnYIndex*SpawnDeltaY
 end
@@ -21567,8 +21646,17 @@ end
 if self.RepeatOnEngineShutDown then
 self:HandleEvent(EVENTS.EngineShutdown,self._OnEngineShutDown)
 end
-self.SpawnGroups[self.SpawnIndex].Group=_DATABASE:Spawn(SpawnTemplate)
-local SpawnGroup=self.SpawnGroups[self.SpawnIndex].Group
+local SpawnGroup=_DATABASE:Spawn(SpawnTemplate)
+if not SpawnGroup then
+self:E(string.format("ERROR: Spawning group %s failed!",tostring(SpawnTemplate.name)))
+if self.SpawnIndex==self.SpawnCount and not self.SpawnGroups[self.SpawnIndex].Spawned then
+self.SpawnGroups[self.SpawnIndex]=nil
+self.SpawnCount=self.SpawnCount-1
+self.SpawnIndex=self.SpawnCount
+end
+return nil
+end
+self.SpawnGroups[self.SpawnIndex].Group=SpawnGroup
 if SpawnGroup then
 SpawnGroup:SetAIOnOff(self.AIOnOff)
 end
@@ -21844,7 +21932,7 @@ SpawnTemplate.x=PointVec3.x
 SpawnTemplate.y=PointVec3.z
 SpawnTemplate.uncontrolled=self.SpawnUnControlled
 local GroupSpawned=self:SpawnWithIndex(self.SpawnIndex)
-if Takeoff==GROUP.Takeoff.Air then
+if GroupSpawned and Takeoff==GROUP.Takeoff.Air then
 for UnitID,UnitSpawned in pairs(GroupSpawned:GetUnits())do
 self:ScheduleOnce(5,BASE.CreateEventTakeoff,GroupSpawned,timer.getTime(),UnitSpawned:GetDCSObject())
 end
@@ -21888,6 +21976,9 @@ end
 function SPAWN:ParkAircraft(SpawnAirbase,TerminalType,Parkingdata,SpawnIndex)
 local PointVec3=SpawnAirbase:GetCoordinate()
 local Takeoff=SPAWN.Takeoff.Cold
+if not self.SpawnGroups[SpawnIndex]then
+self:_InitializeSpawnGroups(SpawnIndex)
+end
 local SpawnTemplate=self.SpawnGroups[SpawnIndex].SpawnTemplate
 if SpawnTemplate then
 local GroupAlive=self:GetGroupFromIndex(SpawnIndex)
@@ -22069,12 +22160,12 @@ SpawnTemplate.x=PointVec3.x
 SpawnTemplate.y=PointVec3.z
 SpawnTemplate.uncontrolled=true
 local GroupSpawned=self:SpawnWithIndex(SpawnIndex,true)
-if Takeoff==GROUP.Takeoff.Air then
+if GroupSpawned and Takeoff==GROUP.Takeoff.Air then
 for UnitID,UnitSpawned in pairs(GroupSpawned:GetUnits())do
 SCHEDULER:New(nil,BASE.CreateEventTakeoff,{GroupSpawned,timer.getTime(),UnitSpawned:GetDCSObject()},5)
 end
 end
-if Takeoff~=SPAWN.Takeoff.Runway and Takeoff~=SPAWN.Takeoff.Air and spawnonairport then
+if GroupSpawned and Takeoff~=SPAWN.Takeoff.Runway and Takeoff~=SPAWN.Takeoff.Air and spawnonairport then
 SCHEDULER:New(nil,AIRBASE.CheckOnRunWay,{SpawnAirbase,GroupSpawned,75,true},1.0)
 end
 end
@@ -22456,7 +22547,7 @@ SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16=string.format("%05d",octal)
 else
 if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16)~=nil then
 local octal=SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16
-if _DATABASE.STNS[tonumber(octal)]~=nil or UnitID>1 then
+if _DATABASE:IsSTNUsed(octal)or UnitID>1 then
 octal=_DATABASE:GetNextSTN(octal,SpawnTemplate.units[UnitID].name)
 end
 SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16=string.format("%05d",octal)
@@ -22476,9 +22567,8 @@ SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN=string.format("%04d",octal)
 else
 if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN)~=nil then
 local octal=SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
-self.SpawnInitSADL=tonumber(octal)
-if _DATABASE.SADL[tonumber(octal)]~=nil or UnitID>1 then
-octal=_DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
+if _DATABASE:IsSADLUsed(octal)or UnitID>1 then
+octal=_DATABASE:GetNextSADL(octal,SpawnTemplate.units[UnitID].name)
 end
 SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN=string.format("%04d",octal)
 else
@@ -115919,7 +116009,12 @@ else
 if self:IsArmygroup()and self.ValidateAndRepositionGroundUnits then
 UTILS.ValidateAndRepositionGroundUnits(Template.units)
 end
-self.group=_DATABASE:Spawn(Template)
+local group=_DATABASE:Spawn(Template)
+if not group then
+self:E(self.lid..string.format("ERROR: Spawning group %s failed!",tostring(Template.name)))
+return self
+end
+self.group=group
 self.group:SetValidateAndRepositionGroundUnits(self.ValidateAndRepositionGroundUnits)
 self.dcsgroup=self:GetDCSGroup()
 self.controller=self.dcsgroup:getController()

@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-04T18:25:50+01:00-2c6c206c93597c606c2166a8362e5e9857af07d2 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-05T08:39:50+01:00-53dd47daa2e77b3b3c55d68d5427739b764def18 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -22658,10 +22658,21 @@ end
 -- @type DATABASE
 -- @field #string ClassName Name of the class.
 -- @field #table Templates Templates: Units, Groups, Statics, ClientsByName, ClientsByID.
--- @field #table CLIENTS Clients.
+-- @field #table UNITS UNIT objects by unit name.
+-- @field #table GROUPS GROUP objects by group name.
+-- @field #table STATICS STATIC objects by static name.
+-- @field #table CLIENTS CLIENT objects by unit name.
+-- @field #table AIRBASES AIRBASE objects by airbase name.
+-- @field #table PLAYERS Unit names of the players currently in a unit, by player name.
+-- @field #table PLAYERUNITS UNIT objects of the players currently in a unit, by player name.
+-- @field #table PLAYERSJOINED Names of all players that joined the mission, by player name.
+-- @field #table ZONES Zones by zone name.
+-- @field #table ZONES_GOAL Zone goals by zone name.
+-- @field #table OPSZONES OPSZONE objects by zone name.
+-- @field #table PATHLINES PATHLINE objects by name.
 -- @field #table STORAGES DCS warehouse storages.
--- @field #table STNS Used Link16 octal numbers for F16/15/18/AWACS planes.
--- @field #table SADL Used Link16 octal numbers for A10/C-II planes.
+-- @field #table STNS Used Link16 STNs for F16/15/18/AWACS planes. Key is the decimal value of the octal STN, value is the unit name. Use @{#DATABASE.IsSTNUsed} to look up an octal STN.
+-- @field #table SADL Used SADL TNs for A10/C-II planes. Key is the decimal value of the octal TN, value is the unit name. Use @{#DATABASE.IsSADLUsed} to look up an octal TN.
 -- @field #table DYNAMICCARGO Dynamic Cargo objects.
 -- @extends Core.Base#BASE
 
@@ -22678,6 +22689,8 @@ end
 --  * PLAYERS
 --  * STORAGES (DCS warehouses)
 --  * DYNAMICCARGO
+--  * ZONES, ZONES_GOAL and OPSZONES
+--  * PATHLINES
 --
 -- On top, for internal MOOSE administration purposes, the DATABASE administers the Unit and Group TEMPLATES as defined within the Mission Editor.
 --
@@ -22739,13 +22752,25 @@ local _DATABASECategory =
     ["static"] = Unit.Category.STRUCTURE,
   }
 
+--- Converts the color string of a mission editor drawing into a color and an alpha value.
+-- @param #string ColorString Color in the format "0xRRGGBBAA", e.g. "0xff0000ff".
+-- @return #table Color as RGB table with values between 0 and 1.
+-- @return #number Alpha value between 0 and 1.
+local function _DrawingColor( ColorString )
+  local color = string.gsub( ColorString, "^0x", "" )
+  local r = tonumber( string.sub( color, 1, 2 ), 16 ) / 255
+  local g = tonumber( string.sub( color, 3, 4 ), 16 ) / 255
+  local b = tonumber( string.sub( color, 5, 6 ), 16 ) / 255
+  local a = tonumber( string.sub( color, 7, 8 ), 16 ) / 255
+  return { r, g, b }, a
+end
 
---- Creates a new DATABASE object, building a set of units belonging to a coalitions, categories, countries, types or with defined prefix names.
+
+--- Creates the DATABASE object.
+-- It registers the templates of the mission editor and the groups, units, clients and statics that exist at mission start, and handles the events that keep the DATABASE up to date.
+-- MOOSE creates the singleton **_DATABASE** with this method. Mission scripts should use _DATABASE and not create another DATABASE.
 -- @param #DATABASE self
--- @return #DATABASE
--- @usage
--- -- Define a new DATABASE Object. This DBObject will contain a reference to all Group and Unit Templates defined within the ME and the DCSRTE.
--- DBObject = DATABASE:New()
+-- @return #DATABASE self
 function DATABASE:New()
 
   -- Inherits from BASE
@@ -22782,10 +22807,10 @@ function DATABASE:New()
   return self
 end
 
---- Finds a Unit based on the Unit Name.
+--- Finds a UNIT based on the unit name.
 -- @param #DATABASE self
--- @param #string UnitName
--- @return Wrapper.Unit#UNIT The found Unit.
+-- @param #string UnitName Name of the unit.
+-- @return Wrapper.Unit#UNIT The found UNIT or `nil` if no UNIT with this name is in the DATABASE.
 function DATABASE:FindUnit( UnitName )
 
   local UnitFound = self.UNITS[UnitName]
@@ -22793,11 +22818,12 @@ function DATABASE:FindUnit( UnitName )
 end
 
 
---- Adds a Unit based on the Unit Name in the DATABASE.
+--- Adds a UNIT based on the unit name to the DATABASE.
+-- If a UNIT with this name exists, it is kept and its option cache is reset if the DCS unit changed.
 -- @param #DATABASE self
--- @param #string DCSUnitName Unit name.
--- @param #boolean force
--- @return Wrapper.Unit#UNIT The added unit.
+-- @param #string DCSUnitName Unit name. A number is converted to a string.
+-- @param #boolean force (Optional) If `true`, a new UNIT object replaces an existing one.
+-- @return Wrapper.Unit#UNIT The added or existing UNIT.
 function DATABASE:AddUnit( DCSUnitName, force )
   
   local DCSunitName = DCSUnitName
@@ -22818,17 +22844,42 @@ function DATABASE:AddUnit( DCSUnitName, force )
 end
 
 
---- Deletes a Unit from the DATABASE based on the Unit Name.
+--- Deletes a UNIT from the DATABASE based on the unit name.
 -- @param #DATABASE self
+-- @param #string DCSUnitName Name of the unit.
 function DATABASE:DeleteUnit( DCSUnitName )
   self:T("DeleteUnit "..tostring(DCSUnitName))
   self.UNITS[DCSUnitName] = nil
 end
 
---- Adds a Static based on the Static Name in the DATABASE.
+--- Checks if a unit or static was spawned again, i.e. a DCS object with the same name but another object identifier exists.
+-- @param #DATABASE self
+-- @param #string Name Name of the unit or static.
+-- @param #number ObjectID Object identifier `id_` of the old DCS object.
+-- @param #table DCSClass (Optional) DCS class to look up the name, `Unit` or `StaticObject`. Default `Unit`.
+-- @return #boolean If `true`, another DCS object with this name exists.
+function DATABASE:_IsReplaced( Name, ObjectID, DCSClass )
+  local DCSObject = ( DCSClass or Unit ).getByName( Name )
+  return DCSObject ~= nil and DCSObject.id_ ~= ObjectID
+end
+
+--- Deletes a UNIT from the DATABASE unless another DCS unit with the same name exists.
+-- This keeps the UNIT of a unit that was spawned again with the same name, also if the event of the old unit arrives after the birth of the new one.
+-- @param #DATABASE self
+-- @param #string UnitName Name of the unit.
+-- @param #number ObjectID Object identifier `id_` of the DCS unit that was removed.
+function DATABASE:_DeleteUnitIfGone( UnitName, ObjectID )
+  if self:_IsReplaced( UnitName, ObjectID ) then
+    self:T( "Keeping UNIT " .. tostring( UnitName ) .. " of a new DCS unit with the same name" )
+  else
+    self:DeleteUnit( UnitName )
+  end
+end
+
+--- Adds a STATIC based on the static name to the DATABASE. An existing STATIC with this name is kept.
 -- @param #DATABASE self
 -- @param #string DCSStaticName Name of the static.
--- @return Wrapper.Static#STATIC The static object.
+-- @return Wrapper.Static#STATIC The added or existing STATIC.
 function DATABASE:AddStatic( DCSStaticName )
 
   if not self.STATICS[DCSStaticName] then
@@ -22839,8 +22890,9 @@ function DATABASE:AddStatic( DCSStaticName )
 end
 
 
---- Deletes a Static from the DATABASE based on the Static Name.
+--- Deletes a STATIC from the DATABASE based on the static name.
 -- @param #DATABASE self
+-- @param #string DCSStaticName Name of the static.
 function DATABASE:DeleteStatic( DCSStaticName )
   self.STATICS[DCSStaticName] = nil
 end
@@ -22848,16 +22900,16 @@ end
 --- Finds a STATIC based on the Static Name.
 -- @param #DATABASE self
 -- @param #string StaticName Name of the static object.
--- @return Wrapper.Static#STATIC The found STATIC.
+-- @return Wrapper.Static#STATIC The found STATIC or `nil`.
 function DATABASE:FindStatic( StaticName )
   local StaticFound = self.STATICS[StaticName]
   return StaticFound
 end
 
---- Add a DynamicCargo to the database.
+--- Adds a DYNAMICCARGO to the DATABASE. An existing DYNAMICCARGO with this name is kept.
 -- @param #DATABASE self
 -- @param #string Name Name of the dynamic cargo.
--- @return Wrapper.DynamicCargo#DYNAMICCARGO The dynamic cargo object.
+-- @return Wrapper.DynamicCargo#DYNAMICCARGO The added or existing DYNAMICCARGO.
 function DATABASE:AddDynamicCargo( Name )
   if not self.DYNAMICCARGO[Name] then
     self.DYNAMICCARGO[Name] = DYNAMICCARGO:Register(Name)
@@ -22865,26 +22917,28 @@ function DATABASE:AddDynamicCargo( Name )
   return self.DYNAMICCARGO[Name]
 end
 
---- Finds a DYNAMICCARGO based on the Dynamic Cargo Name.
+--- Finds a DYNAMICCARGO based on the dynamic cargo name.
 -- @param #DATABASE self
--- @param #string DynamicCargoName
--- @return Wrapper.DynamicCargo#DYNAMICCARGO The found DYNAMICCARGO.
+-- @param #string DynamicCargoName Name of the dynamic cargo.
+-- @return Wrapper.DynamicCargo#DYNAMICCARGO The found DYNAMICCARGO or `nil`.
 function DATABASE:FindDynamicCargo( DynamicCargoName )
   local StaticFound = self.DYNAMICCARGO[DynamicCargoName]
   return StaticFound
 end
 
---- Deletes a DYNAMICCARGO from the DATABASE based on the Dynamic Cargo Name.
+--- Deletes a DYNAMICCARGO from the DATABASE based on the dynamic cargo name.
 -- @param #DATABASE self
+-- @param #string DynamicCargoName Name of the dynamic cargo.
+-- @return #DATABASE self
 function DATABASE:DeleteDynamicCargo( DynamicCargoName )
   self.DYNAMICCARGO[DynamicCargoName] = nil
   return self
 end
 
---- Adds a Airbase based on the Airbase Name in the DATABASE.
+--- Adds an AIRBASE based on the airbase name to the DATABASE. An existing AIRBASE with this name is kept.
 -- @param #DATABASE self
 -- @param #string AirbaseName The name of the airbase.
--- @return Wrapper.Airbase#AIRBASE Airbase object.
+-- @return Wrapper.Airbase#AIRBASE The added or existing AIRBASE.
 function DATABASE:AddAirbase( AirbaseName )
 
   if not self.AIRBASES[AirbaseName] then
@@ -22895,18 +22949,18 @@ function DATABASE:AddAirbase( AirbaseName )
 end
 
 
---- Deletes a Airbase from the DATABASE based on the Airbase Name.
+--- Deletes an AIRBASE from the DATABASE based on the airbase name.
 -- @param #DATABASE self
--- @param #string AirbaseName The name of the airbase
+-- @param #string AirbaseName The name of the airbase.
 function DATABASE:DeleteAirbase( AirbaseName )
 
   self.AIRBASES[AirbaseName] = nil
 end
 
---- Finds an AIRBASE based on the AirbaseName.
+--- Finds an AIRBASE based on the airbase name.
 -- @param #DATABASE self
--- @param #string AirbaseName
--- @return Wrapper.Airbase#AIRBASE The found AIRBASE.
+-- @param #string AirbaseName Name of the airbase.
+-- @return Wrapper.Airbase#AIRBASE The found AIRBASE or `nil`.
 function DATABASE:FindAirbase( AirbaseName )
 
   local AirbaseFound = self.AIRBASES[AirbaseName]
@@ -22915,10 +22969,10 @@ end
 
 
 
---- Adds a STORAGE (DCS warehouse wrapper) based on the Airbase Name to the DATABASE.
+--- Adds a STORAGE (DCS warehouse wrapper) based on the airbase name to the DATABASE. An existing STORAGE is kept.
 -- @param #DATABASE self
 -- @param #string AirbaseName The name of the airbase.
--- @return Wrapper.Storage#STORAGE Storage object.
+-- @return Wrapper.Storage#STORAGE The added or existing STORAGE.
 function DATABASE:AddStorage( AirbaseName )
 
   if not self.STORAGES[AirbaseName] then
@@ -22937,10 +22991,10 @@ function DATABASE:DeleteStorage( AirbaseName )
 end
 
 
---- Finds an STORAGE based on the name of the associated airbase.
+--- Finds a STORAGE based on the name of the associated airbase.
 -- @param #DATABASE self
 -- @param #string AirbaseName Name of the airbase.
--- @return Wrapper.Storage#STORAGE The found STORAGE.
+-- @return Wrapper.Storage#STORAGE The found STORAGE or `nil`.
 function DATABASE:FindStorage( AirbaseName )
   local storage = self.STORAGES[AirbaseName]
   return storage
@@ -22951,14 +23005,14 @@ do -- Zones and Pathlines
   --- Finds a @{Core.Zone} based on the zone name.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
-  -- @return Core.Zone#ZONE_BASE The found ZONE.
+  -- @return Core.Zone#ZONE_BASE The found zone or `nil`.
   function DATABASE:FindZone( ZoneName )
 
     local ZoneFound = self.ZONES[ZoneName]
     return ZoneFound
   end
 
-  --- Adds a @{Core.Zone} based on the zone name in the DATABASE.
+  --- Adds a @{Core.Zone} based on the zone name to the DATABASE. An existing zone with this name is kept.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
   -- @param Core.Zone#ZONE_BASE Zone The zone.
@@ -22978,9 +23032,9 @@ do -- Zones and Pathlines
   end
 
 
-  --- Adds a @{Core.Pathline} based on its name in the DATABASE.
+  --- Adds a @{Core.Pathline} based on its name to the DATABASE. An existing pathline with this name is kept.
   -- @param #DATABASE self
-  -- @param #string PathlineName The name of the pathline
+  -- @param #string PathlineName The name of the pathline.
   -- @param Core.Pathline#PATHLINE Pathline The pathline.
   function DATABASE:AddPathline( PathlineName, Pathline )
 
@@ -22992,7 +23046,7 @@ do -- Zones and Pathlines
   --- Finds a @{Core.Pathline} by its name.
   -- @param #DATABASE self
   -- @param #string PathlineName The name of the Pathline.
-  -- @return Core.Pathline#PATHLINE The found PATHLINE.
+  -- @return Core.Pathline#PATHLINE The found PATHLINE or `nil`.
   function DATABASE:FindPathline( PathlineName )
 
     local pathline = self.PATHLINES[PathlineName]
@@ -23004,6 +23058,7 @@ do -- Zones and Pathlines
   --- Deletes a @{Core.Pathline} from the DATABASE based on its name.
   -- @param #DATABASE self
   -- @param #string PathlineName The name of the PATHLINE.
+  -- @return #DATABASE self
   function DATABASE:DeletePathline( PathlineName )
 
     self.PATHLINES[PathlineName]=nil
@@ -23011,9 +23066,10 @@ do -- Zones and Pathlines
     return self
   end
 
-  --- Private method that registers new ZONE_BASE derived objects within the DATABASE Object.
+  --- Private method that registers the zones of the mission.
+  -- These are the trigger zones, polygon zones defined by late activated groups with "#ZONE_POLYGON" in their name, and polygon drawings.
+  -- Line drawings are registered as PATHLINE objects.
   -- @param #DATABASE self
-  -- @return #DATABASE self
   function DATABASE:_RegisterZones()
 
     for ZoneID, ZoneData in pairs(env.mission.triggers.zones) do
@@ -23158,23 +23214,12 @@ do -- Zones and Pathlines
             Zone:SetColor({1, 0, 0}, 0.15)
             Zone:SetFillColor({1, 0, 0}, 0.15)
             
-            if objectData.colorString then 
-              -- eg colorString = 0xff0000ff
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetColor({r, g, b}, a)
+            -- Colors of the drawing, e.g. colorString = 0xff0000ff and fillColorString = 0xff00004b.
+            if objectData.colorString then
+              Zone:SetColor( _DrawingColor( objectData.colorString ) )
             end
-            if objectData.fillColorString then 
-              -- eg fillColorString = 0xff00004b
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetFillColor({r, g, b}, a)
+            if objectData.fillColorString then
+              Zone:SetFillColor( _DrawingColor( objectData.fillColorString ) )
             end
             
             -- Store in DB.
@@ -23224,23 +23269,12 @@ do -- Zones and Pathlines
             -- Set color.
             Zone:SetColor({1, 0, 0}, 0.15)
             
-           if objectData.colorString then 
-              -- eg colorString = 0xff0000ff
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetColor({r, g, b}, a)
+            -- Colors of the drawing, e.g. colorString = 0xff0000ff and fillColorString = 0xff00004b.
+            if objectData.colorString then
+              Zone:SetColor( _DrawingColor( objectData.colorString ) )
             end
-            if objectData.fillColorString then 
-              -- eg fillColorString = 0xff00004b
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetFillColor({r, g, b}, a)
+            if objectData.fillColorString then
+              Zone:SetFillColor( _DrawingColor( objectData.fillColorString ) )
             end
             
             -- Store in DB.
@@ -23306,20 +23340,20 @@ end -- zone
 
 do -- Zone_Goal
 
-  --- Finds a @{Core.Zone} based on the zone name.
+  --- Finds a @{Functional.ZoneGoal#ZONE_GOAL} based on the zone name.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
-  -- @return Core.Zone#ZONE_BASE The found ZONE.
+  -- @return Functional.ZoneGoal#ZONE_GOAL The found zone goal or `nil`.
   function DATABASE:FindZoneGoal( ZoneName )
 
     local ZoneFound = self.ZONES_GOAL[ZoneName]
     return ZoneFound
   end
 
-  --- Adds a @{Core.Zone} based on the zone name in the DATABASE.
+  --- Adds a @{Functional.ZoneGoal#ZONE_GOAL} based on the zone name to the DATABASE. An existing zone goal with this name is kept.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
-  -- @param Core.Zone#ZONE_BASE Zone The zone.
+  -- @param Functional.ZoneGoal#ZONE_GOAL Zone The zone goal.
   function DATABASE:AddZoneGoal( ZoneName, Zone )
 
     if not self.ZONES_GOAL[ZoneName] then
@@ -23328,7 +23362,7 @@ do -- Zone_Goal
   end
 
 
-  --- Deletes a @{Core.Zone} from the DATABASE based on the zone name.
+  --- Deletes a @{Functional.ZoneGoal#ZONE_GOAL} from the DATABASE based on the zone name.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
   function DATABASE:DeleteZoneGoal( ZoneName )
@@ -23343,7 +23377,7 @@ do -- OpsZone
   --- Finds a @{Ops.OpsZone#OPSZONE} based on the zone name.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
-  -- @return Ops.OpsZone#OPSZONE The found OPSZONE.
+  -- @return Ops.OpsZone#OPSZONE The found OPSZONE or `nil`.
   function DATABASE:FindOpsZone( ZoneName )
 
     local ZoneFound = self.OPSZONES[ZoneName]
@@ -23351,7 +23385,7 @@ do -- OpsZone
     return ZoneFound
   end
 
-  --- Adds a @{Ops.OpsZone#OPSZONE} based on the zone name in the DATABASE.
+  --- Adds a @{Ops.OpsZone#OPSZONE} based on its zone name to the DATABASE. An existing OPSZONE with this name is kept.
   -- @param #DATABASE self
   -- @param Ops.OpsZone#OPSZONE OpsZone The zone.
   function DATABASE:AddOpsZone( OpsZone )
@@ -23377,10 +23411,10 @@ do -- OpsZone
 
 end -- OpsZone
 
---- Finds a CLIENT based on the ClientName.
+--- Finds a CLIENT based on the client name.
 -- @param #DATABASE self
--- @param #string ClientName - Note this is the UNIT name of the client!
--- @return Wrapper.Client#CLIENT The found CLIENT.
+-- @param #string ClientName Name of the client. This is the UNIT name of the client slot.
+-- @return Wrapper.Client#CLIENT The found CLIENT or `nil`.
 function DATABASE:FindClient( ClientName )
 
   local ClientFound = self.CLIENTS[ClientName]
@@ -23388,11 +23422,11 @@ function DATABASE:FindClient( ClientName )
 end
 
 
---- Adds a CLIENT based on the ClientName in the DATABASE.
+--- Adds a CLIENT based on the client name to the DATABASE. An existing CLIENT is kept unless `Force` is set.
 -- @param #DATABASE self
--- @param #string ClientName Name of the Client unit.
--- @param #boolean Force (optional) Force registration of client.
--- @return Wrapper.Client#CLIENT The client object.
+-- @param #string ClientName Name of the client unit. A number is converted to a string.
+-- @param #boolean Force (Optional) If `true`, a new CLIENT object replaces an existing one.
+-- @return Wrapper.Client#CLIENT The added or existing CLIENT.
 function DATABASE:AddClient( ClientName, Force )
   
   local DCSUnitName = ClientName
@@ -23407,10 +23441,11 @@ function DATABASE:AddClient( ClientName, Force )
 end
 
 
---- Finds a GROUP based on the GroupName.
+--- Finds a GROUP based on the group name.
+-- If the group is not in the DATABASE and has no template, e.g. a group of a dynamic slot, the group is registered if it exists in DCS.
 -- @param #DATABASE self
--- @param #string GroupName
--- @return Wrapper.Group#GROUP The found GROUP.
+-- @param #string GroupName Name of the group.
+-- @return Wrapper.Group#GROUP The found GROUP or `nil`. Also `nil` if the name is not a string or empty.
 function DATABASE:FindGroup( GroupName )
 
   if type(GroupName) ~= "string" or GroupName == "" then return end
@@ -23427,11 +23462,12 @@ function DATABASE:FindGroup( GroupName )
 end
 
 
---- Adds a GROUP based on the GroupName in the DATABASE.
+--- Adds a GROUP based on the group name to the DATABASE.
+-- If a GROUP with this name exists, it is kept and its option cache is reset if the DCS group changed.
 -- @param #DATABASE self
--- @param #string GroupName
--- @param #boolean force
--- @return Wrapper.Group#GROUP The Group
+-- @param #string GroupName Name of the group.
+-- @param #boolean force (Optional) If `true`, a new GROUP object replaces an existing one.
+-- @return Wrapper.Group#GROUP The added or existing GROUP.
 function DATABASE:AddGroup( GroupName, force )
 
   if not self.GROUPS[GroupName] or force == true then
@@ -23444,8 +23480,11 @@ function DATABASE:AddGroup( GroupName, force )
   return self.GROUPS[GroupName]
 end
 
---- Adds a player based on the Player Name in the DATABASE.
+--- Adds a player to the DATABASE.
+-- The player is added to PLAYERS, PLAYERUNITS and PLAYERSJOINED. Nothing is added without a player name.
 -- @param #DATABASE self
+-- @param #string UnitName Name of the unit of the player. A number is converted to a string.
+-- @param #string PlayerName Name of the player.
 function DATABASE:AddPlayer( UnitName, PlayerName )
   
   if type(UnitName) == "number" then UnitName = string.format("%d",UnitName) end
@@ -23459,10 +23498,11 @@ function DATABASE:AddPlayer( UnitName, PlayerName )
   
 end
 
---- Get a PlayerName by UnitName from PLAYERS in DATABASE.
+--- Gets the player name of an alive player unit from PLAYERS.
 -- @param #DATABASE self
--- @return #string PlayerName
--- @return Wrapper.Unit#UNIT PlayerUnit
+-- @param #string UnitName Name of the unit.
+-- @return #string Name of the player or `nil` if no alive player unit with this name is found.
+-- @return Wrapper.Unit#UNIT UNIT of the player.
 function DATABASE:_FindPlayerNameByUnitName(UnitName)
   if UnitName then
     for playername,unitname in pairs(self.PLAYERS) do
@@ -23474,8 +23514,10 @@ function DATABASE:_FindPlayerNameByUnitName(UnitName)
   return nil
 end
 
---- Deletes a player from the DATABASE based on the Player Name.
+--- Deletes a player from PLAYERS and PLAYERUNITS of the DATABASE. The player stays in PLAYERSJOINED.
 -- @param #DATABASE self
+-- @param #string UnitName Not used.
+-- @param #string PlayerName Name of the player.
 function DATABASE:DeletePlayer( UnitName, PlayerName )
 
   if PlayerName then
@@ -23486,8 +23528,9 @@ function DATABASE:DeletePlayer( UnitName, PlayerName )
 end
 
 --- Get the player table from the DATABASE.
--- The player table contains all unit names with the key the name of the player (PlayerName).
+-- The player table contains the unit names of the players currently in a unit, with the name of the player as key.
 -- @param #DATABASE self
+-- @return #table Unit names by player name.
 -- @usage
 --   local Players = _DATABASE:GetPlayers()
 --   for PlayerName, UnitName in pairs( Players ) do
@@ -23498,9 +23541,10 @@ function DATABASE:GetPlayers()
 end
 
 
---- Get the player table from the DATABASE, which contains all UNIT objects.
--- The player table contains all UNIT objects of the player with the key the name of the player (PlayerName).
+--- Get the player unit table from the DATABASE.
+-- The table contains the UNIT objects of the players currently in a unit, with the name of the player as key.
 -- @param #DATABASE self
+-- @return #table UNIT objects by player name.
 -- @usage
 --   local PlayerUnits = _DATABASE:GetPlayerUnits()
 --   for PlayerName, PlayerUnit in pairs( PlayerUnits ) do
@@ -23511,12 +23555,13 @@ function DATABASE:GetPlayerUnits()
 end
 
 
---- Get the player table from the DATABASE which have joined in the mission historically.
--- The player table contains all UNIT objects with the key the name of the player (PlayerName).
+--- Get the table of all players that have joined the mission so far.
+-- The table contains the player names, with the name of the player as key.
 -- @param #DATABASE self
+-- @return #table Player names by player name.
 -- @usage
 --   local PlayersJoined = _DATABASE:GetPlayersJoined()
---   for PlayerName, PlayerUnit in pairs( PlayersJoined ) do
+--   for PlayerName, _ in pairs( PlayersJoined ) do
 --     ..
 --   end
 function DATABASE:GetPlayersJoined()
@@ -23524,13 +23569,13 @@ function DATABASE:GetPlayersJoined()
 end
 
 
---- Instantiate new Groups within the DCSRTE.
--- This method expects EXACTLY the same structure as a structure within the ME, and needs 2 additional fields defined:
--- SpawnCountryID, SpawnCategoryID
+--- Spawns a group in DCS from a group template and registers the GROUP and its UNITs in the DATABASE.
+-- The template has the structure of a mission editor group template and needs the additional fields CountryID, CategoryID and CoalitionID.
 -- This method is used by the SPAWN class.
+-- If DCS does not spawn the group, the previous registration of the group template is restored and no GROUP or UNIT objects are added.
 -- @param #DATABASE self
 -- @param #table SpawnTemplate Template of the group to spawn.
--- @return Wrapper.Group#GROUP Spawned group.
+-- @return Wrapper.Group#GROUP Spawned group or `nil` if DCS could not spawn the group.
 function DATABASE:Spawn( SpawnTemplate )
   self:F( SpawnTemplate.name )
 
@@ -23546,15 +23591,25 @@ function DATABASE:Spawn( SpawnTemplate )
   SpawnTemplate.CountryID = nil
   SpawnTemplate.CategoryID = nil
 
+  -- Save the current registration of the group. The template is registered before the spawn, because the birth event handlers use it.
+  local Backup = self:_BackupGroupTemplate( SpawnTemplate, SpawnTemplate.name )
+
   self:_RegisterGroupTemplate( SpawnTemplate, SpawnCoalitionID, SpawnCategoryID, SpawnCountryID, SpawnTemplate.name  )
 
   self:T3( SpawnTemplate )
-  coalition.addGroup( SpawnCountryID, SpawnCategoryID, SpawnTemplate )
+  local DCSGroup = coalition.addGroup( SpawnCountryID, SpawnCategoryID, SpawnTemplate )
 
   -- Restore
   SpawnTemplate.CoalitionID = SpawnCoalitionID
   SpawnTemplate.CountryID = SpawnCountryID
   SpawnTemplate.CategoryID = SpawnCategoryID
+
+  -- DCS did not spawn the group. Keep the previous registration.
+  if not DCSGroup then
+    self:E( string.format( "ERROR: DCS could not spawn group %s!", tostring( SpawnTemplate.name ) ) )
+    self:_RestoreGroupTemplate( Backup )
+    return nil
+  end
 
   -- Ensure that for the spawned group and its units, there are GROUP and UNIT objects created in the DATABASE.
   local SpawnGroup = self:AddGroup( SpawnTemplate.name )
@@ -23565,38 +23620,106 @@ function DATABASE:Spawn( SpawnTemplate )
   return SpawnGroup
 end
 
---- Set a status to a Group within the Database, this to check crossing events for example.
+--- Saves the DATABASE entries that the registration of a group template changes, so they can be restored if the spawn fails.
+-- @param #DATABASE self
+-- @param #table GroupTemplate Group template that will be registered.
+-- @param #string GroupName Name of the group.
+-- @return #table Saved entries. Each entry holds a table, a key and the value before the registration.
+function DATABASE:_BackupGroupTemplate( GroupTemplate, GroupName )
+
+  local Backup = {}
+  local function Save( Table, Key )
+    if Key ~= nil then
+      Backup[#Backup + 1] = { Table = Table, Key = Key, Value = Table[Key] }
+    end
+  end
+
+  -- The group entry is changed in place, so save a copy of it.
+  local GroupEntry = self.Templates.Groups[GroupName]
+  local GroupCopy = nil
+  if GroupEntry then
+    GroupCopy = {}
+    for Key, Value in pairs( GroupEntry ) do
+      GroupCopy[Key] = Value
+    end
+  end
+  Backup[#Backup + 1] = { Table = self.Templates.Groups, Key = GroupName, Value = GroupCopy }
+
+  -- Unit and client templates of the current units, which are removed when the group template is replaced.
+  for _, UnitName in pairs( GroupEntry and GroupEntry.UnitNames or {} ) do
+    Save( self.Templates.Units, UnitName )
+  end
+  for _, UnitTemplate in pairs( GroupEntry and GroupEntry.Units or {} ) do
+    Save( self.Templates.ClientsByName, UnitTemplate.name )
+    Save( self.Templates.ClientsByID, UnitTemplate.unitId )
+  end
+
+  -- Unit, client, STN and SADL entries of the new units.
+  for _, UnitTemplate in pairs( GroupTemplate.units ) do
+    local UnitName = env.getValueDictByKey( UnitTemplate.name )
+    Save( self.Templates.Units, UnitName )
+    Save( self.Templates.ClientsByName, UnitName )
+    Save( self.Templates.ClientsByID, UnitTemplate.unitId )
+    local AddProps = UnitTemplate.AddPropAircraft
+    if AddProps and AddProps.STN_L16 then
+      Save( self.STNS, UTILS.OctalToDecimal( AddProps.STN_L16 ) )
+    end
+    if AddProps and AddProps.SADL_TN then
+      Save( self.SADL, UTILS.OctalToDecimal( AddProps.SADL_TN ) )
+    end
+  end
+
+  return Backup
+end
+
+--- Restores the DATABASE entries saved by @{#DATABASE._BackupGroupTemplate}.
+-- @param #DATABASE self
+-- @param #table Backup Saved entries.
+function DATABASE:_RestoreGroupTemplate( Backup )
+  for i = #Backup, 1, -1 do
+    local Entry = Backup[i]
+    Entry.Table[Entry.Key] = Entry.Value
+  end
+end
+
+--- Sets a status of a group template in the DATABASE, e.g. to check crossing events.
+-- Nothing is set and an error is logged if the group template does not exist.
 -- @param #DATABASE self
 -- @param #string GroupName Group name.
 -- @param #string Status Status.
 function DATABASE:SetStatusGroup( GroupName, Status )
   self:F2( Status )
 
-  self.Templates.Groups[GroupName].Status = Status
+  if self.Templates.Groups[GroupName] then
+    self.Templates.Groups[GroupName].Status = Status
+  else
+    self:E( "ERROR: Group template does not exist for group " .. tostring( GroupName ) )
+  end
 end
 
---- Get a status to a Group within the Database, this to check crossing events for example.
+--- Gets the status of a group template in the DATABASE.
 -- @param #DATABASE self
 -- @param #string GroupName Group name.
--- @return #string Status or an empty string "".
+-- @return #string Status, or an empty string "" if no status is set or the group template does not exist.
 function DATABASE:GetStatusGroup( GroupName )
   self:F2( GroupName )
 
   if self.Templates.Groups[GroupName] then
-    return self.Templates.Groups[GroupName].Status
+    return self.Templates.Groups[GroupName].Status or ""
   else
     return ""
   end
 end
 
---- Private method that registers new Group Templates within the DATABASE Object.
+--- Private method that registers a group template and its unit templates in the DATABASE.
+-- A previous template of the same group is replaced. Its unit and client templates are removed unless another group template uses them now.
+-- STN and SADL numbers of the units are registered as used.
 -- @param #DATABASE self
--- @param #table GroupTemplate
--- @param DCS#coalition.side CoalitionSide The coalition.side of the object.
--- @param DCS#Object.Category CategoryID The Object.category of the object.
--- @param DCS#country.id CountryID the country ID of the object.
+-- @param #table GroupTemplate Group template.
+-- @param DCS#coalition.side CoalitionSide The coalition.side of the group.
+-- @param DCS#Group.Category CategoryID The group category.
+-- @param DCS#country.id CountryID The country ID of the group.
 -- @param #string GroupName (Optional) The name of the group. Default is `GroupTemplate.name`.
--- @return #DATABASE self
 function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, CategoryID, CountryID, GroupName )
 
   local GroupTemplateName = GroupName or env.getValueDictByKey( GroupTemplate.name )
@@ -23604,6 +23727,26 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
   if not self.Templates.Groups[GroupTemplateName] then
     self.Templates.Groups[GroupTemplateName] = {}
     self.Templates.Groups[GroupTemplateName].Status = nil
+  else
+    local GroupEntry = self.Templates.Groups[GroupTemplateName]
+
+    -- Remove the unit templates of the replaced group template, unless another group template uses the unit name now.
+    for _, UnitName in pairs( GroupEntry.UnitNames or {} ) do
+      local UnitEntry = self.Templates.Units[UnitName]
+      if UnitEntry and UnitEntry.GroupName == GroupTemplateName then
+        self.Templates.Units[UnitName] = nil
+      end
+    end
+
+    -- Remove the client templates of the replaced group template. Entries that point to the template of another group stay.
+    for _, UnitTemplate in pairs( GroupEntry.Units or {} ) do
+      if self.Templates.ClientsByName[UnitTemplate.name] == UnitTemplate then
+        self.Templates.ClientsByName[UnitTemplate.name] = nil
+      end
+      if UnitTemplate.unitId and self.Templates.ClientsByID[UnitTemplate.unitId] == UnitTemplate then
+        self.Templates.ClientsByID[UnitTemplate.unitId] = nil
+      end
+    end
   end
 
   -- Delete the spans from the route, it is not needed and takes memory.
@@ -23671,6 +23814,9 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
 
     UnitNames[#UnitNames+1] = self.Templates.Units[UnitTemplate.name].UnitName
   end
+
+  -- Unit names of this group template, used to remove the unit templates when the group template is replaced.
+  self.Templates.Groups[GroupTemplateName].UnitNames = UnitNames
     
   -- Debug info.
   self:T( { Group     = self.Templates.Groups[GroupTemplateName].GroupName,
@@ -23682,11 +23828,37 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
         )
 end
 
---- Get next (consecutive) free STN as octal number.
+--- Checks if a Link16 STN is used.
 -- @param #DATABASE self
--- @param #number octal Starting octal.
--- @param #string unitname Name of the associated unit.
--- @return #number Octal
+-- @param #number Octal The STN as octal number or string, e.g. 100 or "00100".
+-- @return #string Name of the unit using the STN or `nil` if the STN is free or invalid.
+function DATABASE:IsSTNUsed( Octal )
+  local stn = UTILS.OctalToDecimal( Octal )
+  if stn then
+    return self.STNS[stn]
+  end
+  return nil
+end
+
+--- Checks if a SADL TN is used.
+-- @param #DATABASE self
+-- @param #number Octal The SADL TN as octal number or string, e.g. 100 or "0100".
+-- @return #string Name of the unit using the SADL TN or `nil` if the TN is free or invalid.
+function DATABASE:IsSADLUsed( Octal )
+  local sadl = UTILS.OctalToDecimal( Octal )
+  if sadl then
+    return self.SADL[sadl]
+  end
+  return nil
+end
+
+--- Gets the next free STN after a starting STN and registers it for a unit.
+-- If the starting STN is already registered for this unit, it is returned unchanged.
+-- @param #DATABASE self
+-- @param #number octal Starting STN as octal number or string.
+-- @param #string unitname Name of the unit.
+-- @return #number The allocated STN as an octal number, the numeric starting STN if already assigned to this unit, or `77777` if no free STN is found.
+-- @return #string The original `octal` string if the starting STN is already assigned to this unit.
 function DATABASE:GetNextSTN(octal,unitname)
   local first = UTILS.OctalToDecimal(octal) or 0
   if self.STNS[first] == unitname then return octal end
@@ -23719,11 +23891,13 @@ function DATABASE:GetNextSTN(octal,unitname)
   return nextoctal 
 end
 
---- Get next (consecutive) free SADL as octal number.
+--- Gets the next free SADL TN after a starting TN and registers it for a unit.
+-- If the starting TN is already registered for this unit, it is returned unchanged.
 -- @param #DATABASE self
--- @param #number octal Starting octal.
--- @param #string unitname Name of the associated unit.
--- @return #number Octal
+-- @param #number octal Starting TN as octal number or string.
+-- @param #string unitname Name of the unit.
+-- @return #number The allocated TN as an octal number, the numeric starting TN if already assigned to this unit, or `7777` if no free TN is found.
+-- @return #string The original `octal` string if the starting TN is already assigned to this unit.
 function DATABASE:GetNextSADL(octal,unitname)
   local first = UTILS.OctalToDecimal(octal) or 0
   if self.SADL[first] == unitname then return octal end
@@ -23756,10 +23930,11 @@ function DATABASE:GetNextSADL(octal,unitname)
   return nextoctal 
 end
 
---- Get group template.
+--- Gets a group template.
+-- The fields SpawnCoalitionID, SpawnCategoryID and SpawnCountryID of the returned template are set from the registration.
 -- @param #DATABASE self
 -- @param #string GroupName Group name.
--- @return #table Group template table.
+-- @return #table Group template table or `nil` if the group template does not exist.
 function DATABASE:GetGroupTemplate( GroupName )
   local GroupTemplate=nil
   if self.Templates.Groups[GroupName] then
@@ -23771,7 +23946,7 @@ function DATABASE:GetGroupTemplate( GroupName )
   return GroupTemplate
 end
 
---- Private method that registers new Static Templates within the DATABASE Object.
+--- Private method that registers a copy of a static template in the DATABASE and adds the STATIC.
 -- @param #DATABASE self
 -- @param #table StaticTemplate Template table.
 -- @param #number CoalitionID Coalition ID.
@@ -23812,7 +23987,7 @@ function DATABASE:_RegisterStaticTemplate( StaticTemplate, CoalitionID, Category
   return self
 end
 
---- Get a generic static cargo group template from scratch for dynamic cargo spawns register. Does not register the template!
+--- Creates a generic static cargo group template, e.g. to register dynamic cargo. The template is not registered.
 -- @param #DATABASE self
 -- @param #string Name Name of the static.
 -- @param #string Typename (Optional) Typename of the static. Defaults to "container_cargo".
@@ -23849,10 +24024,13 @@ function DATABASE:_GetGenericStaticCargoGroupTemplate(Name,Typename,Mass,Coaliti
   return StaticTemplate
 end
 
---- Get static group template.
+--- Gets a static group template.
 -- @param #DATABASE self
 -- @param #string StaticName Name of the static.
--- @return #table Static template table.
+-- @return #table Static group template or `nil` if the template does not exist.
+-- @return #number Coalition ID.
+-- @return #number Category ID.
+-- @return #number Country ID.
 function DATABASE:GetStaticGroupTemplate( StaticName )
   if self.Templates.Statics[StaticName] then
     local StaticTemplate = self.Templates.Statics[StaticName].GroupTemplate
@@ -23863,10 +24041,13 @@ function DATABASE:GetStaticGroupTemplate( StaticName )
   end
 end
 
---- Get static unit template.
+--- Gets a static unit template.
 -- @param #DATABASE self
 -- @param #string StaticName Name of the static.
--- @return #table Static template table.
+-- @return #table Static unit template or `nil` if the template does not exist.
+-- @return #number Coalition ID.
+-- @return #number Category ID.
+-- @return #number Country ID.
 function DATABASE:GetStaticUnitTemplate( StaticName )
   if self.Templates.Statics[StaticName] then
     local UnitTemplate = self.Templates.Statics[StaticName].UnitTemplate
@@ -23880,7 +24061,7 @@ end
 --- Get group name from unit name.
 -- @param #DATABASE self
 -- @param #string UnitName Name of the unit.
--- @return #string Group name.
+-- @return #string Group name or `nil` if the unit template does not exist.
 function DATABASE:GetGroupNameFromUnitName( UnitName )
   if self.Templates.Units[UnitName] then
     return self.Templates.Units[UnitName].GroupName
@@ -23893,7 +24074,7 @@ end
 --- Get group template from unit name.
 -- @param #DATABASE self
 -- @param #string UnitName Name of the unit.
--- @return #table Group template.
+-- @return #table Group template or `nil` if the unit template does not exist.
 function DATABASE:GetGroupTemplateFromUnitName( UnitName )
   if self.Templates.Units[UnitName] then
     return self.Templates.Units[UnitName].GroupTemplate
@@ -23903,10 +24084,10 @@ function DATABASE:GetGroupTemplateFromUnitName( UnitName )
   end
 end
 
---- Get group template from unit name.
+--- Get the unit template entry from the unit name.
 -- @param #DATABASE self
 -- @param #string UnitName Name of the unit.
--- @return #table Group template.
+-- @return #table Entry with the fields UnitName, Template, GroupName, GroupTemplate, GroupId, CategoryID, CoalitionID and CountryID, or `nil` if the unit template does not exist.
 function DATABASE:GetUnitTemplateFromUnitName( UnitName )
   if self.Templates.Units[UnitName] then
     return self.Templates.Units[UnitName]
@@ -23920,7 +24101,7 @@ end
 --- Get coalition ID from client name.
 -- @param #DATABASE self
 -- @param #string ClientName Name of the Client.
--- @return #number Coalition ID.
+-- @return #number Coalition ID or `nil` if the client template does not exist.
 function DATABASE:GetCoalitionFromClientTemplate( ClientName )
   if self.Templates.ClientsByName[ClientName] then  
     return self.Templates.ClientsByName[ClientName].CoalitionID
@@ -23932,7 +24113,7 @@ end
 --- Get category ID from client name.
 -- @param #DATABASE self
 -- @param #string ClientName Name of the Client.
--- @return #number Category ID.
+-- @return #number Category ID or `nil` if the client template does not exist.
 function DATABASE:GetCategoryFromClientTemplate( ClientName )
   if self.Templates.ClientsByName[ClientName] then  
     return self.Templates.ClientsByName[ClientName].CategoryID
@@ -23944,7 +24125,7 @@ end
 --- Get country ID from client name.
 -- @param #DATABASE self
 -- @param #string ClientName Name of the Client.
--- @return #number Country ID.
+-- @return #number Country ID or `nil` if the client template does not exist.
 function DATABASE:GetCountryFromClientTemplate( ClientName )
   if self.Templates.ClientsByName[ClientName] then  
     return self.Templates.ClientsByName[ClientName].CountryID
@@ -23958,17 +24139,25 @@ end
 --- Get coalition ID from airbase name.
 -- @param #DATABASE self
 -- @param #string AirbaseName Name of the airbase.
--- @return #number Coalition ID.
+-- @return #number Coalition ID or `nil` if the airbase is not in the DATABASE.
 function DATABASE:GetCoalitionFromAirbase( AirbaseName )
-  return self.AIRBASES[AirbaseName]:GetCoalition()
+  local airbase = self.AIRBASES[AirbaseName]
+  if airbase then
+    return airbase:GetCoalition()
+  end
+  return nil
 end
 
 --- Get category from airbase name.
 -- @param #DATABASE self
 -- @param #string AirbaseName Name of the airbase.
--- @return #number Category.
+-- @return #number Category or `nil` if the airbase is not in the DATABASE.
 function DATABASE:GetCategoryFromAirbase( AirbaseName )
-  return self.AIRBASES[AirbaseName]:GetAirbaseCategory()
+  local airbase = self.AIRBASES[AirbaseName]
+  if airbase then
+    return airbase:GetAirbaseCategory()
+  end
+  return nil
 end
 
 
@@ -23996,8 +24185,9 @@ function DATABASE:_RegisterPlayers()
   return self
 end
 
---- Private method that registers a single dynamic slot Group and Units within in the mission.
+--- Private method that registers the GROUP and UNITs of a single group, e.g. of a dynamic slot, if the group exists in DCS.
 -- @param #DATABASE self
+-- @param #string Groupname Name of the group.
 -- @return #DATABASE self
 function DATABASE:_RegisterDynamicGroup(Groupname)
   local DCSGroup = Group.getByName(Groupname)
@@ -24027,7 +24217,7 @@ function DATABASE:_RegisterDynamicGroup(Groupname)
   return self
 end
 
---- Private method that registers all Groups and Units within in the mission.
+--- Private method that registers all groups and units in the mission.
 -- @param #DATABASE self
 -- @return #DATABASE self
 function DATABASE:_RegisterGroupsAndUnits()
@@ -24068,7 +24258,7 @@ function DATABASE:_RegisterGroupsAndUnits()
   return self
 end
 
---- Private method that registers all Units of skill Client or Player within in the mission.
+--- Private method that registers all units of skill Client or Player in the mission.
 -- @param #DATABASE self
 -- @return #DATABASE self
 function DATABASE:_RegisterClients()
@@ -24082,8 +24272,9 @@ function DATABASE:_RegisterClients()
   return self
 end
 
---- Private method that registeres all static objects.
+--- Private method that registers all static objects.
 -- @param #DATABASE self
+-- @return #DATABASE self
 function DATABASE:_RegisterStatics()
 
   local CoalitionsData={GroupsRed=coalition.getStaticObjects(coalition.side.RED), GroupsBlue=coalition.getStaticObjects(coalition.side.BLUE), GroupsNeutral=coalition.getStaticObjects(coalition.side.NEUTRAL)}
@@ -24183,7 +24374,7 @@ end
 
 --- Events
 
---- Handles the OnBirth event for the alive units set.
+--- Handles the Birth event. Adds the new unit, group, static or dynamic cargo and registers players.
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA Event
 function DATABASE:_EventOnBirth( Event )
@@ -24193,8 +24384,15 @@ function DATABASE:_EventOnBirth( Event )
 
     if Event.IniObjectCategory == Object.Category.STATIC then
 
-      -- Add static object to DB.
-      self:AddStatic( Event.IniDCSUnitName )
+      local Static = self.STATICS[Event.IniDCSUnitName] --Wrapper.Static#STATIC
+      if Static then
+        -- A static spawned again with the same name keeps its STATIC object. Update the values cached from the old static.
+        Static.Life0 = Event.IniDCSUnit:getLife() or 1
+        Static._vec3 = Static:GetVec3()
+      else
+        -- Add static object to DB.
+        self:AddStatic( Event.IniDCSUnitName )
+      end
     
     elseif Event.IniObjectCategory == Object.Category.CARGO and string.match(Event.IniUnitName,".+|%d%d:%d%d|PKG%d+") then
 
@@ -24210,9 +24408,11 @@ function DATABASE:_EventOnBirth( Event )
 
       if Event.IniObjectCategory == Object.Category.UNIT then
 
-        -- Add unit and group to DB.
+        -- Add unit and group to DB. The group name is empty if the group of the unit could not be determined.
         self:AddUnit( Event.IniDCSUnitName )
-        self:AddGroup( Event.IniDCSGroupName )
+        if Event.IniDCSGroupName and Event.IniDCSGroupName ~= "" then
+          self:AddGroup( Event.IniDCSGroupName )
+        end
 
         -- A unit can also be an airbase (e.g. ships).
         local DCSAirbase = Airbase.getByName(Event.IniDCSUnitName)
@@ -24279,7 +24479,8 @@ function DATABASE:_EventOnBirth( Event )
 end
 
 
---- Handles the OnDead or OnCrash event for alive units set.
+--- Handles the Dead, Crash, RemoveUnit and UnitLost events.
+-- Removes the unit or static, the client players and a helipad or ship airbase, unless a new object with the same name exists, and accounts destroys.
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA Event
 function DATABASE:_EventOnDeadOrCrash( Event )
@@ -24287,13 +24488,24 @@ function DATABASE:_EventOnDeadOrCrash( Event )
 
     local name=Event.IniDCSUnitName
 
+    -- A unit or static spawned again with the same name before this event arrived keeps its DATABASE entries, client players and airbase.
+    local replaced = false
+    if Event.IniObjectCategory == Object.Category.UNIT then
+      replaced = self:_IsReplaced( name, Event.IniDCSUnit.id_, Unit )
+    elseif Event.IniObjectCategory == Object.Category.STATIC then
+      replaced = self:_IsReplaced( name, Event.IniDCSUnit.id_, StaticObject )
+    end
+    if replaced then
+      self:T( "Event of a replaced object " .. tostring( name ) )
+    end
+
     if Event.IniObjectCategory == 3 then
 
       ---
       -- STATICS 
       ---
 
-      if self.STATICS[Event.IniDCSUnitName] then
+      if self.STATICS[Event.IniDCSUnitName] and not replaced then
         self:DeleteStatic( Event.IniDCSUnitName )
       end
 
@@ -24321,16 +24533,15 @@ function DATABASE:_EventOnDeadOrCrash( Event )
         -- UNITS
         ---
 
-        -- Delete unit.
+        -- Delete unit after a short delay. Keep it if a new DCS unit with the same name exists then, e.g. after SPAWN:ReSpawn().
         if self.UNITS[Event.IniDCSUnitName] then
-          self:ScheduleOnce(1,self.DeleteUnit,self,Event.IniDCSUnitName)
-          --self:DeleteUnit(Event.IniDCSUnitName)
+          self:ScheduleOnce(1, self._DeleteUnitIfGone, self, Event.IniDCSUnitName, Event.IniDCSUnit.id_)
         end
 
         -- Remove client players.
         local client=self.CLIENTS[name] --Wrapper.Client#CLIENT
 
-        if client then
+        if client and not replaced then
           client:RemovePlayers()
         end
 
@@ -24339,7 +24550,7 @@ function DATABASE:_EventOnDeadOrCrash( Event )
 
     -- Add airbase if it was spawned later in the mission.
     local airbase=self.AIRBASES[Event.IniDCSUnitName] --Wrapper.Airbase#AIRBASE
-    if airbase and (airbase:IsHelipad() or airbase:IsShip()) then
+    if airbase and not replaced and (airbase:IsHelipad() or airbase:IsShip()) then
       self:DeleteAirbase(Event.IniDCSUnitName)
     end
 
@@ -24451,9 +24662,12 @@ end
 
 --- Iterators
 
---- Iterate the DATABASE and call an iterator function for the given set, providing the Object for each element within the set and optional parameters.
+--- Iterate a table of the DATABASE and call an iterator function for each value, providing the value and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called when there is an alive player in the database.
+-- @param #function IteratorFunction The function that will be called for each value of the table.
+-- @param #function FinalizeFunction (Optional) The function that will be called with the optional parameters after the iteration.
+-- @param #table arg Optional parameters passed to both functions.
+-- @param #table Set The table to iterate.
 -- @return #DATABASE self
 function DATABASE:ForEach( IteratorFunction, FinalizeFunction, arg, Set )
   self:F2( arg )
@@ -24499,9 +24713,11 @@ function DATABASE:ForEach( IteratorFunction, FinalizeFunction, arg, Set )
 end
 
 
---- Iterate the DATABASE and call an iterator function for each **alive** STATIC, providing the STATIC and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each STATIC, providing the STATIC and optional parameters.
 -- @param #DATABASE self
 -- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept a STATIC parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachStatic( IteratorFunction, FinalizeFunction, ... )  --R2.1
   self:F2( arg )
@@ -24512,9 +24728,11 @@ function DATABASE:ForEachStatic( IteratorFunction, FinalizeFunction, ... )  --R2
 end
 
 
---- Iterate the DATABASE and call an iterator function for each **alive** UNIT, providing the UNIT and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each UNIT, providing the UNIT and optional parameters.
 -- @param #DATABASE self
 -- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept a UNIT parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachUnit( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24525,9 +24743,12 @@ function DATABASE:ForEachUnit( IteratorFunction, FinalizeFunction, ... )
 end
 
 
---- Iterate the DATABASE and call an iterator function for each **alive** GROUP, providing the GROUP and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each GROUP, providing the GROUP and optional parameters.
+-- GROUP objects stay in the DATABASE after the group is dead. Check if the group is alive in the iterator function if needed.
 -- @param #DATABASE self
 -- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept a GROUP parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachGroup( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24538,9 +24759,11 @@ function DATABASE:ForEachGroup( IteratorFunction, FinalizeFunction, ... )
 end
 
 
---- Iterate the DATABASE and call an iterator function for each **ALIVE** player, providing the player name and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each player currently in a unit, providing the unit name of the player and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept the player name.
+-- @param #function IteratorFunction The function that will be called for each player. The function needs to accept the unit name.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachPlayer( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24551,9 +24774,11 @@ function DATABASE:ForEachPlayer( IteratorFunction, FinalizeFunction, ... )
 end
 
 
---- Iterate the DATABASE and call an iterator function for each player who has joined the mission, providing the Unit of the player and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each player who has joined the mission, providing the player name and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept a UNIT parameter.
+-- @param #function IteratorFunction The function that will be called for each player. The function needs to accept the player name.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachPlayerJoined( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24563,9 +24788,11 @@ function DATABASE:ForEachPlayerJoined( IteratorFunction, FinalizeFunction, ... )
   return self
 end
 
---- Iterate the DATABASE and call an iterator function for each **ALIVE** player UNIT, providing the player UNIT and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each UNIT of a player currently in a unit, providing the UNIT and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept the player name.
+-- @param #function IteratorFunction The function that will be called for each player UNIT. The function needs to accept a UNIT parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachPlayerUnit( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24578,7 +24805,9 @@ end
 
 --- Iterate the DATABASE and call an iterator function for each CLIENT, providing the CLIENT to the function and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called object in the database. The function needs to accept a CLIENT parameter.
+-- @param #function IteratorFunction The function that will be called for each CLIENT. The function needs to accept a CLIENT parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachClient( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24587,30 +24816,6 @@ function DATABASE:ForEachClient( IteratorFunction, FinalizeFunction, ... )
 
   return self
 end
-
---- Handles the OnEventNewCargo event.
--- @param #DATABASE self
--- @param Core.Event#EVENTDATA EventData
-function DATABASE:OnEventNewCargo( EventData )
-  self:F2( { EventData } )
-
-  if EventData.Cargo then
-    self:AddCargo( EventData.Cargo )
-  end
-end
-
-
---- Handles the OnEventDeleteCargo.
--- @param #DATABASE self
--- @param Core.Event#EVENTDATA EventData
-function DATABASE:OnEventDeleteCargo( EventData )
-  self:F2( { EventData } )
-
-  if EventData.Cargo then
-    self:DeleteCargo( EventData.Cargo.Name )
-  end
-end
-
 
 --- Handles the OnEventNewZone event.
 -- @param #DATABASE self
@@ -24681,21 +24886,20 @@ end
 
 
 
---- Gets the player settings
+--- Gets the settings of a player.
 -- @param #DATABASE self
--- @param #string PlayerName
--- @return Core.Settings#SETTINGS
+-- @param #string PlayerName Name of the player.
+-- @return Core.Settings#SETTINGS Settings of the player or `nil`.
 function DATABASE:GetPlayerSettings( PlayerName )
   self:F2( { PlayerName } )
   return self.PLAYERSETTINGS[PlayerName]
 end
 
 
---- Sets the player settings
+--- Sets the settings of a player.
 -- @param #DATABASE self
--- @param #string PlayerName
--- @param Core.Settings#SETTINGS Settings
--- @return Core.Settings#SETTINGS
+-- @param #string PlayerName Name of the player.
+-- @param Core.Settings#SETTINGS Settings Settings of the player.
 function DATABASE:SetPlayerSettings( PlayerName, Settings )
   self:F2( { PlayerName, Settings } )
   self.PLAYERSETTINGS[PlayerName] = Settings
@@ -24712,7 +24916,7 @@ end
 --- Get an OPS group (FLIGHTGROUP, ARMYGROUP, NAVYGROUP) from the data base.
 -- @param #DATABASE self
 -- @param #string groupname Group name of the group. Can also be passed as GROUP object.
--- @return Ops.OpsGroup#OPSGROUP OPS group object.
+-- @return Ops.OpsGroup#OPSGROUP OPS group object or `nil`.
 function DATABASE:GetOpsGroup(groupname)
 
   -- Get group and group name.
@@ -24728,7 +24932,7 @@ end
 --- Find an OPSGROUP (FLIGHTGROUP, ARMYGROUP, NAVYGROUP) in the data base.
 -- @param #DATABASE self
 -- @param #string groupname Group name of the group. Can also be passed as GROUP object.
--- @return Ops.OpsGroup#OPSGROUP OPS group object.
+-- @return Ops.OpsGroup#OPSGROUP OPS group object or `nil`.
 function DATABASE:FindOpsGroup(groupname)
 
   -- Get group and group name.
@@ -24744,7 +24948,7 @@ end
 --- Find an OPSGROUP (FLIGHTGROUP, ARMYGROUP, NAVYGROUP) in the data base for a given unit.
 -- @param #DATABASE self
 -- @param #string unitname Unit name. Can also be passed as UNIT object.
--- @return Ops.OpsGroup#OPSGROUP OPS group object.
+-- @return Ops.OpsGroup#OPSGROUP OPS group object or `nil`.
 function DATABASE:FindOpsGroupFromUnit(unitname)
 
   local unit=nil --Wrapper.Unit#UNIT
@@ -24773,7 +24977,7 @@ end
 
 --- Add a flight control to the data base.
 -- @param #DATABASE self
--- @param OPS.FlightControl#FLIGHTCONTROL flightcontrol
+-- @param Ops.FlightControl#FLIGHTCONTROL flightcontrol The FLIGHTCONTROL object.
 function DATABASE:AddFlightControl(flightcontrol)
   self:F2( { flightcontrol } )
   self.FLIGHTCONTROLS[flightcontrol.airbasename]=flightcontrol
@@ -24782,12 +24986,14 @@ end
 --- Get a flight control object from the data base.
 -- @param #DATABASE self
 -- @param #string airbasename Name of the associated airbase.
--- @return OPS.FlightControl#FLIGHTCONTROL The FLIGHTCONTROL object.s
+-- @return Ops.FlightControl#FLIGHTCONTROL The FLIGHTCONTROL object or `nil`.
 function DATABASE:GetFlightControl(airbasename)
   return self.FLIGHTCONTROLS[airbasename]
 end
 
+--- Private method that registers the nav points, countries, group templates and static templates of the mission.
 -- @param #DATABASE self
+-- @return #DATABASE self
 function DATABASE:_RegisterTemplates()
   self:F2()
 
@@ -24887,7 +25093,7 @@ function DATABASE:_RegisterTemplates()
   return self
 end
 
-  --- Account the Hits of the Players.
+  --- Accounts the hits of players. The players that hit a unit or static are stored in HITS.
   -- @param #DATABASE self
   -- @param Core.Event#EVENTDATA Event
   function DATABASE:AccountHits( Event )
@@ -24930,45 +25136,13 @@ end
   end
 
   --- Account the destroys.
+  -- A unit or static counts as destroyed by players if a player hit it before.
   -- @param #DATABASE self
   -- @param Core.Event#EVENTDATA Event
   function DATABASE:AccountDestroys( Event )
     self:F( { Event } )
 
-    local TargetUnit = nil
-    local TargetGroup = nil
-    local TargetUnitName = ""
-    local TargetGroupName = ""
-    local TargetPlayerName = ""
-    local TargetCoalition = nil
-    local TargetCategory = nil
-    local TargetType = nil
-    local TargetUnitCoalition = nil
-    local TargetUnitCategory = nil
-    local TargetUnitType = nil
-
-    if Event.IniDCSUnit then
-
-      TargetUnit = Event.IniUnit
-      TargetUnitName = Event.IniDCSUnitName
-      TargetGroup = Event.IniDCSGroup
-      TargetGroupName = Event.IniDCSGroupName
-      TargetPlayerName = Event.IniPlayerName
-
-      TargetCoalition = Event.IniCoalition
-      TargetCategory = Event.IniCategory
-      TargetType = Event.IniTypeName
-
-      TargetUnitType = TargetType
-
-      self:T( { TargetUnitName, TargetGroupName, TargetPlayerName, TargetCoalition, TargetCategory, TargetType } )
-    end
-
-    local Destroyed = false
-
-    -- What is the player destroying?
-    if self.HITS[Event.IniUnitName] then -- Was there a hit for this unit for this player before registered???
-      self.DESTROYS[Event.IniUnitName] = self.DESTROYS[Event.IniUnitName] or {}
+    if self.HITS[Event.IniUnitName] then
       self.DESTROYS[Event.IniUnitName] = true
     end
   end
@@ -41095,7 +41269,9 @@ function SPAWN:InitSkill( Skill )
   return self
 end
 
---- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Set the STN Link16 starting number of the Group; each unit of the spawned group will have a consecutive STN set.
+--- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Sets the starting Link 16 STN for the group.
+-- The first unit uses the requested STN. Subsequent units receive the next available STNs.
+-- A warning is logged if the requested STN is already assigned.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 5 digits, i.e. 1..77777, cannot be zero) to set the STN to. Every STN needs to be unique!
 -- @return #SPAWN self
@@ -41107,14 +41283,16 @@ function SPAWN:InitSTN(Octal)
     self:E("WARNING - STN "..tostring(Octal).." is not valid!")
     return self
   end
-  -- FIX: _DATABASE.STNS is keyed by octal, not by decimal num
-  if _DATABASE.STNS[tonumber(Octal)] ~= nil then
-    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.STNS[tonumber(Octal)]))
+  local UnitName = _DATABASE:IsSTNUsed(Octal)
+  if UnitName then
+    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
   end
   return self
 end
 
---- [Airplane - A10-C II only] Set the SADL TN starting number of the Group; each unit of the spawned group will have a consecutive SADL set.
+--- [Airplane - A10-C II only] Sets the starting SADL TN for the group.
+-- The first unit uses the requested TN. Subsequent units receive the next available TNs.
+-- A warning is logged if the requested TN is already assigned.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 4 digits, i.e. 1..7777, cannot be zero) to set the SADL to. Every SADL needs to be unique!
 -- @return #SPAWN self
@@ -41126,9 +41304,9 @@ function SPAWN:InitSADL(Octal)
     self:E("WARNING - SADL "..tostring(Octal).." is not valid!")
     return self
   end
-  -- FIX: _DATABASE.SADL is keyed by octal, not by decimal num
-  if _DATABASE.SADL[tonumber(Octal)] ~= nil then
-    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.SADL[tonumber(Octal)]))
+  local UnitName = _DATABASE:IsSADLUsed(Octal)
+  if UnitName then
+    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
   end
   return self
 end
@@ -41702,6 +41880,8 @@ end
 --- Makes the groups visible before start (like a battalion).
 -- The method will take the position of the group as the first position in the array.
 -- CAUTION: this directive will NOT work with OnSpawnGroup function.
+-- If DCS fails to spawn an array group, a later spawn at that index creates the group directly.
+-- The group starts active by default and respects @{#SPAWN.InitLateActivated}().
 -- @param #SPAWN self
 -- @param #number SpawnAngle The angle in degrees how the groups and each unit of the group will be positioned.
 -- @param #number SpawnWidth The amount of Groups that will be positioned on the X axis.
@@ -41763,6 +41943,12 @@ function SPAWN:InitArray( SpawnAngle, SpawnWidth, SpawnDeltaX, SpawnDeltaY )
     end
 
     self.SpawnGroups[SpawnGroupID].Group = _DATABASE:Spawn( self.SpawnGroups[SpawnGroupID].SpawnTemplate )
+    if not self.SpawnGroups[SpawnGroupID].Group then
+      -- Without a group, a later spawn of this index must spawn the group active instead of activating it.
+      self:E( string.format( "ERROR: Spawning group %s of the array failed!", tostring( self.SpawnGroups[SpawnGroupID].SpawnTemplate.name ) ) )
+      self.SpawnGroups[SpawnGroupID].Visible = false
+      self.SpawnGroups[SpawnGroupID].SpawnTemplate.lateActivation = self.LateActivated or false
+    end
 
     SpawnX = SpawnXIndex * SpawnDeltaX
     SpawnY = SpawnYIndex * SpawnDeltaY
@@ -41946,9 +42132,12 @@ end
 
 --- Will spawn a group with a specified index number.
 -- Note: This method uses the global _DATABASE object (an instance of @{Core.Database#DATABASE}), which contains ALL initial and new spawned objects in MOOSE.
+-- If DCS could not spawn a group with a new index, the index is released and does not count for @{#SPAWN.InitLimit}().
+-- A failed spawn of an existing index keeps its previous group.
 -- @param #SPAWN self
--- @param #string SpawnIndex The index of the group to be spawned.
--- @return Wrapper.Group#GROUP The group that was spawned. You can use this group for further actions.
+-- @param #number SpawnIndex The index of the group to be spawned.
+-- @param #boolean NoBirth (Optional) If `true`, skips registering the `Birth` handler for this call. Any existing subscription remains active.
+-- @return Wrapper.Group#GROUP The group that was spawned, or `nil` if a limit prevents the spawn or DCS could not spawn the group.
 function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
   --[[
   local set = SET_GROUP:New():FilterAlive():FilterPrefixes({self.SpawnTemplatePrefix, self.SpawnAliasPrefix}):FilterOnce()
@@ -42225,9 +42414,21 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
         self:HandleEvent( EVENTS.EngineShutdown, self._OnEngineShutDown )
       end
 
-      self.SpawnGroups[self.SpawnIndex].Group = _DATABASE:Spawn( SpawnTemplate )
+      local SpawnGroup = _DATABASE:Spawn( SpawnTemplate ) -- Wrapper.Group#GROUP
 
-      local SpawnGroup = self.SpawnGroups[self.SpawnIndex].Group -- Wrapper.Group#GROUP
+      -- DCS did not spawn the group. Keep the group of a previous spawn of this index.
+      if not SpawnGroup then
+        self:E( string.format( "ERROR: Spawning group %s failed!", tostring( SpawnTemplate.name ) ) )
+        -- Release the index if this attempt reserved it, so the failed attempt does not count for InitLimit().
+        if self.SpawnIndex == self.SpawnCount and not self.SpawnGroups[self.SpawnIndex].Spawned then
+          self.SpawnGroups[self.SpawnIndex] = nil
+          self.SpawnCount = self.SpawnCount - 1
+          self.SpawnIndex = self.SpawnCount
+        end
+        return nil
+      end
+
+      self.SpawnGroups[self.SpawnIndex].Group = SpawnGroup
 
       -- TODO: Need to check if this function doesn't need to be scheduled, as the group may not be immediately there!
       if SpawnGroup then
@@ -42781,7 +42982,7 @@ function SPAWN:SpawnAtAirbase( SpawnAirbase, Takeoff, TakeoffAltitude, TerminalT
       local GroupSpawned = self:SpawnWithIndex( self.SpawnIndex )
 
       -- When spawned in the air, we need to generate a Takeoff Event.
-      if Takeoff == GROUP.Takeoff.Air then
+      if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
         for UnitID, UnitSpawned in pairs( GroupSpawned:GetUnits() ) do
           --SCHEDULER:New( nil, BASE.CreateEventTakeoff, { GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject() }, 5 )  --No need to create a new SCHEDULER instance every time!
           self:ScheduleOnce(5, BASE.CreateEventTakeoff, GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject())
@@ -42869,7 +43070,8 @@ end
 -- @param #SPAWN self
 -- @param Wrapper.Airbase#AIRBASE SpawnAirbase The @{Wrapper.Airbase} where to spawn the group.
 -- @param Wrapper.Airbase#AIRBASE.TerminalType TerminalType (optional) The terminal type the aircraft should be spawned at. See @{Wrapper.Airbase#AIRBASE.TerminalType}.
--- @param #table Parkingdata (optional) Table holding the coordinates and terminal ids for all units of the group. Spawning will be forced to happen at exactily these spots!
+-- @param #table Parkingdata (optional) Table holding the coordinates and terminal ids for all units of the group. Spawning will be forced to happen at exactly these spots!
+-- @param #number SpawnIndex Index of the group to park. A missing spawn group of this index is prepared again.
 -- @return #nil Nothing is returned!
 function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex )
 
@@ -42881,6 +43083,11 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
 
   -- Set take off type. Default is hot.
   local Takeoff = SPAWN.Takeoff.Cold
+
+  -- Prepare the spawn group again if a failed spawn released this index.
+  if not self.SpawnGroups[SpawnIndex] then
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
 
   -- Get group template.
   local SpawnTemplate = self.SpawnGroups[SpawnIndex].SpawnTemplate
@@ -43212,14 +43419,14 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
     local GroupSpawned = self:SpawnWithIndex( SpawnIndex, true )
 
     -- When spawned in the air, we need to generate a Takeoff Event.
-    if Takeoff == GROUP.Takeoff.Air then
+    if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
       for UnitID, UnitSpawned in pairs( GroupSpawned:GetUnits() ) do
         SCHEDULER:New( nil, BASE.CreateEventTakeoff, { GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject() }, 5 )
       end
     end
 
     -- Check if we accidentally spawned on the runway. Needs to be schedules, because group is not immidiately alive.
-    if Takeoff ~= SPAWN.Takeoff.Runway and Takeoff ~= SPAWN.Takeoff.Air and spawnonairport then
+    if GroupSpawned and Takeoff ~= SPAWN.Takeoff.Runway and Takeoff ~= SPAWN.Takeoff.Air and spawnonairport then
       SCHEDULER:New( nil, AIRBASE.CheckOnRunWay, { SpawnAirbase, GroupSpawned, 75, true }, 1.0 )
     end
 
@@ -43851,11 +44058,12 @@ function SPAWN:_GetTemplate( SpawnTemplatePrefix )
   return SpawnTemplate
 end
 
---- Prepares the new Group Template.
+--- Prepares the new group template.
+-- Sets the group and unit names, the STN and SADL numbers of the units and further spawn settings.
 -- @param #SPAWN self
--- @param #string SpawnTemplatePrefix
--- @param #number SpawnIndex
--- @return #SPAWN self
+-- @param #string SpawnTemplatePrefix Prefix of the template group.
+-- @param #number SpawnIndex Index of the group to spawn.
+-- @return #table The prepared group template.
 function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
   --self:F( { self.SpawnTemplatePrefix, self.SpawnAliasPrefix } )
 
@@ -44030,8 +44238,7 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           -- 5 digit octal with leading 0
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16
-            -- FIX: _DATABASE.STNS is keyed by octal, not by decimal
-            if _DATABASE.STNS[tonumber(octal)] ~= nil or UnitID > 1 then -- STN taken or next unit
+            if _DATABASE:IsSTNUsed(octal) or UnitID > 1 then -- STN taken or next unit
               octal = _DATABASE:GetNextSTN(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16 = string.format("%05d",octal)
@@ -44053,11 +44260,8 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
         else
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
-            -- We arrived here with self.SpawnInitSADL == nil; set it so GetNextSADL has a start value.
-            -- FIX: store the octal value (as InitSADL does), not the decimal one, and look up by octal.
-            self.SpawnInitSADL = tonumber(octal)
-            if  _DATABASE.SADL[tonumber(octal)] ~= nil or UnitID > 1 then -- SADL taken or next unit
-              octal = _DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
+            if _DATABASE:IsSADLUsed(octal) or UnitID > 1 then -- SADL taken or next unit
+              octal = _DATABASE:GetNextSADL(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN = string.format("%04d",octal)
           else -- ED bug - chars in here
@@ -231679,7 +231883,12 @@ function OPSGROUP:_Spawn(Delay, Template)
     end
 
     -- Spawn new group.
-    self.group=_DATABASE:Spawn(Template)
+    local group=_DATABASE:Spawn(Template)
+    if not group then
+      self:E(self.lid..string.format("ERROR: Spawning group %s failed!", tostring(Template.name)))
+      return self
+    end
+    self.group=group
     self.group:SetValidateAndRepositionGroundUnits(self.ValidateAndRepositionGroundUnits)
     --local countryID=self.group:GetCountry()
     --local categoryID=self.group:GetCategory()
