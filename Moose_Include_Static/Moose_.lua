@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-04T22:00:03+01:00-b51f3119e10fe7bb5e4980e511d27431923a9ca0 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T12:51:06+01:00-51348605a817dc63d9beafab6026f083e4c0b254 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -20918,7 +20918,7 @@ self.SpawnMaxGroups=0
 self.SpawnRandomize=false
 self.SpawnVisible=false
 self.AIOnOff=true
-self.SpawnUnControlled=false
+self.SpawnUnControlled=nil
 self.SpawnInitKeepUnitNames=false
 self.DelayOnOff=false
 self.SpawnGrouping=nil
@@ -20960,7 +20960,7 @@ self.SpawnMaxGroups=0
 self.SpawnRandomize=false
 self.SpawnVisible=false
 self.AIOnOff=true
-self.SpawnUnControlled=false
+self.SpawnUnControlled=nil
 self.SpawnInitKeepUnitNames=false
 self.DelayOnOff=false
 self.SpawnGrouping=nil
@@ -21005,10 +21005,10 @@ self.SpawnMaxGroups=0
 self.SpawnRandomize=false
 self.SpawnVisible=false
 self.AIOnOff=true
-self.SpawnUnControlled=false
+self.SpawnUnControlled=nil
 self.SpawnInitKeepUnitNames=false
 self.DelayOnOff=false
-self.Grouping=nil
+self.SpawnGrouping=nil
 self.SpawnInitLivery=nil
 self.SpawnInitSkill=nil
 self.SpawnInitFreq=nil
@@ -21046,7 +21046,12 @@ if KeepUnitNames==true then self.SpawnInitKeepUnitNames=true end
 return self
 end
 function SPAWN:InitLateActivated(LateActivated)
-self.LateActivated=LateActivated or true
+self.LateActivated=LateActivated~=false
+for _,SpawnGroup in pairs(self.SpawnGroups or{})do
+if SpawnGroup.SpawnTemplate and not SpawnGroup.Spawned and not SpawnGroup.Group then
+SpawnGroup.SpawnTemplate.lateActivation=self.LateActivated
+end
+end
 return self
 end
 function SPAWN:InitAirbase(AirbaseName,Takeoff,TerminalType)
@@ -21085,15 +21090,16 @@ self.SpawnInitLivery=Livery
 return self
 end
 function SPAWN:InitSkill(Skill)
-if Skill:lower()=="average"then
+local skill=tostring(Skill or""):lower()
+if skill=="average"then
 self.SpawnInitSkill="Average"
-elseif Skill:lower()=="good"then
+elseif skill=="good"then
 self.SpawnInitSkill="Good"
-elseif Skill:lower()=="excellent"then
+elseif skill=="excellent"then
 self.SpawnInitSkill="Excellent"
-elseif Skill:lower()=="random"then
+elseif skill=="random"then
 self.SpawnInitSkill="Random"
-elseif Skill:lower()=="cadet"then
+elseif skill=="cadet"then
 self.SpawnInitSkill="Cadet"
 else
 self.SpawnInitSkill="High"
@@ -21148,7 +21154,7 @@ self.InitSpeed=UTILS.KmphToMps(KPH)
 return self
 end
 function SPAWN:InitRadioCommsOnOff(switch)
-self.SpawnInitRadio=switch or true
+self.SpawnInitRadio=switch~=false
 return self
 end
 function SPAWN:InitRadioFrequency(frequency)
@@ -21186,18 +21192,12 @@ function SPAWN:InitRandomizePosition(RandomizePosition,OuterRadius,InnerRadius)
 self.SpawnRandomizePosition=RandomizePosition or false
 self.SpawnRandomizePositionOuterRadius=OuterRadius or 0
 self.SpawnRandomizePositionInnerRadius=InnerRadius or 0
-for GroupID=1,self.SpawnMaxGroups do
-self:_RandomizeRoute(GroupID)
-end
 return self
 end
 function SPAWN:InitRandomizeUnits(RandomizeUnits,OuterRadius,InnerRadius)
 self.SpawnRandomizeUnits=RandomizeUnits or false
 self.SpawnOuterRadius=OuterRadius or 0
 self.SpawnInnerRadius=InnerRadius or 0
-for GroupID=1,self.SpawnMaxGroups do
-self:_RandomizeRoute(GroupID)
-end
 return self
 end
 function SPAWN:InitSetUnitRelativePositions(Positions)
@@ -21216,7 +21216,10 @@ self.SpawnValidateAndRepositionGroundUnitsRadius=MaxRadius
 self.SpawnValidateAndRepositionGroundUnitsSpacing=Spacing
 return self
 end
-function SPAWN:InitRandomizeTemplate(SpawnTemplatePrefixTable)
+function SPAWN:InitRandomizeTemplate(SpawnTemplatePrefixTable,RandomizePositionInZone)
+if RandomizePositionInZone~=nil then
+self.SpawnRandomizePositionInZone=RandomizePositionInZone
+end
 local temptable={}
 for _,_temp in pairs(SpawnTemplatePrefixTable)do
 temptable[#temptable+1]=_temp
@@ -21224,7 +21227,7 @@ end
 self.SpawnTemplatePrefixTable=UTILS.ShuffleTable(temptable)
 self.SpawnRandomizeTemplate=true
 for SpawnGroupID=1,self.SpawnMaxGroups do
-self:_RandomizeTemplate(SpawnGroupID,RandomizePositionInZone)
+self:_RandomizeTemplate(SpawnGroupID)
 end
 return self
 end
@@ -21240,6 +21243,17 @@ return self
 end
 function SPAWN:InitGrouping(Grouping)
 self.SpawnGrouping=Grouping
+local SpawnIndices={}
+for SpawnIndex,SpawnGroup in pairs(self.SpawnGroups)do
+if not SpawnGroup.Spawned and not SpawnGroup.Group then
+SpawnIndices[#SpawnIndices+1]=SpawnIndex
+end
+end
+for _,SpawnIndex in ipairs(SpawnIndices)do
+self:_ReleaseTemplateNumbers(self.SpawnGroups[SpawnIndex].SpawnTemplate)
+self.SpawnGroups[SpawnIndex]=nil
+self:_InitializeSpawnGroups(SpawnIndex)
+end
 return self
 end
 function SPAWN:InitRandomizeZones(SpawnZoneTable,RandomizePositionInZone)
@@ -21252,8 +21266,11 @@ temptable[#temptable+1]=_temp
 end
 self.SpawnZoneTable=UTILS.ShuffleTable(temptable)
 self.SpawnRandomizeZones=true
+if RandomizePositionInZone~=nil then
+self.SpawnRandomizePositionInZone=RandomizePositionInZone
+end
 for SpawnGroupID=1,self.SpawnMaxGroups do
-self:_RandomizeZones(SpawnGroupID,RandomizePositionInZone)
+self:_RandomizeZones(SpawnGroupID)
 end
 return self
 end
@@ -21329,7 +21346,6 @@ end
 function SPAWN:InitCleanUp(SpawnCleanUpInterval)
 self.SpawnCleanUpInterval=SpawnCleanUpInterval
 self.SpawnCleanUpTimeStamps={}
-local SpawnGroup,SpawnCursor=self:GetFirstAliveGroup()
 self.CleanUpScheduler=SCHEDULER:New(self,self._SpawnCleanUpScheduler,{},1,SpawnCleanUpInterval,0.2)
 return self
 end
@@ -21339,6 +21355,18 @@ local SpawnX=0
 local SpawnY=0
 local SpawnXIndex=0
 local SpawnYIndex=0
+self:HandleEvent(EVENTS.Birth,self._OnBirth)
+self:HandleEvent(EVENTS.Dead,self._OnDeadOrCrash)
+self:HandleEvent(EVENTS.Crash,self._OnDeadOrCrash)
+self:HandleEvent(EVENTS.RemoveUnit,self._OnDeadOrCrash)
+self:HandleEvent(EVENTS.UnitLost,self._OnDeadOrCrash)
+if self.Repeat then
+self:HandleEvent(EVENTS.Takeoff,self._OnTakeOff)
+self:HandleEvent(EVENTS.Land,self._OnLand)
+end
+if self.RepeatOnEngineShutDown then
+self:HandleEvent(EVENTS.EngineShutdown,self._OnEngineShutDown)
+end
 for SpawnGroupID=1,self.SpawnMaxGroups do
 self.SpawnGroups[SpawnGroupID].Visible=true
 self.SpawnGroups[SpawnGroupID].Spawned=false
@@ -21355,18 +21383,6 @@ self:_TranslateRotate(SpawnGroupID,SpawnRootX,SpawnRootY,SpawnX,SpawnY,SpawnAngl
 self.SpawnGroups[SpawnGroupID].SpawnTemplate.lateActivation=true
 self.SpawnGroups[SpawnGroupID].SpawnTemplate.visible=true
 self.SpawnGroups[SpawnGroupID].Visible=true
-self:HandleEvent(EVENTS.Birth,self._OnBirth)
-self:HandleEvent(EVENTS.Dead,self._OnDeadOrCrash)
-self:HandleEvent(EVENTS.Crash,self._OnDeadOrCrash)
-self:HandleEvent(EVENTS.RemoveUnit,self._OnDeadOrCrash)
-self:HandleEvent(EVENTS.UnitLost,self._OnDeadOrCrash)
-if self.Repeat then
-self:HandleEvent(EVENTS.Takeoff,self._OnTakeOff)
-self:HandleEvent(EVENTS.Land,self._OnLand)
-end
-if self.RepeatOnEngineShutDown then
-self:HandleEvent(EVENTS.EngineShutdown,self._OnEngineShutDown)
-end
 self.SpawnGroups[SpawnGroupID].Group=_DATABASE:Spawn(self.SpawnGroups[SpawnGroupID].SpawnTemplate)
 if not self.SpawnGroups[SpawnGroupID].Group then
 self:E(string.format("ERROR: Spawning group %s of the array failed!",tostring(self.SpawnGroups[SpawnGroupID].SpawnTemplate.name)))
@@ -21459,11 +21475,12 @@ return SpawnGroup
 end
 function SPAWN:SetSpawnIndex(SpawnIndex)
 self.SpawnIndex=SpawnIndex or 0
+return self
 end
 function SPAWN:SpawnWithIndex(SpawnIndex,NoBirth)
 if self:_GetSpawnIndex(SpawnIndex)then
 if self.SpawnFromNewPosition then
-self:_SetInitialPosition(SpawnIndex)
+self:_SetInitialPosition(self.SpawnIndex)
 end
 if self.SpawnGroups[self.SpawnIndex].Visible then
 self.SpawnGroups[self.SpawnIndex].Group:Activate()
@@ -21534,6 +21551,26 @@ end
 if self.SpawnInitGroupHeadingMin and#SpawnTemplate.units>0 then
 local pivotX=SpawnTemplate.units[1].x
 local pivotY=SpawnTemplate.units[1].y
+local SpawnGroup=self.SpawnGroups[self.SpawnIndex]
+if not SpawnGroup.GroupHeadingBase then
+SpawnGroup.GroupHeadingBase={}
+for UnitID=1,#SpawnTemplate.units do
+local UnitTemplate=SpawnTemplate.units[UnitID]
+SpawnGroup.GroupHeadingBase[UnitID]={x=UnitTemplate.x-pivotX,y=UnitTemplate.y-pivotY,heading=UnitTemplate.heading}
+end
+else
+for UnitID=1,#SpawnTemplate.units do
+local UnitTemplate=SpawnTemplate.units[UnitID]
+local Base=SpawnGroup.GroupHeadingBase[UnitID]
+if Base then
+if not self.SpawnRandomizeUnits then
+UnitTemplate.x=pivotX+Base.x
+UnitTemplate.y=pivotY+Base.y
+end
+UnitTemplate.heading=Base.heading
+end
+end
+end
 local headingRad=math.rad(_RandomInRange(self.SpawnInitGroupHeadingMin or 0,self.SpawnInitGroupHeadingMax))
 local cosHeading=math.cos(headingRad)
 local sinHeading=math.sin(headingRad)
@@ -21603,7 +21640,7 @@ if self.SpawnInitModexPostfix then modexnumber=modexnumber..self.SpawnInitModexP
 SpawnTemplate.units[UnitID].onboard_num=modexnumber
 end
 end
-if self.SpawnInitRadio then
+if self.SpawnInitRadio~=nil then
 SpawnTemplate.communication=self.SpawnInitRadio
 end
 if self.SpawnInitFreq then
@@ -21629,8 +21666,9 @@ end
 SpawnTemplate.CategoryID=self.SpawnInitCategory or SpawnTemplate.CategoryID
 SpawnTemplate.CountryID=self.SpawnInitCountry or SpawnTemplate.CountryID
 SpawnTemplate.CoalitionID=self.SpawnInitCoalition or SpawnTemplate.CoalitionID
+self:_ApplyUnControlled(SpawnTemplate)
 if self.BeforeTemplateSpawnFunc then
-self:BeforeTemplateSpawnFunc(SpawnTemplate,SpawnIndex)
+self:BeforeTemplateSpawnFunc(SpawnTemplate,self.SpawnIndex)
 end
 end
 if not NoBirth then
@@ -21649,11 +21687,7 @@ end
 local SpawnGroup=_DATABASE:Spawn(SpawnTemplate)
 if not SpawnGroup then
 self:E(string.format("ERROR: Spawning group %s failed!",tostring(SpawnTemplate.name)))
-if self.SpawnIndex==self.SpawnCount and not self.SpawnGroups[self.SpawnIndex].Spawned then
-self.SpawnGroups[self.SpawnIndex]=nil
-self.SpawnCount=self.SpawnCount-1
-self.SpawnIndex=self.SpawnCount
-end
+self:_ReleaseSpawnIndex()
 return nil
 end
 self.SpawnGroups[self.SpawnIndex].Group=SpawnGroup
@@ -21871,15 +21905,13 @@ PointVec3.y=PointVec3:GetLandHeight()+math.random(500,2500)
 end
 Takeoff=GROUP.Takeoff.Air
 spawnonground=false
-else
-if not Takeoff==GROUP.Takeoff.Runway then
+elseif Takeoff~=SPAWN.Takeoff.Runway then
 self:E(string.format("WARNING: Group %s has no parking spots at %s ==> No emergency air start or uncontrolled spawning ==> No spawn!",self.SpawnTemplatePrefix,SpawnAirbase:GetName()))
+self:_ReleaseSpawnIndex()
 return nil
 else
-Takeoff=GROUP.Takeoff.Runway
 spawnonground=false
 self:E(string.format("WARNING: Group %s set to runway spawning at %s, this only works in Single Player!",self.SpawnTemplatePrefix,SpawnAirbase:GetName()))
-end
 end
 end
 else
@@ -21930,7 +21962,6 @@ SpawnPoint.y=PointVec3.z
 SpawnPoint.alt=PointVec3.y
 SpawnTemplate.x=PointVec3.x
 SpawnTemplate.y=PointVec3.z
-SpawnTemplate.uncontrolled=self.SpawnUnControlled
 local GroupSpawned=self:SpawnWithIndex(self.SpawnIndex)
 if GroupSpawned and Takeoff==GROUP.Takeoff.Air then
 for UnitID,UnitSpawned in pairs(GroupSpawned:GetUnits())do
@@ -22113,11 +22144,8 @@ _notenough=true
 end
 end
 if _notenough then
-if not self.SpawnUnControlled then
-else
-self:E(string.format("WARNING: Group %s has no parking spots at %s ==> No emergency air start or uncontrolled spawning ==> No spawn!",self.SpawnTemplatePrefix,SpawnAirbase:GetName()))
+self:E(string.format("WARNING: Group %s has no parking spots at %s ==> No spawn!",self.SpawnTemplatePrefix,SpawnAirbase:GetName()))
 return nil
-end
 end
 else
 end
@@ -22159,7 +22187,9 @@ SpawnPoint.alt=PointVec3.y
 SpawnTemplate.x=PointVec3.x
 SpawnTemplate.y=PointVec3.z
 SpawnTemplate.uncontrolled=true
+self.SpawnParking=true
 local GroupSpawned=self:SpawnWithIndex(SpawnIndex,true)
+self.SpawnParking=nil
 if GroupSpawned and Takeoff==GROUP.Takeoff.Air then
 for UnitID,UnitSpawned in pairs(GroupSpawned:GetUnits())do
 SCHEDULER:New(nil,BASE.CreateEventTakeoff,{GroupSpawned,timer.getTime(),UnitSpawned:GetDCSObject()},5)
@@ -22260,9 +22290,13 @@ return nil
 end
 function SPAWN:InitUnControlled(UnControlled)
 self:F2({self.SpawnTemplatePrefix,UnControlled})
-self.SpawnUnControlled=(UnControlled==true)and true or nil
-for SpawnGroupID=1,self.SpawnMaxGroups do
-self.SpawnGroups[SpawnGroupID].UnControlled=self.SpawnUnControlled
+if UnControlled==nil then
+self.SpawnUnControlled=nil
+else
+self.SpawnUnControlled=UnControlled==true
+end
+for _,SpawnGroup in pairs(self.SpawnGroups)do
+SpawnGroup.UnControlled=self.SpawnUnControlled
 end
 return self
 end
@@ -22308,12 +22342,10 @@ function SPAWN:GetLastAliveGroup()
 for SpawnIndex=self.SpawnCount,1,-1 do
 local SpawnGroup=self:GetGroupFromIndex(SpawnIndex)
 if SpawnGroup and SpawnGroup:IsAlive()then
-self.SpawnIndex=SpawnIndex
-return SpawnGroup
+return SpawnGroup,SpawnIndex
 end
 end
-self.SpawnIndex=nil
-return nil
+return nil,nil
 end
 function SPAWN:GetGroupFromIndex(SpawnIndex)
 if not SpawnIndex then
@@ -22345,9 +22377,8 @@ end
 return nil
 end
 function SPAWN:GetSpawnIndexFromGroup(SpawnGroup)
-local IndexString=string.match(SpawnGroup:GetName(),"#(%d*)$"):sub(2)
-local Index=tonumber(IndexString)
-self:T3(IndexString,Index)
+local Index=tonumber(string.match(SpawnGroup:GetName(),"#(%d+)$"))
+self:T3(Index)
 return Index
 end
 function SPAWN:_GetLastIndex()
@@ -22362,9 +22393,9 @@ self.SpawnGroups[SpawnIndex].UnControlled=false
 self.SpawnGroups[SpawnIndex].SpawnTime=0
 self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix=self.SpawnTemplatePrefix
 self.SpawnGroups[SpawnIndex].SpawnTemplate=self:_Prepare(self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix,SpawnIndex)
+self.SpawnGroups[SpawnIndex].TemplateUnControlled=self.SpawnGroups[SpawnIndex].SpawnTemplate.uncontrolled
 end
 self:_RandomizeTemplate(SpawnIndex)
-self:_RandomizeRoute(SpawnIndex)
 return self.SpawnGroups[SpawnIndex]
 end
 function SPAWN:_GetGroupCategoryID(SpawnPrefix)
@@ -22409,7 +22440,7 @@ function SPAWN:_Prepare(SpawnTemplatePrefix,SpawnIndex)
 local SpawnTemplate
 if self.TweakedTemplate~=nil and self.TweakedTemplate==true then
 self:T("WARNING: You are using a tweaked template.")
-SpawnTemplate=self.SpawnTemplate
+SpawnTemplate=UTILS.DeepCopy(self.SpawnTemplate)
 if self.MooseNameing==true then
 SpawnTemplate.name=self:SpawnGroupName(SpawnIndex)
 else
@@ -22635,9 +22666,17 @@ self:_RandomizeZones(SpawnIndex)
 return self
 end
 function SPAWN:_RandomizeTemplate(SpawnIndex)
+local SpawnGroup=self.SpawnGroups[SpawnIndex]
+if SpawnGroup.Group~=nil and not SpawnGroup.Spawned then
+return self
+end
 if self.SpawnRandomizeTemplate then
+if not SpawnGroup.Spawned then
+self:_ReleaseTemplateNumbers(self.SpawnGroups[SpawnIndex].SpawnTemplate)
+end
 self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix=self.SpawnTemplatePrefixTable[math.random(1,#self.SpawnTemplatePrefixTable)]
 self.SpawnGroups[SpawnIndex].SpawnTemplate=self:_Prepare(self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix,SpawnIndex)
+self.SpawnGroups[SpawnIndex].TemplateUnControlled=self.SpawnGroups[SpawnIndex].SpawnTemplate.uncontrolled
 self.SpawnGroups[SpawnIndex].SpawnTemplate.route=UTILS.DeepCopy(self.SpawnTemplate.route)
 self.SpawnGroups[SpawnIndex].SpawnTemplate.x=self.SpawnTemplate.x
 self.SpawnGroups[SpawnIndex].SpawnTemplate.y=self.SpawnTemplate.y
@@ -22683,10 +22722,28 @@ return self
 end
 function SPAWN:_RandomizeZones(SpawnIndex,RandomizePositionInZone)
 if self.SpawnRandomizeZones then
+if RandomizePositionInZone==nil then
+RandomizePositionInZone=self.SpawnRandomizePositionInZone
+end
+local TotalProbability=0
+for _,Zone in ipairs(self.SpawnZoneTable)do
+TotalProbability=TotalProbability+math.max(Zone:GetZoneProbability()or 0,0)
+end
+if TotalProbability<=0 then
+self:E(string.format("WARNING: No zone of %s has a zone probability above 0 to randomize the spawn position of index %s!",tostring(self.SpawnTemplatePrefix),tostring(SpawnIndex)))
+return self
+end
 local SpawnZone=nil
-while not SpawnZone do
-local ZoneID=math.random(#self.SpawnZoneTable)
-SpawnZone=self.SpawnZoneTable[ZoneID]:GetZoneMaybe()
+local Random=math.random()*TotalProbability
+for _,Zone in ipairs(self.SpawnZoneTable)do
+local ZoneProbability=math.max(Zone:GetZoneProbability()or 0,0)
+if ZoneProbability>0 then
+SpawnZone=Zone
+Random=Random-ZoneProbability
+if Random<0 then
+break
+end
+end
 end
 local SpawnVec2=SpawnZone:GetVec2()
 if RandomizePositionInZone~=false then
@@ -22732,23 +22789,75 @@ end
 return self
 end
 function SPAWN:_GetSpawnIndex(SpawnIndex)
-if(self.SpawnMaxGroups==0)or(SpawnIndex<=self.SpawnMaxGroups)then
-if(self.SpawnMaxUnitsAlive==0)or(self.AliveUnits+#self.SpawnTemplate.units<=self.SpawnMaxUnitsAlive)or self.UnControlled==true then
-if SpawnIndex and SpawnIndex>=self.SpawnCount+1 then
-self.SpawnCount=self.SpawnCount+1
-SpawnIndex=self.SpawnCount
+if(self.SpawnMaxGroups~=0)and(SpawnIndex>self.SpawnMaxGroups)then
+return nil
+end
+if SpawnIndex>=self.SpawnCount+1 then
+SpawnIndex=self.SpawnCount+1
+end
+if not self.SpawnGroups[SpawnIndex]then
+self:_InitializeSpawnGroups(SpawnIndex)
+end
+local SpawnUnits=#self.SpawnGroups[SpawnIndex].SpawnTemplate.units
+if(self.SpawnMaxUnitsAlive~=0)and(self.AliveUnits+SpawnUnits>self.SpawnMaxUnitsAlive)then
+return nil
+end
+if SpawnIndex>self.SpawnCount then
+self.SpawnCount=SpawnIndex
 end
 self.SpawnIndex=SpawnIndex
-if not self.SpawnGroups[self.SpawnIndex]then
-self:_InitializeSpawnGroups(self.SpawnIndex)
-end
-else
-return nil
-end
-else
-return nil
-end
 return self.SpawnIndex
+end
+function SPAWN:_ReleaseSpawnIndex()
+if self.SpawnIndex==self.SpawnCount and self.SpawnGroups[self.SpawnIndex]and not self.SpawnGroups[self.SpawnIndex].Spawned then
+self:_ReleaseTemplateNumbers(self.SpawnGroups[self.SpawnIndex].SpawnTemplate)
+self.SpawnGroups[self.SpawnIndex]=nil
+self.SpawnCount=self.SpawnCount-1
+self.SpawnIndex=self.SpawnCount
+end
+end
+function SPAWN:_ReleaseTemplateNumbers(SpawnTemplate)
+if not SpawnTemplate then
+return
+end
+for _,UnitTemplate in pairs(SpawnTemplate.units or{})do
+local AddProps=UnitTemplate.AddPropAircraft
+if AddProps then
+local stn=AddProps.STN_L16 and UTILS.OctalToDecimal(AddProps.STN_L16)
+if stn and _DATABASE.STNS[stn]==UnitTemplate.name then
+_DATABASE.STNS[stn]=nil
+end
+local sadl=AddProps.SADL_TN and UTILS.OctalToDecimal(AddProps.SADL_TN)
+if sadl and _DATABASE.SADL[sadl]==UnitTemplate.name then
+_DATABASE.SADL[sadl]=nil
+end
+end
+end
+end
+function SPAWN:_ApplyUnControlled(SpawnTemplate)
+if self.SpawnParking then
+return
+end
+local UnControlled=self.SpawnUnControlled
+if UnControlled==nil then
+local SpawnGroup=self.SpawnGroups[self.SpawnIndex]
+UnControlled=SpawnGroup and SpawnGroup.TemplateUnControlled
+end
+if not UnControlled then
+SpawnTemplate.uncontrolled=UnControlled
+return
+end
+local IsAircraft=SpawnTemplate.CategoryID==Group.Category.AIRPLANE or SpawnTemplate.CategoryID==Group.Category.HELICOPTER
+local SpawnPoint=SpawnTemplate.route and SpawnTemplate.route.points and SpawnTemplate.route.points[1]
+local PointType=SpawnPoint and SpawnPoint.type
+if IsAircraft and(PointType=="TakeOffParking"or PointType=="TakeOffGround")then
+SpawnTemplate.uncontrolled=true
+else
+SpawnTemplate.uncontrolled=false
+if self.SpawnUnControlled then
+self:E(string.format("WARNING: Group %s cannot spawn uncontrolled. This needs an aircraft with first waypoint TakeOffParking or TakeOffGround, not %s.",tostring(SpawnTemplate.name),tostring(PointType)))
+end
+end
 end
 function SPAWN:_OnBirth(EventData)
 local SpawnGroup=EventData.IniGroup
@@ -22792,7 +22901,7 @@ local unit=UNIT:FindByName(EventData.IniUnitName)
 if unit then
 local EventPrefix=self:_GetPrefixFromGroupName(unit.GroupName)
 if EventPrefix then
-if EventPrefix==self.SpawnTemplatePrefix or(self.SpawnAliasPrefix and EventPrefix==self.SpawnAliasPrefix)and self.AliveUnits>0 then
+if EventPrefix==self.SpawnTemplatePrefix or(self.SpawnAliasPrefix and EventPrefix==self.SpawnAliasPrefix)then
 self:ScheduleOnce(1,self._CountAliveUnits,self)
 end
 end
@@ -22818,7 +22927,9 @@ if EventPrefix==self.SpawnTemplatePrefix or(self.SpawnAliasPrefix and EventPrefi
 SpawnGroup:SetState(SpawnGroup,"Spawn_Landed",true)
 if self.RepeatOnLanding then
 local SpawnGroupIndex=self:GetSpawnIndexFromGroup(SpawnGroup)
+if SpawnGroupIndex then
 SCHEDULER:New(nil,self.ReSpawn,{self,SpawnGroupIndex},self.RepeatOnLandingTime or 3)
+end
 end
 end
 end
@@ -22833,7 +22944,9 @@ if EventPrefix==self.SpawnTemplatePrefix or(self.SpawnAliasPrefix and EventPrefi
 local Landed=SpawnGroup:GetState(SpawnGroup,"Spawn_Landed")
 if Landed and self.RepeatOnEngineShutDown then
 local SpawnGroupIndex=self:GetSpawnIndexFromGroup(SpawnGroup)
+if SpawnGroupIndex then
 SCHEDULER:New(nil,self.ReSpawn,{self,SpawnGroupIndex},3)
+end
 end
 end
 end
