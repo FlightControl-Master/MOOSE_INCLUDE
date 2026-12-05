@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T15:46:04+01:00-bcb6c06f6fd8b788886ce92dc510703f3c413da9 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T18:57:08+01:00-23a5f92e6a05d471286388e1b417bf6ced2fb6bc ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -9790,10 +9790,36 @@ self.Coalition[CoalitionSide]=self.Coalition[CoalitionSide]or{}
 self.Coalition[CoalitionSide].Menus=self.Coalition[CoalitionSide].Menus or{}
 end
 function MENU_INDEX:PrepareGroup(Group)
-if Group and Group:IsAlive()~=nil then
+if Group then
 local GroupName=Group:GetName()
 self.Group[GroupName]=self.Group[GroupName]or{}
-self.Group[GroupName].Menus=self.Group[GroupName].Menus or{}
+local GroupIndex=self.Group[GroupName]
+GroupIndex.Menus=GroupIndex.Menus or{}
+local GroupID=Group:IsAlive()~=nil and Group:GetID()or nil
+if GroupID and GroupID~=GroupIndex.GroupID then
+local OldGroupID=GroupIndex.GroupID
+GroupIndex.GroupID=GroupID
+if OldGroupID then
+self:_MoveGroupMenus(GroupIndex,GroupID)
+return true
+end
+end
+end
+return false
+end
+function MENU_INDEX:_MoveGroupMenus(GroupIndex,GroupID)
+for Path,Menu in pairs(GroupIndex.Menus)do
+if not Menu.ParentMenu and Menu.MenuPath then
+missionCommands.removeItemForGroup(Menu.GroupID,Menu.MenuPath)
+end
+end
+for Path,Menu in pairs(GroupIndex.Menus)do
+Menu.GroupID=GroupID
+end
+for Path,Menu in pairs(GroupIndex.Menus)do
+if not Menu.ParentMenu then
+Menu:Refresh()
+end
 end
 end
 function MENU_INDEX:HasMissionMenu(Path)
@@ -9815,7 +9841,7 @@ function MENU_INDEX:ClearCoalitionMenu(Coalition,Path)
 self.Coalition[Coalition].Menus[Path]=nil
 end
 function MENU_INDEX:HasGroupMenu(Group,Path)
-if Group and Group:IsAlive()then
+if Group then
 local MenuGroupName=Group:GetName()
 if self.Group[MenuGroupName]and self.Group[MenuGroupName].Menus and self.Group[MenuGroupName].Menus[Path]then
 return self.Group[MenuGroupName].Menus[Path]
@@ -9832,18 +9858,20 @@ local MenuGroupName=Group:GetName()
 self.Group[MenuGroupName].Menus[Path]=nil
 end
 function MENU_INDEX:Refresh(Group)
-for MenuID,Menu in pairs(self.MenuMission.Menus)do
+local function RefreshTopMenus(Menus)
+for MenuID,Menu in pairs(Menus or{})do
+if not Menu.ParentMenu then
 Menu:Refresh()
 end
-for MenuID,Menu in pairs(self.Coalition[coalition.side.BLUE].Menus)do
-Menu:Refresh()
 end
-for MenuID,Menu in pairs(self.Coalition[coalition.side.RED].Menus)do
-Menu:Refresh()
 end
-local GroupName=Group:GetName()
-for MenuID,Menu in pairs(self.Group[GroupName].Menus)do
-Menu:Refresh()
+RefreshTopMenus(self.MenuMission.Menus)
+RefreshTopMenus(self.Coalition[coalition.side.BLUE].Menus)
+RefreshTopMenus(self.Coalition[coalition.side.RED].Menus)
+local Moved=self:PrepareGroup(Group)
+local GroupMenus=self.Group[Group:GetName()]
+if GroupMenus and not Moved then
+RefreshTopMenus(GroupMenus.Menus)
 end
 return self
 end
@@ -9902,7 +9930,7 @@ self.MenuStamp=MenuStamp
 return self
 end
 function MENU_BASE:GetStamp()
-return timer.getTime()
+return self.MenuStamp
 end
 function MENU_BASE:SetTime(MenuStamp)
 self.MenuStamp=MenuStamp
@@ -9917,27 +9945,32 @@ do
 MENU_COMMAND_BASE={
 ClassName="MENU_COMMAND_BASE",
 CommandMenuFunction=nil,
-CommandMenuArgument=nil,
+CommandMenuArguments=nil,
 MenuCallHandler=nil,
 }
 function MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,CommandMenuArguments)
 local self=BASE:Inherit(self,MENU_BASE:New(MenuText,ParentMenu))
-local ErrorHandler=function(errmsg)
-env.info("MOOSE error in MENU COMMAND function: "..errmsg)
+self:SetCommandMenuFunction(CommandMenuFunction)
+self:SetCommandMenuArguments(CommandMenuArguments)
+self.MenuCallHandler=self:_NewCallHandler()
+return self
+end
+function MENU_COMMAND_BASE:_NewCallHandler()
+local function ErrorHandler(errmsg)
+env.info("MOOSE error in MENU COMMAND function: "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
 return errmsg
 end
-self:SetCommandMenuFunction(CommandMenuFunction)
-self:SetCommandMenuArguments(CommandMenuArguments)
-self.MenuCallHandler=function()
+local Menu=self
+return function()
 local function MenuFunction()
-return self.CommandMenuFunction(unpack(self.CommandMenuArguments))
+local Arguments=Menu.CommandMenuArguments or{}
+return Menu.CommandMenuFunction(unpack(Arguments,1,Arguments.n or#Arguments))
 end
-local Status,Result=xpcall(MenuFunction,ErrorHandler)
+xpcall(MenuFunction,ErrorHandler)
 end
-return self
 end
 function MENU_COMMAND_BASE:SetCommandMenuFunction(CommandMenuFunction)
 self.CommandMenuFunction=CommandMenuFunction
@@ -9970,22 +10003,26 @@ function MENU_MISSION:Refresh()
 do
 missionCommands.removeItem(self.MenuPath)
 self.MenuPath=missionCommands.addSubMenu(self.MenuText,self.MenuParentPath)
+for MenuText,Menu in pairs(self.Menus or{})do
+Menu:Refresh()
+end
 end
 return self
 end
-function MENU_MISSION:RemoveSubMenus()
+function MENU_MISSION:RemoveSubMenus(MenuStamp,MenuTag)
 for MenuID,Menu in pairs(self.Menus or{})do
-Menu:Remove()
+Menu:Remove(MenuStamp,MenuTag)
 end
-self.Menus=nil
+return self
 end
 function MENU_MISSION:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareMission()
 local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local MissionMenu=MENU_INDEX:HasMissionMenu(Path)
 if MissionMenu==self then
-self:RemoveSubMenus()
-if not MenuStamp or self.MenuStamp~=MenuStamp then
+self:RemoveSubMenus(MenuStamp,MenuTag)
+local SubMenusKept=(MenuStamp~=nil or MenuTag~=nil)and next(self.Menus or{})~=nil
+if(not MenuStamp or self.MenuStamp~=MenuStamp)and not SubMenusKept then
 if(not MenuTag)or(MenuTag and self.MenuTag and MenuTag==self.MenuTag)then
 self:F({Text=self.MenuText,Path=self.MenuPath})
 if self.MenuPath~=nil then
@@ -10016,6 +10053,7 @@ MissionMenu:SetCommandMenuArguments(arg)
 return MissionMenu
 else
 local self=BASE:Inherit(self,MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,arg))
+self.MenuCallHandler=self:_NewCallHandler()
 MENU_INDEX:SetMissionMenu(Path,self)
 self.MenuPath=missionCommands.addCommand(MenuText,self.MenuParentPath,self.MenuCallHandler)
 self:SetParentMenu(self.MenuText,self)
@@ -10025,11 +10063,11 @@ end
 function MENU_MISSION_COMMAND:Refresh()
 do
 missionCommands.removeItem(self.MenuPath)
-missionCommands.addCommand(self.MenuText,self.MenuParentPath,self.MenuCallHandler)
+self.MenuPath=missionCommands.addCommand(self.MenuText,self.MenuParentPath,self.MenuCallHandler)
 end
 return self
 end
-function MENU_MISSION_COMMAND:Remove()
+function MENU_MISSION_COMMAND:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareMission()
 local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local MissionMenu=MENU_INDEX:HasMissionMenu(Path)
@@ -10073,23 +10111,27 @@ end
 function MENU_COALITION:Refresh()
 do
 missionCommands.removeItemForCoalition(self.Coalition,self.MenuPath)
-missionCommands.addSubMenuForCoalition(self.Coalition,self.MenuText,self.MenuParentPath)
+self.MenuPath=missionCommands.addSubMenuForCoalition(self.Coalition,self.MenuText,self.MenuParentPath)
+for MenuText,Menu in pairs(self.Menus or{})do
+Menu:Refresh()
+end
 end
 return self
 end
-function MENU_COALITION:RemoveSubMenus()
+function MENU_COALITION:RemoveSubMenus(MenuStamp,MenuTag)
 for MenuID,Menu in pairs(self.Menus or{})do
-Menu:Remove()
+Menu:Remove(MenuStamp,MenuTag)
 end
-self.Menus=nil
+return self
 end
 function MENU_COALITION:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareCoalition(self.Coalition)
 local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local CoalitionMenu=MENU_INDEX:HasCoalitionMenu(self.Coalition,Path)
 if CoalitionMenu==self then
-self:RemoveSubMenus()
-if not MenuStamp or self.MenuStamp~=MenuStamp then
+self:RemoveSubMenus(MenuStamp,MenuTag)
+local SubMenusKept=(MenuStamp~=nil or MenuTag~=nil)and next(self.Menus or{})~=nil
+if(not MenuStamp or self.MenuStamp~=MenuStamp)and not SubMenusKept then
 if(not MenuTag)or(MenuTag and self.MenuTag and MenuTag==self.MenuTag)then
 self:F({Coalition=self.Coalition,Text=self.MenuText,Path=self.MenuPath})
 if self.MenuPath~=nil then
@@ -10120,6 +10162,7 @@ CoalitionMenu:SetCommandMenuArguments(arg)
 return CoalitionMenu
 else
 local self=BASE:Inherit(self,MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,arg))
+self.MenuCallHandler=self:_NewCallHandler()
 MENU_INDEX:SetCoalitionMenu(Coalition,Path,self)
 self.Coalition=Coalition
 self.MenuPath=missionCommands.addCommandForCoalition(self.Coalition,MenuText,self.MenuParentPath,self.MenuCallHandler)
@@ -10130,7 +10173,7 @@ end
 function MENU_COALITION_COMMAND:Refresh()
 do
 missionCommands.removeItemForCoalition(self.Coalition,self.MenuPath)
-missionCommands.addCommandForCoalition(self.Coalition,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
+self.MenuPath=missionCommands.addCommandForCoalition(self.Coalition,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
 end
 return self
 end
@@ -10157,7 +10200,6 @@ return self
 end
 end
 do
-local _MENUGROUPS={}
 MENU_GROUP={
 ClassName="MENU_GROUP"
 }
@@ -10168,6 +10210,10 @@ local GroupMenu=MENU_INDEX:HasGroupMenu(Group,Path)
 if GroupMenu then
 return GroupMenu
 else
+if not Group or Group:IsAlive()==nil then
+BASE:E({"Cannot create MENU_GROUP for a group that does not exist",Group=Group and Group:GetName(),MenuText=MenuText})
+return nil
+end
 self=BASE:Inherit(self,MENU_BASE:New(MenuText,ParentMenu))
 MENU_INDEX:SetGroupMenu(Group,Path,self)
 self.Group=Group
@@ -10178,46 +10224,47 @@ return self
 end
 end
 function MENU_GROUP:Refresh()
+if MENU_INDEX:PrepareGroup(self.Group)then
+return self
+end
 do
 missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
 missionCommands.addSubMenuForGroup(self.GroupID,self.MenuText,self.MenuParentPath)
-for MenuText,Menu in pairs(self.Menus or{})do
+for _,Menu in ipairs(self:_GetSubMenus())do
 Menu:Refresh()
 end
 end
 return self
 end
 function MENU_GROUP:RefreshAndOrderByTag()
-do
-missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
-missionCommands.addSubMenuForGroup(self.GroupID,self.MenuText,self.MenuParentPath)
+self.MenuOrderByTag=true
+return self:Refresh()
+end
+function MENU_GROUP:_GetSubMenus()
 local MenuTable={}
 for MenuText,Menu in pairs(self.Menus or{})do
-local tag=Menu.MenuTag or math.random(1,10000)
-MenuTable[#MenuTable+1]={Tag=tag,Entry=Menu}
+MenuTable[#MenuTable+1]=Menu
 end
-local function SortTable(k1,k2)
-if not k1 then
-if not k2 then return true else return false end
-elseif not k2 then
-if not k1 then return true else return false end
-else
-return(k1.Tag or 15)<=(k2.Tag or 15)
+if self.MenuOrderByTag then
+local function SortByTag(Menu1,Menu2)
+local Tag1=type(Menu1.MenuTag)=="number"and Menu1.MenuTag or nil
+local Tag2=type(Menu2.MenuTag)=="number"and Menu2.MenuTag or nil
+if Tag1 and Tag2 and Tag1~=Tag2 then
+return Tag1<Tag2
+elseif(Tag1==nil)~=(Tag2==nil)then
+return Tag1~=nil
 end
-return false
+return tostring(Menu1.MenuText)<tostring(Menu2.MenuText)
 end
-table.sort(MenuTable,SortTable)
-for _,Menu in ipairs(MenuTable)do
-Menu.Entry:Refresh()
+table.sort(MenuTable,SortByTag)
 end
-end
-return self
+return MenuTable
 end
 function MENU_GROUP:RemoveSubMenus(MenuStamp,MenuTag)
 for MenuText,Menu in pairs(self.Menus or{})do
 Menu:Remove(MenuStamp,MenuTag)
 end
-self.Menus=nil
+return self
 end
 function MENU_GROUP:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareGroup(self.Group)
@@ -10225,7 +10272,8 @@ local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local GroupMenu=MENU_INDEX:HasGroupMenu(self.Group,Path)
 if GroupMenu==self then
 self:RemoveSubMenus(MenuStamp,MenuTag)
-if not MenuStamp or self.MenuStamp~=MenuStamp then
+local SubMenusKept=(MenuStamp~=nil or MenuTag~=nil)and next(self.Menus or{})~=nil
+if(not MenuStamp or self.MenuStamp~=MenuStamp)and not SubMenusKept then
 if(not MenuTag)or(MenuTag and self.MenuTag and MenuTag==self.MenuTag)then
 if self.MenuPath~=nil then
 self:F({Group=self.GroupID,Text=self.MenuText,Path=self.MenuPath})
@@ -10254,7 +10302,12 @@ GroupMenu:SetCommandMenuFunction(CommandMenuFunction)
 GroupMenu:SetCommandMenuArguments(arg)
 return GroupMenu
 else
+if not Group or Group:IsAlive()==nil then
+BASE:E({"Cannot create MENU_GROUP_COMMAND for a group that does not exist",Group=Group and Group:GetName(),MenuText=MenuText})
+return nil
+end
 self=BASE:Inherit(self,MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,arg))
+self.MenuCallHandler=self:_NewCallHandler()
 MENU_INDEX:SetGroupMenu(Group,Path,self)
 self.Group=Group
 self.GroupID=Group:GetID()
@@ -10264,6 +10317,9 @@ return self
 end
 end
 function MENU_GROUP_COMMAND:Refresh()
+if MENU_INDEX:PrepareGroup(self.Group)then
+return self
+end
 do
 missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
 missionCommands.addCommandForGroup(self.GroupID,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
@@ -10303,6 +10359,10 @@ local GroupMenu=MENU_INDEX:HasGroupMenu(Group,Path)
 if GroupMenu then
 return GroupMenu
 else
+if not Group or Group:IsAlive()==nil then
+BASE:E({"Cannot create MENU_GROUP_DELAYED for a group that does not exist",Group=Group and Group:GetName(),MenuText=MenuText})
+return nil
+end
 self=BASE:Inherit(self,MENU_BASE:New(MenuText,ParentMenu))
 MENU_INDEX:SetGroupMenu(Group,Path,self)
 self.Group=Group
@@ -10318,6 +10378,7 @@ return self
 end
 end
 function MENU_GROUP_DELAYED:Set()
+MENU_INDEX:PrepareGroup(self.Group)
 if not self.GroupID then return end
 do
 if not self.MenuSet then
@@ -10330,6 +10391,12 @@ end
 end
 end
 function MENU_GROUP_DELAYED:Refresh()
+if not self.MenuSet then
+return self
+end
+if MENU_INDEX:PrepareGroup(self.Group)then
+return self
+end
 do
 missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
 missionCommands.addSubMenuForGroup(self.GroupID,self.MenuText,self.MenuParentPath)
@@ -10343,7 +10410,7 @@ function MENU_GROUP_DELAYED:RemoveSubMenus(MenuStamp,MenuTag)
 for MenuText,Menu in pairs(self.Menus or{})do
 Menu:Remove(MenuStamp,MenuTag)
 end
-self.Menus=nil
+return self
 end
 function MENU_GROUP_DELAYED:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareGroup(self.Group)
@@ -10351,7 +10418,8 @@ local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local GroupMenu=MENU_INDEX:HasGroupMenu(self.Group,Path)
 if GroupMenu==self then
 self:RemoveSubMenus(MenuStamp,MenuTag)
-if not MenuStamp or self.MenuStamp~=MenuStamp then
+local SubMenusKept=(MenuStamp~=nil or MenuTag~=nil)and next(self.Menus or{})~=nil
+if(not MenuStamp or self.MenuStamp~=MenuStamp)and not SubMenusKept then
 if(not MenuTag)or(MenuTag and self.MenuTag and MenuTag==self.MenuTag)then
 if self.MenuPath~=nil then
 self:F({Group=self.GroupID,Text=self.MenuText,Path=self.MenuPath})
@@ -10380,7 +10448,12 @@ GroupMenu:SetCommandMenuFunction(CommandMenuFunction)
 GroupMenu:SetCommandMenuArguments(arg)
 return GroupMenu
 else
+if not Group or Group:IsAlive()==nil then
+BASE:E({"Cannot create MENU_GROUP_COMMAND_DELAYED for a group that does not exist",Group=Group and Group:GetName(),MenuText=MenuText})
+return nil
+end
 self=BASE:Inherit(self,MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,arg))
+self.MenuCallHandler=self:_NewCallHandler()
 MENU_INDEX:SetGroupMenu(Group,Path,self)
 self.Group=Group
 self.GroupID=Group:GetID()
@@ -10395,6 +10468,7 @@ return self
 end
 end
 function MENU_GROUP_COMMAND_DELAYED:Set()
+MENU_INDEX:PrepareGroup(self.Group)
 do
 if not self.MenuSet then
 self.MenuPath=missionCommands.addCommandForGroup(self.GroupID,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
@@ -10403,9 +10477,15 @@ end
 end
 end
 function MENU_GROUP_COMMAND_DELAYED:Refresh()
+if not self.MenuSet then
+return self
+end
+if MENU_INDEX:PrepareGroup(self.Group)then
+return self
+end
 do
 missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
-missionCommands.addCommandForGroup(self.GroupID,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
+self.MenuPath=missionCommands.addCommandForGroup(self.GroupID,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
 end
 return self
 end
