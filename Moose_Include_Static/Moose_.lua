@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T22:36:45+01:00-05d65ac936e26dc0ad326261f67d5f7b45eae664 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T13:19:39+01:00-34ed8aeb1bd1d22c0636af61f6ef857299f13428 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -31776,23 +31776,23 @@ local UnitFound=_DATABASE:FindUnit(UnitName)
 return UnitFound
 end
 function UNIT:FindByMatching(Pattern)
-local GroupFound=nil
-for name,group in pairs(_DATABASE.UNITS)do
+local UnitFound=nil
+for name,unit in pairs(_DATABASE.UNITS)do
 if string.match(name,Pattern)then
-GroupFound=group
+UnitFound=unit
 break
 end
 end
-return GroupFound
+return UnitFound
 end
 function UNIT:FindAllByMatching(Pattern)
-local GroupsFound={}
-for name,group in pairs(_DATABASE.UNITS)do
+local UnitsFound={}
+for name,unit in pairs(_DATABASE.UNITS)do
 if string.match(name,Pattern)then
-GroupsFound[#GroupsFound+1]=group
+UnitsFound[#UnitsFound+1]=unit
 end
 end
-return GroupsFound
+return UnitsFound
 end
 function UNIT:Name()
 return self.UnitName
@@ -31820,52 +31820,47 @@ local altitude=0
 local point=DCSUnit:getPoint()
 altitude=point.y
 if FromGround then
-local land=land.getHeight({x=point.x,y=point.z})or 0
-altitude=altitude-land
+local landheight=land.getHeight({x=point.x,y=point.z})or 0
+altitude=altitude-landheight
 end
 return altitude
 end
 return nil
 end
 function UNIT:ReSpawnAt(Coordinate,Heading)
-local SpawnGroupTemplate=UTILS.DeepCopy(_DATABASE:GetGroupTemplateFromUnitName(self:Name()))
-local SpawnGroup=self:GetGroup()
-if SpawnGroup then
-local Vec3=SpawnGroup:GetVec3()
+local Template=_DATABASE:GetGroupTemplateFromUnitName(self:Name())
+if not Template then
+self:E(string.format("ERROR: UNIT:ReSpawnAt - no group template found for unit %s!",tostring(self:Name())))
+return nil
+end
+local SpawnGroupTemplate=UTILS.DeepCopy(Template)
 SpawnGroupTemplate.x=Coordinate.x
 SpawnGroupTemplate.y=Coordinate.z
-for UnitID,UnitData in pairs(SpawnGroup:GetUnits()or{})do
-local GroupUnit=UnitData
-if GroupUnit:IsAlive()then
-local GroupUnitVec3=GroupUnit:GetVec3()
-local GroupUnitHeading=GroupUnit:GetHeading()
-SpawnGroupTemplate.units[UnitID].alt=GroupUnitVec3.y
-SpawnGroupTemplate.units[UnitID].x=GroupUnitVec3.x
-SpawnGroupTemplate.units[UnitID].y=GroupUnitVec3.z
-SpawnGroupTemplate.units[UnitID].heading=GroupUnitHeading
-end
-end
+if Heading==nil and self:IsAlive()then
+Heading=self:GetHeading()
 end
 for UnitTemplateID,UnitTemplateData in pairs(SpawnGroupTemplate.units)do
-SpawnGroupTemplate.units[UnitTemplateID].unitId=nil
+UnitTemplateData.unitId=nil
 if UnitTemplateData.name==self:Name()then
-SpawnGroupTemplate.units[UnitTemplateID].alt=Coordinate.y
-SpawnGroupTemplate.units[UnitTemplateID].x=Coordinate.x
-SpawnGroupTemplate.units[UnitTemplateID].y=Coordinate.z
-SpawnGroupTemplate.units[UnitTemplateID].heading=Heading
+UnitTemplateData.alt=Coordinate.y
+UnitTemplateData.x=Coordinate.x
+UnitTemplateData.y=Coordinate.z
+if Heading then
+UnitTemplateData.heading=math.rad(Heading)
+end
 else
-local GroupUnit=UNIT:FindByName(SpawnGroupTemplate.units[UnitTemplateID].name)
+local GroupUnit=UNIT:FindByName(UnitTemplateData.name)
 if GroupUnit and GroupUnit:IsAlive()then
 local GroupUnitVec3=GroupUnit:GetVec3()
 local GroupUnitHeading=GroupUnit:GetHeading()
 UnitTemplateData.alt=GroupUnitVec3.y
 UnitTemplateData.x=GroupUnitVec3.x
 UnitTemplateData.y=GroupUnitVec3.z
-UnitTemplateData.heading=GroupUnitHeading
-else
-if SpawnGroupTemplate.units[UnitTemplateID].name~=self:Name()then
-SpawnGroupTemplate.units[UnitTemplateID].delete=true
+if GroupUnitHeading then
+UnitTemplateData.heading=math.rad(GroupUnitHeading)
 end
+else
+UnitTemplateData.delete=true
 end
 end
 end
@@ -31882,7 +31877,7 @@ SpawnGroupTemplate.groupId=nil
 if self.ValidateAndRepositionGroundUnits then
 UTILS.ValidateAndRepositionGroundUnits(SpawnGroupTemplate.units)
 end
-_DATABASE:Spawn(SpawnGroupTemplate)
+return _DATABASE:Spawn(SpawnGroupTemplate)
 end
 function UNIT:IsActive()
 local DCSUnit=self:GetDCSObject()
@@ -32081,7 +32076,12 @@ end
 function UNIT:GetPrefix()
 local DCSUnit=self:GetDCSObject()
 if DCSUnit then
-local UnitPrefix=string.match(self.UnitName,".*#"):sub(1,-2)
+local UnitPrefix=string.match(self.UnitName,".*#")
+if UnitPrefix then
+UnitPrefix=UnitPrefix:sub(1,-2)
+else
+UnitPrefix=self.UnitName
+end
 return UnitPrefix
 end
 return nil
@@ -32204,7 +32204,7 @@ end
 function UNIT:HasSensors(...)
 local DCSUnit=self:GetDCSObject()
 if DCSUnit then
-local HasSensors=DCSUnit:hasSensors(unpack(arg))
+local HasSensors=DCSUnit:hasSensors(...)
 return HasSensors
 end
 return nil
@@ -32269,7 +32269,9 @@ function UNIT:GetLifeRelative()
 if self and self:IsAlive()then
 local life0=self:GetLife0()
 local lifeN=self:GetLife()
+if life0 and life0>0 then
 return lifeN/life0
+end
 end
 return-1
 end
@@ -32442,9 +32444,12 @@ return nil
 end
 function UNIT:OtherUnitInRadius(AwaitUnit,Radius)
 local DCSUnit=self:GetDCSObject()
-if DCSUnit then
+if DCSUnit and AwaitUnit then
 local UnitVec3=self:GetVec3()
 local AwaitUnitVec3=AwaitUnit:GetVec3()
+if not(UnitVec3 and AwaitUnitVec3)then
+return nil
+end
 if(((UnitVec3.x-AwaitUnitVec3.x)^2+(UnitVec3.z-AwaitUnitVec3.z)^2)^0.5<=Radius)then
 return true
 else
@@ -32506,11 +32511,20 @@ end
 end
 do
 function UNIT:IsDetected(TargetUnit)
-local TargetIsDetected,TargetIsVisible,TargetLastTime,TargetKnowType,TargetKnowDistance,TargetLastPos,TargetLastVelocity=self:IsTargetDetected(TargetUnit:GetDCSObject())
+local DCSTarget=TargetUnit and TargetUnit:GetDCSObject()
+if not DCSTarget then
+return false
+end
+local TargetIsDetected=self:IsTargetDetected(DCSTarget)
 return TargetIsDetected
 end
 function UNIT:IsLOS(TargetUnit)
-local IsLOS=self:GetPointVec3():IsLOS(TargetUnit:GetPointVec3())
+local Coordinate=self:GetCoordinate()
+local TargetCoordinate=TargetUnit and TargetUnit:GetCoordinate()
+if not(Coordinate and TargetCoordinate)then
+return false
+end
+local IsLOS=Coordinate:IsLOS(TargetCoordinate)
 return IsLOS
 end
 function UNIT:KnowUnit(TargetUnit,TypeKnown,DistanceKnown)
@@ -32526,11 +32540,12 @@ local Controller=DCSControllable:getController()
 if Controller then
 local object=TargetUnit:GetDCSObject()
 if object then
-self:I(string.format("Unit %s now knows target unit %s. Type known=%s, distance known=%s",self:GetName(),TargetUnit:GetName(),tostring(TypeKnown),tostring(DistanceKnown)))
+self:T(string.format("Unit %s now knows target unit %s. Type known=%s, distance known=%s",self:GetName(),TargetUnit:GetName(),tostring(TypeKnown),tostring(DistanceKnown)))
 Controller:knowTarget(object,TypeKnown,DistanceKnown)
 end
 end
 end
+return self
 end
 end
 function UNIT:GetTemplate()
@@ -32658,13 +32673,19 @@ end
 return false
 end
 function UNIT:SetLife(Percent)
-net.dostring_in("mission",string.format("a_unit_set_life_percentage(%d, %f)",self:GetID(),Percent))
+local ID=self:GetID()
+if ID and Percent then
+net.dostring_in("mission",string.format("a_unit_set_life_percentage(%d, %f)",ID,Percent))
+end
+return self
 end
 function UNIT:SetCarrierIlluminationMode(Mode)
 UTILS.SetCarrierIlluminationMode(self:GetID(),Mode)
+return self
 end
 function UNIT:SetValidateAndRepositionGroundUnits(Enabled)
 self.ValidateAndRepositionGroundUnits=Enabled
+return self
 end
 function UNIT:GetFuelMassMax()
 local Desc=self:GetDesc()or{}
@@ -32674,10 +32695,9 @@ local massFuel=massFuelMax*relFuel
 return massFuel,massFuelMax
 end
 function UNIT:GetCurrentFuelKgs()
-local fuel,maxfuel=self:GetFuelMassMax()
-local relfuel=self:GetFuel()
-local maxfilling=math.max(fuel,maxfuel)
-local mass=maxfilling*relfuel
+local _,maxfuel=self:GetFuelMassMax()
+local relfuel=self:GetFuel()or 0
+local mass=maxfuel*relfuel
 return mass
 end
 CLIENT={
