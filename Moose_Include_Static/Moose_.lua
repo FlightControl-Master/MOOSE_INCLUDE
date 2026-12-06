@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:45:41+01:00-1dfc3ae32f120a144cfe8473263da1276fafa86d ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:54:00+01:00-b287e8251cb537cc769ae60a693f6f123852b03d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -88554,7 +88554,7 @@ FreeVHFFrequencies={},
 UsedVHFFrequencies={},
 takenOff={},
 csarUnits={},
-downedPilots={},
+downedPilots=nil,
 landedStatus={},
 addedTo={},
 woundedGroups={},
@@ -88731,7 +88731,7 @@ CSAR.AircraftType["MH-6J"]=2
 CSAR.AircraftType["Ka-50_3"]=0
 CSAR.AircraftType["Ka-50"]=0
 CSAR.AircraftType["AV8BNA"]=0
-CSAR.version="1.1.39"
+CSAR.version="1.2.40"
 function CSAR:New(Coalition,Template,Alias)
 local self=BASE:Inherit(self,FSM:New())
 BASE:T({Coalition,Template,Alias})
@@ -88792,7 +88792,7 @@ self.takenOff={}
 self.smokeMarkers={}
 self.UsedVHFFrequencies={}
 self.woundedGroups={}
-self.downedPilots={}
+self.downedPilots=FIFO:New()
 self.downedpilotcounter=1
 self.paraEjections={}
 self.returningTimestamps={}
@@ -88895,12 +88895,8 @@ DownedPilot.timestamp=0
 DownedPilot.alive=true
 DownedPilot.wetfeet=Wetfeet or false
 DownedPilot.BeaconName=BeaconName
-local PilotTable=self.downedPilots
-local counter=self.downedpilotcounter
-PilotTable[counter]={}
-PilotTable[counter]=DownedPilot
-self:T({Table=PilotTable})
-self.downedPilots=PilotTable
+self.downedPilots:Push(DownedPilot,DownedPilot.name)
+self:T({Table=self.downedPilots:GetDataTable()})
 self.downedpilotcounter=self.downedpilotcounter+1
 return self
 end
@@ -89237,9 +89233,9 @@ initcoord=COORDINATE:NewFromVec3(initdcscoord)
 self:T({initdcscoord})
 end
 if _event.IniPlayerName then
-local PilotTable=self.downedPilots
+local PilotTable=self.downedPilots:GetDataTable()
 local _foundPilot=nil
-for _,_pilot in pairs(PilotTable)do
+for _,_pilot in ipairs(PilotTable)do
 if _pilot.player==_event.IniPlayerName and _pilot.alive==true then
 _foundPilot=_pilot
 break
@@ -89405,27 +89401,33 @@ self:__PilotDown(2,_downedGroup,_freqk,_groupName,_coordinatesText,_playername)
 return self
 end
 function CSAR:_CheckNameInDownedPilots(name)
-local PilotTable=self.downedPilots
-local found=false
-local table=nil
-for _,_pilot in pairs(PilotTable)do
-if _pilot.name==name and _pilot.alive==true then
-found=true
-table=_pilot
-break
+local pilot=name and self.downedPilots:ReadByID(name)or nil
+if pilot and pilot.alive==true then
+return true,pilot
 end
-end
-return found,table
+return false,nil
 end
 function CSAR:_RemoveNameFromDownedPilots(name,force)
-local PilotTable=self.downedPilots
-local found=false
-for _index,_pilot in pairs(PilotTable)do
-if _pilot.name==name then
-self.downedPilots[_index].alive=false
+if not name then return false end
+local pilot=self.downedPilots:PullByID(name)
+if pilot then
+pilot.alive=false
+self:_StopPilotBeacon(pilot)
+return true
 end
+return false
 end
-return found
+function CSAR:_StopPilotBeacon(Pilot)
+if Pilot and Pilot.BeaconName and(Pilot.frequency or 0)>0 then
+trigger.action.stopRadioTransmission(Pilot.BeaconName)
+end
+return self
+end
+function CSAR:GetDownedPilots()
+return self.downedPilots:GetDataTable()
+end
+function CSAR:CountDownedPilots()
+return self:_CountActiveDownedPilots()
 end
 function CSAR:SetCallSignOptions(ShortCallsign,Keepnumber,CallsignTranslations)
 if not ShortCallsign or ShortCallsign==false then
@@ -89855,9 +89857,9 @@ return
 end
 local _heliSide=self.coalition
 local _csarList={}
-local _DownedPilotTable=self.downedPilots
+local _DownedPilotTable=self.downedPilots:GetDataTable()
 self:T({Table=_DownedPilotTable})
-for _,_value in pairs(_DownedPilotTable)do
+for _,_value in ipairs(_DownedPilotTable)do
 local _groupName=_value.name
 self:T(string.format("Display Active Pilot: %s",tostring(_groupName)))
 self:T({Table=_value})
@@ -89908,8 +89910,8 @@ if _heliCoord==nil then
 self:E("****Error obtaining coordinate!")
 return nil
 end
-local DownedPilotsTable=self.downedPilots
-for _,_groupInfo in UTILS.spairs(DownedPilotsTable)do
+local DownedPilotsTable=self.downedPilots:GetDataTable()
+for _,_groupInfo in ipairs(DownedPilotsTable)do
 local _woundedName=_groupInfo.name
 local _tempWounded=_groupInfo.group
 if _tempWounded and _groupInfo.alive and _tempWounded:IsAlive()then
@@ -90306,8 +90308,8 @@ function CSAR:_RefreshRadioBeacons()
 self:T(self.lid.." _RefreshRadioBeacons")
 if self.CreateRadioBeacons==false then return end
 if self:_CountActiveDownedPilots()>0 then
-local PilotTable=self.downedPilots
-for _,_pilot in pairs(PilotTable)do
+local PilotTable=self.downedPilots:GetDataTable()
+for _,_pilot in ipairs(PilotTable)do
 self:T({_pilot.name})
 local pilot=_pilot
 local group=pilot.group
@@ -90326,7 +90328,7 @@ end
 function CSAR:_CountActiveDownedPilots()
 self:T(self.lid.." _CountActiveDownedPilots")
 local PilotsInFieldN=0
-for _,_unitName in pairs(self.downedPilots)do
+for _,_unitName in ipairs(self.downedPilots:GetDataTable())do
 self:T({_unitName.desc})
 if _unitName.alive==true then
 PilotsInFieldN=PilotsInFieldN+1
@@ -90341,19 +90343,18 @@ local islimited=self.limitmaxdownedpilots
 local count=self:_CountActiveDownedPilots()
 if islimited and(count>=limit)then
 if self.useFIFOLimitReplacement then
-local oldIndex=-1
 local oldDownedPilot=nil
-for _index,_downedpilot in pairs(self.downedPilots)do
-if _downedpilot.alive==true and(oldIndex==-1 or _index<oldIndex)then
-oldIndex=_index
+for _,_downedpilot in ipairs(self.downedPilots:GetDataTable())do
+if _downedpilot.alive==true then
 oldDownedPilot=_downedpilot
+break
 end
 end
 if oldDownedPilot then
 if oldDownedPilot.group then
 oldDownedPilot.group:Destroy(false)
 end
-oldDownedPilot.alive=false
+self:_RemoveNameFromDownedPilots(oldDownedPilot.name)
 self:_CheckDownedPilotTable()
 return false
 end
@@ -90438,19 +90439,16 @@ self:_InitLocalization(self.locale)
 return self
 end
 function CSAR:_CheckDownedPilotTable()
-local pilots=self.downedPilots
-local npilots={}
-for _ind,_entry in pairs(pilots)do
+for _,_entry in ipairs(self.downedPilots:GetDataTable())do
 local _group=_entry.group
-if _group and _group:IsAlive()then
-npilots[_ind]=_entry
-else
-if _entry.alive then
+if not(_group and _group:IsAlive())then
+local wasalive=_entry.alive
+self:_RemoveNameFromDownedPilots(_entry.name)
+if wasalive then
 self:__KIA(1,_entry.desc)
 end
 end
 end
-self.downedPilots=npilots
 return self
 end
 function CSAR:onbeforeStatus(From,Event,To)
@@ -90463,8 +90461,8 @@ self.BeaconTimer:Start(2,self.beaconRefresher)
 end
 self:_CheckDownedPilotTable()
 for _,_sar in pairs(self.csarUnits)do
-local PilotTable=self.downedPilots
-for _,_entry in pairs(PilotTable)do
+local PilotTable=self.downedPilots:GetDataTable()
+for _,_entry in ipairs(PilotTable)do
 if _entry.alive then
 local entry=_entry
 local name=entry.name
@@ -90616,10 +90614,10 @@ filename=filename or self.filename
 if path~=nil then
 filename=path.."\\"..filename
 end
-local pilots=self.downedPilots
+local pilots=self.downedPilots:GetDataTable()
 local data="playerName,x,y,z,coalition,country,description,typeName,unitName,freq\n"
 local n=0
-for _,_grp in pairs(pilots)do
+for _,_grp in ipairs(pilots)do
 local DownedPilot=_grp
 if DownedPilot and DownedPilot.alive and DownedPilot.group and DownedPilot.group:IsAlive()and DownedPilot.group:GetVec3()then
 local playerName=DownedPilot.player
