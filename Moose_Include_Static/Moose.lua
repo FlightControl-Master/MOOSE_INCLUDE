@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T14:11:06+01:00-9bb771974ebf71980829c6d033b11abe3e8a3f33 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:17:19+01:00-b23d0e385aba6a7226d65e9a758fe7f5cfc7f6a8 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -118050,7 +118050,7 @@ end
 --        
 -- ### 2.1.2 Change the number of long-, mid- and short-range, point defense systems going live on a detected target:   
 -- 
---        -- parameters are numbers. Defaults are 1,2,2,6,6 respectively
+--        -- parameters are numbers. Defaults are 2,2,1,6,6 respectively
 --        mybluemantis:SetMaxActiveSAMs(Short,Mid,Long,Classic,Point)
 -- 
 -- ### 2.1.3 SHORAD/Point defense will automatically be added from SAM sites of type "point" or if the range is less than 5km or if the type is AAA. 
@@ -118061,8 +118061,8 @@ end
 --        -- also see engagerange below.   
 --            self.radiusscale[MANTIS.SamType.LONG] = 1.1   
 --            self.radiusscale[MANTIS.SamType.MEDIUM] = 1.2   
---            self.radiusscale[MANTIS.SamType.SHORT] = 1.3 
---            self.radiusscale[MANTIS.SamType.POINT] = 1.4 
+--            self.radiusscale[MANTIS.SamType.SHORT] = 1.75
+--            self.radiusscale[MANTIS.SamType.POINT] = 3
 --        
 -- ### 2.1.5 Friendlies check in firing range
 -- 
@@ -118074,7 +118074,25 @@ end
 --        -- Option to make the (driveable) SHORAD units drive around and shuffle positions
 --        -- We use a SET_ZONE for that, number of zones to consider defaults to three, Random is true for random coordinates and Formation is e.g. "Vee".
 --        mybluemantis:AddScootZones(ZoneSet, Number, Random, Formation)
--- 
+--
+--        -- Mobile SAM sites (MEDIUM and SHORT by default) go dark and relocate after their shot, once their missiles had time to guide.
+--        -- Parameters: delay after the last shot (90s), radius (1500m), hold time while moving (300s), speed (30 km/h), SAM types.
+--        mybluemantis:SetSAMShootAndScoot(true, 90, 1500, 300, 30)
+--
+-- ### 2.1.7 Realistic IADS behaviour
+--
+--        -- Site selection: when more sites could engage than SetMaxActiveSAMs allows, the sites with the best firing position
+--        -- (nearest threat relative to their engagement radius) go active, not arbitrary ones.
+--
+--        -- Layered ARM defense (default on, 5km): ARM-capable escorts (SA-15, Pantsir, Tor, NASAMS, ...) near an attacked site add their
+--        -- ARMCapacity and are woken for the ARM's flight time. A protected site stays up, an unprotected one goes dark.
+--        mybluemantis:SetARMLayeredDefense(true, 5000)
+--
+--        -- Decoy emitters: a radar group that radiates while SAM sites around it are active or suppressed, and keeps radiating
+--        -- (300s by default) after ARMs were launched at them, drawing the follow-up shots. Do not give decoys a SAM prefix.
+--        mybluemantis:AddDecoyGroup("Red Decoy P-19", 10000)
+--        mybluemantis:SetDecoyHold(300)
+--
 -- # 3. Default settings [both modes unless stated otherwise]
 --
 -- By default, the following settings are active:
@@ -118301,7 +118319,7 @@ MANTIS.radiusscale[MANTIS.SamType.POINT] = 3
 --- SAM data
 -- @type MANTIS.SamData
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -118358,7 +118376,7 @@ MANTIS.SamData = {
 --- SAM data HDS
 -- @type MANTIS.SamDataHDS
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -118374,15 +118392,16 @@ MANTIS.SamDataHDS = {
   ["SA-12 HDS"] = { Range=100, Blindspot=6, Height=30, Type="Long" , Radar="S-300V 9A82 l", ARMCapacity=12},
   ["SA-23 HDS"] = { Range=200, Blindspot=1, Height=50, Type="Long", Radar="S-300VM 9A82ME", ARMCapacity=14 },
   ["HQ-2 HDS"] = { Range=50, Blindspot=6, Height=35, Type="Medium", Radar="HQ_2_Guideline_LN" },
-  ["SAMPT Block 1 HDS"] = { Range=120, Blindspot=1, Height=20, Type="long", Radar="SAMPT_MLT_Blk1" }, -- Block 1 Launcher
-  ["SAMPT Block 1INT HDS"] = { Range=150, Blindspot=1, Height=25, Type="long", Radar="SAMPT_MLT_Blk1NT" }, -- Block 1-INT Launcher
-  ["SAMPT Block 2 HDS"] = { Range=200, Blindspot=10, Height=70, Type="long", Radar="SAMPT_MLT_Blk2" }, -- Block 2 Launcher
+  -- Fix: Type was "long" (lower case); radiusscale["long"] is nil, so classifying a SAMPT group raised an arithmetic error. Now "Long" like MANTIS.SamType.LONG.
+  ["SAMPT Block 1 HDS"] = { Range=120, Blindspot=1, Height=20, Type="Long", Radar="SAMPT_MLT_Blk1" }, -- Block 1 Launcher
+  ["SAMPT Block 1INT HDS"] = { Range=150, Blindspot=1, Height=25, Type="Long", Radar="SAMPT_MLT_Blk1NT" }, -- Block 1-INT Launcher
+  ["SAMPT Block 2 HDS"] = { Range=200, Blindspot=10, Height=70, Type="Long", Radar="SAMPT_MLT_Blk2" }, -- Block 2 Launcher
 }
 
 --- SAM data SMA
 -- @type MANTIS.SamDataSMA
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -118406,7 +118425,7 @@ MANTIS.SamDataSMA = {
 --- SAM data CH
 -- @type MANTIS.SamDataCH
 -- @field #number Range Max firing range in km
--- @field #number Blindspot no-firing range (green circle)
+-- @field #number Blindspot no-firing range (green circle) in km
 -- @field #number Height Max firing height in km
 -- @field #string Type #MANTIS.SamType of SAM, i.e. SHORT, MEDIUM or LONG (range)
 -- @field #string Radar Radar typename on unit level (used as key)
@@ -119026,6 +119045,20 @@ do
     self.FilterZones = Zones
     self.LastThreatEval = {}
     self.InboundARMs = {}
+    self.ARMLayered = true -- layered ARM defense, see SetARMLayeredDefense
+    self.ARMLayerRadius = 5000 -- meters
+    self._armDefenseUntil = {} -- [group name] = mission time until which an ARM escort stays active
+    self.SAMScoot = false -- shoot and scoot for mobile SAM sites, see SetSAMShootAndScoot
+    self.SAMScootDelay = 90 -- seconds after the last own shot before the site moves
+    self.SAMScootRadius = 1500 -- meters
+    self.SAMScootSpeed = 30 -- km/h
+    self.SAMScootHold = 300 -- seconds the site stays dark and unmanaged while moving
+    self.SAMScootTypes = { [MANTIS.SamType.MEDIUM] = true, [MANTIS.SamType.SHORT] = true }
+    self._scootPending = {} -- [group name] = mission time of the planned move
+    self._scootUntil = {} -- [group name] = mission time until which the site is relocating
+    self._decoys = {} -- [group name] = {radius=, alwayson=}, see AddDecoyGroup
+    self._decoyUntil = {} -- [group name] = mission time until which a decoy keeps radiating
+    self.DecoyHold = 300 -- seconds a decoy keeps radiating after its protected site went dark or was attacked by ARMs
     
     self.SkateZones = nil
     self.SkateNumber =  3
@@ -119059,12 +119092,13 @@ do
     end
     
     self.ewr_templates = {}
-    if type(samprefix) ~= "table" then
-      self.SAM_Templates_Prefix = {samprefix}
+    -- Fix: wrapped the raw argument ({samprefix}/{ewrprefix}), so a nil prefix became an empty table and the "Red SAM"/"Red EWR" defaults were lost. Now wraps the already defaulted value.
+    if type(self.SAM_Templates_Prefix) ~= "table" then
+      self.SAM_Templates_Prefix = {self.SAM_Templates_Prefix}
     end
-    
-    if type(ewrprefix) ~= "table" then
-      self.EWR_Templates_Prefix = {ewrprefix}
+
+    if type(self.EWR_Templates_Prefix) ~= "table" then
+      self.EWR_Templates_Prefix = {self.EWR_Templates_Prefix}
     end
     
     for _,_group in pairs (self.SAM_Templates_Prefix) do
@@ -119142,6 +119176,8 @@ do
   self:AddTransition("*",             "SeadSuppressionPlanned",  "*")           -- SEAD has planned a suppression.
   self:AddTransition("*",             "SAMUnitHit",              "*")           -- A SAM unit was hit
   self:AddTransition("*",             "SAMUnitLost",             "*")           -- A SAM Unit was lost
+  self:AddTransition("*",             "SAMShootAndScoot",        "*")           -- A SAM site relocates after its shot
+  self:AddTransition("*",             "DecoyActivated",          "*")           -- A decoy emitter started radiating
   self:AddTransition("*",             "Stop",                    "Stopped")     -- Stop FSM.
 
   ------------------------
@@ -119158,6 +119194,7 @@ do
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Stop". Stops the MANTIS and all its event handlers.
+  -- @function [parent=#MANTIS] Stop
   -- @param #MANTIS self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the MANTIS and all its event handlers.
@@ -119253,7 +119290,7 @@ do
   -- @param #string Name Name of the suppressed group
   
   --- On After "SAMUnitHit" event. A SAM Unit was hit.
-  -- @function [parent=#MANTIS] OnAfterSeadSuppressionEnd
+  -- @function [parent=#MANTIS] OnAfterSAMUnitHit
   -- @param #MANTIS self
   -- @param #string From The From State
   -- @param #string Event The Event
@@ -119261,14 +119298,32 @@ do
   -- @param Wrapper.Group#GROUP Group The GROUP of the hit UNIT object
   -- @param #string Name Name of the suppressed group
   
-  --- On After "SAMUnitLoast" event. A SAM Unit was lost.
-  -- @function [parent=#MANTIS] OnAfterSeadSuppressionEnd
+  --- On After "SAMUnitLost" event. A SAM Unit was lost.
+  -- @function [parent=#MANTIS] OnAfterSAMUnitLost
   -- @param #MANTIS self
   -- @param #string From The From State
   -- @param #string Event The Event
   -- @param #string To The To State
   -- @param Wrapper.Group#GROUP Group The GROUP of the lost UNIT object
   -- @param #string Name Name of the suppressed group
+
+  --- On After "SAMShootAndScoot" event. A SAM site went dark and relocates after its shot, see #MANTIS.SetSAMShootAndScoot.
+  -- @function [parent=#MANTIS] OnAfterSAMShootAndScoot
+  -- @param #MANTIS self
+  -- @param #string From The From State
+  -- @param #string Event The Event
+  -- @param #string To The To State
+  -- @param Wrapper.Group#GROUP Group The relocating GROUP object
+  -- @param #string Name Name of the relocating group
+
+  --- On After "DecoyActivated" event. A decoy emitter started radiating, see #MANTIS.AddDecoyGroup.
+  -- @function [parent=#MANTIS] OnAfterDecoyActivated
+  -- @param #MANTIS self
+  -- @param #string From The From State
+  -- @param #string Event The Event
+  -- @param #string To The To State
+  -- @param Wrapper.Group#GROUP Group The decoy GROUP object
+  -- @param #string Name Name of the decoy group
   
   return self
  end
@@ -119679,7 +119734,10 @@ do
     end
     self.engagerange = range
     self:_RefreshSAMTable()
-    self.mysead.EngagementRange = range
+    -- Fix: self.mysead was indexed unconditionally and raised an error before Start (SEAD is created in SetSAMStartState). Now only set when SEAD exists.
+    if self.mysead then
+      self.mysead.EngagementRange = range
+    end
     return self
   end
 
@@ -119841,6 +119899,8 @@ do
           return false
         end
       end
+      -- Fix: an HQ group that could not be found fell through to "return self", which is truthy, so a missing HQ counted as alive in _CalcAdvState. Now false.
+      return false
     end
     return self
   end
@@ -119877,15 +119937,31 @@ do
     return self
   end
   
-  --- [Internal] Check if any EWR or AWACS is still alive
+  --- [Internal] Check if any EWR or AWACS is still alive.
+  -- Only groups matching the EWR prefixes (or NAVYGROUPs added with Role "EWR") count; the detection set
+  -- also contains the SAM groups, which are dark while GREEN and therefore no EWR replacement.
   -- @param #MANTIS self
   -- @return #boolean outcome
     function MANTIS:_CheckAnyEWRAlive()
       self:T(self.lid .. "_CheckAnyEWRAlive")
-    
+
+      -- Fix: every alive group of EWR_Group counted, but that set also holds the SAM prefixes, so this was true as long as any SAM lived and the
+      -- "switch on a random SR/TR if no EWR is left" fallback in onbeforeStatus never fired. Now only EWR-prefix groups and EWR-role NAVYGROUPs count.
       for _, group in pairs(self.EWR_Group:GetSet()) do
         if group and group:IsAlive() then
-          return true
+          local name = group:GetName()
+          local isewr = self._navyRoles and self._navyRoles[name] == "EWR" or false
+          if not isewr then
+            for _,prefix in pairs(self.EWR_Templates_Prefix or {}) do
+              if string.find(name,prefix,1,true) then
+                isewr = true
+                break
+              end
+            end
+          end
+          if isewr then
+            return true
+          end
         end
       end
       if self.AWACS_Prefix then
@@ -120075,10 +120151,12 @@ do
   -- @param #table contactSnapshot Contact facts captured once for the current check.
   -- @param #number closeRadius (Optional) Radius requiring a qualifying close threat.
   -- @param #table zoneResults (Optional) Coordinate-zone results shared only within the current check.
+  -- @param #boolean nearest (Optional) Scan all contacts and also return the distance of the nearest qualifying one.
   -- @return #boolean True if in any zone, else false
   -- @return #number Distance Target distance in meters or zero when no object is in zone
   -- @return #boolean CloseThreat True if a qualifying target is within closeRadius; nil when no close check is requested or no target qualifies.
-  function MANTIS:_CheckObjectInZone(dectset, samcoordinate, radius, height, dlink, contactSnapshot, closeRadius, zoneResults)
+  -- @return #number NearestDistance (Only with nearest) Distance of the nearest qualifying target in meters.
+  function MANTIS:_CheckObjectInZone(dectset, samcoordinate, radius, height, dlink, contactSnapshot, closeRadius, zoneResults, nearest)
     self:T(self.lid.."_CheckObjectInZone")
     -- check if non of the coordinate is in the given defense zone
     local rad = radius or self.checkradius
@@ -120092,6 +120170,7 @@ do
       self.friendlyset = SET_GROUP:New():FilterCoalitions(self.Coalition):FilterCategories({"plane","helicopter"}):FilterFunction(function(grp) if grp and grp:InAir() then return true else return false end end):FilterStart()
     end
     local detectedDistance = nil
+    local nearestDistance = nil
     local nofriendlies
     for _,_coord in pairs (set) do
       local coord = _coord  -- get current coord to check
@@ -120159,17 +120238,28 @@ do
       end
       -- end output to cross-check
       if targetdistance <= rad and zonecheck == true and nofriendlies == true then
-        if not closeRadius then
-          return true, targetdistance
-        end
-        -- Keep the original distance for SHORAD; a later contact may qualify for the close-threat allowance.
-        detectedDistance = detectedDistance or targetdistance
-        if targetdistance <= closeRadius then
-          return true, detectedDistance, true
+        if nearest then
+          -- Fix: early return on the first qualifying contact; with Nearest the whole set is scanned so _CheckLoop can rank SAMs by their closest threat.
+          detectedDistance = detectedDistance or targetdistance
+          if not nearestDistance or targetdistance < nearestDistance then nearestDistance = targetdistance end
+        else
+          if not closeRadius then
+            return true, targetdistance
+          end
+          -- Keep the original distance for SHORAD; a later contact may qualify for the close-threat allowance.
+          detectedDistance = detectedDistance or targetdistance
+          if targetdistance <= closeRadius then
+            return true, detectedDistance, true
+          end
         end
       end
     end
     if detectedDistance then
+      if nearest then
+        local close = nil
+        if closeRadius then close = nearestDistance <= closeRadius end
+        return true, detectedDistance, close, nearestDistance
+      end
       return true, detectedDistance, false
     end
     return false, 0
@@ -120343,7 +120433,8 @@ do
         radiusscale = self.radiusscale[type]
         range = _entry.Range * 1000 * radiusscale -- max firing range used as switch-on
         height = _entry.Height * 1000 -- max firing height
-        blind = _entry.Blindspot * 100 -- blind spot range
+        -- Fix: Blindspot (km) was multiplied by 100, the group-name and naval paths used the raw value; _CheckLoop compares it with distances in meters. Now km -> m everywhere.
+        blind = _entry.Blindspot * 1000 -- blind spot range in meters
         ARMCapacity = _entry.ARMCapacity
         self:T(string.format("Match: %s - %s",string.lower(_entry.Radar),type))
         -- Stash the jammer curve by DESIGNATION (table key), so groups named
@@ -120416,7 +120507,7 @@ do
           local radiusscale = self.radiusscale[type] or 1
           range = entry.Range * 1000 * radiusscale
           height = entry.Height * 1000
-          blind = entry.Blindspot
+          blind = entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
           ARMCapacity = entry.ARMCapacity or 0
           self._samJammerParams[grpname] = self.JammerSAMParamsNaval[entry.Radar]
           self:T(string.format("Naval match: %s -> %s (range %sm)", typename, tostring(type), tostring(range)))
@@ -120452,7 +120543,7 @@ do
             local radiusscale = self.radiusscale[type] or 1
             local range = entry.Range * 1000 * radiusscale
             local height = entry.Height * 1000
-            local blind = entry.Blindspot
+            local blind = entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
             local coord = _unit:GetCoordinate()
             local record = {unitname, coord, range, height, blind, type, nil, grpname}
             table.insert( SAM_Tbl, record )
@@ -120663,20 +120754,29 @@ do
       CHMod = true
     end
     --if self.automode then
+      -- Fix: the first key found by pairs() won, so "SA-2" could match "SA-20A"/"SA-20B" groups and "SA-10" could match "SA-10B" groups,
+      -- depending on table order. Now the longest matching key wins, and a key ending in a digit must not be followed by another digit.
+      local bestidx, bestentry = nil, nil
       for idx,entry in pairs(self.SamData) do
         self:T2("ID = " .. idx)
-        if string.find(grpname,idx,1,true) then
-          local _entry = entry -- #MANTIS.SamData
+        local s, e = string.find(grpname,idx,1,true)
+        if s and (not bestidx or #idx > #bestidx) then
+          local nextchar = string.sub(grpname,e+1,e+1)
+          if not (string.match(idx,"%d$") and string.match(nextchar,"%d")) then
+            bestidx, bestentry = idx, entry
+          end
+        end
+      end
+      if bestentry then
+          local _entry = bestentry -- #MANTIS.SamData
           type = _entry.Type
           radiusscale = self.radiusscale[type]
           range = _entry.Range * 1000 * radiusscale -- max firing range
           height = _entry.Height * 1000 -- max firing height        
-          blind = _entry.Blindspot 
+          blind = _entry.Blindspot * 1000 -- Fix: raw km value was used as meters; now converted to meters
           ARMCapacity = _entry.ARMCapacity or 0
           self:T("Matching Groupname = " .. grpname .. " Range= " .. range)
           found = true
-          break
-        end
       end
     --end
     --- Secondary - AAA or Point Defense
@@ -120730,11 +120830,12 @@ do
         end
       else
         -- Raw DCS spawns may have no registered MOOSE template.
-        for _,unit in pairs(Units or group:GetUnits()) do
+        for _,unit in pairs(Units or group:GetUnits() or {}) do
           local name = unit:GetName()
           local DCSUnit = unit:GetDCSObject() -- DCS#Unit
           if ammo.units then ammo.units[name] = DCSUnit end
-          if DCSUnit:getDesc().attributes["SAM TR"] then ammo.trUnits[name] = true end
+          -- Fix: DCSUnit:getDesc() was called without a check and raised an error for a unit that no longer exists. Now skipped.
+          if DCSUnit and DCSUnit:getDesc().attributes["SAM TR"] then ammo.trUnits[name] = true end
         end
       end
     end
@@ -120830,7 +120931,8 @@ do
      --cycle through groups and set alarm state etc
      for _i,_group in pairs (SAM_Grps) do
       local isground = _group:IsGround()
-      if (isground or _group:IsShip()) and _group:IsAlive() then
+      -- Fix: new. Decoy emitters (AddDecoyGroup) are switched by _UpdateDecoys, never managed as SAM.
+      if (isground or _group:IsShip()) and _group:IsAlive() and not self._decoys[_group:GetName()] then
         local group = _group -- Wrapper.Group#GROUP
         -- DONE: add emissions on/off
         if (not isground) and self.NavalPerUnit then
@@ -120935,7 +121037,8 @@ do
         local DCSGroup = group:GetDCSObject() -- DCS#Group
         local category = DCSGroup and DCSGroup:getCategory()
         local isground = category == Group.Category.GROUND
-        if DCSGroup and (isground or category == Group.Category.SHIP) and group:IsAlive(DCSGroup) then
+        -- Fix: new. Decoy emitters (AddDecoyGroup) are switched by _UpdateDecoys, never managed as SAM.
+        if DCSGroup and (isground or category == Group.Category.SHIP) and group:IsAlive(DCSGroup) and not self._decoys[group:GetName()] then
           local DCSUnits = DCSGroup:getUnits() or {}
           local grpname = group:GetName()
           local grpcoord = group:GetCoord(DCSGroup,DCSUnits)
@@ -120974,8 +121077,12 @@ do
               end
             else
               self.ShoradGroupSet:Add(grpname,group)
+              -- Fix: self.Shorad was indexed without a check and raised an error when the table was refreshed before Start (e.g. AddNavyGroup,
+              -- SetNewSAMRangeWhileRunning). Ground POINT groups were also dropped from SEAD here, while SetSAMStartState adds them when autoshorad is off.
               if self.autoshorad then
-                self.Shorad.Groupset = self.ShoradGroupSet
+                if self.Shorad then self.Shorad.Groupset = self.ShoradGroupSet end
+              else
+                table.insert( SEAD_Grps, grpname )
               end
             end
           end
@@ -121004,10 +121111,11 @@ do
     local Shorad = Shorad or nil
     local ShoradTime = Shoradtime or 600
     local ShoradLink = true
-    if Shorad:IsInstanceOf("SHORAD") then
+    -- Fix: stored the raw Shoradtime argument, so omitting it set self.ShoradTime to nil and the hit handler failed on "timer.getTime()-lasthit > self.ShoradTime"; a nil Shorad raised an error. Now uses the 600s default and checks Shorad.
+    if Shorad and Shorad.IsInstanceOf and Shorad:IsInstanceOf("SHORAD") then
       self.ShoradLink = ShoradLink
       self.Shorad = Shorad --#SHORAD
-      self.ShoradTime = Shoradtime -- #number
+      self.ShoradTime = ShoradTime -- #number
     end
     return self
   end
@@ -121045,6 +121153,294 @@ do
 -- MANTIS main functions
 -----------------------------------------------------------------------
 
+--- Configure layered ARM defense. Default: ENABLED, 5km.
+-- When SEAD reports an ARM inbound against a SAM site, the ARMCapacity of alive, armed, not suppressed, not jammed ground SAM groups
+-- within the radius (point defense like SA-15, Pantsir, Tor, NASAMS) is added to the site's own capacity, and these escorts are woken
+-- for the ARM's flight time. A protected site therefore stays up until more ARMs are inbound than the whole layer can engage,
+-- while an unprotected site goes dark as before.
+-- @param #MANTIS self
+-- @param #boolean onoff Enable (true) or disable (false).
+-- @param #number radius (Optional) Escort radius in meters around the attacked site, defaults to 5000.
+-- @return #MANTIS self
+function MANTIS:SetARMLayeredDefense(onoff, radius)
+  self.ARMLayered = onoff and true or false
+  if radius then self.ARMLayerRadius = radius end
+  return self
+end
+
+--- [Internal] Find ARM-capable escorts of a SAM site.
+-- @param #MANTIS self
+-- @param #string targetName Name of the attacked SAM group.
+-- @param Wrapper.Group#GROUP targetGroup The attacked SAM group.
+-- @return #number capacity Summed ARMCapacity of the escorts.
+-- @return #table protectors Names of the escort groups.
+function MANTIS:_GetARMProtectors(targetName, targetGroup)
+  local capacity, protectors = 0, {}
+  local tcoord = targetGroup and targetGroup:IsAlive() and targetGroup:GetCoordinate()
+  if not tcoord then return capacity, protectors end
+  local radius = self.ARMLayerRadius or 5000
+  for _,rec in pairs(self.SAM_Table or {}) do
+    local name = rec[1]
+    local cap = rec[7]
+    -- ground groups only: per-unit naval records (rec[8]) and legacy naval groups have their own missile defense
+    if name ~= targetName and cap and cap > 0 and not rec[8] and not (self._navalSAMs and self._navalSAMs[name]) then
+      local jammed = self._jammerEnabled and self._jammedSAMs and self._jammedSAMs[name]
+      if not (self.SuppressedGroups[name] or jammed or self:_IsScooting(name)) and rec[2] and rec[2]:Get2DDistance(tcoord) <= radius then
+        local grp = GROUP:FindByName(name)
+        if grp and grp:IsAlive() then
+          local ammo = grp:GetProperty("MANTIS_AMMO") -- #table
+          if not (ammo and (ammo.trLost or ammo.empty)) then
+            capacity = capacity + cap
+            protectors[#protectors+1] = name
+          end
+        end
+      end
+    end
+  end
+  return capacity, protectors
+end
+
+--- [Internal] Wake ARM escorts and hold them active until the ARMs are gone.
+-- SHORAD-managed escorts are woken through SHORAD, all others are switched RED and held by _CheckLoop.
+-- @param #MANTIS self
+-- @param #string targetName Name of the attacked SAM group.
+-- @param #table protectors Names of the escort groups.
+-- @param #number untiltime Mission time until which the escorts stay active.
+-- @return #MANTIS self
+function MANTIS:_WakeARMProtectors(targetName, protectors, untiltime)
+  self._armDefenseUntil = self._armDefenseUntil or {}
+  local shoradwake = false
+  for _,name in ipairs(protectors) do
+    local shoradmanaged = self.ShoradLink and self.Shorad and self.Shorad.Groupset and self.Shorad.Groupset.Set and self.Shorad.Groupset.Set[name]
+    if shoradmanaged then
+      shoradwake = true
+    else
+      if (self._armDefenseUntil[name] or 0) < untiltime then self._armDefenseUntil[name] = untiltime end
+      local grp = GROUP:FindByName(name)
+      if grp and grp:IsAlive() and self.SamStateTracker[name] ~= "RED" then
+        self:_SwitchSAMGroup(grp, true)
+        self.SamStateTracker[name] = "RED"
+        self:__RedState(1,grp)
+      end
+    end
+  end
+  if shoradwake then
+    local ontime = math.max(self.ShoradTime or 600, untiltime - timer.getTime())
+    self.Shorad:WakeUpShorad(targetName, self.ARMLayerRadius or 5000, ontime, nil, true)
+    self:__ShoradActivated(1, targetName, self.ARMLayerRadius or 5000, ontime)
+  end
+  return self
+end
+
+--- [Internal] Is an ARM escort hold keeping this group active? Expired holds are dropped.
+-- @param #MANTIS self
+-- @param #string name Group name.
+-- @return #boolean active
+function MANTIS:_ARMDefenseActive(name)
+  local untiltime = self._armDefenseUntil and self._armDefenseUntil[name]
+  if not untiltime then return false end
+  if untiltime > timer.getTime() then return true end
+  self._armDefenseUntil[name] = nil
+  return false
+end
+
+--- Configure shoot and scoot for mobile SAM sites. Default: DISABLED.
+-- After a site fires a missile it keeps guiding for SAMScootDelay seconds (every new shot restarts this timer), then goes dark and
+-- drives to a random point within the radius. While moving (hold time) MANTIS does not switch it on. This mirrors the SA-6/SA-11
+-- tactics of firing and relocating before the SEAD package can fix the position. Only ground groups of the given types move;
+-- systems that cannot drive in DCS simply stay where they are (but are still held dark for the hold time).
+-- @param #MANTIS self
+-- @param #boolean onoff Enable (true) or disable (false).
+-- @param #number delay (Optional) Seconds after the last own shot before the site moves, defaults to 90. Keep it above the missile flight time of semi-active systems.
+-- @param #number radius (Optional) Relocation radius in meters, defaults to 1500.
+-- @param #number hold (Optional) Seconds the site stays dark and unmanaged while moving, defaults to 300.
+-- @param #number speed (Optional) Speed in km/h, defaults to 30.
+-- @param #table types (Optional) Table of #MANTIS.SamType values that scoot, defaults to `{MANTIS.SamType.MEDIUM, MANTIS.SamType.SHORT}`.
+-- @return #MANTIS self
+function MANTIS:SetSAMShootAndScoot(onoff, delay, radius, hold, speed, types)
+  self.SAMScoot = onoff and true or false
+  if delay then self.SAMScootDelay = delay end
+  if radius then self.SAMScootRadius = radius end
+  if hold then self.SAMScootHold = hold end
+  if speed then self.SAMScootSpeed = speed end
+  if type(types) == "table" then
+    self.SAMScootTypes = {}
+    for _,samtype in pairs(types) do self.SAMScootTypes[samtype] = true end
+  end
+  return self
+end
+
+--- [Internal] Is a SAM site currently relocating after its shot? Expired entries are dropped.
+-- @param #MANTIS self
+-- @param #string name Group name.
+-- @return #boolean scooting
+function MANTIS:_IsScooting(name)
+  local untiltime = self._scootUntil and self._scootUntil[name]
+  if not untiltime then return false end
+  if untiltime > timer.getTime() then return true end
+  self._scootUntil[name] = nil
+  return false
+end
+
+--- [Internal] Shot event: plan the relocation of a mobile SAM site that fired a missile.
+-- @param #MANTIS self
+-- @param Core.Event#EVENTDATA EventData
+-- @return #MANTIS self
+function MANTIS:_SAMScootShot(EventData)
+  if not self.SAMScoot then return self end
+  local grpname = EventData.IniGroupName
+  if not grpname or EventData.IniCoalition ~= self.coalition then return self end
+  if self._navalSAMs and self._navalSAMs[grpname] then return self end
+  local grp = EventData.IniGroup -- Wrapper.Group#GROUP
+  if not (grp and grp:IsGround()) then return self end
+  local weapon = EventData.Weapon
+  local desc = weapon and weapon:getDesc()
+  if not (desc and desc.category == Weapon.Category.MISSILE) then return self end
+  local samtype = nil
+  for _,rec in pairs(self.SAM_Table or {}) do
+    if rec[1] == grpname then
+      samtype = rec[6]
+      break
+    end
+  end
+  if not (samtype and self.SAMScootTypes[samtype]) then return self end
+  self._scootPending[grpname] = timer.getTime() + self.SAMScootDelay
+  -- every shot schedules a check; earlier checks see the postponed time and do nothing
+  self:ScheduleOnce(self.SAMScootDelay + 1, MANTIS._SAMScootMove, self, grpname)
+  return self
+end
+
+--- [Internal] Move a SAM site after its shot: emissions off, relocate, hold it unmanaged while moving.
+-- @param #MANTIS self
+-- @param #string name Group name.
+-- @return #MANTIS self
+function MANTIS:_SAMScootMove(name)
+  local due = self._scootPending[name]
+  if not due or due > timer.getTime() + 0.5 then return self end -- a later shot postponed the move
+  self._scootPending[name] = nil
+  if self:Is("Stopped") then return self end
+  local grp = GROUP:FindByName(name)
+  if not (grp and grp:IsAlive()) then return self end
+  if self.SuppressedGroups[name] then return self end -- SEAD suppression already darkens and moves it
+  self._scootUntil[name] = timer.getTime() + self.SAMScootHold
+  self:_SwitchSAMGroup(grp, false)
+  if self.SamStateTracker[name] ~= "GREEN" then
+    self.SamStateTracker[name] = "GREEN"
+    self:__GreenState(1,grp)
+  end
+  grp:RelocateGroundRandomInRadius(self.SAMScootSpeed, self.SAMScootRadius, false, false, nil, true)
+  self:__SAMShootAndScoot(1, grp, name)
+  self:T(self.lid..string.format("Shoot and scoot: %s relocating for %ds",name,self.SAMScootHold))
+  return self
+end
+
+--- [Internal] Shot event dispatcher: MOOSE keeps one handler per event and object.
+-- @param #MANTIS self
+-- @param Core.Event#EVENTDATA EventData
+-- @return #MANTIS self
+function MANTIS:_OnShot(EventData)
+  self:_SAMScootShot(EventData)
+  return self:_NavalMissileShot(EventData)
+end
+
+--- Add a decoy emitter. A decoy is a ground group with a radar (e.g. an old P-19 or a spare search radar) that is NOT managed as SAM.
+-- It stays dark while nothing happens and radiates while any SAM site within the radius is active or SEAD-suppressed,
+-- and for DecoyHold seconds after ARMs were launched at such a site or it was suppressed. So when the real site goes dark,
+-- the decoy keeps radiating and draws the follow-up ARMs. Use AlwaysOn for a permanent emitter.
+-- A decoy group is removed from the SAM set if it matches the SAM prefixes.
+-- @param #MANTIS self
+-- @param Wrapper.Group#GROUP Group The decoy GROUP object or its name.
+-- @param #number Radius (Optional) Radius in meters around the decoy in which it supports SAM sites, defaults to 10000.
+-- @param #boolean AlwaysOn (Optional) If true, the decoy radiates permanently.
+-- @return #MANTIS self
+function MANTIS:AddDecoyGroup(Group, Radius, AlwaysOn)
+  local grp = Group
+  if type(Group) == "string" then grp = GROUP:FindByName(Group) end
+  if not (grp and grp.GetName) then
+    self:E(self.lid.."AddDecoyGroup: group "..tostring(Group).." not found!")
+    return self
+  end
+  local name = grp:GetName()
+  self._decoys[name] = { radius = Radius or 10000, alwayson = AlwaysOn and true or false }
+  if self.SAM_Group.Set[name] then
+    self.SAM_Group:Remove(name, true)
+  end
+  return self
+end
+
+--- Set how long a decoy keeps radiating after its protected site went dark or was attacked by ARMs. Default 300 seconds.
+-- @param #MANTIS self
+-- @param #number seconds Hold time in seconds.
+-- @return #MANTIS self
+function MANTIS:SetDecoyHold(seconds)
+  self.DecoyHold = math.max(0, seconds or 300)
+  return self
+end
+
+--- [Internal] A SAM site was attacked by ARMs or suppressed: keep the decoys around it radiating.
+-- @param #MANTIS self
+-- @param #string samname Name of the SAM group.
+-- @return #MANTIS self
+function MANTIS:_DecoyAlert(samname)
+  if not next(self._decoys) then return self end
+  local sgrp = GROUP:FindByName(samname)
+  local scoord = sgrp and sgrp:IsAlive() and sgrp:GetCoordinate()
+  if not scoord then return self end
+  local untiltime = timer.getTime() + (self.DecoyHold or 300)
+  local any = false
+  for name,decoy in pairs(self._decoys) do
+    local grp = GROUP:FindByName(name)
+    local c = grp and grp:IsAlive() and grp:GetCoordinate()
+    if c and c:Get2DDistance(scoord) <= decoy.radius then
+      if (self._decoyUntil[name] or 0) < untiltime then self._decoyUntil[name] = untiltime end
+      any = true
+    end
+  end
+  if any then self:_UpdateDecoys() end
+  return self
+end
+
+--- [Internal] Switch the decoys on or off according to the SAM states around them.
+-- @param #MANTIS self
+-- @return #MANTIS self
+function MANTIS:_UpdateDecoys()
+  if not next(self._decoys) then return self end
+  local now = timer.getTime()
+  for name,decoy in pairs(self._decoys) do
+    local grp = GROUP:FindByName(name)
+    if grp and grp:IsAlive() then
+      local on = decoy.alwayson
+      if not on and (self._decoyUntil[name] or 0) > now then on = true end
+      if not on then
+        local dcoord = grp:GetCoordinate()
+        if dcoord then
+          for _,rec in pairs(self.SAM_Table or {}) do
+            local sname = rec[1]
+            if (self.SamStateTracker[sname] == "RED" or self.SuppressedGroups[sname]) and rec[2] and rec[2]:Get2DDistance(dcoord) <= decoy.radius then
+              on = true
+              break
+            end
+          end
+        end
+      end
+      local state = on and "RED" or "GREEN"
+      if decoy.state ~= state then
+        decoy.state = state
+        -- decoys switch by emission (alarm state RED keeps the radar ready), independent of UseEmOnOff
+        if on then
+          grp:OptionAlarmStateRed()
+          grp:EnableEmission(true)
+          self:__DecoyActivated(1, grp, name)
+        else
+          grp:EnableEmission(false)
+        end
+        self:T(self.lid..string.format("Decoy %s -> %s",name,state))
+      end
+    end
+  end
+  return self
+end
+
 --- [Internal] Check if a system can and should defend for HARMs itself
 -- @param #MANTIS self
 -- @param Wrapper.Group#GROUP targetGroup
@@ -121080,7 +121476,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   ----------------------------------------------------------------
   -- LOOK UP ARM CAPACITY FOR THIS SAM
   ----------------------------------------------------------------
-  local armcap = targetGroup:GetProperty("ARMCapacity")
+  -- Fix: targetGroup was indexed before the nil check of the decision gate below. Now guarded.
+  local armcap = targetGroup and targetGroup:GetProperty("ARMCapacity")
   
   if not armcap then
     for _, sam in pairs(self.SAM_Table or {}) do
@@ -121104,17 +121501,47 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   local now = timer.getTime()
   local last = self.LastThreatEval[targetName] or 0
   
+  -- Fix: InboundARMs[targetName] was a counter that was only reset at SeadSuppressionEnd, so denied ARMs (shot down, missed) added up over
+  -- the whole mission and single ARMs hours apart eventually reached ARMCapacity. Now it holds one expiry time per ARM (now + tti + 30s,
+  -- 300s without tti); only ARMs that can still be in the air count as inbound.
+  local arms = self.InboundARMs[targetName] or {}
+  self.InboundARMs[targetName] = arms
+  for i = #arms, 1, -1 do
+    if arms[i] <= now then table.remove(arms, i) end
+  end
+
   if (now - last) >= THREAT_WINDOW then
-    self.InboundARMs[targetName] = (self.InboundARMs[targetName] or 0) + 1
+    local flighttime = (type(tti) == "number" and tti > 0) and (tti + 30) or 300
+    table.insert(arms, now + flighttime)
     self.LastThreatEval[targetName] = now
-    self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f",now - last))
+    self:_DecoyAlert(targetName) -- Fix: new. ARMs inbound: decoys around the site light up for the follow-up shots.
+    self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f | counted for %ds",now - last, flighttime))
   else
     self:T(string.format("MANTIS:SeadAllowSuppression duplicate evaluation ignored | Δt=%.3f",now - last))
   end
 
-  local inbound = self.InboundARMs[targetName] or 0
+  local inbound = #arms
 
   self:T(string.format("MANTIS:SeadAllowSuppression THREAT COUNT | target=%s | inboundThreats=%d",tostring(targetName),inbound))
+
+  ----------------------------------------------------------------
+  -- LAYERED ARM DEFENSE
+  ----------------------------------------------------------------
+  -- Fix: only the target's own ARMCapacity counted. Now ARM-capable neighbors within ARMLayerRadius (e.g. SA-15/Pantsir next to an SA-10)
+  -- add their capacity and are woken for the ARM's flight time, so a protected site stays up and lets its escorts engage the ARMs.
+  if self.ARMLayered then
+    local layercap, protectors = self:_GetARMProtectors(targetName, targetGroup)
+    if layercap > 0 then
+      local untiltime = now
+      for _,t in ipairs(arms) do
+        if t > untiltime then untiltime = t end
+      end
+      self:_WakeARMProtectors(targetName, protectors, untiltime)
+      self:T(string.format("MANTIS:SeadAllowSuppression LAYERED | target=%s | own cap=%s | escort cap=%d | escorts=%d",
+        tostring(targetName), tostring(armcap or 0), layercap, #protectors))
+      armcap = (armcap or 0) + layercap
+    end
+  end
 
   ----------------------------------------------------------------
   -- DECISION GATE
@@ -121166,6 +121593,10 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
     local instatusgreen = 0
     local activeshorads = 0
     local SEADactive = 0
+    -- Fix: SAMs were switched on in pairs() order until the limit was reached, so an arbitrary site went active, e.g. one at the edge of its
+    -- envelope while the site right under the target stayed dark. Now pass 1 evaluates every site, pass 2 switches them ordered by
+    -- nearest threat distance / engagement radius, so the limit picks the sites with the best firing position.
+    local candidates = {}
     for _,_data in pairs (samset) do
       local samcoordinate = _data[2]
       local name = _data[1]
@@ -121193,9 +121624,10 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
         samalive = DCSGroup and samgroup:IsAlive(DCSGroup) or false
       end
       local ammo = samalive and samgroup:GetProperty("MANTIS_AMMO") -- #table
-      local IsInZone, Distance, CloseThreat = false, 0, false
+      local IsInZone, Distance, CloseThreat, Nearest = false, 0, false, nil
       if samalive and not (ammo and (ammo.trLost or ammo.canSleep and ammo.empty)) then
-        IsInZone, Distance, CloseThreat = self:_CheckObjectInZone(detset, samcoordinate, radius, height, dlink, contactSnapshot, not shortsam and limit > 0 and switchedon >= limit and radius * 0.5 or nil, zoneResults)
+        -- Fix: the close-threat radius was only requested once the limit was reached (order dependent); now always for limited non-short SAMs, evaluated in pass 2.
+        IsInZone, Distance, CloseThreat, Nearest = self:_CheckObjectInZone(detset, samcoordinate, radius, height, dlink, contactSnapshot, not shortsam and limit > 0 and radius * 0.5 or nil, zoneResults, true)
       end
       -- Naval surface wake-up: quiet ships activate when enemy surface combatants
       -- close within the trigger radius. Jamming has precedence and holds them down.
@@ -121220,12 +121652,39 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
         Distance = radius -- keep distance-based proximity behaviors inert
         CloseThreat = true -- an inbound weapon is not subject to the active-SAM limit
       end
-      local suppressed = self.SuppressedGroups[name] or (navalparent and self.SuppressedGroups[navalparent]) or false
+      -- Fix: new. An ARM escort woken by layered ARM defense (see SetARMLayeredDefense) stays active while the ARMs fly, even without an aircraft in its envelope.
+      if samalive and (not IsInZone) and (not navalparent)
+        and not (self._jammerEnabled and self._jammedSAMs and self._jammedSAMs[name])
+        and self:_ARMDefenseActive(name) then
+        IsInZone = true
+        Distance = math.huge -- no aircraft close: keep smoke and SHORAD link inert
+        CloseThreat = true -- an inbound weapon is not subject to the active-SAM limit
+      end
+      -- Fix: a site relocating after its shot (shoot and scoot, see SetSAMShootAndScoot) is now left alone like a SEAD-suppressed one.
+      local suppressed = self.SuppressedGroups[name] or (navalparent and self.SuppressedGroups[navalparent]) or self:_IsScooting(name) or false
       local activeshorad = false
       if self.Shorad and self.Shorad.ActiveGroups and self.Shorad.ActiveGroups[name] then
        activeshorad = true
       end
       if samgroup and samgroup:GetProperty("SHORAD_ACTIVE") == true and activeshorad == false then activeshorad = true end
+      local rank = math.huge
+      if IsInZone then
+        rank = (Nearest or Distance or 0) / math.max(radius or 1, 1)
+      end
+      candidates[#candidates+1] = {
+        name = name, navalparent = navalparent, samgroup = samgroup, samalive = samalive, DCSGroup = DCSGroup,
+        IsInZone = IsInZone, Distance = Distance, CloseThreat = CloseThreat, shortsam = shortsam,
+        suppressed = suppressed, activeshorad = activeshorad, triggered = triggered, blind = blind, rank = rank,
+      }
+    end -- pass 1
+    table.sort(candidates, function(a, b)
+      if a.rank ~= b.rank then return a.rank < b.rank end
+      return a.name < b.name
+    end)
+    for _,c in ipairs(candidates) do
+      local name, navalparent, samgroup, samalive, DCSGroup = c.name, c.navalparent, c.samgroup, c.samalive, c.DCSGroup
+      local IsInZone, Distance, CloseThreat, shortsam = c.IsInZone, c.Distance, c.CloseThreat, c.shortsam
+      local suppressed, activeshorad, triggered, blind = c.suppressed, c.activeshorad, c.triggered, c.blind
       -- Close long-range threats may exceed the active limit.
       local canSwitch = switchedon < limit or CloseThreat
       if IsInZone and (shortsam or canSwitch) and (not suppressed) and (not activeshorad) then --check any target in zone and not currently managed by SEAD
@@ -121288,8 +121747,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
             if self.verbose then self:I(self.lid..text) end
           end
         end --end alive
-      end --end check     
-    end --for loop
+      end --end check
+    end --for loop (pass 2)
     --[[
     if self.debug or self.verbose or self.logsamstatus then
       for _,_status in pairs(self.SamStateTracker) do
@@ -121533,7 +121992,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
     self:HandleEvent(EVENTS.Hit,self._EventHandler)
     self:HandleEvent(EVENTS.UnitLost,self._EventHandler)
     -- Naval missile defense: watch enemy missile launches and wake ships by time-to-impact
-    self:HandleEvent(EVENTS.Shot,self._NavalMissileShot)
+    -- Fix: Shot went to _NavalMissileShot only; _OnShot also feeds shoot and scoot (MOOSE keeps one handler per event and object).
+    self:HandleEvent(EVENTS.Shot,self._OnShot)
     self._navalMissileSched = SCHEDULER:New(self,self._NavalMissileTick,{},2,self.NavalMissileStep or 1)
 
     self:__Status(-math.random(1,10))
@@ -121548,6 +122008,11 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   -- @return #MANTIS self
   function MANTIS:onbeforeStatus(From, Event, To)
     self:T({From, Event, To})
+    -- Fix: the Status loop kept running after Stop. It switched SAMs, and _CheckDLinkState even started a new DETECTION because the stopped INTEL_DLINK was no longer running.
+    -- Now returning false here cancels the Status event, so onafterStatus does not schedule the next one.
+    if self:Is("Stopped") then
+      return false
+    end
     -- update SAM Table evey 3 runs
     if self.checkcounter%3 == 0 then
       self:_RefreshSAMTable()
@@ -121588,6 +122053,9 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
       end
     end
     
+    -- Fix: new. Decoy emitters follow the SAM states of this cycle (see AddDecoyGroup).
+    self:_UpdateDecoys()
+
     -- relocate HQ and EWR
     if self.autorelocate then
       local relointerval = self.relointerval
@@ -121734,6 +122202,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   function MANTIS:onafterSeadSuppressionStart(From, Event, To, Group, Name, Attacker)
     self:T({From, Event, To, Name})
     self.SuppressedGroups[Name] = true
+    self:_DecoyAlert(Name) -- Fix: new. Decoys around the suppressed site keep radiating while it is dark.
     if self.ShoradLink then
       local Shorad = self.Shorad
       local radius = self.checkradius
@@ -121754,7 +122223,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   function MANTIS:onafterSeadSuppressionEnd(From, Event, To, Group, Name)
     self:T({From, Event, To, Name})
     self.SuppressedGroups[Name] = false
-    self.InboundARMs[Name] = 0
+    self.InboundARMs[Name] = nil -- Fix: was reset to 0; InboundARMs now holds a list of ARM expiry times per target, nil clears it
     local ammo = Group:GetProperty("MANTIS_AMMO") -- #table
     if ammo and (ammo.trLost or ammo.canSleep and ammo.empty) and Group:IsAlive() then
       if self.UseEmOnOff then Group:EnableEmission(false) else Group:OptionAlarmStateGreen() end
@@ -122456,7 +122925,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
 
   --- [Internal] Override: onbeforeStatus with jammer update.
   function MANTIS:onbeforeStatus(From, Event, To)
-    if self._jammerEnabled then
+    -- Fix: jammer state was updated even after Stop. Now skipped when stopped; the original handler then cancels the Status loop.
+    if self._jammerEnabled and not self:Is("Stopped") then
       self:_UpdateJammers()
       self:_ComputeJammedSAMs()
     end
@@ -122477,21 +122947,8 @@ end
 -- spawn-time option reset does not fight MANTIS.
 -- ===================================================================================================
 do
-  -- Guard MOOSE's ground relocation against ships. SEAD suppression (and any other
-  -- caller) invokes RelocateGroundRandomInRadius on suppressed SAM groups without a
-  -- category check; on a ship this clobbers the sailing route with a ground-formation
-  -- hop (and with onland=true can target a LAND point near a coast). Radar-off
-  -- evasion still applies to ships; only the ground move becomes a no-op.
-  if CONTROLLABLE and CONTROLLABLE.RelocateGroundRandomInRadius and not CONTROLLABLE._MANTISNavalRelocateGuard then
-    CONTROLLABLE._MANTISNavalRelocateGuard = true
-    local _origRelocate = CONTROLLABLE.RelocateGroundRandomInRadius
-    function CONTROLLABLE:RelocateGroundRandomInRadius( speed, radius, onroad, shortcut, formation, onland )
-      if self.IsShip and self:IsShip() then
-        return self
-      end
-      return _origRelocate( self, speed, radius, onroad, shortcut, formation, onland )
-    end
-  end
+  -- Fix: this block replaced CONTROLLABLE:RelocateGroundRandomInRadius globally with a wrapper that skipped ships. Removed:
+  -- CONTROLLABLE:RelocateGroundRandomInRadius itself now returns early for ships, so SEAD/MANTIS relocation of ship groups stays a no-op.
 
   --- [Internal] Check if any enemy surface combatant is within radius of a coordinate.
   -- Builds a live enemy-ship SET_GROUP lazily on first use.
@@ -122542,9 +122999,10 @@ do
 
   --- Enable/disable PER-UNIT classification and switching for naval groups. Default: ENABLED.
   -- Mixed-hull ship groups (e.g. a carrier escorted by destroyers) get one SAM entry PER
-  -- SHIP -- each hull with its own type, range, state and jamming curve, switched via
-  -- UNIT:EnableEmission while the group stays alarm RED (weapons hot). Disable to revert
-  -- to legacy group-level naval handling (first matched hull defines the whole group).
+  -- SHIP -- each hull with its own type, range, state and jamming curve. DCS reliably honors
+  -- only the GROUP alarm state on ships, so the per-unit states are combined into one group
+  -- alarm state per cycle (RED if any unjammed unit wants RED, see _ApplyNavalAlarmState).
+  -- Disable to revert to legacy group-level naval handling (first matched hull defines the whole group).
   -- @param #MANTIS self
   -- @param #boolean onoff Enable (true) or disable (false).
   -- @return #MANTIS self
@@ -123030,7 +123488,8 @@ do
       self.SAM_Group:AddGroup(grp)
       -- If MANTIS is already up, classify the new ship immediately; otherwise
       -- SetSAMStartState will pick it up at Start.
-      if self.SAM_Table then
+      -- Fix: checked self.SAM_Table, which New() always sets to {}, so the table was also refreshed before Start. Now only when MANTIS is not stopped.
+      if not self:Is("Stopped") then
         self:_RefreshSAMTable()
       end
     elseif role == "EWR" then
@@ -159175,7 +159634,7 @@ function CTLD:New(Coalition, Prefixes, Alias)
   -- @param #number delay Delay in seconds.
   
   --- Triggers the FSM event "Save".
-  -- @function [parent=#CTLD] Load
+  -- @function [parent=#CTLD] Save
   -- @param #CTLD self
 
   --- Triggers the FSM event "Save" after a delay.
@@ -159600,8 +160059,10 @@ function CTLD:SetSRS(Frequency,Modulation,PathToSRS,Gender,Culture,Port,Voice,Vo
   self.BCModulation = self.Modulation
   -- set up SRS 
   self.SRS=MSRS:New(self.PathToSRS,self.Frequency,self.Modulation,Backend)
-  self.SRS:SetCoalition(self.Coalition)
-  self.Label = self.MenuName or self.Name
+  -- Fix: was self.Coalition (always nil, CTLD stores the side in self.coalition), so SRS had no coalition set.
+  self.SRS:SetCoalition(self.coalition)
+  -- Fix: MenuName/Name do not exist on CTLD, so the label was nil; use the instance alias instead.
+  self.Label = self.alias or "CTLD"
   self.SRS:SetLabel(self.Label)
   self.SRS:SetGender(self.Gender)
   self.SRS:SetCulture(self.Culture)
@@ -161348,7 +161809,8 @@ end
       end
       if Cargotype == nil then
         local msg = self:_GetEntryForGroup("CANT_ONBOARD", Group)
-        msg = string.format(msg,groupType)
+        -- Fix: groupType is nil for group names without "-" (e.g. ME-placed groups), and string.format("%s", nil) raises an error in Lua 5.1; fall back to the group name.
+        msg = string.format(msg,groupType or nearestGroup:GetName())
         self:_SendMessage(msg, 10, false, Group)
         --self:_SendMessage("Can't onboard " .. groupType, 10, false, Group)
       else
@@ -161473,15 +161935,29 @@ function CTLD:_LoadTroopsQuantity(Group, Unit, Cargo, quantity)
 
   local prevSuppress = self.suppressmessages
   self.suppressmessages = true
+  local unitname = Unit:GetName()
+  local loadedCount = 0
   for i = 1, n do
-    timer.scheduleFunction(function() self:_LoadTroops(Group, Unit, Cargo) end, {}, timer.getTime() + 0.2 * i)
+    timer.scheduleFunction(function()
+      -- Fix: count successful loads by comparing the troop counter before/after each call; previously the summary always claimed n sets.
+      local before = self.Loaded_Cargo[unitname] and self.Loaded_Cargo[unitname].Troopsloaded or 0
+      self:_LoadTroops(Group, Unit, Cargo)
+      local after = self.Loaded_Cargo[unitname] and self.Loaded_Cargo[unitname].Troopsloaded or 0
+      if after > before then loadedCount = loadedCount + 1 end
+    end, {}, timer.getTime() + 0.2 * i)
   end
   timer.scheduleFunction(function()
     self.suppressmessages = prevSuppress
     local dname = Cargo:GetName()
-    local msg = self:_GetEntryForGroup("LOADED_FULL", Group)
-    msg = string.format(msg,n, dname)
-    self:_SendMessage(msg, 10, false, Group)
+    -- Fix: report the actual number of loaded sets; if nothing could be loaded say so instead of "Loaded n".
+    if loadedCount > 0 then
+      local msg = self:_GetEntryForGroup("LOADED_FULL", Group)
+      msg = string.format(msg,loadedCount, dname)
+      self:_SendMessage(msg, 10, false, Group)
+    else
+      local msg = self:_GetEntryForGroup("CRAMMED", Group)
+      self:_SendMessage(msg, 10, false, Group)
+    end
     --self:_SendMessage(string.format("Loaded %d %s.", n, dname), 10, false, Group)
   end, {}, timer.getTime() + 0.2 * n + 0.05)
   return self
@@ -161797,7 +162273,8 @@ function CTLD:_C130GetUnits(Group, Unit, Name)
           end
           local matched = false
           for _,tName in pairs(templ) do
-            if string.match(gr:GetName(),tName) then
+            -- Fix: was string.match (Lua pattern), so template names with "-" or "." matched wrongly or not at all; use a plain find.
+            if string.find(gr:GetName(),tName,1,true) then
               nearbyCount = nearbyCount + 1
               matched = true
               break
@@ -161951,12 +162428,14 @@ function CTLD:_GetCrates(Group, Unit, Cargo, number, drop, pack, quiet, suppress
     local msg = self:_GetEntryForGroup("NOT_CLOSE_ENOUGH_LOGISTICS", Group)
     self:_SendMessage(msg, 10, false, Group)
     --self:_SendMessage("You are not close enough to a logistics zone!", 10, false, Group)
-    if not self.debug then return self end
+    -- Fix: returned self (truthy) here while all other failure exits return false, so _GetAndLoad treated "not in zone" as success.
+    if not self.debug then return false end
   end
-  
+
   -- Check cargo location if available
   local location = Cargo:GetLocation()
-  if location then
+  -- Fix: the pickup location restriction applied to drop and pack as well; packing a restricted cargo type away from its pickup zone destroyed the vehicle and created no crates. Only check it for "get".
+  if location and not drop and not pack then
     local unitcoord = Unit:GetCoord() or Group:GetCoord()
     if unitcoord then
       if not location:IsCoordinateInZone(unitcoord) then
@@ -162442,7 +162921,8 @@ function CTLD:_C130RemoveUnitsNearby(_group,_unit)
             templ = {templ}
           end
           for _, tName in pairs(templ) do
-            if string.match(gr:GetName(),tName) then
+            -- Fix: was string.match (Lua pattern), so template names with "-" or "." matched wrongly or not at all; use a plain find.
+            if string.find(gr:GetName(),tName,1,true) then
               local cname = cfg.Name or "Unit"
               table.insert(removedTable, { groupName = gr:GetName(), name = cname, template = tName, coordinate = gr:GetCoordinate() })
               gr:Destroy(false)
@@ -162635,10 +163115,10 @@ end
 -- @param #CTLD self
 -- @param Wrapper.Group#GROUP Group
 -- @param Wrapper.Unit#UNIT Unit
--- @return #CTLD self
 -- @param #boolean canhoverload Optional hover eligibility from the current synchronous call.
 -- @param #CTLD.UnitTypeCapabilities capabilities Optional resolved aircraft capabilities.
 -- @param #string unitname Optional resolved unit name.
+-- @return #CTLD self
 function CTLD:_LoadCratesNearby(Group, Unit, canhoverload, capabilities, unitname)
   self:T(self.lid .. " _LoadCratesNearby")
     -- load crates into heli
@@ -162703,7 +163183,8 @@ function CTLD:_LoadCratesNearby(Group, Unit, canhoverload, capabilities, unitnam
       self:_SendMessage(msg, 10, false, Group)
       --self:_SendMessage("Sorry, no loadable crates nearby or max cargo weight reached!", 10, false, Group)
       return self
-    elseif numberonboard == cratelimit then
+    -- Fix: was "==", which let an over-full unit (e.g. after a capability change) continue; use ">=".
+    elseif numberonboard >= cratelimit then
       local msg = self:_GetEntryForGroup("FULLY_LOADED", Group)
       self:_SendMessage(msg, 10, false, Group)
       --self:_SendMessage("Sorry, we are fully loaded!", 10, false, Group)
@@ -163817,10 +164298,13 @@ function CTLD:_PackSingleGroupToCrates(Group, Unit, TargetGroup, EmitPackedEvent
     end
   end
 
-  TargetGroup:Destroy()
   self.Spawned_Cargo = self.Spawned_Cargo or {}
   local spawnedCountBefore = #self.Spawned_Cargo
   local ok = self:_GetCrates(Group, Unit, cargoEntry, nil, false, true)
+  -- Fix: the target group was destroyed before _GetCrates; if crate creation failed (e.g. CanGetCrates override) the vehicle was lost. Destroy it only after the crates exist.
+  if ok then
+    TargetGroup:Destroy()
+  end
   if not ok then
     if not SkipMenuRefresh then
       self:_RefreshLoadCratesMenu(Group, Unit)
@@ -164667,9 +165151,10 @@ function CTLD:_RefreshTroopQuantityMenus(Group, Unit, CargoObj)
 end
 
 --- (Internal) Function to refresh quantity submenus for Troops and Crates.
--- @param Wrapper.Group#GROUP Group
--- @param Wrapper.Unit#UNIT Unit
+-- If Group and Unit are given, only that group's menus are rebuilt; without arguments all CTLD units whose stock dropped below the menu quantity are refreshed.
 -- @param #CTLD self
+-- @param Wrapper.Group#GROUP _group (Optional) The player group.
+-- @param Wrapper.Unit#UNIT _unit (Optional) The player unit.
 -- @return #CTLD self
 function CTLD:_RefreshQuantityMenusForGroup(_group, _unit)
   if _group and _unit then
@@ -166094,7 +166579,8 @@ function CTLD:_UnloadSingleTroopByID(Group, Unit, chunkID, qty)
     for _, cargo in ipairs(cargoList) do
       local cT = cargo:GetType()
       if cT == CTLD_CARGO.Enum.TROOPS or cT == CTLD_CARGO.Enum.ENGINEERS then
-        troopsLoaded = troopsLoaded + 1
+        -- Fix: counted groups (+1) but Troopsloaded holds soldiers everywhere else; after a partial drop the unit could be overloaded. Add the group size.
+        troopsLoaded = troopsLoaded + (cargo:GetCratesNeeded() or 1)
       else
         cratesLoaded = cratesLoaded + 1
       end
@@ -166970,7 +167456,9 @@ function CTLD:_AddRadioBeacon(Name, Sound, Mhz, Modulation, IsShip, IsDropped)
   else
     Zone = ZONE:FindByName(Name)
     if not Zone then
-      Zone = AIRBASE:FindByName(Name):GetZone()
+      -- Fix: AIRBASE:FindByName could return nil and crash; the existing "Zone does not exist" error branch below now handles it.
+      local airbase = AIRBASE:FindByName(Name)
+      Zone = airbase and airbase:GetZone() or nil
     end
   end
   local Sound = Sound or "beacon.ogg"
@@ -167113,11 +167601,16 @@ function CTLD:IsUnitInZone(Unit,Zonetype)
       if Zonetype == CTLD.CargoZoneType.SHIP then
         self:T("Checking Type Ship: "..zonename)
         local ZoneUNIT = UNIT:FindByName(zonename)
-        if not ZoneUNIT then return false end
-        zonecoord = ZoneUNIT:GetCoord()
-        zoneradius = czone.shiplength
-        zonewidth = czone.shipwidth
-        zone = ZONE_UNIT:New( ZoneUNIT:GetName(), ZoneUNIT, zoneradius/2)
+        -- Fix: a missing/dead ship returned false for the whole check (and no distance), hiding all other ship zones; now that ship is just skipped.
+        if ZoneUNIT and ZoneUNIT:IsAlive() then
+          zonecoord = ZoneUNIT:GetCoord()
+          zoneradius = czone.shiplength
+          zonewidth = czone.shipwidth
+          zone = ZONE_UNIT:New( ZoneUNIT:GetName(), ZoneUNIT, zoneradius/2)
+        else
+          zone = nil
+          zonecoord = nil
+        end
       elseif zone then
         self:T("Checking Zone: "..zonename)
         zonecoord = zone:GetCoordinate()
@@ -167129,17 +167622,23 @@ function CTLD:IsUnitInZone(Unit,Zonetype)
         zonecoord = zone:GetCoordinate()
         zoneradius = 2000
         zonewidth = zoneradius
+      else
+        -- Fix: neither zone nor airbase found; zonecoord kept the previous zone's coordinate (stale distance) and zone:IsVec2InZone crashed on nil.
+        zonecoord = nil
       end
-      local distance = self:_GetDistance(zonecoord,unitcoord)
-      self:T("Distance Zone: "..distance)
-      self:T("Zone Active: "..tostring(active))
-      if (Zonetype == CTLD.CargoZoneType.MOVE or zone:IsVec2InZone(unitVec2)) and active == true and distance < maxdist then
-        outcome = true
-        maxdist = distance
-        zoneret = zone
-        zonenameret = zonename
-        zonewret = zonewidth
-        colorret = color
+      -- Fix: skip entries without a resolvable zone/coordinate instead of erroring.
+      if zone and zonecoord then
+        local distance = self:_GetDistance(zonecoord,unitcoord)
+        self:T("Distance Zone: "..distance)
+        self:T("Zone Active: "..tostring(active))
+        if (Zonetype == CTLD.CargoZoneType.MOVE or zone:IsVec2InZone(unitVec2)) and active == true and distance < maxdist then
+          outcome = true
+          maxdist = distance
+          zoneret = zone
+          zonenameret = zonename
+          zonewret = zonewidth
+          colorret = color
+        end
       end
     end
   end
@@ -167198,14 +167697,18 @@ function CTLD:SmokeZoneNearBy(Unit, Flare)
       else
         zone = ZONE:FindByName(zonename)
         if not zone then
-          zone = AIRBASE:FindByName(zonename):GetZone()
+          -- Fix: AIRBASE:FindByName could return nil and crash here; guard it.
+          local airbase = AIRBASE:FindByName(zonename)
+          zone = airbase and airbase:GetZone() or nil
           airbasezone = true
         end
       end
-      local zonecoord = zone:GetCoordinate()
+      -- Fix: dead ship or unknown zone crashed on zone:GetCoordinate(); skip it.
+      local zonecoord = zone and zone:GetCoordinate() or nil
       -- Avoid smoke/flares on runways
-      if (i==1 or 1==3) and airbasezone==true and zone:IsInstanceOf("ZONE_BASE") then
-        zonecoord = zone:GetRandomCoordinate(inner,outer,{land.SurfaceType.LAND})
+      -- Fix: typo "1==3" (always false) meant drop zones on airbases were never moved off the runway; also inner/outer were undefined globals (nil), pass the defaults explicitly.
+      if zonecoord and (i==1 or i==3) and airbasezone==true and zone:IsInstanceOf("ZONE_BASE") then
+        zonecoord = zone:GetRandomCoordinate(nil,nil,{land.SurfaceType.LAND})
       end
     if zonecoord then
       local active = CZone.active
@@ -167478,7 +167981,10 @@ end
     if self.hoverautoloading then
       for _,_pilot in pairs (self.CtldUnits) do
         local Unit = UNIT:FindByName(_pilot)
-        self:AutoHoverLoad(Unit)
+        -- Fix: CtldUnits can hold CA clients or units that just died; AutoHoverLoad(nil) crashed in Unit:GetName().
+        if Unit and Unit:IsAlive() then
+          self:AutoHoverLoad(Unit)
+        end
       end
     end
     return self
@@ -168484,6 +168990,8 @@ end
   -- @return #CTLD self
   function CTLD:onbeforeStatus(From, Event, To)
     self:T({From, Event, To})
+    -- Fix: Status is allowed from "*", so the 30s loop kept refreshing menus, beacons and engineers after Stop(); cancel it once stopped.
+    if self:Is("Stopped") then return false end
     self:CleanDroppedTroops()
     self:_RefreshF10Menus()
     self:CheckDroppedBeacons()
@@ -168571,8 +169079,14 @@ end
     self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
     self:UnHandleEvent(EVENTS.PlayerEnterUnit)
     self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
-    self:UnHandleEvent(EVENTS.UnitLost)  
-    self:UnHandleEvent(EVENTS.Shot) 
+    self:UnHandleEvent(EVENTS.UnitLost)
+    -- Fix: Shot was never handled, while the dynamic cargo, Land and Takeoff handlers from onafterStart stayed active after Stop; unhandle exactly what Start handles.
+    self:UnHandleEvent(EVENTS.NewDynamicCargo)
+    self:UnHandleEvent(EVENTS.DynamicCargoLoaded)
+    self:UnHandleEvent(EVENTS.DynamicCargoUnloaded)
+    self:UnHandleEvent(EVENTS.DynamicCargoRemoved)
+    self:UnHandleEvent(EVENTS.Land)
+    self:UnHandleEvent(EVENTS.Takeoff)
     return self
   end
   
@@ -168892,10 +169406,12 @@ end
     end
   
     -- Set path or default.
+    -- Fix: with lfs the passed path argument was overwritten by self.filepath; now same order as onafterLoad: argument, then self.filepath, then writedir.
+    path = path or self.filepath
     if lfs then
-      path=self.filepath or lfs.writedir()
+      path=path or lfs.writedir()
     end
-    
+
     -- Set file name.
     filename=filename or self.filename
   
@@ -168934,7 +169450,8 @@ end
         end
         for _,_name in pairs (template) do
           _name = string.gsub(_name,"-"," ")
-          if string.find(name,_name) and _cargo:GetType() ~= CTLD_CARGO.Enum.REPAIR then
+          -- Fix: plain find, template names may contain Lua pattern characters (e.g. "." "(" "%").
+          if string.find(name,_name,1,true) and _cargo:GetType() ~= CTLD_CARGO.Enum.REPAIR then
             match = true
             cargo = thiscargo
           end
@@ -168959,8 +169476,9 @@ end
           template = string.gsub(name,"#(%d+)$","")
         end
         
-        local template = string.gsub(name,"-(%d+)$","")
-        
+        -- Fix: re-declared template from the raw name, discarding the "#nnn" strip above; continue from the stripped value.
+        template = string.gsub(template,"-(%d+)$","")
+
         local match, cargo = FindCargoType(template,cgotable)
         if not match then
           match, cargo = FindCargoType(template,cgovehic)
@@ -169026,9 +169544,10 @@ end
     end
     
     _savefile(filename, data)
-     
+
     -- AutoSave
-    if self.enableLoadSave then
+    -- Fix: the autosave chain kept rescheduling itself after Stop(); end it once stopped.
+    if self.enableLoadSave and not self:Is("Stopped") then
       local interval = self.saveinterval
       local filename = self.filename
       local filepath = self.filepath
@@ -169134,7 +169653,8 @@ end
   
     -- Info message.
     local text=string.format("Loading CTLD state from file %s", filename)
-    MESSAGE:New(text,10):ToAllIf(self.Debug)
+    -- Fix: was self.Debug (nil); the debug flag is self.debug.
+    MESSAGE:New(text,10):ToAllIf(self.debug)
     self:I(self.lid..text)
     
     local file=assert(io.open(filename, "rb"))
@@ -169196,7 +169716,8 @@ end
           local injecttroops = CTLD_CARGO:New(nil,cargoname,cargotemplates,cargotype,true,true,size,nil,true,mass)      
           self:InjectTroops(dropzone,injecttroops,self.surfacetypes,self.useprecisecoordloads,structure,timestamp)
         end
-       elseif self.loadSavedCrates and (type(groupname) == "string" and groupname == "STATIC") or cargotype == CTLD_CARGO.Enum.REPAIR then
+       -- Fix: operator precedence made this "(loadSavedCrates and STATIC) or REPAIR", so repair crates were restored even with loadSavedCrates off.
+       elseif self.loadSavedCrates and ((type(groupname) == "string" and groupname == "STATIC") or cargotype == CTLD_CARGO.Enum.REPAIR) then
         local dropzone = ZONE_RADIUS:New("DropZone",vec2,20)
         local injectstatic = nil
         if cargotype == CTLD_CARGO.Enum.VEHICLE or cargotype == CTLD_CARGO.Enum.FOB then
@@ -169239,7 +169760,7 @@ do
 -- @field #number ID ID of this cargo.
 -- @field #string Name Name for menu.
 -- @field #string DisplayName Display name for menu/messages.
--- @field #table Templates Table of #POSITIONABLE objects.
+-- @field #table Templates Table of #string group template names (or a single #string; for statics the static type name).
 -- @field #string CargoType Enumerator of Type.
 -- @field #boolean HasBeenMoved Flag for moving.
 -- @field #boolean LoadDirectly Flag for direct loading.
@@ -169257,6 +169778,10 @@ do
 -- @field #string StaticCategory Individual static category if set.
 -- @field #list<#string> TypeNames Table of unit types able to pick this cargo up.
 -- @field #number Stock0 Initial stock, if any given.
+-- @field #table Mark Engineer search mark `{tag=#string, timestamp=#number}`, or nil.
+-- @field #boolean IsHercDrop True if the crate was dropped by a fixed-wing (C-130) airdrop.
+-- @field #boolean NoMoveToZone If true, built/deployed groups do not move to a MOVE zone.
+-- @field #string C130TypeName Optional static type name used when a C-130J-30 gets these crates.
 -- @extends Core.Base#BASE
 
 ---
@@ -169306,7 +169831,7 @@ CTLD_CARGO = {
   -- @param #CTLD_CARGO self
   -- @param #number ID ID of this #CTLD_CARGO
   -- @param #string Name Name for menu.
-  -- @param #table Templates Table of #POSITIONABLE objects.
+  -- @param #table Templates Table of #string group template names (or a single #string).
   -- @param #CTLD_CARGO.Enum Sorte Enumerator of Type.
   -- @param #boolean HasBeenMoved Flag for moving.
   -- @param #boolean LoadDirectly Flag for direct loading.
@@ -169535,9 +170060,9 @@ CTLD_CARGO = {
     self.HasBeenMoved = moved or false
   end
   
-   --- Query if cargo has been loaded.
+  --- Query if cargo has been loaded (moved and not dropped).
   -- @param #CTLD_CARGO self
-  -- @param #boolean loaded
+  -- @return #boolean loaded
   function CTLD_CARGO:Isloaded()
     if self.HasBeenMoved and not self:WasDropped() then
       return true
@@ -169581,7 +170106,8 @@ CTLD_CARGO = {
   -- @param #CTLD_CARGO self
   -- @return #number Stock Percentage like 75, or -1 if unlimited.
   function CTLD_CARGO:GetRelativeStock()
-    if self.Stock and self.Stock0 then
+    -- Fix: Stock0 of 0 divided by zero (NaN/inf) and a negative (-1 = unlimited) stock gave a bogus percentage; treat both as "unlimited".
+    if self.Stock and self.Stock0 and self.Stock0 > 0 and self.Stock >= 0 then
       return math.floor((self.Stock/self.Stock0)*100)
     else
       return -1
@@ -169593,7 +170119,8 @@ CTLD_CARGO = {
   -- @param #number Number to add, none if nil.
   -- @return #CTLD_CARGO self
   function CTLD_CARGO:AddStock(Number)
-    if self.Stock then -- Stock nil?
+    -- Fix: a stock of -1 (unlimited, as returned by GetStock) became limited (-1 + 1 = 0); negative stock is now left untouched.
+    if self.Stock and self.Stock >= 0 then -- Stock nil or unlimited?
       local number = Number or 1
       self.Stock = self.Stock + number
     end
@@ -169605,7 +170132,8 @@ CTLD_CARGO = {
   -- @param #number Number to reduce, none if nil.
   -- @return #CTLD_CARGO self
   function CTLD_CARGO:RemoveStock(Number)
-    if self.Stock then -- Stock nil?
+    -- Fix: a stock of -1 (unlimited) was clamped to 0 on the first removal, i.e. "unlimited" ran out immediately; negative stock is now left untouched.
+    if self.Stock and self.Stock >= 0 then -- Stock nil or unlimited?
       local number = Number or 1
       self.Stock = self.Stock - number
       if self.Stock < 0 then self.Stock = 0 end
@@ -169615,7 +170143,7 @@ CTLD_CARGO = {
   
   --- Set Stock.
   -- @param #CTLD_CARGO self
-  -- @param #number Number to set, nil means unlimited.
+  -- @param #number Number to set, nil or -1 means unlimited.
   -- @return #CTLD_CARGO self
   function CTLD_CARGO:SetStock(Number)
     self.Stock = Number
@@ -169624,7 +170152,7 @@ CTLD_CARGO = {
   
   --- Query crate type for REPAIR
   -- @param #CTLD_CARGO self
-  -- @param #boolean 
+  -- @return #boolean
   function CTLD_CARGO:IsRepair()
    if self.CargoType == "Repair" then
     return true
@@ -169646,15 +170174,16 @@ CTLD_CARGO = {
   
   --- Add mark
   -- @param #CTLD_CARGO self
+  -- @param #table Mark Mark table, e.g. `{tag="Engineers", timestamp=timer.getAbsTime()}`.
   -- @return #CTLD_CARGO self
   function CTLD_CARGO:AddMark(Mark)
     self.Mark = Mark
     return self
   end
-  
+
   --- Get mark
   -- @param #CTLD_CARGO self
-  -- @return #string Mark
+  -- @return #table Mark or nil
   function CTLD_CARGO:GetMark(Mark)
     return self.Mark
   end
@@ -169693,6 +170222,10 @@ do
 -- @field Wrapper.Group#GROUP HeliGroup
 -- @field Wrapper.Unit#UNIT HeliUnit
 -- @field #string State
+-- @field Core.Point#COORDINATE currwpt Current target position (crate) while moving.
+-- @field #number marktimer Seconds before a crate that was already tried is considered again. Default 300.
+-- @field #number movetimeout Seconds after which moving to a crate is given up. Default 300.
+-- @field #number movestart Absolute time when the current move started.
 -- @extends Core.Base#BASE
 
 ---
@@ -169729,7 +170262,8 @@ CTLD_ENGINEERING = {
     
     self.Name = Name or "Engineer Squad" -- #string
     self.Group = GROUP:FindByName(GroupName) -- Wrapper.Group#GROUP
-    self.Unit = self.Group:GetUnit(1) -- Wrapper.Unit#UNIT
+    -- Fix: crashed on a nil group (e.g. spawn failed); CTLD:_CheckEngineers stops entries without a live group anyway.
+    self.Unit = self.Group and self.Group:GetUnit(1) or nil -- Wrapper.Unit#UNIT
     self.HeliGroup = HeliGroup -- Wrapper.Group#GROUP
     self.HeliUnit = HeliUnit -- Wrapper.Unit#UNIT
     self.currwpt = nil -- Core.Point#COORDINATE
@@ -169737,6 +170271,8 @@ CTLD_ENGINEERING = {
       -- Start State.
     self.State = "Stopped"
     self.marktimer = 300 -- wait this many secs before trying a crate again
+    self.movetimeout = 300 -- give up moving to a crate after this many secs (e.g. unreachable terrain)
+    self.movestart = nil
     self:Start()
     local parent = self:GetParent(self)
     return self
@@ -169825,20 +170361,24 @@ CTLD_ENGINEERING = {
     local dist = self.distance -- #number
     local group = self.Group -- Wrapper.Group#GROUP
     --local crates,number = COps:_FindCratesNearby(group,nil, dist) -- #table
-    local ctable = {}
-    local ind = 0
-    if number > 0 then
+    local gpos = group:GetCoord() -- Core.Point#COORDINATE
+    -- Fix: previously every eligible crate was marked on each search but only ctable[1] (list order, not distance) was visited,
+    -- so all other crates were ignored for marktimer seconds. Now the nearest unmarked dropped crate is chosen and only that one is marked.
+    local crate = nil -- Ops.CTLD#CTLD_CARGO
+    local crate_pos = nil -- Core.Point#COORDINATE
+    local distance = -1
+    if (number or 0) > 0 and gpos then
       -- get set of dropped only
       for _,_cargo in pairs (crates) do
        local cgotype = _cargo:GetType()
-       if _cargo:WasDropped() and cgotype ~= CTLD_CARGO.Enum.STATIC then
+       local static = _cargo:GetPositionable() -- Wrapper.Static#STATIC
+       if _cargo:WasDropped() and cgotype ~= CTLD_CARGO.Enum.STATIC and static and static:IsAlive() then
         local ok = false
         local chalk = _cargo:GetMark()
         if chalk == nil then
           ok = true
         else
          -- have we tried this cargo recently?
-         local tag = chalk.tag or "none"
          local timestamp = chalk.timestamp or 0
          -- enough time gone?
          local gone = timer.getAbsTime() - timestamp
@@ -169848,29 +170388,28 @@ CTLD_ENGINEERING = {
          end -- end time check
         end -- end chalk
         if ok then
-          local chalk = {}
-          chalk.tag = "Engineers"
-          chalk.timestamp = timer.getAbsTime()
-          _cargo:AddMark(chalk)
-          ind = ind + 1
-          table.insert(ctable,ind,_cargo)
-        end     
+          local cpos = static:GetCoordinate()
+          local cdist = self:_GetDistance(gpos,cpos)
+          if cdist ~= -1 and (crate == nil or cdist < distance) then
+            crate = _cargo
+            crate_pos = cpos
+            distance = cdist
+          end
+        end
        end -- end dropped
       end -- end for
     end -- end number
-    
-    if ind > 0 then
-      local crate = ctable[1] -- Ops.CTLD#CTLD_CARGO
-      local static = crate:GetPositionable() -- Wrapper.Static#STATIC
-      local crate_pos = static:GetCoordinate() -- Core.Point#COORDINATE
-      local gpos = group:GetCoord() -- Core.Point#COORDINATE
-      -- see how far we are from the crate
-      local distance = self:_GetDistance(gpos,crate_pos)
+
+    if crate then
+      -- mark only the crate we are going for
+      crate:AddMark({tag = "Engineers", timestamp = timer.getAbsTime()})
       self:T(string.format("%s Distance to crate: %d", self.lid, distance))
       -- move there
-      if distance > 30 and distance ~= -1 and self:IsStatus("Searching") then
+      if distance > 30 and self:IsStatus("Searching") then
         group:RouteGroundTo(crate_pos,15,"Line abreast",1)
         self.currwpt = crate_pos -- Core.Point#COORDINATE
+        -- Fix: new. Remember when the move started so Move() can give up on unreachable crates.
+        self.movestart = timer.getAbsTime()
         self:Move()
       elseif distance <= 30 and distance ~= -1 then
         -- arrived
@@ -169899,6 +170438,13 @@ CTLD_ENGINEERING = {
     if distance <= 30 and distance ~= -1 then
         -- arrived
         self:Arrive()
+    elseif distance == -1 or (self.movestart and timer.getAbsTime() - self.movestart > self.movetimeout) then
+      -- Fix: new. Without a target or when the crate is unreachable the team stayed in "Moving" forever; stop and search again (the crate stays marked for marktimer seconds).
+      self:T(self.lid.."Move timeout or no target, searching again.")
+      self.currwpt = nil
+      self.movestart = nil
+      self.Group:RouteStop()
+      self:SetStatus("Running")
     end
     return self
   end
@@ -169910,6 +170456,7 @@ CTLD_ENGINEERING = {
     self:T(self.lid.."Arrive")
     self:SetStatus("Arrived")
     self.currwpt = nil
+    self.movestart = nil
     local Grp = self.Group -- Wrapper.Group#GROUP
     Grp:RouteStop()
     return self
@@ -173742,6 +174289,9 @@ function CSAR:New(Coalition, Template, Alias)
   self.woundedGroups = {} -- contains the new group of units
   self.downedPilots = {} -- Replacement woundedGroups
   self.downedpilotcounter = 1
+  -- Fix: new. Pending player ejections for csarUsePara (matched on LandingAfterEjection) and Returning event throttle per heli.
+  self.paraEjections = {}
+  self.returningTimestamps = {}
 
   -- settings, counters etc
   self.rescues = 0 -- counter for successful rescue landings at FARP/AFB/MASH
@@ -173838,6 +174388,10 @@ function CSAR:New(Coalition, Template, Alias)
   self.filepath = nil
   self.saveinterval = 600
 
+  -- Fix: localization was only initialized in onafterStart; SpawnCSARAtZone/SpawnCASEVAC called before the Start event ran crashed on self.gettext == nil.
+  -- onafterStart re-initializes it, so messages added after New() are still picked up.
+  self:_InitLocalization()
+
   ------------------------
   --- Pseudo Functions ---
   ------------------------
@@ -173852,6 +174406,7 @@ function CSAR:New(Coalition, Template, Alias)
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Stop". Stops the CSAR and all its event handlers.
+  -- @function [parent=#CSAR] Stop
   -- @param #CSAR self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the CSAR and all its event handlers.
@@ -173878,7 +174433,7 @@ function CSAR:New(Coalition, Template, Alias)
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Save".
-  -- @function [parent=#CSAR] Load
+  -- @function [parent=#CSAR] Save
   -- @param #CSAR self
 
   --- Triggers the FSM event "Save" after a delay.
@@ -174104,11 +174659,26 @@ function CSAR:_SpawnPilotInField(country,point,frequency,wetfeet)
   if self.usewetfeet and wetfeet then
     template = self.wetfeettemplate
   end
+  -- Fix: alias used only a random 1..99 suffix; two pilots with the same frequency (always 0 for CASEVAC) got the same group name "alias#001",
+  -- and DCS silently replaced the existing downed pilot group. Pick a suffix whose group name is not in use.
   local alias = string.format("Pilot %.2fkHz-%d", freq, math.random(1,99))
+  local tries = 0
+  while GROUP:FindByName(alias.."#001") and tries < 100 do
+    tries = tries + 1
+    alias = string.format("Pilot %.2fkHz-%d", freq, math.random(100,99999))
+  end
   local coalition = self.coalition
   local pilotcacontrol = self.allowDownedPilotCAcontrol -- Switch AI on/oof - is this really correct for CA?
-  local _spawnedGroup = SPAWN
-    :NewWithAlias(template,alias)
+  local _spawn = SPAWN:NewWithAlias(template,alias)
+  -- Fix: allowDownedPilotCAcontrol was read but never applied; the "Player can drive" checkbox of the ME template decided alone.
+  -- playerCanDrive can only be set in the spawn template, so set it on the SPAWN template copy and flag it as tweaked (keeps alias naming).
+  if _spawn and _spawn.SpawnTemplate and _spawn.SpawnTemplate.units then
+    for _,_templateUnit in pairs(_spawn.SpawnTemplate.units) do
+      _templateUnit.playerCanDrive = (pilotcacontrol == true)
+    end
+    _spawn.TweakedTemplate = true
+  end
+  local _spawnedGroup = _spawn
     :InitCoalition(coalition)
     :InitCountry(country)
     :InitDelayOff()
@@ -174208,7 +174778,10 @@ function CSAR:_AddCsar(_coalition , _country, _point, _typeName, _unitName, _pla
     BeaconName = "Ghost-1-1"..math.random(1,10000)
   end
   
-  if _playerName == nil or _playerName == "" then
+  -- Fix: _playerName was replaced by "AI MIA" before the description was built, so the "AI Pilot of <unit>" branch below was dead
+  -- and AI pilots showed up as "Pilot AI MIA". Remember whether this is an AI pilot (also for entries re-loaded from file).
+  local isAIPilot = (_playerName == nil or _playerName == "" or _playerName == "AI MIA")
+  if isAIPilot then
     _playerName = "AI MIA"
   end
 
@@ -174220,7 +174793,7 @@ function CSAR:_AddCsar(_coalition , _country, _point, _typeName, _unitName, _pla
 
   local _text = _description
   if not forcedesc then
-    if _playerName ~= nil then
+    if not isAIPilot or _unitName == nil then
       if _freq ~= 0 then --shagrat
         _text = "Pilot " .. _playerName
       else
@@ -174269,7 +174842,8 @@ function CSAR:_SpawnCsarAtZone( _zone, _coalition, _description, _randomPoint, _
   end
 
   if _triggerZone == nil then
-    self:E(self.lid.."ERROR: Can\'t find zone called " .. _zone, 10)
+    -- Fix: concatenating a non-string _zone (e.g. a table without ZONE class) raised an error inside the error message; use tostring.
+    self:E(self.lid.."ERROR: Can\'t find zone called " .. tostring(_zone))
     return
   end
 
@@ -174378,7 +174952,9 @@ function CSAR:_EventHandler(EventData)
   local _event = EventData -- Core.Event#EVENTDATA
 
   -- no Player
-  if self.enableForAI == false and _event.IniPlayerName == nil then
+  -- Fix: LandingAfterEjection never carries a player name (initiator is the parachutist), so with enableForAI == false csarUsePara never
+  -- spawned anything. Let it pass; the LandingAfterEjection branch below matches it against stored player ejections instead.
+  if self.enableForAI == false and _event.IniPlayerName == nil and _event.id ~= EVENTS.LandingAfterEjection then
     return self
   end
 
@@ -174411,19 +174987,24 @@ function CSAR:_EventHandler(EventData)
       return self --ignore!
     end
 
-    if _event.IniPlayerName then
-      self.takenOff[_event.IniPlayerName] = nil
-    end
-
-    -- jumped into flying plane?
-    self:T("Taken Off: "..tostring(_event.IniUnit:InAir(true)))
-
-    if _event.IniUnit:InAir(true) then
-      self.takenOff[_event.IniPlayerName] = true
+    -- Fix: takenOff was keyed by player name here but by unit name everywhere else (Takeoff/Land/Ejection); use the unit name.
+    if _event.IniUnitName then
+      self.takenOff[_event.IniUnitName] = nil
     end
 
     local _unit = _event.IniUnit
     local _group = _event.IniGroup
+    -- Fix: guard against missing unit/group wrappers in the event.
+    if not _unit or not _group then
+      return self
+    end
+
+    -- jumped into flying plane?
+    self:T("Taken Off: "..tostring(_unit:InAir(true)))
+
+    if _unit:InAir(true) and _event.IniUnitName then
+      self.takenOff[_event.IniUnitName] = true
+    end
 
     local function IsBronco(Group)
       local grp = Group -- Wrapper.Group#GROUP
@@ -174434,6 +175015,15 @@ function CSAR:_EventHandler(EventData)
     end
 
     if _unit:IsHelicopter() or _group:IsHelicopter() or IsBronco(_group) then
+      -- Fix: addedTo was never reset, so a player (re-)entering a group that already had a menu kept the old one, bound to the old unit name,
+      -- or none at all if DCS dropped it. Remove the old menu and rebuild it for the current unit.
+      local _groupname = _group:GetName()
+      if _groupname and self.addedTo[_groupname] then
+        if type(self.addedTo[_groupname]) == "table" and self.addedTo[_groupname].Remove then
+          self.addedTo[_groupname]:Remove()
+        end
+        self.addedTo[_groupname] = nil
+      end
       self:_AddMedevacMenuItem()
     end
 
@@ -174479,12 +175069,13 @@ function CSAR:_EventHandler(EventData)
     local _unitname = _event.IniUnitName
     local _group = _event.IniGroup
 
-    self:T({_unit.UnitName, _unitname, _group.GroupName})
-
-    if _unit == nil then
-      self:T("Unit NIL!")
+    -- Fix: the trace accessed _unit.UnitName/_group.GroupName before the nil check and crashed on a nil unit/group; check first.
+    if _unit == nil or _group == nil then
+      self:T("Unit or Group NIL!")
       return self -- error!
     end
+
+    self:T({_unit.UnitName, _unitname, _group.GroupName})
 
     --local _coalition = _unit:GetCoalition() -- nil now for some reason
     local _coalition = _group:GetCoalition()
@@ -174550,6 +175141,15 @@ function CSAR:_EventHandler(EventData)
 
     local wetfeet = false
 
+    -- Fix: initcoord stays nil if neither TgtDCSUnit nor IniDCSUnit is available, and GetSurfaceType crashed; fall back to the unit position or give up.
+    if not initcoord then
+      initcoord = _unit:GetCoordinate()
+      if not initcoord then
+        self:E(self.lid.."No position for ejected pilot, cannot spawn CSAR!")
+        return self
+      end
+    end
+
     --local surface = _unit:GetCoordinate():GetSurfaceType()
     local surface = initcoord:GetSurfaceType()
 
@@ -174563,6 +175163,15 @@ function CSAR:_EventHandler(EventData)
        self:_AddCsar(_coalition, _unit:GetCountry(), initcoord , _unit:GetTypeName(),  _unit:GetName(), _event.IniPlayerName, _freq, self.suppressmessages, "none")
       return self
     end
+
+    -- Fix: new. csarUsePara: remember this ejection, LandingAfterEjection carries neither player nor aircraft data and is matched against it.
+    table.insert(self.paraEjections, {
+      player = _event.IniPlayerName,
+      unitname = _unit:GetName(),
+      typename = _unit:GetTypeName(),
+      coord = initcoord,
+      time = timer.getTime(),
+    })
 
   elseif _event.id == EVENTS.Land then
     self:T(self.lid .. " Landing")
@@ -174626,15 +175235,54 @@ function CSAR:_EventHandler(EventData)
     local _coalition = coalition.getCountryCoalition( _country )
     self:T("Country = ".._country.." Coalition = ".._coalition)
     if _coalition == self.coalition then
+      -- Fix: new. Match the landing to a stored ejection to get player name, aircraft name and type (previously always "AI Pilot"/"Aircraft").
+      -- With enableForAI == false only matched player ejections spawn a pilot (AI ejections are filtered out before they get stored).
+      local _ejection = self:_FindParaEjection(_LandingPos)
+      local _playername = _event.IniPlayerName
+      local _typename = nil
+      if _ejection then
+        _playername = _ejection.player or _playername
+        _unitname = _ejection.unitname or _unitname
+        _typename = _ejection.typename
+      end
+      if self.enableForAI == false and _playername == nil then
+        self:T(self.lid.."LandingAfterEjection without matching player ejection, ignored (enableForAI == false)")
+        return self
+      end
       local _freq = self:_GenerateADFFrequency()
-      self:T({coalition=_coalition,country= _country, coord=_LandingPos, name=_unitname, player=_event.IniPlayerName, freq=_freq})
-      self:_AddCsar(_coalition, _country, _LandingPos, nil, _unitname, _event.IniPlayerName, _freq, self.suppressmessages, "none")--shagrat add CSAR at Parachute location.
+      self:T({coalition=_coalition,country= _country, coord=_LandingPos, name=_unitname, player=_playername, freq=_freq})
+      self:_AddCsar(_coalition, _country, _LandingPos, _typename, _unitname, _playername, _freq, self.suppressmessages, "none")--shagrat add CSAR at Parachute location.
     
       Unit.destroy(_event.initiator) -- shagrat remove static Pilot model
     end
   end
 
   return self
+end
+
+--- (Internal) Find and remove the stored ejection (csarUsePara) that best matches a parachute landing position.
+-- Entries older than 30 minutes are dropped; the closest one within 15 km (2D, allows for wind drift) is returned.
+-- @param #CSAR self
+-- @param Core.Point#COORDINATE LandingPos Landing position of the parachutist.
+-- @return #table Ejection entry {player, unitname, typename, coord, time} or nil.
+function CSAR:_FindParaEjection(LandingPos)
+  -- Fix: new. Helper for the LandingAfterEjection matching.
+  local now = timer.getTime()
+  local keep = {}
+  local best, bestdist = nil, 15000
+  for _,_entry in ipairs(self.paraEjections or {}) do
+    if now - _entry.time <= 1800 then
+      local dist = (LandingPos and _entry.coord) and LandingPos:Get2DDistance(_entry.coord) or nil
+      if dist and dist < bestdist then
+        if best then table.insert(keep, best) end
+        best, bestdist = _entry, dist
+      else
+        table.insert(keep, _entry)
+      end
+    end
+  end
+  self.paraEjections = keep
+  return best
 end
 
 --- (Internal)  Initialize the action for a pilot.
@@ -174887,6 +175535,10 @@ function CSAR:_PickupUnit(_heliUnit, _pilotName, _woundedGroup, _woundedGroupNam
 
   local found,downedgrouptable = self:_CheckNameInDownedPilots(_woundedGroupName)
   local grouptable = downedgrouptable --#CSAR.DownedPilot
+  -- Fix: crashed on grouptable == nil if the pilot was already picked up/removed in the meantime (e.g. two helis in the same tick).
+  if not found or not grouptable then
+    return self
+  end
   self.inTransitGroups[_heliName][_woundedGroupName] =
     {
       originalUnit = grouptable.originalUnit,
@@ -174961,7 +175613,8 @@ function CSAR:_CheckCloseWoundedGroup(_distance, _heliUnit, _heliName, _woundedG
   local _lookupKeyHeli = _heliUnit:GetName() .. "_" .. _woundedGroupName --lookup key for message state tracking
 
   local _found, _pilotable = self:_CheckNameInDownedPilots(_woundedGroupName) -- #boolean, #CSAR.DownedPilot
-  local _pilotName = _pilotable.desc
+  -- Fix: crashed if the entry was removed meanwhile (_pilotable nil); fall back to the group name.
+  local _pilotName = (_pilotable and _pilotable.desc) or _woundedGroupName
 
 
   local _reset = true
@@ -174988,7 +175641,8 @@ function CSAR:_CheckCloseWoundedGroup(_distance, _heliUnit, _heliName, _woundedG
           self:T(self.lid .. "[Pickup Debug] Check pilot running or arrived ".._lookupKeyHeli)
           if _time == nil then
             self:T(self.lid .. "[Pickup Debug] Pilot running not arrived yet ".._lookupKeyHeli)
-            self.landedStatus[_lookupKeyHeli] = math.floor( (_distance - self.loadDistance) / 3.6 )
+            -- Fix: negative ETA ("ETA -3 more seconds") if the heli landed inside loadDistance; clamp to 0.
+            self.landedStatus[_lookupKeyHeli] = math.max(0, math.floor( (_distance - self.loadDistance) / 3.6 ))
             _time = self.landedStatus[_lookupKeyHeli]
             _woundedGroup:OptionAlarmStateGreen()
             self:_OrderGroupToMoveToPoint(_woundedGroup, _heliUnit:GetCoordinate())
@@ -175085,7 +175739,8 @@ function CSAR:_CheckCloseWoundedGroup(_distance, _heliUnit, _heliName, _woundedG
           else
             self:T(self.lid .. "[Pickup Debug] Helo hovering too high ".._lookupKeyHeli)
             local text = self.gettext:GetEntry("TOOHIGHWINCH",self.locale)        
-            self:_DisplayMessageToSAR(_heliUnit,string.format(text,_pilotName), self.messageTime, true,true)
+            -- Fix: the DE/FR texts contain a second "%d" (seconds) which raised "bad argument #3 to 'format'" with only one argument; pass the 10 seconds (ignored by EN).
+            self:_DisplayMessageToSAR(_heliUnit,string.format(text,_pilotName,10), self.messageTime, true,true)
             self:T(self.lid .. "[Pickup Debug] Hovering too high, try again next loop ".._lookupKeyHeli)
             return false
           end
@@ -175161,7 +175816,12 @@ function CSAR:_ScheduledSARFlight(heliname,groupname, isairport, noreschedule, I
 
   --queue up
   if not noreschedule then
-    self:__Returning(5,heliname,_woundedGroupName, isairport)
+    -- Fix: the Returning event fired on every 5 s check loop and flooded OnAfterReturning handlers; throttle it to once per 10 s per heli.
+    local _now = timer.getTime()
+    if (self.returningTimestamps[heliname] or 0) + 10 <= _now then
+      self.returningTimestamps[heliname] = _now
+      self:__Returning(5,heliname,_woundedGroupName, isairport)
+    end
     self:ScheduleOnce(5,self._ScheduledSARFlight,self,heliname,groupname, isairport, noreschedule, IsHeloBase)
   end
   return self
@@ -175183,8 +175843,9 @@ function CSAR:_RescuePilots(_heliUnit)
   local PilotsSaved = self:_PilotsOnboard(_heliName)
 
   self.inTransitGroups[_heliName] = nil
-  
-  local text = self.gettext:GetEntry("OPENTHEDOOROUT",self.locale)
+
+  -- Fix: used the "OPENTHEDOOROUT" text ("Open the door to let me out!") on a successful rescue; the intended text is "TAKECLINIC" (%s callsign, %d pilots).
+  local text = self.gettext:GetEntry("TAKECLINIC",self.locale)
   local _txt = string.format(text, self:_GetCustomCallSign(_heliName), PilotsSaved)
 
   self:_DisplayMessageToSAR(_heliUnit, _txt, self.messageTime)
@@ -175372,11 +176033,13 @@ function CSAR:_GetClosestDownedPilot(_heli)
     local _tempWounded = _groupInfo.group
 
     -- check group exists and not moving to someone else
-    if _tempWounded then
+    -- Fix: rescued/dead entries (alive == false, group destroyed) stay in the table until the next status cleanup; their distance of -1
+    -- won the "shortest" comparison, so flare/smoke/strobe reported "no pilots in range" although a live pilot was close. Skip them.
+    if _tempWounded and _groupInfo.alive and _tempWounded:IsAlive() then
       local _tempCoord = _tempWounded:GetCoordinate()
       _distance = self:_GetDistance(_heliCoord, _tempCoord)
 
-      if _distance ~= nil and (_shortestDistance == -1 or _distance < _shortestDistance) then
+      if _distance ~= nil and _distance >= 0 and (_shortestDistance == -1 or _distance < _shortestDistance) then
         _shortestDistance = _distance
         _closestGroup = _tempWounded
         _closestGroupInfo = _groupInfo
@@ -175414,7 +176077,13 @@ function CSAR:_SignalFlare(_unitName)
     self:_DisplayMessageToSAR(_heli, _msg, self.messageTime, false, true, true)
 
     local _coord = _closest.pilot:GetCoordinate()
-    _coord:FlareRed(_clockDir)
+    -- Fix: the clock hour (1..12) was passed as flare azimuth (radians), i.e. a random direction. Fire the flare towards the helicopter.
+    local _azimuth = 0
+    local _helicoord = _heli:GetCoordinate()
+    if _coord and _helicoord then
+      _azimuth = math.rad(_coord:HeadingTo(_helicoord) or 0)
+    end
+    _coord:FlareRed(_azimuth)
   else
     local _distance = smokedist
     local dtext = ""
@@ -175598,7 +176267,8 @@ function CSAR:_GetClosestMASH(_heli)
 
   if self.allowFARPRescue then
     local afb,distance = _helicoord:GetClosestAirbase(nil,self.coalition)
-    _shortestDistance = distance
+    -- Fix: with no friendly airbase the distance is nil and the comparisons below raised "attempt to compare nil with number"; keep -1 (= none).
+    _shortestDistance = distance or -1
     MashName = (afb ~= nil) and afb:GetName() or "Unknown"
     Coordinate = (afb ~= nil) and afb:GetCoordinate()
     if afb then
@@ -175619,8 +176289,10 @@ function CSAR:_GetClosestMASH(_heli)
       elseif _mashUnit and _mashUnit:IsInstanceOf("ZONE_BASE") then
         _mashcoord = _mashUnit:GetCoordinate()
       end
-      _distance = self:_GetDistance(_helicoord, _mashcoord)
-      if _distance ~= nil and (_shortestDistance == -1 or _distance < _shortestDistance) then
+      -- Fix: a destroyed MASH unit has no coordinate, _GetDistance returns -1, and -1 "won" as shortest distance. If that happened last,
+      -- the function returned -1, _ScheduledSARFlight gave up without rescheduling and the boarded pilots could never be delivered. Skip such entries.
+      _distance = _mashcoord and self:_GetDistance(_helicoord, _mashcoord) or -1
+      if _distance >= 0 and (_shortestDistance == -1 or _distance < _shortestDistance) then
         _shortestDistance = _distance
         MashName = _mashUnit:GetName() or "Unknown"
         Coordinate = _mashcoord
@@ -175693,7 +176365,6 @@ function CSAR:_AddMedevacMenuItem()
       if _group then
         local groupname = _group:GetName()
         if self.addedTo[groupname] == nil then
-          self.addedTo[groupname] = true
           local menuname = self.gettext:GetEntry("MENUTOP",self.locale)
           menuname = self.topmenuname or menuname
           local Menu1T = self.gettext:GetEntry("MENUACTIVE",self.locale)
@@ -175703,6 +176374,8 @@ function CSAR:_AddMedevacMenuItem()
           local Menu5T = self.gettext:GetEntry("MENUSTROBE",self.locale)
           local Menu6T = self.gettext:GetEntry("MENUMASH",self.locale)
           local _rootPath = MENU_GROUP:New(_group,menuname)
+          -- Fix: store the root menu instead of "true" so it can be removed when a player re-enters the group (see PlayerEnter event).
+          self.addedTo[groupname] = _rootPath
           local _rootMenu1 = MENU_GROUP_COMMAND:New(_group,Menu1T,_rootPath, self._DisplayActiveSAR,self,_unitName)
           local _rootMenu2 = MENU_GROUP_COMMAND:New(_group,Menu2T,_rootPath, self._CheckOnboard,self,_unitName)
           local _rootMenu3 = MENU_GROUP_COMMAND:New(_group,Menu3T,_rootPath, self._SignalFlare,self,_unitName)
@@ -175732,7 +176405,10 @@ function CSAR:_GetDistance(_point1, _point2)
   if _point1 and _point2 then
     local distance1 = _point1:Get2DDistance(_point2)
     local distance2 = _point1:DistanceFromPointVec2(_point2)
-    MESSAGE:New(string.format("_GetDistance: d1 = %dm | d2 = %dm",distance1,distance2)):ToAllIf(self.verbose>1):ToLogIf(self.verbose>1)
+    -- Fix: the debug string was formatted on every call (also crashing with %d on a nil distance); only build it when verbose > 1.
+    if self.verbose > 1 then
+      MESSAGE:New(string.format("_GetDistance: d1 = %sm | d2 = %sm",tostring(distance1),tostring(distance2))):ToAll():ToLog()
+    end
     if distance1 and type(distance1) == "number" then
       return distance1
     elseif distance2 and type(distance2) == "number" then
@@ -175767,10 +176443,21 @@ function CSAR:_GenerateADFFrequency()
   self:T(self.lid .. " _GenerateADFFrequency")
   -- get a free freq for a beacon
   if #self.FreeVHFFrequencies <= 3 then
+    -- Fix: the (up to 3) remaining free frequencies were dropped by the swap; keep them in the recycled pool.
+    for _,_f in ipairs(self.FreeVHFFrequencies) do
+      table.insert(self.UsedVHFFrequencies, _f)
+    end
     self.FreeVHFFrequencies = self.UsedVHFFrequencies
     self.UsedVHFFrequencies = {}
   end
+  -- Fix: guard against an empty pool (math.random(0) raises "interval is empty").
+  if #self.FreeVHFFrequencies == 0 then
+    return nil
+  end
   local _vhf = table.remove(self.FreeVHFFrequencies, math.random(#self.FreeVHFFrequencies))
+  -- Fix: taken frequencies were never added to UsedVHFFrequencies, so the recycle step above swapped in an empty table and the pool ran dry
+  -- after enough ejections (crash on long-running servers). Track them like CTLD does.
+  table.insert(self.UsedVHFFrequencies, _vhf)
   return _vhf
 end
 
@@ -175797,7 +176484,8 @@ function CSAR:_GetClockDirection(_heli, _group)
     hours = (clock/30)*-1
     clock = 12+hours
     clock = UTILS.Round(clock,0)
-    if clock > 12 then clock = clock-12 end
+    -- Fix: only values > 12 were wrapped; heading-angle differences > 360 deg yielded 0 or negative "o'clock" values. Normalise to 1..12.
+    clock = ((clock - 1) % 12) + 1
   end
   return clock
 end
@@ -175894,13 +176582,19 @@ function CSAR:_ReachedPilotLimit()
     if self.useFIFOLimitReplacement then
       local oldIndex  = -1
       local oldDownedPilot = nil
+      -- Fix: pairs() order is undefined and the first entry could be a pilot already marked dead, so FIFO replaced a random (or no) pilot
+      -- and the limit stayed reached. Now pick the alive pilot with the lowest (= oldest) index.
       for _index, _downedpilot in pairs(self.downedPilots) do
-        oldIndex = _index
-        oldDownedPilot = _downedpilot
-        break
+        if _downedpilot.alive == true and (oldIndex == -1 or _index < oldIndex) then
+          oldIndex = _index
+          oldDownedPilot = _downedpilot
+        end
       end
       if oldDownedPilot then
-        oldDownedPilot.group:Destroy(false)
+        -- Fix: guard against a missing group object.
+        if oldDownedPilot.group then
+          oldDownedPilot.group:Destroy(false)
+        end
         oldDownedPilot.alive = false
         self:_CheckDownedPilotTable()
         return false
@@ -176019,7 +176713,8 @@ function CSAR:_CheckDownedPilotTable()
 
   for _ind,_entry in pairs(pilots) do
     local _group = _entry.group
-    if _group:IsAlive() then
+    -- Fix: guard against entries without a group object (nil index error).
+    if _group and _group:IsAlive() then
       npilots[_ind] = _entry
     else
       if _entry.alive then
@@ -176038,6 +176733,8 @@ end
 -- @param #string To To state.
 function CSAR:onbeforeStatus(From, Event, To)
   self:T({From, Event, To})
+  -- Fix: Status is a "*" transition and the queued __Status(-20) kept the loop (menus, beacon timer, checks) running after Stop(). Cancel it.
+  if self:Is("Stopped") then return false end
   -- housekeeping
   self:_AddMedevacMenuItem()
 
@@ -176116,6 +176813,10 @@ function CSAR:onafterStop(From, Event, To)
   self:UnHandleEvent(EVENTS.PlayerEnterUnit)
   self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
   self:UnHandleEvent(EVENTS.PilotDead)
+  -- Fix: the beacon refresh timer kept running after Stop(); stop it.
+  if self.BeaconTimer and self.BeaconTimer:IsRunning() then
+    self.BeaconTimer:Stop()
+  end
   self:T(self.lid .. "Stopped.")
   return self
 end
@@ -176156,7 +176857,8 @@ function CSAR:onbeforeBoarded(From, Event, To, Heliname, Woundedgroupname)
         if Event == subtype and not task:IsDone() then
           local targetzone = task.Target:GetObject() -- Core.Zone#ZONE should be a zone in this case ....
           if (targetzone and targetzone.ClassName and string.match(targetzone.ClassName,"ZONE") and targetzone:IsVec2InZone(dropvec2))
-            or (string.find(task.CSARPilotName,Woundedgroupname)) then
+            -- Fix: CSARPilotName can be nil (error), and names like "Pilot 123.45kHz-12#001" contain pattern characters ("." and "-"); use a guarded plain find.
+            or (task.CSARPilotName and Woundedgroupname and string.find(task.CSARPilotName,Woundedgroupname,1,true)) then
             if task.Clients:HasUniqueID(playername) then
               -- success
               task:__Success(-1)
@@ -176290,8 +176992,10 @@ function CSAR:onafterSave(From, Event, To, path, filename)
   end
 
   -- Set path or default.
+  -- Fix: an explicitly passed path was always overwritten by self.filepath/lfs.writedir(). Precedence is now: argument, self.filepath, lfs.writedir().
+  path = path or self.filepath
   if lfs then
-    path=self.filepath or lfs.writedir()
+    path = path or lfs.writedir()
   end
 
   -- Set file name.
@@ -176309,19 +177013,22 @@ function CSAR:onafterSave(From, Event, To, path, filename)
   local n = 0
   for _,_grp in pairs(pilots) do
     local DownedPilot = _grp -- Wrapper.Group#GROUP
-    if DownedPilot and DownedPilot.alive then
+    -- Fix: an entry flagged alive whose group is already gone (killed between status checks) crashed the save on group:GetVec3() == nil. Skip it.
+    if DownedPilot and DownedPilot.alive and DownedPilot.group and DownedPilot.group:IsAlive() and DownedPilot.group:GetVec3() then
       -- get downed pilot data for saving
       local playerName = DownedPilot.player
-      if playerName == nil or playerName == "" then playerName = "AI MIA" end 
+      if playerName == nil or playerName == "" then playerName = "AI MIA" end
       local group = DownedPilot.group
       local coalition = group:GetCoalition()
       local country = group:GetCountry()
-      local description = DownedPilot.desc
+      -- Fix: commas in the free-text description shifted all following CSV columns on Load; replace them.
+      local description = string.gsub(tostring(DownedPilot.desc), ",", " ")
       local typeName = DownedPilot.typename
-      local freq = DownedPilot.frequency
+      local freq = DownedPilot.frequency or 0
       local location = group:GetVec3()
       local unitName = DownedPilot.originalUnit
-      local txt = string.format("%s,%d,%d,%d,%s,%s,%s,%s,%s,%d\n",playerName,location.x,location.y,location.z,coalition,country,description,typeName,unitName,freq)
+      -- Fix: nil typeName/unitName/freq raised a string.format error in Lua 5.1 and aborted the whole save; use tostring() and a default frequency.
+      local txt = string.format("%s,%d,%d,%d,%s,%s,%s,%s,%s,%d\n",tostring(playerName),location.x,location.y,location.z,tostring(coalition),tostring(country),description,tostring(typeName),tostring(unitName),freq)
 
       self:T(self.lid.."Saving to CSAR File: " .. txt)
 
@@ -176332,7 +177039,8 @@ function CSAR:onafterSave(From, Event, To, path, filename)
   _savefile(filename, data)
 
   -- AutoSave
-  if self.enableLoadSave then
+  -- Fix: autosave kept rescheduling itself after Stop().
+  if self.enableLoadSave and not self:Is("Stopped") then
     local interval = self.saveinterval
     local filename = self.filename
     local filepath = self.filepath
@@ -176469,8 +177177,24 @@ function CSAR:onafterLoad(From, Event, To, path, filename)
     local typeName = dataset[8]
     local unitName = dataset[9]
     local freq = tonumber(dataset[10])
-    
-    self:_AddCsar(coalition, country, point, typeName, unitName, playerName, freq, false, description, nil)    
+    -- Fix: Save now writes "nil" for missing names; map them back so _AddCsar uses its defaults. (freq 0 is kept: it marks CASEVAC entries without beacon.)
+    if typeName == "nil" then typeName = nil end
+    if unitName == "nil" then unitName = nil end
+    -- Fix: loaded frequencies stayed in the free pool and could be handed out a second time; move them to the used list.
+    if freq and freq ~= 0 then
+      for _i,_f in ipairs(self.FreeVHFFrequencies) do
+        if math.abs(_f - freq) < 1 then
+          table.remove(self.FreeVHFFrequencies, _i)
+          table.insert(self.UsedVHFFrequencies, _f)
+          break
+        end
+      end
+    end
+    -- Fix: forcedesc was nil, so the saved description was discarded and rebuilt. Keep it if one was saved.
+    local forcedesc = (description ~= nil and description ~= "" and description ~= "nil")
+    if not forcedesc then description = nil end
+
+    self:_AddCsar(coalition, country, point, typeName, unitName, playerName, freq, false, description, forcedesc)
   end
 
   return self
