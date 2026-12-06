@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T13:19:39+01:00-34ed8aeb1bd1d22c0636af61f6ef857299f13428 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T13:26:00+01:00-18347d23df64ec8e57eaa4b395be49cbb09a9a0a ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -50706,7 +50706,7 @@ end
 -- 
 -- ### Author: **FlightControl**
 -- 
--- ### Contributions: **funkyfranky
+-- ### Contributions: **funkyfranky**
 -- 
 -- ===
 -- 
@@ -50761,9 +50761,10 @@ function OBJECT:New( ObjectName)
 end
 
 
---- Returns the unit's unique identifier.
+--- Returns the object's unique identifier.
+-- **Note:** OBJECT itself has no `GetDCSObject()`; this is provided by the derived classes (UNIT, GROUP, STATIC, ...).
 -- @param Wrapper.Object#OBJECT self
--- @return DCS#Object.ID ObjectID or #nil if the DCS Object is not existing or alive. Note that the ID is passed as a string and not a number. 
+-- @return DCS#Object.ID ObjectID (a number) or #nil if the DCS Object is not existing or alive.
 function OBJECT:GetID()
 
   local DCSObject = self:GetDCSObject()
@@ -50779,15 +50780,15 @@ function OBJECT:GetID()
 end
 
 --- Destroys the OBJECT.
+-- **Note:** No DCS event (dead, crash, ...) is triggered by this. Derived classes (POSITIONABLE and thus UNIT, STATIC, ..., as well as GROUP) have their own `Destroy()` with an option to generate an event.
 -- @param #OBJECT self
--- @return #boolean Returns `true` if the object is destroyed or #nil if the object is nil.
+-- @return #boolean Returns `true` if the object is destroyed or #nil if the DCS object does not exist.
 function OBJECT:Destroy()
 
   local DCSObject = self:GetDCSObject()
-  
+
   if DCSObject then
-    --BASE:CreateEventCrash( timer.getTime(), DCSObject )
-    DCSObject:destroy( false )
+    DCSObject:destroy()
     return true
   end
 
@@ -50807,8 +50808,8 @@ end
 -- 
 -- ### Author: **FlightControl**
 -- 
--- ### Contributions: 
--- 
+-- ### Contributions:
+--
 -- ===
 -- 
 -- @module Wrapper.Identifiable
@@ -50840,7 +50841,7 @@ IDENTIFIABLE = {
 local _CategoryName = { 
   [Unit.Category.AIRPLANE]      = "Airplane",
   [Unit.Category.HELICOPTER]    = "Helicopter",
-  [Unit.Category.GROUND_UNIT]   = "Ground Identifiable",
+  [Unit.Category.GROUND_UNIT]   = "Ground Unit",
   [Unit.Category.SHIP]          = "Ship",
   [Unit.Category.STRUCTURE]     = "Structure",
   }
@@ -50856,11 +50857,12 @@ function IDENTIFIABLE:New( IdentifiableName )
   return self
 end
 
---- Returns if the Identifiable is alive.  
--- If the Identifiable is not alive, nil is returned.  
--- If the Identifiable is alive, true is returned.  
+--- Returns if the Identifiable is alive, i.e. the DCS object exists.
+-- If the DCS object cannot be found, `false` is returned.
+-- Otherwise the result of the DCS function `isExist()` is returned.
+-- **Note:** UNIT and GROUP override this and return `nil` if the object does not exist.
 -- @param #IDENTIFIABLE self
--- @return #boolean true if Identifiable is alive or `#nil` if the Identifiable is not existing or is not alive.  
+-- @return #boolean `true` if Identifiable is alive, `false` if it does not exist.
 function IDENTIFIABLE:IsAlive()
   self:F3( self.IdentifiableName )
 
@@ -50941,13 +50943,15 @@ end
 
 
 --- Returns the DCS Identifiable category name as defined within the DCS Identifiable Descriptor.
+-- The name is derived from the `Unit.Category` of the descriptor: "Airplane", "Helicopter", "Ground Unit", "Ship" or "Structure".
 -- @param #IDENTIFIABLE self
--- @return #string The DCS Identifiable Category Name
+-- @return #string The DCS Identifiable Category Name or #nil if it cannot be determined.
 function IDENTIFIABLE:GetCategoryName()
   local DCSIdentifiable = self:GetDCSObject()
-  
+
   if DCSIdentifiable then
-    local IdentifiableCategoryName = _CategoryName[ self:GetDesc().category ]
+    local Desc = self:GetDesc()
+    local IdentifiableCategoryName = Desc and _CategoryName[ Desc.category ] or nil
     return IdentifiableCategoryName
   end
   
@@ -51037,15 +51041,19 @@ end
 
 --- Returns country name of the Identifiable.
 -- @param #IDENTIFIABLE self
--- @return #string Name of the country.  
+-- @return #string Name of the country (key of `country.id`) or #nil if the DCS Identifiable is not existing.
 function IDENTIFIABLE:GetCountryName()
-  self:F2( self.IdentifiableName ) 
+  self:F2( self.IdentifiableName )
   local countryid=self:GetCountry()
+  if countryid==nil then
+    return nil
+  end
   for name,id in pairs(country.id) do
     if countryid==id then
       return name
     end
   end
+  return nil
 end
 
 --- Returns Identifiable descriptor. Descriptor type depends on Identifiable category.

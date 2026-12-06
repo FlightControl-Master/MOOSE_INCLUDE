@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T13:19:39+01:00-34ed8aeb1bd1d22c0636af61f6ef857299f13428 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T13:26:00+01:00-18347d23df64ec8e57eaa4b395be49cbb09a9a0a ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -25290,7 +25290,7 @@ end
 function OBJECT:Destroy()
 local DCSObject=self:GetDCSObject()
 if DCSObject then
-DCSObject:destroy(false)
+DCSObject:destroy()
 return true
 end
 self:E({"Cannot Destroy",Name=self.ObjectName,Class=self:GetClassName()})
@@ -25303,7 +25303,7 @@ IdentifiableName="",
 local _CategoryName={
 [Unit.Category.AIRPLANE]="Airplane",
 [Unit.Category.HELICOPTER]="Helicopter",
-[Unit.Category.GROUND_UNIT]="Ground Identifiable",
+[Unit.Category.GROUND_UNIT]="Ground Unit",
 [Unit.Category.SHIP]="Ship",
 [Unit.Category.STRUCTURE]="Structure",
 }
@@ -25350,7 +25350,8 @@ end
 function IDENTIFIABLE:GetCategoryName()
 local DCSIdentifiable=self:GetDCSObject()
 if DCSIdentifiable then
-local IdentifiableCategoryName=_CategoryName[self:GetDesc().category]
+local Desc=self:GetDesc()
+local IdentifiableCategoryName=Desc and _CategoryName[Desc.category]or nil
 return IdentifiableCategoryName
 end
 self:F(self.ClassName.." "..self.IdentifiableName.." not found!")
@@ -25401,11 +25402,15 @@ end
 function IDENTIFIABLE:GetCountryName()
 self:F2(self.IdentifiableName)
 local countryid=self:GetCountry()
+if countryid==nil then
+return nil
+end
 for name,id in pairs(country.id)do
 if countryid==id then
 return name
 end
 end
+return nil
 end
 function IDENTIFIABLE:GetDesc()
 self:F2(self.IdentifiableName)
