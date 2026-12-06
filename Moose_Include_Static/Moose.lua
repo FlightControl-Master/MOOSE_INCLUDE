@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:28:27+01:00-2ee77d37496f1058b8b47b5d90e44acf466ab37a ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:45:41+01:00-1dfc3ae32f120a144cfe8473263da1276fafa86d ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -2663,13 +2663,15 @@ UTILS.OneLineSerialize = function( tbl )  -- serialization of a table all on a s
 
     if type(tbl) == 'table' then --function only works for tables!
 
+      -- Fix: returned lookup_table[object] (undefined global "object"), i.e. nil, for every table seen before, so shared sub-tables were dropped and "[key]=," broke the output.
+      -- Now lookup_table only marks tables currently being serialized: a real cycle is written as nil, shared (non-cyclic) sub-tables are serialized again.
       if lookup_table[tbl] then
-        return lookup_table[object]
+        return "nil"
       end
 
       local tbl_str = {}
 
-      lookup_table[tbl] = tbl_str
+      lookup_table[tbl] = true
 
       tbl_str[#tbl_str + 1] = '{'
 
@@ -2721,6 +2723,8 @@ UTILS.OneLineSerialize = function( tbl )  -- serialization of a table all on a s
 
       end
       tbl_str[#tbl_str + 1] = '}'
+      -- Fix: release the in-progress mark (see above).
+      lookup_table[tbl] = nil
       return table.concat(tbl_str)
     else
       return tostring(tbl)
@@ -2959,24 +2963,31 @@ end
 function UTILS.Gdump(fname)
   if lfs and io then
 
-    local fdir = lfs.writedir() .. [[Logs\]] .. fname
+    -- Fix: fname nil crashed the concatenation and io.open failure was not checked. Now default name and nil check.
+    local fdir = lfs.writedir() .. [[Logs\]] .. (fname or "Gdump.txt")
 
     local f = io.open(fdir, 'w')
+    if not f then
+      env.error(string.format("ERROR: Gdump could not open file %s", tostring(fdir)))
+      return
+    end
 
     f:write(UTILS.TableShow(_G))
 
     f:close()
 
-    env.info(string.format('Wrote debug data to $1', fdir))
+    -- Fix: format string used "$1" instead of "%s", so the file name was never shown.
+    env.info(string.format('Wrote debug data to %s', fdir))
   else
     env.error("WARNING: lfs and/or io not de-sanitized - cannot dump _G!")
   end
 end
 
---- Executes the given string.
--- borrowed from Slmod
--- @param #string s string containing LUA code.
--- @return #boolean `true` if successfully executed, `false` otherwise.
+--- Porting in Slmod's dostring - execute a string as LUA code with error handling.
+-- Note: only syntax errors are caught, runtime errors of the executed code are raised as usual.
+-- @param #string s The code as string to be executed
+-- @return #boolean success If true, code was successfully compiled and executed, else false
+-- @return #string Outcome Code outcome if successful or error string if not successful
 function UTILS.DoString(s)
   local f, err = loadstring(s)
   if f then
@@ -3216,6 +3227,17 @@ UTILS.tostringLL = function( lat, lon, acc, DMS)
       lonMin = lonMin + 1
     end
 
+    -- Fix: the seconds rollover could push the minutes to 60 (e.g. 042°60'00"), which was not carried over to the degrees. Now carried.
+    if latMin == 60 then
+      latMin = 0
+      latDeg = latDeg + 1
+    end
+
+    if lonMin == 60 then
+      lonMin = 0
+      lonDeg = lonDeg + 1
+    end
+
     local secFrmtStr -- create the formatting string for the seconds place
     secFrmtStr = '%02d'
     if acc <= 0 then  -- no decimal place.
@@ -3355,18 +3377,7 @@ function UTILS.Round( num, idp )
   return math.floor( num * mult + 0.5 ) / mult
 end
 
---- Porting in Slmod's dostring - execute a string as LUA code with error handling.
--- @param #string s The code as string to be executed
--- @return #boolean success If true, code was successfully executed, else false
--- @return #string Outcome Code outcome if successful or error string if not successful
-function UTILS.DoString( s )
-  local f, err = loadstring( s )
-  if f then
-    return true, f()
-  else
-    return false, err
-  end
-end
+-- Fix: removed a second, identical definition of UTILS.DoString here. The function is defined once further above.
 
 --- Here is a customized version of pairs, which I called spairs because it iterates over the table in a sorted order.
 -- @param #table t The table
@@ -3726,15 +3737,17 @@ function UTILS.RandomGaussian(x0, sigma, xmin, xmax, imax)
   local i=0
   while not gotit do
 
-    -- Uniform numbers in [0,1). We need two.
-    local x1=math.random()
+    -- Uniform numbers. We need two.
+    -- Fix: math.random() can return 0, then math.log(0) = -inf. Now x1 in (0,1].
+    local x1=1-math.random()
     local x2=math.random()
 
     -- Transform to Gaussian exp(-(x-x0)°/(2*sigma°).
     r = math.sqrt(-2*sigma*sigma * math.log(x1)) * math.cos(2*math.pi * x2) + x0
 
     i=i+1
-    if (r>=xmin and r<=xmax) or i>imax then
+    -- Fix: xmin/xmax are optional, but comparing with nil raised an error. Now a missing limit is not checked.
+    if ((xmin==nil or r>=xmin) and (xmax==nil or r<=xmax)) or i>imax then
       gotit=true
     end
   end
@@ -3743,8 +3756,9 @@ function UTILS.RandomGaussian(x0, sigma, xmin, xmax, imax)
 end
 
 --- Randomize a value by a certain amount.
+-- If the value is an integer, a random integer is returned, otherwise a random float.
 -- @param #number value The value which should be randomized
--- @param #number fac Randomization factor.
+-- @param #number fac Randomization factor, e.g. 0.1 for plus/minus 10 percent.
 -- @param #number lower (Optional) Lower limit of the returned value.
 -- @param #number upper (Optional) Upper limit of the returned value.
 -- @return #number Randomized value.
@@ -3764,7 +3778,17 @@ function UTILS.Randomize(value, fac, lower, upper)
     max=value+value*fac
   end
 
-  local r=math.random(min, max)
+  -- Fix: math.random(min, max) truncated floats to integers (e.g. 0.9..1.1 always gave 0 or 1) and raised "interval is empty" when min > max (negative values).
+  -- Now: min/max are swapped if needed. Integer input values keep the old behaviour (random integer), other values give a uniform random float in [min, max].
+  if min>max then
+    min, max = max, min
+  end
+  local r
+  if value==math.floor(value) and math.ceil(min)<=math.floor(max) then
+    r=math.random(math.ceil(min), math.floor(max))
+  else
+    r=min+(max-min)*math.random()
+  end
 
   return r
 end
@@ -3908,7 +3932,13 @@ end
 -- @return #number Angle alpha between and b in degrees. alpha=acos(a*b)/(|a||b|), (* denotes the dot product).
 function UTILS.VecAngle(a, b)
 
-  local cosalpha=UTILS.VecDot(a,b)/(UTILS.VecNorm(a)*UTILS.VecNorm(b))
+  -- Fix: a zero length vector gave 0/0 = NaN as angle. Now returns 0.
+  local norms=UTILS.VecNorm(a)*UTILS.VecNorm(b)
+  if norms==0 then
+    return 0
+  end
+
+  local cosalpha=UTILS.VecDot(a,b)/norms
 
   local alpha=0
   if cosalpha>=0.9999999999 then  --acos(1) is not defined.
@@ -4292,9 +4322,14 @@ function UTILS.GetModulationName(Modulation)
 end
 
 --- Get the NATO reporting name of a unit type name
--- @param #number Typename The type name.
+-- @param #string Typename The type name.
 -- @return #string The Reporting name or "Bogey".
 function UTILS.GetReportingName(Typename)
+
+  -- Fix: a nil type name (e.g. unit already gone) crashed in string.lower. Now returns "Bogey".
+  if type(Typename)~="string" then
+    return "Bogey"
+  end
 
   local typename = string.lower(Typename)
   
@@ -4655,11 +4690,15 @@ function UTILS.ShuffleTable(t)
   math.random()
   math.random()
   math.random()
+  -- Fix: the input table was emptied as a side effect (elements removed from t). Now works on a copy, the input table stays unchanged.
   local TempTable = {}
   for i = 1, #t do
-    local r = math.random(1,#t)
-    TempTable[i] = t[r]
-    table.remove(t,r)
+    TempTable[i] = t[i]
+  end
+  -- Fisher-Yates in place on the copy.
+  for i = #TempTable, 2, -1 do
+    local r = math.random(1, i)
+    TempTable[i], TempTable[r] = TempTable[r], TempTable[i]
   end
   return TempTable
 end
@@ -4671,8 +4710,13 @@ end
 function UTILS.GetRandomTableElement(t, replace)
 
   if t == nil or type(t) ~= "table" then
-    BASE:I("Error in ShuffleTable: Missing or wrong type of Argument")
+    BASE:I("Error in GetRandomTableElement: Missing or wrong type of Argument")
     return
+  end
+
+  -- Fix: an empty table raised an error in math.random(0). Now returns nil.
+  if #t == 0 then
+    return nil
   end
 
   math.random()
@@ -4929,12 +4973,13 @@ function UTILS.GenerateUHFrequencies(Start,End)
           _start = _start + 500000
       end
     else
-      local myend = End*1000000 or 399000000
-      local mystart = Start*1000000 or 220000000
+      -- Fix: "End*1000000 or ..." raised an error when End was nil (the "or" default never applied). Now the default is applied before multiplying.
+      local myend = (End or 399)*1000000
+      local mystart = Start*1000000
 
       while _start < 399000000 do
       if _start ~= 243000000 and (_start < mystart or _start > myend) then
-        print(_start)
+        -- Fix: removed debug print() of every frequency.
         table.insert(FreeUHFFrequencies, _start)
       end
           _start = _start + 500000
@@ -5171,7 +5216,8 @@ end
 -- The data will be a simple comma separated list of groupname and size, with one header line.
 function UTILS.SaveStationaryListOfGroups(List,Path,Filename,Structured)
   local filename = Filename or "StateListofGroups"
-  local data = "--Save Stationary List of Groups: "..Filename .."\n"
+  -- Fix: used Filename instead of the defaulted filename, so a nil Filename crashed here and in SaveToFile. Now uses filename (also below).
+  local data = "--Save Stationary List of Groups: "..filename .."\n"
   for _,_group in pairs (List) do
     local group = GROUP:FindByName(_group) -- Wrapper.Group#GROUP
     if group and group:IsAlive() then
@@ -5192,7 +5238,7 @@ function UTILS.SaveStationaryListOfGroups(List,Path,Filename,Structured)
     end
   end
   -- save the data
-  local outcome = UTILS.SaveToFile(Path,Filename,data)
+  local outcome = UTILS.SaveToFile(Path,filename,data)
   return outcome
 end
 
@@ -5212,7 +5258,8 @@ end
 -- The current task/waypoint/etc cannot be restored.
 function UTILS.SaveSetOfGroups(Set,Path,Filename,Structured)
   local filename = Filename or "SetOfGroups"
-  local data = "--Save SET of groups: "..Filename .."\n"
+  -- Fix: used Filename instead of the defaulted filename, so a nil Filename crashed here and in SaveToFile. Now uses filename (also below).
+  local data = "--Save SET of groups: "..filename .."\n"
   local List = Set:GetSetObjects()
   for _,_group in pairs (List) do
     local group = _group -- Wrapper.Group#GROUP
@@ -5220,7 +5267,12 @@ function UTILS.SaveSetOfGroups(Set,Path,Filename,Structured)
       local name = group:GetName()
       local template = string.gsub(name,"-(.+)$","")
       if string.find(name,"AID") then
-        template = string.gsub(name,"(.AID.%d+$","")
+        -- Fix: pattern "(.AID.%d+$" has an unclosed capture and raised "unfinished capture" for every legion/warehouse asset (name "<template>_AID-<n>").
+        -- Now strips "_AID-<n>" and everything after it, and is only used if it matched (names like "RAID-1" keep the dash rule above).
+        local t, n = string.gsub(name,"_AID%-%d+.*$","")
+        if n > 0 then
+          template = t
+        end
       end
       if string.find(template,"#") then
        template = string.gsub(name,"#(%d+)$","")
@@ -5240,7 +5292,7 @@ function UTILS.SaveSetOfGroups(Set,Path,Filename,Structured)
     end
   end
   -- save the data
-  local outcome = UTILS.SaveToFile(Path,Filename,data)
+  local outcome = UTILS.SaveToFile(Path,filename,data)
   return outcome
 end
 
@@ -5254,7 +5306,8 @@ end
 -- The data will be a simple comma separated list of name and state etc, with one header line.
 function UTILS.SaveSetOfStatics(Set,Path,Filename)
   local filename = Filename or "SetOfStatics"
-  local data = "--Save SET of statics: "..Filename .."\n"
+  -- Fix: used Filename instead of the defaulted filename, so a nil Filename crashed here and in SaveToFile. Now uses filename (also below).
+  local data = "--Save SET of statics: "..filename .."\n"
   local List = Set:GetSetObjects()
   for _,_group in pairs (List) do
     local group = _group -- Wrapper.Static#STATIC
@@ -5265,7 +5318,7 @@ function UTILS.SaveSetOfStatics(Set,Path,Filename)
     end
   end
   -- save the data
-  local outcome = UTILS.SaveToFile(Path,Filename,data)
+  local outcome = UTILS.SaveToFile(Path,filename,data)
   return outcome
 end
 
@@ -5281,7 +5334,8 @@ end
 -- The data will be a simple comma separated list of name and state etc, with one header line.
 function UTILS.SaveStationaryListOfStatics(List,Path,Filename)
   local filename = Filename or "StateListofStatics"
-  local data = "--Save Stationary List of Statics: "..Filename .."\n"
+  -- Fix: used Filename instead of the defaulted filename, so a nil Filename crashed here and in SaveToFile. Now uses filename (also below).
+  local data = "--Save Stationary List of Statics: "..filename .."\n"
   for _,_group in pairs (List) do
     local group = STATIC:FindByName(_group,false) -- Wrapper.Static#STATIC
     if group and group:IsAlive() then
@@ -5292,7 +5346,7 @@ function UTILS.SaveStationaryListOfStatics(List,Path,Filename)
     end
   end
   -- save the data
-  local outcome = UTILS.SaveToFile(Path,Filename,data)
+  local outcome = UTILS.SaveToFile(Path,filename,data)
   return outcome
 end
 
@@ -5341,10 +5395,12 @@ function UTILS.LoadStationaryListOfGroups(Path,Filename,Reduce,Structured,Cinema
         end
         -- TODO Resurrection logic
         local resurectok = math.random(1,100)
-        BASE:E(string.format("Load Group | Resurrection | Resurrect %s | Thresh %d | Random %d",tostring(resurrection),resurrectpercentage,resurectok))
-        if resurrection == true and (resurectok < resurrectpercentage) then
+        -- Fix: debug output was logged with BASE:E (always on). Now BASE:T.
+        BASE:T(string.format("Load Group | Resurrection | Resurrect %s | Thresh %d | Random %d",tostring(resurrection),resurrectpercentage,resurectok))
+        -- Fix: "<" gave (percentage-1)% chance, e.g. 100 was not always. Now "<=".
+        if resurrection == true and (resurectok <= resurrectpercentage) then
           local heallife = math.random(healmin,healmax)
-          BASE:E("Load Group | Resurrection | Life "..heallife)
+          BASE:T("Load Group | Resurrection | Life "..heallife)
           _unit:SetLife(heallife)
         else
           _unit:Destroy(false)
@@ -5360,7 +5416,8 @@ function UTILS.LoadStationaryListOfGroups(Path,Filename,Reduce,Structured,Cinema
   local filename = Filename or "StateListofGroups"
   local datatable = {}
   if UTILS.CheckFileExists(Path,filename) then
-    local outcome,loadeddata = UTILS.LoadFromFile(Path,Filename)
+    -- Fix: loaded Filename instead of the defaulted filename, so a nil Filename crashed. Now uses filename.
+    local outcome,loadeddata = UTILS.LoadFromFile(Path,filename)
     -- remove header
     table.remove(loadeddata, 1)
     for _id,_entry in pairs (loadeddata) do
@@ -5375,7 +5432,8 @@ function UTILS.LoadStationaryListOfGroups(Path,Filename,Reduce,Structured,Cinema
       --BASE:I({structure})
       local coordinate = COORDINATE:NewFromVec3({x=posx, y=posy, z=posz})
       local data = { groupname=groupname, size=size, coordinate=coordinate, group=GROUP:FindByName(groupname) }
-      if reduce then
+      -- Fix: a line without a valid size (e.g. empty last line) crashed in the comparison below. Now such lines are not reduced.
+      if reduce and size then
         local actualgroup = GROUP:FindByName(groupname)
         if actualgroup and actualgroup:IsAlive() and actualgroup:CountAliveUnits() > size then
           if Structured and structure then
@@ -5448,7 +5506,8 @@ function UTILS.LoadSetOfGroups(Path,Filename,Spawn,Structured,Cinematic,Effect,D
   local function Smokers(name,coord,effect,density)
     local eff = math.random(8)
     if type(effect) == "number" then eff = effect end
-    coord:BigSmokeAndFire(eff,density,name)
+    -- Fix: name was passed as 3rd parameter (Duration), so the effect could not be stopped by name. Signature is (Preset, Density, Duration, Delay, Name).
+    coord:BigSmokeAndFire(eff,density,nil,nil,name)
     table.insert(fires,name)
   end
 
@@ -5474,6 +5533,9 @@ function UTILS.LoadSetOfGroups(Path,Filename,Spawn,Structured,Cinematic,Effect,D
     local spwndgrp = args[1]
     local size = args[2]
     local structure = args[3]
+
+    -- Fix: a failed spawn (nil group) crashed here. Now skipped.
+    if not spwndgrp then return end
 
     setdata:AddObject(spwndgrp)
     local actualsize = spwndgrp:CountAliveUnits()
@@ -5537,7 +5599,8 @@ function UTILS.LoadSetOfGroups(Path,Filename,Spawn,Structured,Cinematic,Effect,D
 
   --BASE:I("Spawn = "..tostring(spawn))
   if UTILS.CheckFileExists(Path,filename) then
-    local outcome,loadeddata = UTILS.LoadFromFile(Path,Filename)
+    -- Fix: loaded Filename instead of the defaulted filename, so a nil Filename crashed. Now uses filename.
+    local outcome,loadeddata = UTILS.LoadFromFile(Path,filename)
     -- remove header
     table.remove(loadeddata, 1)
     for _id,_entry in pairs (loadeddata) do
@@ -5552,7 +5615,8 @@ function UTILS.LoadSetOfGroups(Path,Filename,Spawn,Structured,Cinematic,Effect,D
       local structure = dataset[7]
       local coordinate = COORDINATE:NewFromVec3({x=posx, y=posy, z=posz})
       local group=nil
-      if size > 0 then
+      -- Fix: a line without a valid size (e.g. empty last line) crashed in the comparison. Now such lines are skipped.
+      if size and size > 0 then
         local data = { groupname=groupname, size=size, coordinate=coordinate, template=template, structure=structure }
         table.insert(datatable,data)
         if usedtemplates[template] then
@@ -5593,7 +5657,8 @@ function UTILS.LoadSetOfStatics(Path,Filename)
   local filename = Filename or "SetOfStatics"
   local datatable = SET_STATIC:New()
   if UTILS.CheckFileExists(Path,filename) then
-    local outcome,loadeddata = UTILS.LoadFromFile(Path,Filename)
+    -- Fix: loaded Filename instead of the defaulted filename, so a nil Filename crashed. Now uses filename.
+    local outcome,loadeddata = UTILS.LoadFromFile(Path,filename)
     -- remove header
     table.remove(loadeddata, 1)
     for _id,_entry in pairs (loadeddata) do
@@ -5628,7 +5693,8 @@ function UTILS.LoadStationaryListOfStatics(Path,Filename,Reduce,Dead,Cinematic,E
   local filename = Filename or "StateListofStatics"
   local datatable = {}
   if UTILS.CheckFileExists(Path,filename) then
-    local outcome,loadeddata = UTILS.LoadFromFile(Path,Filename)
+    -- Fix: loaded Filename instead of the defaulted filename, so a nil Filename crashed. Now uses filename.
+    local outcome,loadeddata = UTILS.LoadFromFile(Path,filename)
     -- remove header
     table.remove(loadeddata, 1)
     for _id,_entry in pairs (loadeddata) do
@@ -5657,7 +5723,8 @@ function UTILS.LoadStationaryListOfStatics(Path,Filename,Reduce,Dead,Cinematic,E
               if type(Effect) == "number" then
                 effect = Effect
               end
-              coord:BigSmokeAndFire(effect,Density,staticname)
+              -- Fix: name was passed as 3rd parameter (Duration), so the effect could not be stopped by name. Signature is (Preset, Density, Duration, Delay, Name).
+              coord:BigSmokeAndFire(effect,Density,nil,nil,staticname)
               table.insert(fires,staticname)
             end
           else
@@ -5676,15 +5743,17 @@ end
 -- @param #number Heading The heading
 -- @return #string Cardinal, e.g. "NORTH"
 function UTILS.BearingToCardinal(Heading)
-  if     Heading >= 0   and Heading <= 22  then return "North"
-    elseif Heading >= 23  and Heading <= 66  then return "North-East"
-    elseif Heading >= 67  and Heading <= 101 then return "East"
-    elseif Heading >= 102 and Heading <= 146 then return "South-East"
-    elseif Heading >= 147 and Heading <= 201 then return "South"
-    elseif Heading >= 202 and Heading <= 246 then return "South-West"
-    elseif Heading >= 247 and Heading <= 291 then return "West"
-    elseif Heading >= 292 and Heading <= 338 then return "North-West"
-    elseif Heading >= 339 then return "North"
+  -- Fix: float headings between the integer boundaries (e.g. 22.5, 66.7) and headings outside [0,360) returned nil. Now normalized and gap-free, same sectors for integer headings.
+  Heading = UTILS.AdjustHeading360(Heading or 0)
+  if     Heading < 23  then return "North"
+    elseif Heading < 67  then return "North-East"
+    elseif Heading < 102 then return "East"
+    elseif Heading < 147 then return "South-East"
+    elseif Heading < 202 then return "South"
+    elseif Heading < 247 then return "South-West"
+    elseif Heading < 292 then return "West"
+    elseif Heading < 339 then return "North-West"
+    else return "North"
   end
 end
 
@@ -5807,7 +5876,8 @@ function UTILS.PlotRacetrack(Coordinate, Altitude, Speed, Heading, Leg, Coalitio
     local lineType = LineType or 1
 
 
-    speed = UTILS.IasToTas(speed, UTILS.FeetToMeters(altitude), oatcorr)
+    -- Fix: oatcorr is an undefined global here (always nil unless set elsewhere). Now passes nil explicitly, i.e. the default correction factor.
+    speed = UTILS.IasToTas(speed, UTILS.FeetToMeters(altitude), nil)
 
     local turn_radius = 0.0211 * speed -3.01
 
@@ -5920,8 +5990,9 @@ end
 function UTILS.PercentageChance(chance)
     chance = chance or math.random(0, 100)
     chance = UTILS.Clamp(chance, 0, 100)
-    local percentage = math.random(0, 100)
-    if percentage < chance then
+    -- Fix: math.random(0,100) has 101 values, so the real chance was chance/101 and 100% was not always true. Now 1..100 and "<=".
+    local percentage = math.random(1, 100)
+    if percentage <= chance then
         return true
     end
     return false
@@ -5943,8 +6014,8 @@ end
 -- @param #number value Input value
 -- @return #number Clamped value
 function UTILS.ClampAngle(value)
-    if value > 360 then return value - 360 end
-    if value < 0 then return value + 360 end
+    -- Fix: only one wrap was done, e.g. 800 gave 440 and -400 gave -40. Now uses modulo, which handles any value.
+    if value > 360 or value < 0 then return value % 360 end
     return value
 end
 
@@ -6005,10 +6076,18 @@ end
 -- @param #table data table to write
 -- @param #string file_path File path
 function UTILS.WriteJSON(data, file_path)
-    package.path  = package.path ..  ";.\\Scripts\\?.lua"
+    -- Fix: the Scripts path was appended to package.path on every call. Now only once.
+    if not string.find(package.path, ".\\Scripts\\?.lua", 1, true) then
+      package.path  = package.path ..  ";.\\Scripts\\?.lua"
+    end
     local JSON = require("json")
     local pretty_json_text = JSON:encode_pretty(data)
+    -- Fix: io.open result was not checked, a failed open crashed. Now logged and aborted.
     local write_file = io.open(file_path, "w")
+    if not write_file then
+      BASE:E("ERROR: WriteJSON could not open file "..tostring(file_path))
+      return
+    end
     write_file:write(pretty_json_text)
     write_file:close()
 end
@@ -6016,11 +6095,19 @@ end
 --- Easy to read one liner to read a JSON file.
 --- json.lua exists in the DCS install Scripts folder
 -- @param #string file_path File path
--- @return #table
+-- @return #table Decoded data or nil if the file could not be opened.
 function UTILS.ReadJSON(file_path)
-    package.path  = package.path ..  ";.\\Scripts\\?.lua"
+    -- Fix: the Scripts path was appended to package.path on every call. Now only once.
+    if not string.find(package.path, ".\\Scripts\\?.lua", 1, true) then
+      package.path  = package.path ..  ";.\\Scripts\\?.lua"
+    end
     local JSON = require("json")
+    -- Fix: io.open result was not checked, a missing file crashed. Now logged and returns nil.
     local read_file = io.open(file_path, "r")
+    if not read_file then
+      BASE:E("ERROR: ReadJSON could not open file "..tostring(file_path))
+      return nil
+    end
     local contents = read_file:read( "*a" )
     io.close(read_file)
     return JSON:decode(contents)
@@ -6034,7 +6121,8 @@ function UTILS.GetZoneProperties(zone_name)
     local return_table = {}
     for _, zone in pairs(env.mission.triggers.zones) do
         if zone["name"] == zone_name then
-            if table.length(zone["properties"]) > 0 then
+            -- Fix: zones without a properties table crashed in table.length(nil). Now treated as no properties.
+            if zone["properties"] and table.length(zone["properties"]) > 0 then
                 for _, property in pairs(zone["properties"]) do
                     return_table[property["key"]] = property["value"]
                 end
@@ -6100,26 +6188,30 @@ function string.endswith(str, value)
 end
 
 --- Splits a string on a separator. For example:
---- string.split("hello_dcs_world", "-") would return {"hello", "dcs", "world"}
+--- string.split("hello_dcs_world", "_") would return {"hello", "dcs", "world"}
+--- Note: each character of separator is a separator on its own, and empty fields are dropped.
 -- @param #string input String to split
 -- @param #string separator What to split on
 -- @return #table individual strings
 function string.split(input, separator)
     local parts = {}
-    for part in input:gmatch("[^" .. separator .. "]+") do
+    -- Fix: separator was put into the pattern unescaped, so e.g. "%" raised an error and "^" inverted the set. Now punctuation is escaped.
+    local sep = string.gsub(separator, "%p", "%%%0")
+    for part in input:gmatch("[^" .. sep .. "]+") do
         table.insert(parts, part)
     end
     return parts
 end
 
 
---- Checks if a string contains a substring. Easier to remember for Python people :)
---- string.split("hello_dcs_world", "-") would return {"hello", "dcs", "world"}
+--- Checks if a string contains a substring (plain text, no Lua patterns). Easier to remember for Python people :)
+--- string.contains("hello_dcs_world", "dcs") would return true
 -- @param #string str
 -- @param #string value
 -- @return #boolean True if str contains value
 function string.contains(str, value)
-    return string.match(str, value)
+    -- Fix: used string.match, i.e. value was a Lua pattern ("-", ".", "(" etc. gave wrong results or errors) and the match string was returned instead of a boolean. Now plain find, returns true/false.
+    return string.find(str, value, 1, true) ~= nil
 end
 
 
@@ -6182,17 +6274,12 @@ end
 -- @param #table tbl Table to remove from
 -- @param #string element Element to remove
 function table.remove_by_value(tbl, element)
-    local indices_to_remove = {}
-    local index = 1
-    for _, value in pairs(tbl) do
-        if value == element then
-            table.insert(indices_to_remove, index)
+    -- Fix: indices were collected via pairs() and removed in ascending order, so every removal shifted the later indices and duplicates/neighbours were missed or the wrong element was removed.
+    -- Now iterates the array part backwards, which keeps the remaining indices valid.
+    for idx = #tbl, 1, -1 do
+        if tbl[idx] == element then
+            table.remove(tbl, idx)
         end
-        index = index + 1
-    end
-
-    for _, idx in pairs(indices_to_remove) do
-        table.remove(tbl, idx)
     end
 end
 
@@ -6232,18 +6319,15 @@ end
 -- @param #table tbl Table to slice
 -- @param #number first Starting index
 -- @param #number last Ending index
--- @return #table Sliced table
+-- @return #table Sliced table, indexed [1] to [n]
 function table.slice(tbl, first, last)
   local sliced = {}
   local start = first or 1
-  local stop = last or table.length(tbl)
-  local count = 1
+  local stop = last or #tbl
 
-  for key, value in pairs(tbl) do
-      if count >= start and count <= stop then
-          sliced[key] = value
-      end
-      count = count + 1
+  -- Fix: used pairs() (no guaranteed order, also counted hash keys) and kept the original keys, so the result was not a list starting at 1. Now a numeric slice of the array part.
+  for i = start, stop do
+      sliced[#sliced+1] = tbl[i]
   end
 
   return sliced
@@ -6386,13 +6470,16 @@ end
 -- @return #boolean outcome True if saving is successful, else false.
 function UTILS.SaveSetOfOpsGroups(Set,Path,Filename,Structured)
   local filename = Filename or "SetOfGroups"
-  local data = "--Save SET of groups: (name,legion,template,alttemplate,units,position.x,position.y,position.z,strucdata) "..Filename .."\n"
+  -- Fix: used Filename instead of the defaulted filename, so a nil Filename crashed here and in SaveToFile. Now uses filename (also below).
+  local data = "--Save SET of groups: (name,legion,template,alttemplate,units,position.x,position.y,position.z,strucdata) "..filename .."\n"
   local List = Set:GetSetObjects()
   for _,_group in pairs (List) do
     local group = _group:GetGroup() -- Wrapper.Group#GROUP
     if group and group:IsAlive() then
       local name = group:GetName()
-      local template = string.gsub(name,"(.AID.%d+$","")
+      -- Fix: pattern "(.AID.%d+$" has an unclosed capture and raised "unfinished capture" for every group, so this function always failed.
+      -- Now strips "_AID-<n>" and everything after it (legion asset names are "<template>_AID-<n>").
+      local template = string.gsub(name,"_AID%-%d+.*$","")
       if string.find(template,"#") then
        template = string.gsub(name,"#(%d+)$","")
       end
@@ -6402,7 +6489,10 @@ function UTILS.SaveSetOfOpsGroups(Set,Path,Filename,Structured)
       if legiono and type(legiono) == "table" and legiono.ClassName then
         legion = legiono:GetName()
         local asset = legiono:GetAssetByName(name) -- Functional.Warehouse#WAREHOUSE.Assetitem
-        alttemplate=asset.templatename
+        -- Fix: crashed if the group is no (longer an) asset of the legion. Now keeps the previous alttemplate then.
+        if asset then
+          alttemplate=asset.templatename or alttemplate
+        end
       end
       local units = group:CountAliveUnits()
       local position = group:GetVec3()
@@ -6419,7 +6509,7 @@ function UTILS.SaveSetOfOpsGroups(Set,Path,Filename,Structured)
     end
   end
   -- save the data
-  local outcome = UTILS.SaveToFile(Path,Filename,data)
+  local outcome = UTILS.SaveToFile(Path,filename,data)
   return outcome
 end
 
@@ -6434,7 +6524,8 @@ function UTILS.LoadSetOfOpsGroups(Path,Filename)
   local datatable = {}
 
   if UTILS.CheckFileExists(Path,filename) then
-    local outcome,loadeddata = UTILS.LoadFromFile(Path,Filename)
+    -- Fix: loaded Filename instead of the defaulted filename, so a nil Filename crashed. Now uses filename.
+    local outcome,loadeddata = UTILS.LoadFromFile(Path,filename)
     -- remove header
     table.remove(loadeddata, 1)
     for _id,_entry in pairs (loadeddata) do
@@ -6450,7 +6541,8 @@ function UTILS.LoadSetOfOpsGroups(Path,Filename)
       local posz = tonumber(dataset[8])
       local structure = dataset[9]
       local coordinate = COORDINATE:NewFromVec3({x=posx, y=posy, z=posz})
-      if size > 0 then
+      -- Fix: a line without a valid size (e.g. empty last line) crashed in the comparison. Now such lines are skipped.
+      if size and size > 0 then
         local data = { groupname=groupname, size=size, coordinate=coordinate, template=template, structure=structure, legion=legion, alttemplate=alttemplate }
         table.insert(datatable,data)
       end
@@ -6487,7 +6579,9 @@ function UTILS.ClockHeadingString(refHdg,tgtHdg)
     if relativeAngle < 0 then
         relativeAngle = relativeAngle + 360
     end
-    local clockPos = math.ceil((relativeAngle % 360) / 30)
+    -- Fix: math.ceil(angle/30) gave "0 o'clock" for dead ahead and shifted all sectors (e.g. 5 deg right was 1 o'clock). Now rounds to the nearest hour, 0 is mapped to 12.
+    local clockPos = math.floor(((relativeAngle % 360) + 15) / 30) % 12
+    if clockPos == 0 then clockPos = 12 end
     return clockPos.." o'clock"
 end
 
@@ -6562,7 +6656,12 @@ function UTILS.ReadCSV(filename)
   
   -- Load asset data from file.
   local data = _loadfile( filename )
-  
+
+  -- Fix: a failed read crashed in UTILS.Split(nil). Now returns nil.
+  if not data then
+    return nil
+  end
+
   local lines=UTILS.Split(data, "\n" )
   
   -- Remove carriage returns from end of lines
@@ -6583,9 +6682,11 @@ function UTILS.ReadCSV(filename)
   
     local row={}
     for j, value in pairs(UTILS.Split(line, sep)) do
-    
-      local key=string.gsub(columns[j], "[\n\r]","")
-      row[key]=value    
+      -- Fix: a row with more fields than header columns crashed in gsub(nil). Now extra fields are ignored.
+      if columns[j] then
+        local key=string.gsub(columns[j], "[\n\r]","")
+        row[key]=value
+      end
     end
     table.insert(csvdata, row)
   
@@ -6598,7 +6699,8 @@ end
 -- @param #number seed (Optional) Seed value. Default is a random number using math.random()
 function UTILS.LCGRandomSeed(seed)
   UTILS.lcg = {
-    seed = seed or math.random(1, 2^32 - 1),
+    -- Fix: math.random(1, 2^32-1) raised "interval is empty" in Lua 5.1 (upper bound is cast to int = -1). Now scales math.random().
+    seed = seed or (math.floor(math.random() * (2^32 - 1)) + 1),
     a = 1664525,
     c = 1013904223,
     m = 2^32
@@ -6623,9 +6725,10 @@ end
 -- @return #table Grid Table of DCS#Vec2 entries.
 function UTILS.GenerateGridPoints(startVec2, n, spacingX, spacingY)
     local points = {}
+    -- Fix: math.sqrt(n) was calculated before the default for n was set, so a nil n crashed. Now default first.
+    local n = n or 1
     local gridSize = math.ceil(math.sqrt(n))
     local count = 0
-    local n = n or 1
     local spacingX = spacingX or 100
     local spacingY = spacingY or 100
     local startX = startVec2.x or 100
@@ -7431,9 +7534,10 @@ end
 -- @return Core.Point#COORDINATE A random coordinate for a clear zone. nil if no clear positions are found.
 -- @return #number Assigned radius for the found zones. nil if no clear positions are found.
 function UTILS.GetRandomClearZoneCoordinate(Zone, PosRadius, NumPositions)
-    local clearPositions = UTILS.GetClearZonePositions(Zone, PosRadius, NumPositions)
+    -- Fix: radius was taken from the table index expression (always nil). Now taken from the second return value of GetClearZonePositions.
+    local clearPositions, radius = UTILS.GetClearZonePositions(Zone, PosRadius, NumPositions)
     if clearPositions and #clearPositions > 0 then
-        local randomPosition, radius = clearPositions[math.random(1, #clearPositions)]
+        local randomPosition = clearPositions[math.random(1, #clearPositions)]
         return COORDINATE:NewFromVec2(randomPosition), radius
     end
 
@@ -7489,7 +7593,19 @@ end
 -- @param #number Spacing (Optional) Minimum spacing between units in meters. Default is 5% of the search radius or 5 meters, whichever is larger.
 function UTILS.ValidateAndRepositionGroundUnits(Positions, Anchor, MaxRadius, Spacing)
     local units = Positions
-    Anchor = Anchor or UTILS.GetCenterPoint(units)
+    -- Fix: UTILS.GetCenterPoint does not exist, so every call without Anchor (GROUP/UNIT respawn, OPSGROUP, WAREHOUSE) crashed. Now the centroid of the positions is used.
+    if not Anchor then
+        local sumX, sumY, num = 0, 0, 0
+        for _, unit in pairs(units) do
+            sumX = sumX + unit.x
+            sumY = sumY + (unit.z or unit.y)
+            num = num + 1
+        end
+        if num == 0 then
+            return
+        end
+        Anchor = { x = sumX / num, y = sumY / num }
+    end
     local gPos = { x = Anchor.x, y = Anchor.z or Anchor.y }
     local maxRadius = 0
     local unitCount = 0
@@ -7903,7 +8019,8 @@ end
 function UTILS.CalculateInterceptBearing(A1, V1, A2, V2_speed)
     
     local function berechne_bearing(richtung)
-      local bearing = math.deg(math.atan2(richtung.x, richtung.z))
+      -- Fix: atan2(x, z) measured the angle from east (DCS: x=north, z=east), i.e. the bearing was mirrored. Now atan2(z, x) as in UTILS.VecHdg.
+      local bearing = math.deg(math.atan2(richtung.z, richtung.x))
       if bearing < 0 then
           bearing = bearing + 360
       end
@@ -7955,17 +8072,28 @@ function UTILS.CalculateInterceptBearing(A1, V1, A2, V2_speed)
     local b = 2 * UTILS.VecDot(rel_pos, V1)
     local c = UTILS.VecDot(rel_pos, rel_pos)
     
+    local t = nil
+
+    -- Fix: with equal speeds (a == 0) the quadratic formula divided by zero and returned inf/NaN. Now solved as linear equation b*t + c = 0.
+    if math.abs(a) < 1e-6 then
+        if b >= 0 then
+            return nil  -- Target runs away at the same speed, no solution
+        end
+        t = -c / b
+        local treffpunkt = UTILS.VecAdd(A1, UTILS.VecScale(V1, t))
+        return UTILS.Round(berechne_bearing(UTILS.VecSubstract(treffpunkt, A2)), 0)
+    end
+
     local discriminant = b * b - 4 * a * c
-    
+
     if discriminant < 0 then
         return nil  -- Keine Lösung möglich
     end
-    
+
     -- Wähle die positive, kleinste Lösung
     local t1 = (-b + math.sqrt(discriminant)) / (2 * a)
     local t2 = (-b - math.sqrt(discriminant)) / (2 * a)
-    
-    local t = nil
+
     if t1 > 0 and t2 > 0 then
         t = math.min(t1, t2)
     elseif t1 > 0 then
@@ -8099,7 +8227,9 @@ PROFILER = {
   ThreshCPS      = 0.0,
   ThreshTtot     = 0.005,
   fileNamePrefix = "MooseProfiler",
-  fileNameSuffix = "txt"
+  fileNameSuffix = "txt",
+  -- Fix: new. Running flag, so Stop() without Start() or a second Stop() (Duration + mission end) does nothing.
+  isRunning      = false,
 }
 
 --- Waypoint data.
@@ -8141,6 +8271,13 @@ function PROFILER.Start( Delay, Duration )
     BASE:ScheduleOnce( Delay, PROFILER.Start, 0, Duration )
   else
 
+    -- Fix: a second Start() added the event handler again and reset the start times. Now ignored while running.
+    if PROFILER.isRunning then
+      env.info("Profiler is already running!")
+      return
+    end
+    PROFILER.isRunning=true
+
     -- Set start time.
     PROFILER.TstartGame=timer.getTime()
     PROFILER.TstartOS=os.clock()
@@ -8157,8 +8294,9 @@ function PROFILER.Start( Delay, Duration )
     end
     env.info(string.format("- Calls per second threshold %.3f/sec", PROFILER.ThreshCPS))
     env.info(string.format("- Total function time threshold %.3f sec", PROFILER.ThreshTtot))
-    env.info(string.format("- Output file \"%s\" in your DCS log file folder", PROFILER.getfilename(PROFILER.fileNameSuffix)))
-    env.info(string.format("- Output file \"%s\" in CSV format", PROFILER.getfilename("csv")))
+    -- Fix: getfilename() can return nil, which made string.format fail. Now wrapped in tostring().
+    env.info(string.format("- Output file \"%s\" in your DCS log file folder", tostring(PROFILER.getfilename(PROFILER.fileNameSuffix))))
+    env.info(string.format("- Output file \"%s\" in CSV format", tostring(PROFILER.getfilename("csv"))))
     env.info('###############################################################################')
 
 
@@ -8179,15 +8317,8 @@ function PROFILER.Start( Delay, Duration )
 end
 
 --- Stop profiler.
--- @param #number Delay Delay before stop in seconds.
-function PROFILER.Stop( Delay )
-
-  if Delay and Delay > 0 then
-
-    BASE:ScheduleOnce( Delay, PROFILER.Stop )
-  end
-end
-
+-- @param #number Delay (Optional) Delay before stop in seconds. Default is immediately.
+-- Fix: removed a first, dead definition of PROFILER.Stop, which was overwritten by this one anyway.
 function PROFILER.Stop(Delay)
 
   if Delay and Delay>0 then
@@ -8196,8 +8327,17 @@ function PROFILER.Stop(Delay)
 
   else
 
+    -- Fix: Stop() without Start() crashed (TstartGame nil), a second Stop() (Duration + mission end) wrote the report twice. Now only stops a running profiler.
+    if not PROFILER.isRunning then
+      return
+    end
+    PROFILER.isRunning=false
+
     -- Remove hook.
     debug.sethook()
+
+    -- Fix: event handler was never removed. Now removed on stop.
+    world.removeEventHandler(PROFILER.eventHandler)
 
 
     -- Run time game.
@@ -8322,10 +8462,16 @@ function PROFILER.printCSV( data, runTimeGame )
 
   -- Output file.
   local file = PROFILER.getfilename( "csv" )
-  local g = io.open( file, 'w' )
+  -- Fix: io.open result was not checked, a nil file (no free name / no write access) crashed. Now logged and skipped.
+  local g = file and io.open( file, 'w' ) or nil
+  if not g then
+    env.error(string.format("ERROR: Profiler could not open CSV file %s", tostring(file)))
+    return
+  end
 
   -- Header.
-  local text="Function,Total Calls,Calls per Sec,Total Time,Total in %,Sec per Call,Source File;Line Number,"
+  -- Fix: header had "Source File;Line Number" (semicolon), which did not match the comma separated data columns. Now comma.
+  local text="Function,Total Calls,Calls per Sec,Total Time,Total in %,Sec per Call,Source File,Line Number,"
   g:write(text.."\r\n")
 
   -- Loop over data.
@@ -8345,9 +8491,9 @@ function PROFILER.printCSV( data, runTimeGame )
   g:close()
 end
 
---- Write info to output file.
+--- Get a free output file name in the DCS Logs folder.
 -- @param #string ext Extension.
--- @return #string File name.
+-- @return #string File name or nil if no free file name was found (999 files exist already).
 function PROFILER.getfilename(ext)
 
   local dir=lfs.writedir()..[[Logs\]]
@@ -8379,7 +8525,12 @@ function PROFILER.showInfo( runTimeGame, runTimeOS )
 
   -- Output file.
   local file=PROFILER.getfilename(PROFILER.fileNameSuffix)
-  local f=io.open(file, 'w')
+  -- Fix: io.open result was not checked, a nil file (no free name / no write access) crashed. Now logged and aborted.
+  local f=file and io.open(file, 'w') or nil
+  if not f then
+    env.error(string.format("ERROR: Profiler could not open output file %s", tostring(file)))
+    return
+  end
 
   -- Gather data.
   local Ttot=0
@@ -8476,7 +8627,8 @@ function PROFILER.showInfo( runTimeGame, runTimeOS )
   env.info(string.format("* Total functions  : %d", #t))
   env.info(string.format("* Total func calls : %d", Calls))
   env.info(string.format("* Writing to file  : \"%s\"", file))
-  env.info(string.format("* Writing to file  : \"%s\"", PROFILER.getfilename("csv")))
+  -- Fix: getfilename() can return nil, which made string.format fail. Now wrapped in tostring().
+  env.info(string.format("* Writing to file  : \"%s\"", tostring(PROFILER.getfilename("csv"))))
   env.info("##############################################################################")
 
   -- Sort by total time.
@@ -8601,7 +8753,7 @@ do
 FIFO = {
   ClassName = "FIFO",
   lid = "",
-  version = "0.0.5",
+  version = "0.0.6",
   counter = 0,
   pointer = 0,
   stackbypointer = {},
@@ -8648,11 +8800,25 @@ end
 function FIFO:Push(Object,UniqueID)
   self:T(self.lid.."Push")
   self:T({Object,UniqueID})
-  self.pointer = self.pointer + 1 
+  -- Fix: pushing an already existing UniqueID created a second pointer entry (counter +1, orphan entry in the pointer stack).
+  -- Now the data of the existing entry is replaced in place, position and count stay unchanged.
+  if UniqueID ~= nil and self.stackbyid[UniqueID] then
+    local entry = self.stackbyid[UniqueID] -- #FIFO.IDEntry
+    entry.data = Object
+    if self.stackbypointer[entry.pointer] then
+      self.stackbypointer[entry.pointer].data = Object
+    end
+    return self
+  end
+  self.pointer = self.pointer + 1
   self.counter = self.counter + 1
   local uniID = UniqueID
   if not UniqueID then
     self.uniquecounter = self.uniquecounter + 1
+    -- Fix: an auto-generated ID could collide with a numeric UniqueID given by the user earlier. Now skip IDs already in use.
+    while self.stackbyid[self.uniquecounter] do
+      self.uniquecounter = self.uniquecounter + 1
+    end
     uniID = self.uniquecounter
   end
   self.stackbyid[uniID] = { pointer = self.pointer, data = Object, uniqueID = uniID }
@@ -8751,9 +8917,13 @@ function FIFO:Flatten()
   local pointerstack = {}
   local idstack = {}
   local counter = 0
-  for _ID,_entry in pairs(self.stackbypointer) do
-    counter = counter + 1
-    pointerstack[counter] = { pointer = counter, data = _entry.data, uniqueID = _entry.uniqueID}
+  -- Fix: pairs() does not guarantee any order, so the queue order could get mixed up when rebuilding. Now iterate the pointers numerically in ascending order.
+  for _ID=1,table.maxn(self.stackbypointer) do
+    local _entry = self.stackbypointer[_ID]
+    if _entry then
+      counter = counter + 1
+      pointerstack[counter] = { pointer = counter, data = _entry.data, uniqueID = _entry.uniqueID}
+    end
   end
   for _ID,_entry in pairs(pointerstack) do
       idstack[_entry.uniqueID] = { pointer = _entry.pointer , data = _entry.data, uniqueID = _entry.uniqueID}
@@ -8840,11 +9010,8 @@ function FIFO:GetIDStackSorted()
     
     self:T({"pre",_id})
   end
-  
-  local function sortID(a, b)
-      return a < b
-  end
-  
+
+  -- Fix: removed unused local sortID function, table.sort() uses the default "<" comparison.
   table.sort(idstack)
  
   return idstack
@@ -8856,8 +9023,12 @@ end
 function FIFO:GetDataTable()
   self:T(self.lid.."GetDataTable")
   local datatable = {}
-  for _,_entry in pairs(self.stackbypointer) do
-    datatable[#datatable+1] = _entry.data
+  -- Fix: pairs() gave no guaranteed order. Now ascending pointer order.
+  for _ID=1,table.maxn(self.stackbypointer) do
+    local _entry = self.stackbypointer[_ID]
+    if _entry then
+      datatable[#datatable+1] = _entry.data
+    end
   end
   return datatable
 end
@@ -8890,7 +9061,10 @@ function FIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
 
   local function CoRoutine()
     local Count = 0
-    for ObjectID, ObjectData in pairs( Set ) do
+    -- Fix: pairs() gave no guaranteed order. Now ascending pointer order.
+    for ObjectID=1,table.maxn( Set ) do
+      local ObjectData = Set[ObjectID]
+      if ObjectData then
       local Object = ObjectData.data
         self:T( {Object} )
         if Function then
@@ -8901,6 +9075,7 @@ function FIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
           IteratorFunction( Object, unpack( Arg ) )
         end
         Count = Count + 1
+      end
     end
     return true
   end
@@ -8989,7 +9164,7 @@ do
 LIFO = {
   ClassName = "LIFO",
   lid = "",
-  version = "0.0.5",
+  version = "0.0.6",
   counter = 0,
   pointer = 0,
   stackbypointer = {},
@@ -9036,11 +9211,25 @@ end
 function LIFO:Push(Object,UniqueID)
   self:T(self.lid.."Push")
   self:T({Object,UniqueID})
-  self.pointer = self.pointer + 1 
+  -- Fix: pushing an already existing UniqueID created a second pointer entry (counter +1, orphan entry in the pointer stack).
+  -- Now the data of the existing entry is replaced in place, position and count stay unchanged.
+  if UniqueID ~= nil and self.stackbyid[UniqueID] then
+    local entry = self.stackbyid[UniqueID] -- #LIFO.IDEntry
+    entry.data = Object
+    if self.stackbypointer[entry.pointer] then
+      self.stackbypointer[entry.pointer].data = Object
+    end
+    return self
+  end
+  self.pointer = self.pointer + 1
   self.counter = self.counter + 1
   local uniID = UniqueID
   if not UniqueID then
     self.uniquecounter = self.uniquecounter + 1
+    -- Fix: an auto-generated ID could collide with a numeric UniqueID given by the user earlier. Now skip IDs already in use.
+    while self.stackbyid[self.uniquecounter] do
+      self.uniquecounter = self.uniquecounter + 1
+    end
     uniID = self.uniquecounter
   end
   self.stackbyid[uniID] = { pointer = self.pointer, data = Object, uniqueID = uniID }
@@ -9138,9 +9327,13 @@ function LIFO:Flatten()
   local pointerstack = {}
   local idstack = {}
   local counter = 0
-  for _ID,_entry in pairs(self.stackbypointer) do
-    counter = counter + 1
-    pointerstack[counter] = { pointer = counter, data = _entry.data, uniqueID = _entry.uniqueID}
+  -- Fix: pairs() does not guarantee any order, so the queue order could get mixed up when rebuilding. Now iterate the pointers numerically in ascending order.
+  for _ID=1,table.maxn(self.stackbypointer) do
+    local _entry = self.stackbypointer[_ID]
+    if _entry then
+      counter = counter + 1
+      pointerstack[counter] = { pointer = counter, data = _entry.data, uniqueID = _entry.uniqueID}
+    end
   end
   for _ID,_entry in pairs(pointerstack) do
       idstack[_entry.uniqueID] = { pointer = _entry.pointer , data = _entry.data, uniqueID = _entry.uniqueID}
@@ -9215,11 +9408,8 @@ function LIFO:GetIDStackSorted()
     
     self:T({"pre",_id})
   end
-  
-  local function sortID(a, b)
-      return a < b
-  end
-  
+
+  -- Fix: removed unused local sortID function, table.sort() uses the default "<" comparison.
   table.sort(idstack)
  
   return idstack
@@ -9259,8 +9449,12 @@ end
 function LIFO:GetDataTable()
   self:T(self.lid.."GetDataTable")
   local datatable = {}
-  for _,_entry in pairs(self.stackbypointer) do
-    datatable[#datatable+1] = _entry.data
+  -- Fix: pairs() gave no guaranteed order. Now ascending pointer order.
+  for _ID=1,table.maxn(self.stackbypointer) do
+    local _entry = self.stackbypointer[_ID]
+    if _entry then
+      datatable[#datatable+1] = _entry.data
+    end
   end
   return datatable
 end
@@ -9293,7 +9487,10 @@ function LIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
 
   local function CoRoutine()
     local Count = 0
-    for ObjectID, ObjectData in pairs( Set ) do
+    -- Fix: pairs() gave no guaranteed order. Now ascending pointer order.
+    for ObjectID=1,table.maxn( Set ) do
+      local ObjectData = Set[ObjectID]
+      if ObjectData then
       local Object = ObjectData.data
         self:T( {Object} )
         if Function then
@@ -9304,6 +9501,7 @@ function LIFO:ForEach( IteratorFunction, Arg, Function, FunctionArguments )
           IteratorFunction( Object, unpack( Arg ) )
         end
         Count = Count + 1
+      end
     end
     return true
   end
@@ -9420,8 +9618,13 @@ function SOCKET:New(Port, Host)
   -- Inherit everything from FSM class.
   local self=BASE:Inherit(self, FSM:New()) --#SOCKET
   
-  package.path  = package.path..";.\\LuaSocket\\?.lua;"
-  package.cpath = package.cpath..";.\\LuaSocket\\?.dll;"
+  -- Fix: the LuaSocket paths were appended on every SOCKET:New(), so package.path/cpath grew with each new socket. Now only added once.
+  if not string.find(package.path, ".\\LuaSocket\\?.lua", 1, true) then
+    package.path  = package.path..";.\\LuaSocket\\?.lua;"
+  end
+  if not string.find(package.cpath, ".\\LuaSocket\\?.dll", 1, true) then
+    package.cpath = package.cpath..";.\\LuaSocket\\?.dll;"
+  end
   
   self.socket = require("socket")
   
@@ -9442,6 +9645,8 @@ end
 -- @return #SOCKET self
 function SOCKET:SetPort(Port)
   self.port=Port or 10042
+  -- Fix: returned nil, so it could not be chained as documented. Now returns self.
+  return self
 end
 
 --- Set host.
@@ -9450,6 +9655,8 @@ end
 -- @return #SOCKET self
 function SOCKET:SetHost(Host)
   self.host=Host or "127.0.0.1"
+  -- Fix: returned nil, so it could not be chained as documented. Now returns self.
+  return self
 end
 
 
@@ -9470,7 +9677,11 @@ function SOCKET:SendTable(Table)
   self:T(json)
   
   -- Send data.
-  self.socket.try(self.UDPSendSocket:sendto(json, self.host, self.port))
+  -- Fix: socket.try() raised a Lua error when sending failed (e.g. no listener / network error), breaking the calling script. Now the error is only logged.
+  local ok, err = self.UDPSendSocket:sendto(json, self.host, self.port)
+  if not ok then
+    self:E(string.format("SOCKET: Error sending data to %s:%s - %s", tostring(self.host), tostring(self.port), tostring(err)))
+  end
 
   return self
 end
