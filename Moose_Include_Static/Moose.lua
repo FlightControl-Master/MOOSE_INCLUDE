@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T13:26:00+01:00-18347d23df64ec8e57eaa4b395be49cbb09a9a0a ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T13:35:25+01:00-cfe65a6df01636214658979e7d88807a795f7640 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -51182,19 +51182,20 @@ function POSITIONABLE:New( PositionableName )
 end
 
 --- Destroys the POSITIONABLE.
+-- **Note:** If the POSITIONABLE belongs to a group, the user flag with the name of the group is set to 100 (legacy behaviour).
 -- @param #POSITIONABLE self
--- @param #boolean GenerateEvent (Optional) If true, generates a crash or dead event for the unit. If false, no event generated. If nil, a remove event is generated. 
--- @return #nil The DCS Unit is not existing or alive.
+-- @param #boolean GenerateEvent (Optional) If true, generates a crash (air) or dead (other) event for the object. If false, no event generated. If nil, a remove event is generated.
+-- @return #nil Always nil.
 -- @usage
 --
--- Air unit example: destroy the Helicopter and generate a S_EVENT_CRASH for each unit in the Helicopter group.
+-- -- Air unit example: destroy the Helicopter and generate a S_EVENT_CRASH.
 -- Helicopter = UNIT:FindByName( "Helicopter" )
 -- Helicopter:Destroy( true )
 --
 -- @usage
--- -- Ground unit example: destroy the Tanks and generate a S_EVENT_DEAD for each unit in the Tanks group.
--- Tanks = UNIT:FindByName( "Tanks" )
--- Tanks:Destroy( true )
+-- -- Ground unit example: destroy the Tank and generate a S_EVENT_DEAD.
+-- Tank = UNIT:FindByName( "Tank" )
+-- Tank:Destroy( true )
 --
 -- @usage
 -- -- Ship unit example: destroy the Ship silently.
@@ -51213,8 +51214,9 @@ function POSITIONABLE:Destroy( GenerateEvent )
 
   if DCSObject then
 
-    local UnitGroup = self:GetGroup()
-    local UnitGroupName = UnitGroup:GetName()
+    -- Not all positionables have a group (e.g. AIRBASE) and the group might already be gone.
+    local UnitGroup = self.GetGroup and self:GetGroup() or nil
+    local UnitGroupName = UnitGroup and UnitGroup:GetName() or nil
     self:F( { UnitGroupName = UnitGroupName } )
 
     if GenerateEvent and GenerateEvent == true then
@@ -51232,7 +51234,9 @@ function POSITIONABLE:Destroy( GenerateEvent )
       --self:ScheduleOnce(1,self.CreateEventRemoveUnit,self,timer.getTime(),DCSObject)
     end
 
-    USERFLAG:New( UnitGroupName ):Set( 100 )
+    if UnitGroupName then
+      USERFLAG:New( UnitGroupName ):Set( 100 )
+    end
     DCSObject:destroy()
   end
 
@@ -51254,9 +51258,11 @@ function POSITIONABLE:GetPosition()
   self:F2( self.PositionableName )
 
   local DCSPositionable = self:GetDCSObject()
-  
+
+  -- A DCS group has no position. Use the first alive unit.
   if self:IsInstanceOf("GROUP") then
-    DCSPositionable = self:GetFirstUnitAlive():GetDCSObject()
+    local FirstUnit = self:GetFirstUnitAlive()
+    DCSPositionable = FirstUnit and FirstUnit:GetDCSObject() or nil
   end
     
   if DCSPositionable then
@@ -51404,9 +51410,11 @@ function POSITIONABLE:GetVec2()
 
   if DCSPositionable then
 
-    local Vec3 = DCSPositionable:getPoint() -- DCS#Vec3
+    local Vec3 = self:GetVec3() -- DCS#Vec3
 
-    return { x = Vec3.x, y = Vec3.z }
+    if Vec3 then
+      return { x = Vec3.x, y = Vec3.z }
+    end
   end
 
   self:E( { "Cannot GetVec2", Positionable = self, Alive = self:IsAlive() } )
@@ -51423,14 +51431,15 @@ function POSITIONABLE:GetVector()
 
   if DCSPositionable then
 
-    local Vec3 = DCSPositionable:getPoint() -- DCS#Vec3
-    
-    local vector=VECTOR:NewFromVec(Vec3)
+    local Vec3 = self:GetVec3() -- DCS#Vec3
 
-    return vector
+    if Vec3 then
+      local vector=VECTOR:NewFromVec(Vec3)
+      return vector
+    end
   end
 
-  self:E( { "Cannot GetVec2", Positionable = self, Alive = self:IsAlive() } )
+  self:E( { "Cannot GetVector", Positionable = self, Alive = self:IsAlive() } )
 
   return nil
 end
@@ -51453,7 +51462,7 @@ function POSITIONABLE:GetPointVec2()
     return PositionablePointVec2
   end
 
-  self:E( { "Cannot Coordinate", Positionable = self, Alive = self:IsAlive() } )
+  self:E( { "Cannot GetPointVec2", Positionable = self, Alive = self:IsAlive() } )
 
   return nil
 end
@@ -51471,21 +51480,11 @@ function POSITIONABLE:GetPointVec3()
     -- Get 3D vector.
     local PositionableVec3 = self:GetPositionVec3()
 
-    if false and self.pointvec3 then
-
-      -- Update vector.
-      self.pointvec3.x = PositionableVec3.x
-      self.pointvec3.y = PositionableVec3.y
-      self.pointvec3.z = PositionableVec3.z
-
-    else
-
+    if PositionableVec3 then
       -- Create a new COORDINATE object.
       self.pointvec3 = COORDINATE:NewFromVec3( PositionableVec3 )
-
+      return self.pointvec3
     end
-
-    return self.pointvec3
   end
 
   BASE:E( { "Cannot GetPointVec3", Positionable = self, Alive = self:IsAlive() } )
@@ -51591,7 +51590,7 @@ end
 -- @param #number x (Optional) Offset in the direction "the nose" of the unit is pointing in meters. Default 0 m.
 -- @param #number y (Optional) Offset "above" the unit in meters. Default 0 m.
 -- @param #number z(Optional)  Offset in the direction "the wing" of the unit is pointing in meters. z>0 starboard, z<0 port. Default 0 m.
--- @return Core.Point#COORDINATE The COORDINATE of the offset with respect to the orientation of the  POSITIONABLE.
+-- @return Core.Point#COORDINATE The COORDINATE of the offset with respect to the orientation of the  POSITIONABLE or #nil if the POSITIONABLE does not exist.
 function POSITIONABLE:GetOffsetCoordinate( x, y, z )
 
   -- Default if nil.
@@ -51600,9 +51599,14 @@ function POSITIONABLE:GetOffsetCoordinate( x, y, z )
   z = z or 0
 
   -- Vectors making up the coordinate system.
-  local X = self:GetOrientationX()
-  local Y = self:GetOrientationY()
-  local Z = self:GetOrientationZ()
+  local X, Y, Z = self:GetOrientation()
+
+  -- Vector from the origin of the map to the unit.
+  local u = self:GetVec3()
+
+  if not (X and Y and Z and u) then
+    return nil
+  end
 
   -- Offset vector: x meters ahead, z meters starboard, y meters above.
   local A = { x = x, y = y, z = z }
@@ -51615,9 +51619,6 @@ function POSITIONABLE:GetOffsetCoordinate( x, y, z )
   -- Add up vectors in the unit coordinate system ==> this gives the offset vector relative the the origin of the map.
   local a = { x = x.x + y.x + z.x, y = x.y + y.y + z.y, z = x.z + y.z + z.z }
 
-  -- Vector from the origin of the map to the unit.
-  local u = self:GetVec3()
-
   -- Translate offset vector from map origin to the unit: v=u+a.
   local v = { x = a.x + u.x, y = a.y + u.y, z = a.z + u.z }
 
@@ -51628,26 +51629,33 @@ function POSITIONABLE:GetOffsetCoordinate( x, y, z )
 end
 
 --- Returns a COORDINATE object, which is transformed to be relative to the POSITIONABLE. Inverse of @{#POSITIONABLE.GetOffsetCoordinate}.
+-- The input is a point in **world** (map) coordinates. The result contains the components of this point in the local coordinate system of the POSITIONABLE,
+-- i.e. x = distance ahead ("the nose"), y = distance above, z = distance starboard (in meters).
 -- @param #POSITIONABLE self
--- @param #number x (Optional) Offset along the world x-axis in meters. Default 0 m.
--- @param #number y (Optional) Offset along the world y-axis in meters. Default 0 m.
--- @param #number z (Optional) Offset along the world z-axis in meters. Default 0 m.
--- @return Core.Point#COORDINATE The relative COORDINATE with respect to the orientation of the  POSITIONABLE.
+-- @param #number x (Optional) World x-coordinate (North) of the point in meters. Default 0 m.
+-- @param #number y (Optional) World y-coordinate (altitude) of the point in meters. Default 0 m.
+-- @param #number z (Optional) World z-coordinate (East) of the point in meters. Default 0 m.
+-- @return Core.Point#COORDINATE The relative COORDINATE with respect to the position and orientation of the POSITIONABLE or #nil if the POSITIONABLE does not exist.
+-- @usage
+--   -- Get position of a coordinate relative to the carrier: x ahead, y up, z starboard.
+--   local rel = carrier:GetRelativeCoordinate( coord.x, coord.y, coord.z )
 function POSITIONABLE:GetRelativeCoordinate( x, y, z )
 
   -- Default if nil.
   x = x or 0
   y = y or 0
   z = z or 0
-  
-  
+
+
   -- Vector from the origin of the map to self.
   local selfPos = self:GetVec3()
-  
+
   -- Vectors making up self's local coordinate system.
-  local X = self:GetOrientationX()
-  local Y = self:GetOrientationY()
-  local Z = self:GetOrientationZ()
+  local X, Y, Z = self:GetOrientation()
+
+  if not (X and Y and Z and selfPos) then
+    return nil
+  end
   
   -- Offset from self to self's position (still in the world coordinate system).
   local off = {
@@ -51853,8 +51861,8 @@ function POSITIONABLE:GetAltitude(FromGround)
     local point = DCSPositionable:getPoint() --DCS#Vec3
     altitude = point.y
     if FromGround then
-        local land = land.getHeight({ x = point.x, y = point.z }) or 0
-        altitude = altitude - land
+        local landheight = land.getHeight({ x = point.x, y = point.z }) or 0
+        altitude = altitude - landheight
     end
     return altitude
   end
@@ -51888,6 +51896,9 @@ function POSITIONABLE:IsAboveRunway()
   return nil
 end
 
+--- Returns the "size" of the POSITIONABLE, i.e. the number of objects it consists of. Polymorphic, overridden in GROUP.
+-- @param #POSITIONABLE self
+-- @return #number 1 if the DCS object exists, 0 otherwise.
 function POSITIONABLE:GetSize()
 
   local DCSObject = self:GetDCSObject()
@@ -52092,25 +52103,29 @@ function POSITIONABLE:GetVelocityVector()
   return nil
 end
 
---- Get relative velocity with respect to another POSITIONABLE.
+--- Get relative velocity with respect to another POSITIONABLE, i.e. the norm of the difference of both velocity vectors.
 -- @param #POSITIONABLE self
 -- @param #POSITIONABLE Positionable Other POSITIONABLE.
--- @return #number Relative velocity in m/s.
+-- @return #number Relative velocity in m/s or #nil if one of the objects does not exist.
 function POSITIONABLE:GetRelativeVelocity( Positionable )
   self:F2( self.PositionableName )
 
   local v1 = self:GetVelocityVec3()
-  local v2 = Positionable:GetVelocityVec3()
+  local v2 = Positionable and Positionable:GetVelocityVec3()
 
-  local vtot = UTILS.VecAdd( v1, v2 )
+  if not (v1 and v2) then
+    return nil
+  end
 
-  return UTILS.VecNorm( vtot )
+  local vrel = UTILS.VecSubstract( v1, v2 )
+
+  return UTILS.VecNorm( vrel )
 end
 
 
 --- Returns the POSITIONABLE height above sea level in meters.
 -- @param #POSITIONABLE self
--- @return DCS#Vec3 Height of the positionable in meters (or nil, if the object does not exist).
+-- @return #number Height of the positionable in meters (or nil, if the object does not exist).
 function POSITIONABLE:GetHeight() --R2.1
   self:F2( self.PositionableName )
 
@@ -52195,12 +52210,14 @@ function POSITIONABLE:GetAirspeedTrue()
     -- Velocity vector.
     local vvec3=self:GetVelocityVec3()
 
-    --GS=TAS+WIND ==> TAS=GS-WIND
-    local tasvec3=UTILS.VecSubstract(vvec3, wvec3)
+    if vvec3 and wvec3 then
+      --GS=TAS+WIND ==> TAS=GS-WIND
+      local tasvec3=UTILS.VecSubstract(vvec3, wvec3)
 
-    -- True airspeed in m/s
-    tas=UTILS.VecNorm(tasvec3)
-  
+      -- True airspeed in m/s
+      tas=UTILS.VecNorm(tasvec3)
+    end
+
   end
 
   return tas
@@ -52218,7 +52235,11 @@ function POSITIONABLE:GetAirspeedIndicated(oatcorr)
   
   -- Get altitude.
   local altitude=self:GetAltitude()
-  
+
+  if not altitude then
+    return 0
+  end
+
   -- Convert TAS to IAS.
   local ias=UTILS.TasToIas(tas, altitude, oatcorr)
 
@@ -52236,9 +52257,10 @@ function POSITIONABLE:GetGroundSpeed()
   
   if vel then
     
+    -- Project out the vertical component. Note DCS: x=North, z=East, y=up.
     local vec2={x=vel.x, y=vel.z}
-    
-    gs=UTILS.Vec2Norm(vel)
+
+    gs=UTILS.Vec2Norm(vec2)
   
   end
 
@@ -52278,7 +52300,11 @@ function POSITIONABLE:GetAoA()
       AxialVel.z = UTILS.VecDot( unitpos.z, unitvel )
 
       -- AoA is angle between unitpos.x and the x and y velocities.
-      local AoA = math.acos( UTILS.VecDot( { x = 1, y = 0, z = 0 }, { x = AxialVel.x, y = AxialVel.y, z = 0 } ) / UTILS.VecNorm( { x = AxialVel.x, y = AxialVel.y, z = 0 } ) )
+      local norm = UTILS.VecNorm( { x = AxialVel.x, y = AxialVel.y, z = 0 } )
+      if norm == 0 then
+        return 0
+      end
+      local AoA = math.acos( math.max( -1, math.min( 1, AxialVel.x / norm ) ) )
 
       -- Set correct direction:
       if AxialVel.y > 0 then
@@ -52340,9 +52366,9 @@ function POSITIONABLE:GetPitch()
   return nil
 end
 
---- Returns the roll angle of a unit.
+--- Returns the roll angle of a unit. Right roll is positive.
 -- @param #POSITIONABLE self
--- @return #number Pitch angle in degrees.
+-- @return #number Roll angle in degrees.
 -- @return #nil The POSITIONABLE is not existing or alive.
 function POSITIONABLE:GetRoll()
 
@@ -52357,8 +52383,15 @@ function POSITIONABLE:GetRoll()
     -- Now, get dot product of of this cross product with unitpos.z
     local dp = UTILS.VecDot( cp, unitpos.z )
 
-    -- Now get the magnitude of the roll (magnitude of the angle between two vectors is acos(vec1.vec2/|vec1||vec2|)
-    local Roll = math.acos( dp / (UTILS.VecNorm( cp ) * UTILS.VecNorm( unitpos.z )) )
+    -- Norms. If the nose points straight up or down, the cross product vanishes and the roll is undefined.
+    local norm = UTILS.VecNorm( cp ) * UTILS.VecNorm( unitpos.z )
+    if norm == 0 then
+      return 0
+    end
+
+    -- Now get the magnitude of the roll (magnitude of the angle between two vectors is acos(vec1.vec2/|vec1||vec2|).
+    -- Clamp to [-1,1] to avoid NaN due to rounding errors.
+    local Roll = math.acos( math.max( -1, math.min( 1, dp / norm ) ) )
 
     -- Now, have to get sign of roll. By convention, making right roll positive
     -- To get sign of roll, use the y component of unitpos.z. For right roll, y component is negative.
@@ -52398,13 +52431,19 @@ function POSITIONABLE:GetYaw()
 
       -- Yaw is the angle between unitpos.x and the x and z velocities
       -- define right yaw as positive
-      local Yaw = math.acos( UTILS.VecDot( { x = 1, y = 0, z = 0 }, { x = AxialVel.x, y = 0, z = AxialVel.z } ) / UTILS.VecNorm( { x = AxialVel.x, y = 0, z = AxialVel.z } ) )
+      local norm = UTILS.VecNorm( { x = AxialVel.x, y = 0, z = AxialVel.z } )
+      if norm == 0 then
+        return 0
+      end
+      local Yaw = math.acos( math.max( -1, math.min( 1, AxialVel.x / norm ) ) )
 
       -- now set correct direction:
       if AxialVel.z > 0 then
         Yaw = -Yaw
       end
-      return Yaw
+
+      -- Return yaw in degrees.
+      return math.deg( Yaw )
     end
 
   end
@@ -52632,33 +52671,6 @@ function POSITIONABLE:MessageToGroup( Message, Duration, MessageGroup, Name )
   return nil
 end
 
---- Send a message to a @{Wrapper.Unit}.
--- The message will appear in the message area. The message will begin with the callsign of the group and the type of the first unit sending the message.
--- @param #POSITIONABLE self
--- @param #string Message The message text
--- @param DCS#Duration Duration The duration of the message.
--- @param Wrapper.Unit#UNIT MessageUnit The UNIT object receiving the message.
--- @param #string Name (optional) The Name of the sender. If not provided, the Name is the type of the Positionable.
-function POSITIONABLE:MessageToUnit( Message, Duration, MessageUnit, Name )
-  self:F2( { Message, Duration } )
-
-  local DCSObject = self:GetDCSObject()
-  if DCSObject then
-    if DCSObject:isExist() then
-      if MessageUnit:IsAlive() then
-        self:GetMessage( Message, Duration, Name ):ToUnit( MessageUnit )
-      else
-        BASE:E( { "Message not sent to Unit; Unit is not alive...", Message = Message, MessageUnit = MessageUnit } )
-      end
-    else
-      BASE:E( { "Message not sent to Unit; Positionable is not alive ...", Message = Message, Positionable = self, MessageUnit = MessageUnit } )
-    end
-  end
-
-
-  return nil
-end
-
 --- Send a message of a message type to a @{Wrapper.Group}.
 -- The message will appear in the message area. The message will begin with the callsign of the group and the type of the first unit sending the message.
 -- @param #POSITIONABLE self
@@ -52695,30 +52707,6 @@ function POSITIONABLE:MessageToSetGroup( Message, Duration, MessageSetGroup, Nam
       MessageSetGroup:ForEachGroupAlive( function( MessageGroup )
         self:GetMessage( Message, Duration, Name ):ToGroup( MessageGroup )
       end )
-    end
-  end
-
-  return nil
-end
-
---- Send a message to a @{Core.Set#SET_UNIT}.
--- The message will appear in the message area. The message will begin with the callsign of the group and the type of the first unit sending the message.
--- @param #POSITIONABLE self
--- @param #string Message The message text
--- @param DCS#Duration Duration The duration of the message.
--- @param Core.Set#SET_UNIT MessageSetUnit The SET_UNIT collection receiving the message.
--- @param #string Name (optional) The Name of the sender. If not provided, the Name is the type of the Positionable.
-function POSITIONABLE:MessageToSetUnit( Message, Duration, MessageSetUnit, Name )
-  self:F2( { Message, Duration } )
-
-  local DCSObject = self:GetDCSObject()
-  if DCSObject then
-    if DCSObject:isExist() then
-      MessageSetUnit:ForEachUnit(
-        function( MessageGroup )
-          self:GetMessage( Message, Duration, Name ):ToUnit( MessageGroup )
-        end
-      )
     end
   end
 
@@ -52957,8 +52945,11 @@ do -- Cargo
   -- @return #number Descent number of soldiers that fit into the unit. Returns `#nil` for ground and ship units. 
   function POSITIONABLE:GetTroopCapacity()
     local DCSunit=self:GetDCSObject() --DCS#Unit
-    local capacity=DCSunit:getDescentCapacity()
-    return capacity
+    if DCSunit and DCSunit.getDescentCapacity then
+      local capacity=DCSunit:getDescentCapacity()
+      return capacity
+    end
+    return nil
   end
 
   --- Get Cargo Bay Free Weight in kg.
@@ -52975,7 +52966,7 @@ do -- Cargo
     for CargoName, Cargo in pairs( self.__.Cargo ) do
       CargoWeight = CargoWeight + Cargo:GetWeight()
     end
-    return self.__.CargoBayWeightLimit - CargoWeight
+    return ( self.__.CargoBayWeightLimit or 0 ) - CargoWeight
   end
   
   ---
@@ -53087,6 +53078,11 @@ do -- Cargo
       -- Descriptors that contain the type name and for aircraft also weights.
       local Desc = self:GetDesc()
       self:F({Desc=Desc})
+
+      if not Desc then
+        self:E(string.format("ERROR: Cannot set cargo bay weight limit for %s - no descriptor (object not alive?)", tostring(self:GetName())))
+        return
+      end
       
       -- Unit type name.
       local TypeName=Desc.typeName or "Unknown Type"
@@ -53151,7 +53147,7 @@ do -- Cargo
   
   --- Get Cargo Bay Weight Limit in kg.
   -- @param #POSITIONABLE self
-  -- @return #number Max cargo weight in kg. 
+  -- @return #number Max cargo weight in kg or #nil if it could not be determined.
   function POSITIONABLE:GetCargoBayWeightLimit()
   
     if self.__.CargoBayWeightLimit==nil then
@@ -53168,55 +53164,55 @@ end --- Cargo
 -- @param Utilities.Utils#FLARECOLOR FlareColor
 function POSITIONABLE:Flare( FlareColor )
   self:F2()
-  trigger.action.signalFlare( self:GetVec3(), FlareColor, 0 )
+  local Vec3 = self:GetVec3()
+  if Vec3 then
+    trigger.action.signalFlare( Vec3, FlareColor, 0 )
+  end
 end
 
 --- Signal a white flare at the position of the POSITIONABLE.
 -- @param #POSITIONABLE self
 function POSITIONABLE:FlareWhite()
-  self:F2()
-  trigger.action.signalFlare( self:GetVec3(), trigger.flareColor.White, 0 )
+  self:Flare( trigger.flareColor.White )
 end
 
 --- Signal a yellow flare at the position of the POSITIONABLE.
 -- @param #POSITIONABLE self
 function POSITIONABLE:FlareYellow()
-  self:F2()
-  trigger.action.signalFlare( self:GetVec3(), trigger.flareColor.Yellow, 0 )
+  self:Flare( trigger.flareColor.Yellow )
 end
 
 --- Signal a green flare at the position of the POSITIONABLE.
 -- @param #POSITIONABLE self
 function POSITIONABLE:FlareGreen()
-  self:F2()
-  trigger.action.signalFlare( self:GetVec3(), trigger.flareColor.Green, 0 )
+  self:Flare( trigger.flareColor.Green )
 end
 
 --- Signal a red flare at the position of the POSITIONABLE.
 -- @param #POSITIONABLE self
 function POSITIONABLE:FlareRed()
-  self:F2()
-  local Vec3 = self:GetVec3()
-  if Vec3 then
-    trigger.action.signalFlare( Vec3, trigger.flareColor.Red, 0 )
-  end
+  self:Flare( trigger.flareColor.Red )
 end
 
 --- Smoke the POSITIONABLE.
 -- @param #POSITIONABLE self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
--- @param #number Range The range in meters to randomize the smoking around the POSITIONABLE.
--- @param #number AddHeight The height in meters to add to the altitude of the POSITIONABLE.
+-- @param #number Range (Optional) The range in meters to randomize the smoking around the POSITIONABLE.
+-- @param #number AddHeight (Optional) The height in meters to add to the altitude of the POSITIONABLE. Default 0.
 function POSITIONABLE:Smoke( SmokeColor, Range, AddHeight )
   self:F2()
+
+  local Vec3 = nil
   if Range then
-    local Vec3 = self:GetRandomVec3( Range )
-    Vec3.y = Vec3.y + AddHeight or 0
-    trigger.action.smoke( Vec3, SmokeColor )
+    Vec3 = self:GetRandomVec3( Range )
   else
-    local Vec3 = self:GetVec3()
-    Vec3.y = Vec3.y + AddHeight or 0
-    trigger.action.smoke( self:GetVec3(), SmokeColor )
+    Vec3 = self:GetVec3()
+  end
+
+  if Vec3 then
+    -- Copy as GetVec3 might return a cached table.
+    local SmokeVec3 = { x = Vec3.x, y = Vec3.y + (AddHeight or 0), z = Vec3.z }
+    trigger.action.smoke( SmokeVec3, SmokeColor )
   end
 
 end
@@ -53224,36 +53220,31 @@ end
 --- Smoke the POSITIONABLE Green.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeGreen()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.Green )
+  self:Smoke( trigger.smokeColor.Green )
 end
 
 --- Smoke the POSITIONABLE Red.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeRed()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.Red )
+  self:Smoke( trigger.smokeColor.Red )
 end
 
 --- Smoke the POSITIONABLE White.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeWhite()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.White )
+  self:Smoke( trigger.smokeColor.White )
 end
 
 --- Smoke the POSITIONABLE Orange.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeOrange()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.Orange )
+  self:Smoke( trigger.smokeColor.Orange )
 end
 
 --- Smoke the POSITIONABLE Blue.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeBlue()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.Blue )
+  self:Smoke( trigger.smokeColor.Blue )
 end
 
 --- Returns true if the unit is within a @{Core.Zone}.

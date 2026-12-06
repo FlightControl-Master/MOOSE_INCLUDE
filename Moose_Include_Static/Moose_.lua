@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T13:26:00+01:00-18347d23df64ec8e57eaa4b395be49cbb09a9a0a ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T13:35:25+01:00-cfe65a6df01636214658979e7d88807a795f7640 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -25457,8 +25457,8 @@ function POSITIONABLE:Destroy(GenerateEvent)
 self:F2(self.ObjectName)
 local DCSObject=self:GetDCSObject()
 if DCSObject then
-local UnitGroup=self:GetGroup()
-local UnitGroupName=UnitGroup:GetName()
+local UnitGroup=self.GetGroup and self:GetGroup()or nil
+local UnitGroupName=UnitGroup and UnitGroup:GetName()or nil
 self:F({UnitGroupName=UnitGroupName})
 if GenerateEvent and GenerateEvent==true then
 if self:IsAir()then
@@ -25470,7 +25470,9 @@ elseif GenerateEvent==false then
 else
 self:CreateEventRemoveUnit(timer.getTime(),DCSObject)
 end
+if UnitGroupName then
 USERFLAG:New(UnitGroupName):Set(100)
+end
 DCSObject:destroy()
 end
 return nil
@@ -25482,7 +25484,8 @@ function POSITIONABLE:GetPosition()
 self:F2(self.PositionableName)
 local DCSPositionable=self:GetDCSObject()
 if self:IsInstanceOf("GROUP")then
-DCSPositionable=self:GetFirstUnitAlive():GetDCSObject()
+local FirstUnit=self:GetFirstUnitAlive()
+DCSPositionable=FirstUnit and FirstUnit:GetDCSObject()or nil
 end
 if DCSPositionable then
 local PositionablePosition=DCSPositionable:getPosition()
@@ -25571,8 +25574,10 @@ end
 function POSITIONABLE:GetVec2()
 local DCSPositionable=self:GetDCSObject()
 if DCSPositionable then
-local Vec3=DCSPositionable:getPoint()
+local Vec3=self:GetVec3()
+if Vec3 then
 return{x=Vec3.x,y=Vec3.z}
+end
 end
 self:E({"Cannot GetVec2",Positionable=self,Alive=self:IsAlive()})
 return nil
@@ -25580,11 +25585,13 @@ end
 function POSITIONABLE:GetVector()
 local DCSPositionable=self:GetDCSObject()
 if DCSPositionable then
-local Vec3=DCSPositionable:getPoint()
+local Vec3=self:GetVec3()
+if Vec3 then
 local vector=VECTOR:NewFromVec(Vec3)
 return vector
 end
-self:E({"Cannot GetVec2",Positionable=self,Alive=self:IsAlive()})
+end
+self:E({"Cannot GetVector",Positionable=self,Alive=self:IsAlive()})
 return nil
 end
 function POSITIONABLE:GetPointVec2()
@@ -25595,21 +25602,17 @@ local PositionableVec3=DCSPositionable:getPosition().p
 local PositionablePointVec2=COORDINATE:NewFromVec3(PositionableVec3)
 return PositionablePointVec2
 end
-self:E({"Cannot Coordinate",Positionable=self,Alive=self:IsAlive()})
+self:E({"Cannot GetPointVec2",Positionable=self,Alive=self:IsAlive()})
 return nil
 end
 function POSITIONABLE:GetPointVec3()
 local DCSPositionable=self:GetDCSObject()
 if DCSPositionable then
 local PositionableVec3=self:GetPositionVec3()
-if false and self.pointvec3 then
-self.pointvec3.x=PositionableVec3.x
-self.pointvec3.y=PositionableVec3.y
-self.pointvec3.z=PositionableVec3.z
-else
+if PositionableVec3 then
 self.pointvec3=COORDINATE:NewFromVec3(PositionableVec3)
-end
 return self.pointvec3
+end
 end
 BASE:E({"Cannot GetPointVec3",Positionable=self,Alive=self:IsAlive()})
 return nil
@@ -25660,15 +25663,16 @@ function POSITIONABLE:GetOffsetCoordinate(x,y,z)
 x=x or 0
 y=y or 0
 z=z or 0
-local X=self:GetOrientationX()
-local Y=self:GetOrientationY()
-local Z=self:GetOrientationZ()
+local X,Y,Z=self:GetOrientation()
+local u=self:GetVec3()
+if not(X and Y and Z and u)then
+return nil
+end
 local A={x=x,y=y,z=z}
 local x={x=X.x*A.x,y=X.y*A.x,z=X.z*A.x}
 local y={x=Y.x*A.y,y=Y.y*A.y,z=Y.z*A.y}
 local z={x=Z.x*A.z,y=Z.y*A.z,z=Z.z*A.z}
 local a={x=x.x+y.x+z.x,y=x.y+y.y+z.y,z=x.z+y.z+z.z}
-local u=self:GetVec3()
 local v={x=a.x+u.x,y=a.y+u.y,z=a.z+u.z}
 local coord=COORDINATE:NewFromVec3(v)
 return coord
@@ -25678,9 +25682,10 @@ x=x or 0
 y=y or 0
 z=z or 0
 local selfPos=self:GetVec3()
-local X=self:GetOrientationX()
-local Y=self:GetOrientationY()
-local Z=self:GetOrientationZ()
+local X,Y,Z=self:GetOrientation()
+if not(X and Y and Z and selfPos)then
+return nil
+end
 local off={
 x=x-selfPos.x,
 y=y-selfPos.y,
@@ -25795,8 +25800,8 @@ local altitude=0
 local point=DCSPositionable:getPoint()
 altitude=point.y
 if FromGround then
-local land=land.getHeight({x=point.x,y=point.z})or 0
-altitude=altitude-land
+local landheight=land.getHeight({x=point.x,y=point.z})or 0
+altitude=altitude-landheight
 end
 return altitude
 end
@@ -25931,9 +25936,12 @@ end
 function POSITIONABLE:GetRelativeVelocity(Positionable)
 self:F2(self.PositionableName)
 local v1=self:GetVelocityVec3()
-local v2=Positionable:GetVelocityVec3()
-local vtot=UTILS.VecAdd(v1,v2)
-return UTILS.VecNorm(vtot)
+local v2=Positionable and Positionable:GetVelocityVec3()
+if not(v1 and v2)then
+return nil
+end
+local vrel=UTILS.VecSubstract(v1,v2)
+return UTILS.VecNorm(vrel)
 end
 function POSITIONABLE:GetHeight()
 self:F2(self.PositionableName)
@@ -25982,14 +25990,19 @@ if coord then
 local alt=coord.y
 local wvec3=coord:GetWindVec3(alt,false)
 local vvec3=self:GetVelocityVec3()
+if vvec3 and wvec3 then
 local tasvec3=UTILS.VecSubstract(vvec3,wvec3)
 tas=UTILS.VecNorm(tasvec3)
+end
 end
 return tas
 end
 function POSITIONABLE:GetAirspeedIndicated(oatcorr)
 local tas=self:GetAirspeedTrue()
 local altitude=self:GetAltitude()
+if not altitude then
+return 0
+end
 local ias=UTILS.TasToIas(tas,altitude,oatcorr)
 return ias
 end
@@ -25998,7 +26011,7 @@ local gs=0
 local vel=self:GetVelocityVec3()
 if vel then
 local vec2={x=vel.x,y=vel.z}
-gs=UTILS.Vec2Norm(vel)
+gs=UTILS.Vec2Norm(vec2)
 end
 return gs
 end
@@ -26015,7 +26028,11 @@ local AxialVel={}
 AxialVel.x=UTILS.VecDot(unitpos.x,unitvel)
 AxialVel.y=UTILS.VecDot(unitpos.y,unitvel)
 AxialVel.z=UTILS.VecDot(unitpos.z,unitvel)
-local AoA=math.acos(UTILS.VecDot({x=1,y=0,z=0},{x=AxialVel.x,y=AxialVel.y,z=0})/UTILS.VecNorm({x=AxialVel.x,y=AxialVel.y,z=0}))
+local norm=UTILS.VecNorm({x=AxialVel.x,y=AxialVel.y,z=0})
+if norm==0 then
+return 0
+end
+local AoA=math.acos(math.max(-1,math.min(1,AxialVel.x/norm)))
 if AxialVel.y>0 then
 AoA=-AoA
 end
@@ -26049,7 +26066,11 @@ local unitpos=self:GetPosition()
 if unitpos then
 local cp=UTILS.VecCross(unitpos.x,{x=0,y=1,z=0})
 local dp=UTILS.VecDot(cp,unitpos.z)
-local Roll=math.acos(dp/(UTILS.VecNorm(cp)*UTILS.VecNorm(unitpos.z)))
+local norm=UTILS.VecNorm(cp)*UTILS.VecNorm(unitpos.z)
+if norm==0 then
+return 0
+end
+local Roll=math.acos(math.max(-1,math.min(1,dp/norm)))
 if unitpos.z.y>0 then
 Roll=-Roll
 end
@@ -26066,11 +26087,15 @@ local AxialVel={}
 AxialVel.x=UTILS.VecDot(unitpos.x,unitvel)
 AxialVel.y=UTILS.VecDot(unitpos.y,unitvel)
 AxialVel.z=UTILS.VecDot(unitpos.z,unitvel)
-local Yaw=math.acos(UTILS.VecDot({x=1,y=0,z=0},{x=AxialVel.x,y=0,z=AxialVel.z})/UTILS.VecNorm({x=AxialVel.x,y=0,z=AxialVel.z}))
+local norm=UTILS.VecNorm({x=AxialVel.x,y=0,z=AxialVel.z})
+if norm==0 then
+return 0
+end
+local Yaw=math.acos(math.max(-1,math.min(1,AxialVel.x/norm)))
 if AxialVel.z>0 then
 Yaw=-Yaw
 end
-return Yaw
+return math.deg(Yaw)
 end
 end
 return nil
@@ -26186,22 +26211,6 @@ end
 end
 return nil
 end
-function POSITIONABLE:MessageToUnit(Message,Duration,MessageUnit,Name)
-self:F2({Message,Duration})
-local DCSObject=self:GetDCSObject()
-if DCSObject then
-if DCSObject:isExist()then
-if MessageUnit:IsAlive()then
-self:GetMessage(Message,Duration,Name):ToUnit(MessageUnit)
-else
-BASE:E({"Message not sent to Unit; Unit is not alive...",Message=Message,MessageUnit=MessageUnit})
-end
-else
-BASE:E({"Message not sent to Unit; Positionable is not alive ...",Message=Message,Positionable=self,MessageUnit=MessageUnit})
-end
-end
-return nil
-end
 function POSITIONABLE:MessageTypeToGroup(Message,MessageType,MessageGroup,Name)
 self:F2({Message,MessageType})
 local DCSObject=self:GetDCSObject()
@@ -26220,20 +26229,6 @@ if DCSObject:isExist()then
 MessageSetGroup:ForEachGroupAlive(function(MessageGroup)
 self:GetMessage(Message,Duration,Name):ToGroup(MessageGroup)
 end)
-end
-end
-return nil
-end
-function POSITIONABLE:MessageToSetUnit(Message,Duration,MessageSetUnit,Name)
-self:F2({Message,Duration})
-local DCSObject=self:GetDCSObject()
-if DCSObject then
-if DCSObject:isExist()then
-MessageSetUnit:ForEachUnit(
-function(MessageGroup)
-self:GetMessage(Message,Duration,Name):ToUnit(MessageGroup)
-end
-)
 end
 end
 return nil
@@ -26354,8 +26349,11 @@ return ItemCount
 end
 function POSITIONABLE:GetTroopCapacity()
 local DCSunit=self:GetDCSObject()
+if DCSunit and DCSunit.getDescentCapacity then
 local capacity=DCSunit:getDescentCapacity()
 return capacity
+end
+return nil
 end
 function POSITIONABLE:GetCargoBayFreeWeight()
 if not self.__.CargoBayWeightLimit then
@@ -26365,7 +26363,7 @@ local CargoWeight=0
 for CargoName,Cargo in pairs(self.__.Cargo)do
 CargoWeight=CargoWeight+Cargo:GetWeight()
 end
-return self.__.CargoBayWeightLimit-CargoWeight
+return(self.__.CargoBayWeightLimit or 0)-CargoWeight
 end
 POSITIONABLE.DefaultInfantryWeight=95
 POSITIONABLE.CargoBayCapacityValues={
@@ -26443,6 +26441,10 @@ elseif self.__.CargoBayWeightLimit~=nil then
 else
 local Desc=self:GetDesc()
 self:F({Desc=Desc})
+if not Desc then
+self:E(string.format("ERROR: Cannot set cargo bay weight limit for %s - no descriptor (object not alive?)",tostring(self:GetName())))
+return
+end
 local TypeName=Desc.typeName or"Unknown Type"
 TypeName=string.gsub(TypeName,"[%p%s]","_")
 if self:IsAir()then
@@ -26479,58 +26481,50 @@ end
 end
 function POSITIONABLE:Flare(FlareColor)
 self:F2()
-trigger.action.signalFlare(self:GetVec3(),FlareColor,0)
-end
-function POSITIONABLE:FlareWhite()
-self:F2()
-trigger.action.signalFlare(self:GetVec3(),trigger.flareColor.White,0)
-end
-function POSITIONABLE:FlareYellow()
-self:F2()
-trigger.action.signalFlare(self:GetVec3(),trigger.flareColor.Yellow,0)
-end
-function POSITIONABLE:FlareGreen()
-self:F2()
-trigger.action.signalFlare(self:GetVec3(),trigger.flareColor.Green,0)
-end
-function POSITIONABLE:FlareRed()
-self:F2()
 local Vec3=self:GetVec3()
 if Vec3 then
-trigger.action.signalFlare(Vec3,trigger.flareColor.Red,0)
+trigger.action.signalFlare(Vec3,FlareColor,0)
 end
+end
+function POSITIONABLE:FlareWhite()
+self:Flare(trigger.flareColor.White)
+end
+function POSITIONABLE:FlareYellow()
+self:Flare(trigger.flareColor.Yellow)
+end
+function POSITIONABLE:FlareGreen()
+self:Flare(trigger.flareColor.Green)
+end
+function POSITIONABLE:FlareRed()
+self:Flare(trigger.flareColor.Red)
 end
 function POSITIONABLE:Smoke(SmokeColor,Range,AddHeight)
 self:F2()
+local Vec3=nil
 if Range then
-local Vec3=self:GetRandomVec3(Range)
-Vec3.y=Vec3.y+AddHeight or 0
-trigger.action.smoke(Vec3,SmokeColor)
+Vec3=self:GetRandomVec3(Range)
 else
-local Vec3=self:GetVec3()
-Vec3.y=Vec3.y+AddHeight or 0
-trigger.action.smoke(self:GetVec3(),SmokeColor)
+Vec3=self:GetVec3()
+end
+if Vec3 then
+local SmokeVec3={x=Vec3.x,y=Vec3.y+(AddHeight or 0),z=Vec3.z}
+trigger.action.smoke(SmokeVec3,SmokeColor)
 end
 end
 function POSITIONABLE:SmokeGreen()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.Green)
+self:Smoke(trigger.smokeColor.Green)
 end
 function POSITIONABLE:SmokeRed()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.Red)
+self:Smoke(trigger.smokeColor.Red)
 end
 function POSITIONABLE:SmokeWhite()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.White)
+self:Smoke(trigger.smokeColor.White)
 end
 function POSITIONABLE:SmokeOrange()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.Orange)
+self:Smoke(trigger.smokeColor.Orange)
 end
 function POSITIONABLE:SmokeBlue()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.Blue)
+self:Smoke(trigger.smokeColor.Blue)
 end
 function POSITIONABLE:IsInZone(Zone)
 self:F2({self.PositionableName,Zone})
