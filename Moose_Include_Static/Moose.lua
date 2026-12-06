@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-05T12:55:54+01:00-a32216f83b3c2bbdb2aa086e24a39e8dc0a469b3 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T10:00:51+01:00-099405eb48fe284255c1a9856a34d8fca6db0a9d ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -14090,7 +14090,7 @@ function SCHEDULEDISPATCHER:_Reclaim( Scheduler, CallID )
     self.PersistentSchedulers[CallID] = nil
   end
 end
--- **Core** - Models DCS event dispatching using a publish-subscribe model.
+--- **Core** - Models DCS event dispatching using a publish-subscribe model.
 --
 -- ===
 --
@@ -14175,6 +14175,8 @@ end
 --
 -- Further unsubscribe methods are @{Core.Base#BASE.EventRemoveAll}() (all events of an object),
 -- @{Wrapper.Unit#UNIT.UnHandleEvent}() and @{Wrapper.Group#GROUP.UnHandleEvent}().
+--
+-- Mission scripts can use an @{#EVENTHANDLER} for subscriptions independent of a specific unit or group.
 --
 -- **Changing subscriptions from a handler**
 -- New subscriptions and subscriptions moved to another priority receive subsequent events. Removing a subscription
@@ -15923,19 +15925,43 @@ function EVENT:onEvent( Event )
   Event = nil
 end
 
---- The EVENTHANDLER structure.
+--- An object for mission scripts that subscribes to events independently of a specific unit or group.
+--
+-- Use @{Core.Base#BASE.HandleEvent}() with a named `OnEvent*` method or pass a callback to it.
+--
+--      MyEventHandler = EVENTHANDLER:New()
+--
+--      function MyEventHandler:OnEventBirth( EventData )
+--        self:I( "Birth: " .. tostring( EventData.IniUnitName ) )
+--      end
+--
+--      MyEventHandler:HandleEvent( EVENTS.Birth )
+--      MyEventHandler:HandleEvent( EVENTS.Dead, function( self, EventData )
+--        self:I( "Dead: " .. tostring( EventData.IniUnitName ) )
+--      end )
+--
+-- Use @{Core.Base#BASE.UnHandleEvent}() to remove one subscription or
+-- @{Core.Base#BASE.EventRemoveAll}() to remove all subscriptions for this handler.
+--
+-- **Keep a reference to the handler** while it should receive events, for example in a global
+-- variable or a field of another object. The dispatcher uses weak keys for subscriptions, so a handler
+-- without a strong reference can be garbage-collected while it is subscribed. A registered callback
+-- that captures the handler can keep it alive until the subscription is removed.
+--
+-- Define event methods on an instance or on a derived class. Changes to methods on the
+-- `EVENTHANDLER` class table apply only to instances created after the change.
+--
 -- @type EVENTHANDLER
 -- @extends Core.Base#BASE
 EVENTHANDLER = {
   ClassName = "EVENTHANDLER",
-  ClassID = 0,
 }
 
---- The EVENTHANDLER constructor.
+--- Creates a new EVENTHANDLER object with its own ClassID.
 -- @param #EVENTHANDLER self
--- @return #EVENTHANDLER self
+-- @return #EVENTHANDLER The new object.
 function EVENTHANDLER:New()
-  self = BASE:Inherit( self, BASE:New() ) -- #EVENTHANDLER
+  local self = BASE:Inherit( self, BASE:New() ) -- #EVENTHANDLER
   return self
 end
 --- **Core** - Manages various settings for missions, providing a menu for players to tweak settings in running missions.
@@ -16943,44 +16969,59 @@ end
 --
 -- ## Features:
 --
---   * Setup mission sub menus.
---   * Setup mission command menus.
---   * Setup coalition sub menus.
---   * Setup coalition command menus.
---   * Setup group sub menus.
---   * Setup group command menus.
---   * Manage menu creation intelligently, avoid double menu creation.
+--   * Set up mission sub menus and command menus.
+--   * Set up coalition sub menus and command menus.
+--   * Set up group sub menus and command menus, also with a delayed creation.
+--   * Reuse entries with the same scope, parent path and menu text. Give sibling entries distinct labels.
 --   * Only create or delete menus when required, and keep existing menus persistent.
---   * Update menu structures.
---   * Refresh menu structures intelligently, based on a time stamp of updates.
+--   * Rebuild menu structures based on a time stamp and a tag:
 --     - Delete obsolete menus.
---     - Create new one where required.
+--     - Create new ones where required.
 --     - Don't touch the existing ones.
---   * Provide a variable amount of parameters to menus.
---   * Update the parameters and the receiving methods, without updating the menu within DCS!
---   * Provide a great performance boost in menu management.
---   * Provide a great tool to manage menus in your code.
+--   * Pass a variable number of arguments to a menu callback, including explicit `nil` values.
+--   * Update the function and its arguments without recreating the menu item within DCS.
 --
--- DCS Menus can be managed using the MENU classes.
--- The advantage of using MENU classes is that it hides the complexity of dealing with menu management in more advanced scenarios where you need to
--- set menus and later remove them, and later set them again. You'll find while using use normal DCS scripting functions, that setting and removing
--- menus is not a easy feat if you have complex menu hierarchies defined.
--- Using the MOOSE menu classes, the removal and refreshing of menus are nicely being handled within these classes, and becomes much more easy.
--- On top, MOOSE implements **variable parameter** passing for command menus.
+-- DCS menus can be managed using the MENU classes.
+-- The MENU classes hide the complexity of menu management in scenarios where you need to
+-- set menus, later remove them, and later set them again. With the plain DCS scripting functions, setting and removing
+-- menus is not easy if you have complex menu hierarchies.
+-- The MOOSE menu classes keep track of the menus, remove sub menus together with their parent and refresh menus.
+-- On top, MOOSE implements **variable argument** passing for command menus.
 --
 -- There are basically two different MENU class types that you need to use:
 --
--- ### To manage **main menus**, the classes begin with **MENU_**:
+-- ### To manage **sub menus**, the classes are:
 --
---   * @{Core.Menu#MENU_MISSION}: Manages main menus for whole mission file.
---   * @{Core.Menu#MENU_COALITION}: Manages main menus for whole coalition.
---   * @{Core.Menu#MENU_GROUP}: Manages main menus for GROUPs.
+--   * @{Core.Menu#MENU_MISSION}: Manages sub menus for all players of the mission.
+--   * @{Core.Menu#MENU_COALITION}: Manages sub menus for all players of a coalition.
+--   * @{Core.Menu#MENU_GROUP}: Manages sub menus for the players of a GROUP.
+--   * @{Core.Menu#MENU_GROUP_DELAYED}: Manages sub menus for the players of a GROUP, which are created later with @{Core.Menu#MENU_GROUP_DELAYED.Set}.
 --
--- ### To manage **command menus**, which are menus that allow the player to issue **functions**, the classes begin with **MENU_COMMAND_**:
+-- ### To manage **command menus**, which are menu items that allow the player to call **functions**, the classes end with **_COMMAND**:
 --
---   * @{Core.Menu#MENU_MISSION_COMMAND}: Manages command menus for whole mission file.
---   * @{Core.Menu#MENU_COALITION_COMMAND}: Manages command menus for whole coalition.
---   * @{Core.Menu#MENU_GROUP_COMMAND}: Manages command menus for GROUPs.
+--   * @{Core.Menu#MENU_MISSION_COMMAND}: Manages command menus for all players of the mission.
+--   * @{Core.Menu#MENU_COALITION_COMMAND}: Manages command menus for all players of a coalition.
+--   * @{Core.Menu#MENU_GROUP_COMMAND}: Manages command menus for the players of a GROUP.
+--   * @{Core.Menu#MENU_GROUP_COMMAND_DELAYED}: Manages command menus for the players of a GROUP, which are created later with @{Core.Menu#MENU_GROUP_COMMAND_DELAYED.Set}.
+--
+-- ### Rebuild a menu structure with a time stamp and a tag
+--
+-- Every menu has a time stamp, by default its creation time. A periodic rebuild of a menu structure can use it to remove only obsolete menus:
+--
+--   1. Choose a new stamp for this rebuild, for example `local MenuTime = timer.getTime()`.
+--   2. Call `New()` for each current entry and apply the stamp with @{Core.Menu#MENU_BASE.SetTime}.
+--      An existing entry is reused. For a command, `New()` also replaces the callback and its arguments.
+--   3. Call `Remove( MenuTime )` on the top menu. Entries with this stamp are kept.
+--
+-- A tag set with @{Core.Menu#MENU_BASE.SetTag} limits removal to matching entries, for example `Remove( MenuTime, "MyTag" )`.
+-- Entries with a different tag stay in place. During filtered removal, each retained entry also keeps its parent menus.
+--
+--     local MenuTime = timer.getTime()
+--     local MenuTop = MENU_GROUP:New( PlayerGroup, "Targets" ):SetTime( MenuTime ):SetTag( "Targets" )
+--     for _, TargetName in ipairs( TargetNames ) do
+--       MENU_GROUP_COMMAND:New( PlayerGroup, TargetName, MenuTop, ShowTarget, PlayerGroup, TargetName ):SetTime( MenuTime ):SetTag( "Targets" )
+--     end
+--     MenuTop:Remove( MenuTime, "Targets" )
 --
 -- ===
 --
@@ -16996,6 +17037,9 @@ end
 -- @module Core.Menu
 -- @image Core_Menu.JPG
 
+--- Index of all menus of the MENU classes, by mission, coalition and group name and by the path of the menu texts.
+-- The MENU classes use it to return an existing menu instead of creating it twice. It is not meant to be used in missions directly.
+-- @type MENU_INDEX
 MENU_INDEX = {}
 MENU_INDEX.MenuMission = {}
 MENU_INDEX.MenuMission.Menus = {}
@@ -17006,6 +17050,12 @@ MENU_INDEX.Coalition[coalition.side.RED] = {}
 MENU_INDEX.Coalition[coalition.side.RED].Menus = {}
 MENU_INDEX.Group = {}
 
+--- Returns the index path of a menu, made of the menu texts of the parents and the menu text, e.g. `"@Parent@Text"`.
+-- Raises a Lua error for an unregistered mission, coalition or immediate group parent.
+-- @param #MENU_INDEX self
+-- @param #MENU_BASE ParentMenu (Optional) The parent menu.
+-- @param #string MenuText The text of the menu.
+-- @return #string The path.
 function MENU_INDEX:ParentPath( ParentMenu, MenuText )
   local Path = ParentMenu and "@" .. table.concat( ParentMenu.MenuPath or {}, "@" ) or ""
   if ParentMenu then
@@ -17036,51 +17086,128 @@ function MENU_INDEX:ParentPath( ParentMenu, MenuText )
   return Path
 end
 
+--- Prepares the menu index of the mission.
+-- @param #MENU_INDEX self
 function MENU_INDEX:PrepareMission()
     self.MenuMission.Menus = self.MenuMission.Menus or {}
 end
 
+--- Prepares the menu index of a coalition.
+-- @param #MENU_INDEX self
+-- @param #number CoalitionSide The coalition side, e.g. `coalition.side.BLUE`.
 function MENU_INDEX:PrepareCoalition( CoalitionSide )
     self.Coalition[CoalitionSide] = self.Coalition[CoalitionSide] or {}
     self.Coalition[CoalitionSide].Menus = self.Coalition[CoalitionSide].Menus or {}
 end
 
----
--- @param Wrapper.Group#GROUP Group
+--- Prepares the menu index of a group. The index is kept by group name, also when the group is not alive.
+-- If a group with the same name now has another DCS group ID, for example after a respawn, the menus of the group
+-- are moved from the old ID to the new one. The menu objects stay valid.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group.
+-- @return #boolean True if the menus were moved to a new group ID, i.e. all set menus of the group were just added again.
 function MENU_INDEX:PrepareGroup( Group )
-  if Group and Group:IsAlive() ~= nil  then -- something was changed here!
+  if Group then
     local GroupName = Group:GetName()
     self.Group[GroupName] = self.Group[GroupName] or {}
-    self.Group[GroupName].Menus = self.Group[GroupName].Menus or {}
+    local GroupIndex = self.Group[GroupName]
+    GroupIndex.Menus = GroupIndex.Menus or {}
+
+    local GroupID = Group:IsAlive() ~= nil and Group:GetID() or nil
+    if GroupID and GroupID ~= GroupIndex.GroupID then
+      local OldGroupID = GroupIndex.GroupID
+      GroupIndex.GroupID = GroupID
+      if OldGroupID then
+        self:_MoveGroupMenus( GroupIndex, GroupID )
+        return true
+      end
+    end
+  end
+  return false
+end
+
+--- [Internal] Moves the menus of a group index to a new DCS group ID.
+-- @param #MENU_INDEX self
+-- @param #table GroupIndex The menu index of the group.
+-- @param #number GroupID The new DCS group ID.
+function MENU_INDEX:_MoveGroupMenus( GroupIndex, GroupID )
+
+  -- Remove the top level items from the old group ID. DCS removes their sub menus with them.
+  for Path, Menu in pairs( GroupIndex.Menus ) do
+    if not Menu.ParentMenu and Menu.MenuPath then
+      missionCommands.removeItemForGroup( Menu.GroupID, Menu.MenuPath )
+    end
+  end
+
+  for Path, Menu in pairs( GroupIndex.Menus ) do
+    Menu.GroupID = GroupID
+  end
+
+  -- Add the menus again for the new group ID. The top level menus refresh their sub menus.
+  -- Delayed menus that were not set yet stay unset, see MENU_GROUP_DELAYED:Refresh.
+  for Path, Menu in pairs( GroupIndex.Menus ) do
+    if not Menu.ParentMenu then
+      Menu:Refresh()
+    end
   end
 end
 
+--- Returns the mission menu with the given path.
+-- @param #MENU_INDEX self
+-- @param #string Path The path of the menu.
+-- @return #MENU_BASE The menu, or nil.
 function MENU_INDEX:HasMissionMenu( Path )
   return self.MenuMission.Menus[Path]
 end
 
+--- Adds a mission menu to the index.
+-- @param #MENU_INDEX self
+-- @param #string Path The path of the menu.
+-- @param #MENU_BASE Menu The menu.
 function MENU_INDEX:SetMissionMenu( Path, Menu )
   self.MenuMission.Menus[Path] = Menu
 end
 
+--- Removes a mission menu from the index.
+-- @param #MENU_INDEX self
+-- @param #string Path The path of the menu.
 function MENU_INDEX:ClearMissionMenu( Path )
   self.MenuMission.Menus[Path] = nil
 end
 
+--- Returns the coalition menu with the given path.
+-- @param #MENU_INDEX self
+-- @param #number Coalition The coalition side.
+-- @param #string Path The path of the menu.
+-- @return #MENU_BASE The menu, or nil.
 function MENU_INDEX:HasCoalitionMenu( Coalition, Path )
   return self.Coalition[Coalition].Menus[Path]
 end
 
+--- Adds a coalition menu to the index.
+-- @param #MENU_INDEX self
+-- @param #number Coalition The coalition side.
+-- @param #string Path The path of the menu.
+-- @param #MENU_BASE Menu The menu.
 function MENU_INDEX:SetCoalitionMenu( Coalition, Path, Menu )
   self.Coalition[Coalition].Menus[Path] = Menu
 end
 
+--- Removes a coalition menu from the index.
+-- @param #MENU_INDEX self
+-- @param #number Coalition The coalition side.
+-- @param #string Path The path of the menu.
 function MENU_INDEX:ClearCoalitionMenu( Coalition, Path )
   self.Coalition[Coalition].Menus[Path] = nil
 end
 
+--- Returns the menu of a group with the given path. The group does not need to be alive.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group.
+-- @param #string Path The path of the menu.
+-- @return #MENU_BASE The menu, or nil.
 function MENU_INDEX:HasGroupMenu( Group, Path )
-  if Group and Group:IsAlive() then
+  if Group then
     local MenuGroupName = Group:GetName()
     if self.Group[MenuGroupName] and self.Group[MenuGroupName].Menus and self.Group[MenuGroupName].Menus[Path] then
       return self.Group[MenuGroupName].Menus[Path]
@@ -17089,31 +17216,52 @@ function MENU_INDEX:HasGroupMenu( Group, Path )
   return nil
 end
 
+--- Adds a group menu to the index. The index of the group must be prepared with @{#MENU_INDEX.PrepareGroup}.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group.
+-- @param #string Path The path of the menu.
+-- @param #MENU_BASE Menu The menu.
 function MENU_INDEX:SetGroupMenu( Group, Path, Menu )
   local MenuGroupName = Group:GetName()
   --Group:F({MenuGroupName=MenuGroupName,Path=Path})
   self.Group[MenuGroupName].Menus[Path] = Menu
 end
 
+--- Removes a group menu from the index.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group.
+-- @param #string Path The path of the menu.
 function MENU_INDEX:ClearGroupMenu( Group, Path )
   local MenuGroupName = Group:GetName()
   self.Group[MenuGroupName].Menus[Path] = nil
 end
 
+--- Refreshes the mission menus, the red and blue coalition menus, and the menus of one group.
+-- Each top-level menu refreshes its own descendants.
+-- If the group ID changed, the migration rebuilds its installed menus for the new ID.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group whose menus are refreshed.
+-- @return #MENU_INDEX self
 function MENU_INDEX:Refresh( Group )
-    for MenuID, Menu in pairs( self.MenuMission.Menus ) do
-      Menu:Refresh()
+
+  local function RefreshTopMenus( Menus )
+    for MenuID, Menu in pairs( Menus or {} ) do
+      if not Menu.ParentMenu then
+        Menu:Refresh()
+      end
     end
-    for MenuID, Menu in pairs( self.Coalition[coalition.side.BLUE].Menus ) do
-      Menu:Refresh()
-    end
-    for MenuID, Menu in pairs( self.Coalition[coalition.side.RED].Menus ) do
-      Menu:Refresh()
-    end
-    local GroupName = Group:GetName()
-    for MenuID, Menu in pairs( self.Group[GroupName].Menus ) do
-      Menu:Refresh()
-    end
+  end
+
+  RefreshTopMenus( self.MenuMission.Menus )
+  RefreshTopMenus( self.Coalition[coalition.side.BLUE].Menus )
+  RefreshTopMenus( self.Coalition[coalition.side.RED].Menus )
+
+  -- A move to a new group ID has just added the group menus again.
+  local Moved = self:PrepareGroup( Group )
+  local GroupMenus = self.Group[Group:GetName()]
+  if GroupMenus and not Moved then
+    RefreshTopMenus( GroupMenus.Menus )
+  end
 
   return self
 end
@@ -17122,8 +17270,8 @@ do -- MENU_BASE
     ---
   -- @type MENU_BASE
   -- @extends Core.Base#BASE
-  --- Defines the main MENU class where other MENU classes are derived from.
-  -- This is an abstract class, so don't use it.
+  --- Defines the base class of all MENU classes.
+  -- This is an abstract class, so don't use it directly.
   -- @field #MENU_BASE
   MENU_BASE = {
     ClassName = "MENU_BASE",
@@ -17132,8 +17280,10 @@ do -- MENU_BASE
     MenuParentPath = nil,
   }
 
-  --- Constructor
-  -- @param #MENU_BASE
+  --- Constructor. Registers the new menu as sub menu of the parent menu.
+  -- @param #MENU_BASE self
+  -- @param #string MenuText The text of the menu.
+  -- @param #MENU_BASE ParentMenu (Optional) The parent menu.
   -- @return #MENU_BASE
   function MENU_BASE:New( MenuText, ParentMenu )
 
@@ -17161,6 +17311,10 @@ do -- MENU_BASE
     return self
   end
   
+  --- [Internal] Registers a menu as sub menu of the parent menu of this menu.
+  -- @param #MENU_BASE self
+  -- @param #string MenuText The text of the sub menu.
+  -- @param #MENU_BASE Menu The sub menu.
   function MENU_BASE:SetParentMenu( MenuText, Menu )
     if self.ParentMenu then
       self.ParentMenu.Menus = self.ParentMenu.Menus or {}
@@ -17168,6 +17322,10 @@ do -- MENU_BASE
       self.ParentMenu.MenuCount = self.ParentMenu.MenuCount + 1
     end
   end
+
+  --- [Internal] Removes a menu from the sub menus of the parent menu of this menu.
+  -- @param #MENU_BASE self
+  -- @param #string MenuText The text of the sub menu.
   function MENU_BASE:ClearParentMenu( MenuText )
     if self.ParentMenu and self.ParentMenu.Menus[MenuText] then
       self.ParentMenu.Menus[MenuText] = nil
@@ -17177,55 +17335,57 @@ do -- MENU_BASE
       end
     end
   end
-  --- Sets a @{Menu} to remove automatically the parent menu when the menu removed is the last child menu of that parent @{Menu}.
+  --- Stores the legacy parent-removal flag. The menu classes currently ignore this flag.
   -- @param #MENU_BASE self
-  -- @param #boolean RemoveParent If true, the parent menu is automatically removed when this menu is the last child menu of that parent @{Menu}.
-  -- @return #MENU_BASE
+  -- @param #boolean RemoveParent The value to store.
+  -- @return #MENU_BASE self
   function MENU_BASE:SetRemoveParent( RemoveParent )
     --self:F( { RemoveParent } )
     self.MenuRemoveParent = RemoveParent
     return self
   end
 
-  --- Gets a @{Menu} from a parent @{Menu}
+  --- Looks up a direct child menu or command by its text.
   -- @param #MENU_BASE self
-  -- @param #string MenuText The text of the child menu.
-  -- @return #MENU_BASE
+  -- @param #string MenuText The text of the child entry.
+  -- @return #MENU_BASE The child entry, or nil if none has that text.
   function MENU_BASE:GetMenu( MenuText )
     return self.Menus[MenuText]
   end
 
-  --- Sets a menu stamp for later prevention of menu removal.
+  --- Sets the stamp used to protect this entry from removal.
+  -- A `Remove( MenuStamp )` call keeps entries with the matching stamp and their parent menus.
   -- @param #MENU_BASE self
-  -- @param MenuStamp
-  -- @return #MENU_BASE
+  -- @param #number MenuStamp The menu stamp, typically the time when the menu structure was built.
+  -- @return #MENU_BASE self
   function MENU_BASE:SetStamp( MenuStamp )
     self.MenuStamp = MenuStamp
     return self
   end
 
 
-  --- Gets a menu stamp for later prevention of menu removal.
+  --- Gets the menu stamp, which prevents the menu removal with this stamp.
   -- @param #MENU_BASE self
-  -- @return MenuStamp
+  -- @return #number The menu stamp set by @{#MENU_BASE.SetStamp} or @{#MENU_BASE.SetTime}, by default the creation time.
   function MENU_BASE:GetStamp()
-    return timer.getTime()
+    return self.MenuStamp
   end
 
 
-  --- Sets a time stamp for later prevention of menu removal.
+  --- Sets a time stamp for later prevention of menu removal. Same as @{#MENU_BASE.SetStamp}.
   -- @param #MENU_BASE self
-  -- @param MenuStamp
-  -- @return #MENU_BASE
+  -- @param #number MenuStamp The menu stamp, typically the time when the menu structure was built.
+  -- @return #MENU_BASE self
   function MENU_BASE:SetTime( MenuStamp )
     self.MenuStamp = MenuStamp
     return self
   end
 
-  --- Sets a tag for later selection of menu refresh.
+  --- Sets the tag used by `Remove( MenuStamp, MenuTag )` to select entries for removal.
+  -- @{#MENU_GROUP.RefreshAndOrderByTag} also uses numerical tags to order child entries.
   -- @param #MENU_BASE self
-  -- @param #string MenuTag A Tag or Key that will filter only menu items set with this key.
-  -- @return #MENU_BASE
+  -- @param #string|#number MenuTag (Optional) The tag to assign. Pass nil to clear it.
+  -- @return #MENU_BASE self
   function MENU_BASE:SetTag( MenuTag )
     self.MenuTag = MenuTag
     return self
@@ -17239,61 +17399,78 @@ do
   -- @field #function MenuCallHandler
   -- @extends Core.Menu#MENU_BASE
 
-  --- Defines the main MENU class where other MENU COMMAND_
-  -- classes are derived from, in order to set commands.
+  --- Defines the base class of the command menu classes, which call a function when the player selects the menu item.
+  -- This is an abstract class, so don't use it directly.
   --
   -- @field #MENU_COMMAND_BASE
   MENU_COMMAND_BASE = {
     ClassName = "MENU_COMMAND_BASE",
     CommandMenuFunction = nil,
-    CommandMenuArgument = nil,
+    CommandMenuArguments = nil,
     MenuCallHandler = nil,
   }
 
   --- Constructor
-  -- @param #MENU_COMMAND_BASE
-  -- @return #MENU_COMMAND_BASE
+  -- @param #MENU_COMMAND_BASE self
+  -- @param #string MenuText The text of the menu.
+  -- @param #MENU_BASE ParentMenu (Optional) The parent menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param #table CommandMenuArguments The arguments passed to the function, see @{#MENU_COMMAND_BASE.SetCommandMenuArguments}.
+  -- @return #MENU_COMMAND_BASE self
   function MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, CommandMenuArguments )
 
     local self = BASE:Inherit( self, MENU_BASE:New( MenuText, ParentMenu ) ) -- #MENU_COMMAND_BASE
+
+    self:SetCommandMenuFunction( CommandMenuFunction )
+    self:SetCommandMenuArguments( CommandMenuArguments )
+    self.MenuCallHandler = self:_NewCallHandler()
+
+    return self
+  end
+
+  --- [Internal] Creates the function that DCS calls when the menu item is selected.
+  -- The derived classes call this method again on their final instance, so that the function and arguments
+  -- set later with @{#MENU_COMMAND_BASE.SetCommandMenuFunction} and @{#MENU_COMMAND_BASE.SetCommandMenuArguments} are used.
+  -- @param #MENU_COMMAND_BASE self
+  -- @return #function The call handler.
+  function MENU_COMMAND_BASE:_NewCallHandler()
+
     -- When a menu function goes into error, DCS displays an obscure menu message.
     -- This error handler catches the menu error and displays the full call stack.
-    local ErrorHandler = function( errmsg )
-      env.info( "MOOSE error in MENU COMMAND function: " .. errmsg )
+    local function ErrorHandler( errmsg )
+      env.info( "MOOSE error in MENU COMMAND function: " .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
       return errmsg
     end
 
-    self:SetCommandMenuFunction( CommandMenuFunction )
-    self:SetCommandMenuArguments( CommandMenuArguments )
-    self.MenuCallHandler = function()
+    local Menu = self
+    return function()
       local function MenuFunction()
-        return self.CommandMenuFunction( unpack( self.CommandMenuArguments ) )
+        local Arguments = Menu.CommandMenuArguments or {}
+        return Menu.CommandMenuFunction( unpack( Arguments, 1, Arguments.n or #Arguments ) )
       end
-      local Status, Result = xpcall( MenuFunction, ErrorHandler )
+      xpcall( MenuFunction, ErrorHandler )
     end
-
-    return self
   end
 
-  --- This sets the new command function of a menu,
-  -- so that if a menu is regenerated, or if command function changes,
-  -- that the function set for the menu is loosely coupled with the menu itself!!!
-  -- If the function changes, no new menu needs to be generated if the menu text is the same!!!
-  -- @param #MENU_COMMAND_BASE
-  -- @return #MENU_COMMAND_BASE
+  --- Sets the function that is called when the menu item is selected.
+  -- The next selection calls the new function. DCS keeps the registered entry.
+  -- Reusing the entry through `New()` also updates the function.
+  -- @param #MENU_COMMAND_BASE self
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @return #MENU_COMMAND_BASE self
   function MENU_COMMAND_BASE:SetCommandMenuFunction( CommandMenuFunction )
     self.CommandMenuFunction = CommandMenuFunction
     return self
   end
-  --- This sets the new command arguments of a menu,
-  -- so that if a menu is regenerated, or if command arguments change,
-  -- that the arguments set for the menu are loosely coupled with the menu itself!!!
-  -- If the arguments change, no new menu needs to be generated if the menu text is the same!!!
-  -- @param #MENU_COMMAND_BASE
-  -- @return #MENU_COMMAND_BASE
+  --- Sets the arguments passed to the function when the menu item is selected.
+  -- Reusing the entry through `New()` also updates the arguments.
+  -- @param #MENU_COMMAND_BASE self
+  -- @param #table CommandMenuArguments (Optional) Arguments for the next invocation. Set `n` to the argument count to preserve nil positions and trailing nil values.
+  -- By default the count is the table length. Pass nil to call the function with no arguments.
+  -- @return #MENU_COMMAND_BASE self
   function MENU_COMMAND_BASE:SetCommandMenuArguments( CommandMenuArguments )
     self.CommandMenuArguments = CommandMenuArguments
     return self
@@ -17307,18 +17484,20 @@ do
   -- @extends Core.Menu#MENU_BASE
   --- Manages the main menus for a complete mission.
   --
+  -- The menus are shown in the F10 radio menu of all players.
   -- You can add menus with the @{#MENU_MISSION.New} method, which constructs a MENU_MISSION object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_MISSION.Remove}.
+  -- Using this object reference, you can then remove the menu and all its sub menus with @{#MENU_MISSION.Remove}.
   -- @field #MENU_MISSION
   MENU_MISSION = {
     ClassName = "MENU_MISSION",
   }
 
-  --- MENU_MISSION constructor. Creates a new MENU_MISSION object and creates the menu for a complete mission file.
+  --- MENU_MISSION constructor. Creates a new MENU_MISSION object and the sub menu for all players.
+  -- If a mission menu with the same text exists below the same parent menu, the existing menu is returned.
   -- @param #MENU_MISSION self
   -- @param #string MenuText The text for the menu.
-  -- @param #table ParentMenu The parent menu. This parameter can be ignored if you want the menu to be located at the parent menu of DCS world (under F10 other).
-  -- @return #MENU_MISSION
+  -- @param #MENU_MISSION ParentMenu (Optional) The parent menu. Without a parent, the menu is located in the F10 "Other" menu.
+  -- @return #MENU_MISSION self
   function MENU_MISSION:New( MenuText, ParentMenu )
 
     MENU_INDEX:PrepareMission()
@@ -17337,41 +17516,53 @@ do
 
   end
 
-  --- Refreshes a radio item for a mission
+  --- Refreshes the radio item for the mission and its sub menus, i.e. removes them and adds them again in DCS.
   -- @param #MENU_MISSION self
-  -- @return #MENU_MISSION
+  -- @return #MENU_MISSION self
   function MENU_MISSION:Refresh()
     do
       missionCommands.removeItem( self.MenuPath )
       self.MenuPath = missionCommands.addSubMenu( self.MenuText, self.MenuParentPath )
+
+      -- DCS removed the sub menus together with this menu.
+      for MenuText, Menu in pairs( self.Menus or {} ) do
+        Menu:Refresh()
+      end
     end
     return self
   end
 
   --- Removes the sub menus recursively of this MENU_MISSION. Note that the main menu is kept!
   -- @param #MENU_MISSION self
-  -- @return #MENU_MISSION
-  function MENU_MISSION:RemoveSubMenus()
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to child entries with this tag.
+  -- @return #MENU_MISSION self
+  function MENU_MISSION:RemoveSubMenus( MenuStamp, MenuTag )
 
     for MenuID, Menu in pairs( self.Menus or {} ) do
-      Menu:Remove()
+      Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
-
+    return self
   end
 
-  --- Removes the main menu and the sub menus recursively of this MENU_MISSION.
+  --- Removes this MENU_MISSION and its sub menus recursively.
+  -- During filtered removal, a retained child also keeps this menu.
   -- @param #MENU_MISSION self
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) Retain entries with this stamp, including this menu if it matches.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to entries with this tag.
+  -- @return #MENU_MISSION self if no removal occurs, or nil after removal.
   function MENU_MISSION:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareMission()
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local MissionMenu = MENU_INDEX:HasMissionMenu( Path )
     if MissionMenu == self then
-      self:RemoveSubMenus()
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+      self:RemoveSubMenus( MenuStamp, MenuTag )
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           self:F( { Text = self.MenuText, Path = self.MenuPath } )
           if self.MenuPath ~= nil then
@@ -17395,22 +17586,23 @@ do -- MENU_MISSION_COMMAND
   --- @type MENU_MISSION_COMMAND
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- Manages the command menus for a complete mission, which allow players to execute functions during mission execution.
+  --- Manages the command menus for all players of the mission, which allow players to execute functions during mission execution.
   --
   -- You can add menus with the @{#MENU_MISSION_COMMAND.New} method, which constructs a MENU_MISSION_COMMAND object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_MISSION_COMMAND.Remove}.
+  -- Using this object reference, you can then remove the menu item with @{#MENU_MISSION_COMMAND.Remove}.
   --
   -- @field #MENU_MISSION_COMMAND
   MENU_MISSION_COMMAND = {
     ClassName = "MENU_MISSION_COMMAND",
   }
 
-  --- MENU_MISSION constructor. Creates a new radio command item for a complete mission file, which can invoke a function with parameters.
+  --- MENU_MISSION_COMMAND constructor. Creates a new radio command item for all players, which calls a function with arguments.
+  -- If a mission command with the same text exists below the same parent menu, the existing command is returned and gets the new function and arguments.
   -- @param #MENU_MISSION_COMMAND self
   -- @param #string MenuText The text for the menu.
-  -- @param Core.Menu#MENU_MISSION ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function. There can only be ONE argument given. So multiple arguments must be wrapped into a table. See the below example how to do this.
+  -- @param Core.Menu#MENU_MISSION ParentMenu (Optional) The parent menu. Without a parent, the item is located in the F10 "Other" menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the callback, including explicit nil values.
   -- @return #MENU_MISSION_COMMAND self
   function MENU_MISSION_COMMAND:New( MenuText, ParentMenu, CommandMenuFunction, ... )
 
@@ -17423,6 +17615,7 @@ do -- MENU_MISSION_COMMAND
       return MissionMenu
     else
       local self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetMissionMenu( Path, self )
 
       self.MenuPath = missionCommands.addCommand( MenuText, self.MenuParentPath, self.MenuCallHandler )
@@ -17430,21 +17623,23 @@ do -- MENU_MISSION_COMMAND
       return self
     end
   end
-  --- Refreshes a radio item for a mission
+  --- Refreshes the radio command item for the mission, i.e. removes it and adds it again in DCS.
   -- @param #MENU_MISSION_COMMAND self
-  -- @return #MENU_MISSION_COMMAND
+  -- @return #MENU_MISSION_COMMAND self
   function MENU_MISSION_COMMAND:Refresh()
     do
       missionCommands.removeItem( self.MenuPath )
-      missionCommands.addCommand( self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuPath = missionCommands.addCommand( self.MenuText, self.MenuParentPath, self.MenuCallHandler )
     end
     return self
   end
 
-  --- Removes a radio command item for a coalition
+  --- Removes a radio command item for a mission.
   -- @param #MENU_MISSION_COMMAND self
-  -- @return #nil
-  function MENU_MISSION_COMMAND:Remove()
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to an entry with this tag.
+  -- @return #MENU_MISSION_COMMAND self if no removal occurs, or nil after removal.
+  function MENU_MISSION_COMMAND:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareMission()
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
@@ -17473,10 +17668,10 @@ do
   -- @type MENU_COALITION
   -- @extends Core.Menu#MENU_BASE
 
-  --- Manages the main menus for DCS.coalition.
+  --- Manages the sub menus for all players of a coalition.
   --
   -- You can add menus with the @{#MENU_COALITION.New} method, which constructs a MENU_COALITION object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_COALITION.Remove}.
+  -- Using this object reference, you can then remove the menu and all its sub menus with @{#MENU_COALITION.Remove}.
   --
   --
   -- @usage
@@ -17484,32 +17679,26 @@ do
   --  -- To test, join the planes, then look at the other radio menus (Option F10).
   --  -- Then switch planes and check if the menu is still there.
   --
-  --  local Plane1 = CLIENT:FindByName( "Plane 1" )
-  --  local Plane2 = CLIENT:FindByName( "Plane 2" )
-  --
-  --
-  --  -- This would create a menu for the red coalition under the main DCS "Others" menu.
+  --  -- This creates a menu for the red coalition in the F10 "Other" menu.
   --  local MenuCoalitionRed = MENU_COALITION:New( coalition.side.RED, "Manage Menus" )
   --
-  --
-  --  local function ShowStatus( StatusText, Coalition )
-  --
-  --    MESSAGE:New( Coalition, 15 ):ToRed()
-  --    Plane1:Message( StatusText, 15 )
-  --    Plane2:Message( StatusText, 15 )
+  --  local function ShowStatus( StatusText, Title )
+  --    MESSAGE:New( StatusText, 15, Title ):ToRed()
   --  end
   --
   --  local MenuStatus -- Menu#MENU_COALITION
   --  local MenuStatusShow -- Menu#MENU_COALITION_COMMAND
   --
   --  local function RemoveStatusMenu()
-  --    MenuStatus:Remove()
+  --    if MenuStatus then
+  --      MenuStatus = MenuStatus:Remove()
+  --    end
   --  end
   --
   --  local function AddStatusMenu()
   --
-  --    -- This would create a menu for the red coalition under the MenuCoalitionRed menu object.
-  --    MenuStatus = MENU_COALITION:New( coalition.side.RED, "Status for Planes" )
+  --    -- This creates a menu for the red coalition below the MenuCoalitionRed menu object.
+  --    MenuStatus = MENU_COALITION:New( coalition.side.RED, "Status for Planes", MenuCoalitionRed )
   --    MenuStatusShow = MENU_COALITION_COMMAND:New( coalition.side.RED, "Show Status", MenuStatus, ShowStatus, "Status of planes is ok!", "Message to Red Coalition" )
   --  end
   --
@@ -17521,11 +17710,12 @@ do
     ClassName = "MENU_COALITION"
   }
 
-  --- MENU_COALITION constructor. Creates a new MENU_COALITION object and creates the menu for a complete coalition.
+  --- MENU_COALITION constructor. Creates a new MENU_COALITION object and the sub menu for all players of a coalition.
+  -- If a menu of the coalition with the same text exists below the same parent menu, the existing menu is returned.
   -- @param #MENU_COALITION self
   -- @param DCS#coalition.side Coalition The coalition owning the menu.
   -- @param #string MenuText The text for the menu.
-  -- @param #table ParentMenu The parent menu. This parameter can be ignored if you want the menu to be located at the parent menu of DCS world (under F10 other).
+  -- @param #MENU_COALITION ParentMenu (Optional) The parent menu. Without a parent, the menu is located in the F10 "Other" menu.
   -- @return #MENU_COALITION self
   function MENU_COALITION:New( Coalition, MenuText, ParentMenu )
     MENU_INDEX:PrepareCoalition( Coalition )
@@ -17544,40 +17734,53 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a coalition
+  --- Refreshes the radio item for the coalition and its sub menus, i.e. removes them and adds them again in DCS.
   -- @param #MENU_COALITION self
-  -- @return #MENU_COALITION
+  -- @return #MENU_COALITION self
   function MENU_COALITION:Refresh()
     do
       missionCommands.removeItemForCoalition( self.Coalition, self.MenuPath )
-      missionCommands.addSubMenuForCoalition( self.Coalition, self.MenuText, self.MenuParentPath )
+      self.MenuPath = missionCommands.addSubMenuForCoalition( self.Coalition, self.MenuText, self.MenuParentPath )
+
+      -- DCS removed the sub menus together with this menu.
+      for MenuText, Menu in pairs( self.Menus or {} ) do
+        Menu:Refresh()
+      end
     end
     return self
   end
 
   --- Removes the sub menus recursively of this MENU_COALITION. Note that the main menu is kept!
   -- @param #MENU_COALITION self
-  -- @return #MENU_COALITION
-  function MENU_COALITION:RemoveSubMenus()
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to child entries with this tag.
+  -- @return #MENU_COALITION self
+  function MENU_COALITION:RemoveSubMenus( MenuStamp, MenuTag )
 
     for MenuID, Menu in pairs( self.Menus or {} ) do
-      Menu:Remove()
+      Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
+    return self
   end
 
-  --- Removes the main menu and the sub menus recursively of this MENU_COALITION.
+  --- Removes this MENU_COALITION and its sub menus recursively.
+  -- During filtered removal, a retained child also keeps this menu.
   -- @param #MENU_COALITION self
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) Retain entries with this stamp, including this menu if it matches.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to entries with this tag.
+  -- @return #MENU_COALITION self if no removal occurs, or nil after removal.
   function MENU_COALITION:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareCoalition( self.Coalition )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local CoalitionMenu = MENU_INDEX:HasCoalitionMenu( self.Coalition, Path )
     if CoalitionMenu == self then
-      self:RemoveSubMenus()
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+      self:RemoveSubMenus( MenuStamp, MenuTag )
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           self:F( { Coalition = self.Coalition, Text = self.MenuText, Path = self.MenuPath } )
           if self.MenuPath ~= nil then
@@ -17601,24 +17804,25 @@ do
   -- @type MENU_COALITION_COMMAND
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- Manages the command menus for coalitions, which allow players to execute functions during mission execution.
+  --- Manages the command menus for all players of a coalition, which allow players to execute functions during mission execution.
   --
   -- You can add menus with the @{#MENU_COALITION_COMMAND.New} method, which constructs a MENU_COALITION_COMMAND object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_COALITION_COMMAND.Remove}.
+  -- Using this object reference, you can then remove the menu item with @{#MENU_COALITION_COMMAND.Remove}.
   --
   -- @field #MENU_COALITION_COMMAND
   MENU_COALITION_COMMAND = {
     ClassName = "MENU_COALITION_COMMAND"
   }
 
-  --- MENU_COALITION constructor. Creates a new radio command item for a coalition, which can invoke a function with parameters.
+  --- MENU_COALITION_COMMAND constructor. Creates a new radio command item for a coalition, which calls a function with arguments.
+  -- If a command of the coalition with the same text exists below the same parent menu, the existing command is returned and gets the new function and arguments.
   -- @param #MENU_COALITION_COMMAND self
   -- @param DCS#coalition.side Coalition The coalition owning the menu.
   -- @param #string MenuText The text for the menu.
-  -- @param Core.Menu#MENU_COALITION ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function. There can only be ONE argument given. So multiple arguments must be wrapped into a table. See the below example how to do this.
-  -- @return #MENU_COALITION_COMMAND
+  -- @param Core.Menu#MENU_COALITION ParentMenu (Optional) The parent menu. Without a parent, the item is located in the F10 "Other" menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the callback, including explicit nil values.
+  -- @return #MENU_COALITION_COMMAND self
   function MENU_COALITION_COMMAND:New( Coalition, MenuText, ParentMenu, CommandMenuFunction, ... )
 
     MENU_INDEX:PrepareCoalition( Coalition )
@@ -17631,6 +17835,7 @@ do
     else
 
       local self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetCoalitionMenu( Coalition, Path, self )
 
       self.Coalition = Coalition
@@ -17639,21 +17844,23 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a coalition
+  --- Refreshes the radio command item for the coalition, i.e. removes it and adds it again in DCS.
   -- @param #MENU_COALITION_COMMAND self
-  -- @return #MENU_COALITION_COMMAND
+  -- @return #MENU_COALITION_COMMAND self
   function MENU_COALITION_COMMAND:Refresh()
     do
       missionCommands.removeItemForCoalition( self.Coalition, self.MenuPath )
-      missionCommands.addCommandForCoalition( self.Coalition, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuPath = missionCommands.addCommandForCoalition( self.Coalition, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
     end
 
     return self
   end
 
-  --- Removes a radio command item for a coalition
+  --- Removes a radio command item for a coalition.
   -- @param #MENU_COALITION_COMMAND self
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to an entry with this tag.
+  -- @return #MENU_COALITION_COMMAND self if no removal occurs, or nil after removal.
   function MENU_COALITION_COMMAND:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareCoalition( self.Coalition )
@@ -17681,23 +17888,19 @@ end
 
 --- MENU_GROUP
 do
-  -- This local variable is used to cache the menus registered under groups.
-  -- Menus don't disappear when groups for players are destroyed and restarted.
-  -- So every menu for a client created must be tracked so that program logic accidentally does not create.
-  -- the same menus twice during initialization logic.
-  -- These menu classes are handling this logic with this variable.
-  
-  local _MENUGROUPS = {}
-  
   ---
   -- @type MENU_GROUP
   -- @extends Core.Menu#MENU_BASE
 
 
-  --- Manages the main menus for @{Wrapper.Group}s.
+  --- Manages the sub menus for the players of a @{Wrapper.Group}.
   --
   -- You can add menus with the @{#MENU_GROUP.New} method, which constructs a MENU_GROUP object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP.Remove}.
+  -- Using this object reference, you can then remove the menu and all its sub menus with @{#MENU_GROUP.Remove}.
+  --
+  -- MOOSE indexes group menus by group name and registers them with DCS using the current group ID.
+  -- When a menu operation detects a new ID for the same name, MOOSE rebuilds the installed entries for that ID
+  -- and keeps the existing Lua menu objects. Delayed entries still awaiting `Set()` remain pending.
   --
   -- @usage
   --  -- This demo creates a menu structure for the two groups of planes.
@@ -17706,25 +17909,24 @@ do
   --  -- Then switch planes and check if the menu is still there.
   --  -- And play with the Add and Remove menu options.
   --
-  --  -- Note that in multi player, this will only work after the DCS groups bug is solved.
-  --
-  --  local function ShowStatus( PlaneGroup, StatusText, Coalition )
-  --
-  --    MESSAGE:New( Coalition, 15 ):ToRed()
-  --    PlaneGroup:Message( StatusText, 15 )
+  --  local function ShowStatus( PlaneGroup, StatusText, Title )
+  --    MESSAGE:New( StatusText, 15, Title ):ToGroup( PlaneGroup )
   --  end
   --
   --  local MenuStatus = {}
   --
   --  local function RemoveStatusMenu( MenuGroup )
   --    local MenuGroupName = MenuGroup:GetName()
-  --    MenuStatus[MenuGroupName]:Remove()
+  --    local StatusMenu = MenuStatus[MenuGroupName]
+  --    if StatusMenu then
+  --      MenuStatus[MenuGroupName] = StatusMenu:Remove()
+  --    end
   --  end
   --
   --  -- @param Wrapper.Group#GROUP MenuGroup
   --  local function AddStatusMenu( MenuGroup )
   --    local MenuGroupName = MenuGroup:GetName()
-  --    -- This would create a menu for the red coalition under the MenuCoalitionRed menu object.
+  --    -- This creates a menu for the group in the F10 "Other" menu.
   --    MenuStatus[MenuGroupName] = MENU_GROUP:New( MenuGroup, "Status for Planes" )
   --    MENU_GROUP_COMMAND:New( MenuGroup, "Show Status", MenuStatus[MenuGroupName], ShowStatus, MenuGroup, "Status of planes is ok!", "Message to Red Coalition" )
   --  end
@@ -17755,11 +17957,13 @@ do
   }
 
   --- MENU_GROUP constructor. Creates a new radio menu item for a group.
+  -- If a menu of the group with the same text exists below the same parent menu, the existing menu is returned.
+  -- An existing inactive group can receive new entries, including a group set up for late activation.
   -- @param #MENU_GROUP self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
   -- @param #string MenuText The text for the menu.
-  -- @param #table ParentMenu The parent menu.
-  -- @return #MENU_GROUP self
+  -- @param #MENU_GROUP ParentMenu (Optional) The parent menu. Without a parent, the menu is located in the F10 "Other" menu.
+  -- @return #MENU_GROUP The existing or new entry, or nil if the group is absent and no matching entry is indexed.
   function MENU_GROUP:New( Group, MenuText, ParentMenu )
 
     MENU_INDEX:PrepareGroup( Group )
@@ -17768,6 +17972,12 @@ do
     if GroupMenu then
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_BASE:New( MenuText, ParentMenu ) )
       MENU_INDEX:SetGroupMenu( Group, Path, self )
       self.Group = Group
@@ -17780,15 +17990,22 @@ do
 
   end
 
-  --- Refreshes a new radio item for a group and submenus
+  --- Refreshes the radio item for the group and its sub menus, i.e. removes them and adds them again in DCS.
+  -- After @{#MENU_GROUP.RefreshAndOrderByTag} was used once, the sub menus are always ordered by their tag.
   -- @param #MENU_GROUP self
-  -- @return #MENU_GROUP
+  -- @return #MENU_GROUP self
   function MENU_GROUP:Refresh()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
 
-      for MenuText, Menu in pairs( self.Menus or {} ) do
+      for _, Menu in ipairs( self:_GetSubMenus() ) do
         Menu:Refresh()
       end
     end
@@ -17796,66 +18013,77 @@ do
     return self
   end
 
-  --- Refreshes a new radio item for a group and submenus, ordering by (numerical) MenuTag
+  --- Refreshes the radio item for the group and its sub menus, ordering the sub menus by their (numerical) tag.
+  -- Sub menus with a numerical tag come first in ascending order of the tag. Sub menus without a numerical tag follow.
+  -- Sub menus with the same tag, or without a numerical tag, are ordered by their menu text.
+  -- The menu keeps this order for later refreshes, also when the group gets a new ID.
+  -- Each nested menu keeps its own sort setting. Call this method on a nested menu to sort its children.
   -- @param #MENU_GROUP self
-  -- @return #MENU_GROUP
+  -- @return #MENU_GROUP self
   function MENU_GROUP:RefreshAndOrderByTag()
-
-    do
-      missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
-      missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
-
-      local MenuTable = {}
-      for MenuText, Menu in pairs( self.Menus or {} ) do
-        local tag = Menu.MenuTag or math.random(1,10000)
-        MenuTable[#MenuTable+1] = {Tag=tag, Entry=Menu}
-      end
-      local function SortTable(k1,k2)
-        if not k1 then
-          if not k2 then return true else return false end
-        elseif not k2 then
-         if not k1 then return true else return false end
-        else
-          return (k1.Tag or 15) <= (k2.Tag or 15)
-        end
-        return false
-      end
-      table.sort(MenuTable, SortTable)
-      --table.sort(MenuTable, function (k1, k2) return (k1.tag or 15) <= (k2.tag or 15) end )
-      for _, Menu in ipairs( MenuTable ) do
-        Menu.Entry:Refresh()
-      end
-    end
-
-    return self
+    self.MenuOrderByTag = true
+    return self:Refresh()
   end
 
-  --- Removes the sub menus recursively of this MENU_GROUP.
+  --- [Internal] Returns the sub menus in the order they are added to the radio menu.
   -- @param #MENU_GROUP self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @return #table The sub menus, ordered by tag if @{#MENU_GROUP.RefreshAndOrderByTag} was used.
+  function MENU_GROUP:_GetSubMenus()
+
+    local MenuTable = {}
+    for MenuText, Menu in pairs( self.Menus or {} ) do
+      MenuTable[#MenuTable + 1] = Menu
+    end
+
+    if self.MenuOrderByTag then
+
+      -- Strict order as required by table.sort.
+      local function SortByTag( Menu1, Menu2 )
+        local Tag1 = type( Menu1.MenuTag ) == "number" and Menu1.MenuTag or nil
+        local Tag2 = type( Menu2.MenuTag ) == "number" and Menu2.MenuTag or nil
+        if Tag1 and Tag2 and Tag1 ~= Tag2 then
+          return Tag1 < Tag2
+        elseif ( Tag1 == nil ) ~= ( Tag2 == nil ) then
+          return Tag1 ~= nil
+        end
+        return tostring( Menu1.MenuText ) < tostring( Menu2.MenuText )
+      end
+      table.sort( MenuTable, SortByTag )
+
+    end
+
+    return MenuTable
+  end
+
+  --- Removes the sub menus of this MENU_GROUP recursively. The menu itself is kept.
+  -- @param #MENU_GROUP self
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to child entries with this tag.
   -- @return #MENU_GROUP self
   function MENU_GROUP:RemoveSubMenus( MenuStamp, MenuTag )
     for MenuText, Menu in pairs( self.Menus or {} ) do
       Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
-
+    return self
   end
 
-  --- Removes the main menu and sub menus recursively of this MENU_GROUP.
+  --- Removes this MENU_GROUP and its sub menus recursively.
+  -- During filtered removal, a retained child also keeps this menu.
   -- @param #MENU_GROUP self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) Retain entries with this stamp, including this menu if it matches.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to entries with this tag.
+  -- @return #MENU_GROUP self if retained, or nil if removed or missing from the index.
   function MENU_GROUP:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local GroupMenu = MENU_INDEX:HasGroupMenu( self.Group, Path )
     if GroupMenu == self then
       self:RemoveSubMenus( MenuStamp, MenuTag )
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           if self.MenuPath ~= nil then
             self:F( { Group = self.GroupID, Text = self.MenuText, Path = self.MenuPath } )
@@ -17878,23 +18106,25 @@ do
   -- @type MENU_GROUP_COMMAND
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- The @{Core.Menu#MENU_GROUP_COMMAND} class manages the command menus for coalitions, which allow players to execute functions during mission execution.
+  --- Manages the command menus for the players of a group, which allow players to execute functions during mission execution.
   -- You can add menus with the @{#MENU_GROUP_COMMAND.New} method, which constructs a MENU_GROUP_COMMAND object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP_COMMAND.Remove}.
+  -- Using this object reference, you can then remove the menu item with @{#MENU_GROUP_COMMAND.Remove}.
   --
   -- @field #MENU_GROUP_COMMAND
   MENU_GROUP_COMMAND = {
     ClassName = "MENU_GROUP_COMMAND"
   }
 
-  --- Creates a new radio command item for a group
+  --- MENU_GROUP_COMMAND constructor. Creates a new radio command item for a group, which calls a function with arguments.
+  -- If a command of the group with the same text exists below the same parent menu, the existing command is returned and gets the new function and arguments.
+  -- An existing inactive group can receive new entries, including a group set up for late activation.
   -- @param #MENU_GROUP_COMMAND self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
-  -- @param MenuText The text for the menu.
-  -- @param ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function.
-  -- @return #MENU_GROUP_COMMAND
+  -- @param #string MenuText The text for the menu.
+  -- @param #MENU_GROUP ParentMenu (Optional) The parent menu. Without a parent, the item is located in the F10 "Other" menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the callback, including explicit nil values.
+  -- @return #MENU_GROUP_COMMAND The existing or new entry, or nil if the group is absent and no matching entry is indexed.
   function MENU_GROUP_COMMAND:New( Group, MenuText, ParentMenu, CommandMenuFunction, ... )
     MENU_INDEX:PrepareGroup( Group )
     local Path = MENU_INDEX:ParentPath( ParentMenu, MenuText )
@@ -17904,7 +18134,14 @@ do
       GroupMenu:SetCommandMenuArguments( arg )
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP_COMMAND for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetGroupMenu( Group, Path, self )
 
       self.Group = Group
@@ -17916,10 +18153,16 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a group
+  --- Refreshes the radio command item for the group, i.e. removes it and adds it again in DCS.
   -- @param #MENU_GROUP_COMMAND self
-  -- @return #MENU_GROUP_COMMAND
+  -- @return #MENU_GROUP_COMMAND self
   function MENU_GROUP_COMMAND:Refresh()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
@@ -17928,11 +18171,11 @@ do
     return self
   end
 
-  --- Removes a menu structure for a group.
+  --- Removes the radio command item for the group.
   -- @param #MENU_GROUP_COMMAND self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to an entry with this tag.
+  -- @return #MENU_GROUP_COMMAND self if no removal occurs, or nil after removal.
   function MENU_GROUP_COMMAND:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
@@ -17963,11 +18206,11 @@ do
   -- @extends Core.Menu#MENU_BASE
 
 
-  --- The MENU_GROUP_DELAYED class manages the main menus for groups.
-  -- You can add menus with the @{#MENU_GROUP.New} method, which constructs a MENU_GROUP object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP.Remove}.
-  -- The creation of the menu item is delayed however, and must be created using the @{#MENU_GROUP.Set} method.
-  -- This method is most of the time called after the "old" menu items have been removed from the sub menu.
+  --- Manages the sub menus for the players of a group, like @{#MENU_GROUP}, but the menu item is created later.
+  -- You can add menus with the @{#MENU_GROUP_DELAYED.New} method, which constructs a MENU_GROUP_DELAYED object and returns you the object reference.
+  -- Using this object reference, you can then remove the menu and all its sub menus with @{#MENU_GROUP_DELAYED.Remove}.
+  -- The menu item and its sub menus are only created in DCS with the @{#MENU_GROUP_DELAYED.Set} method.
+  -- This method is usually called after the obsolete menu items have been removed, so that the new items are added at once.
   --
   --
   -- @field #MENU_GROUP_DELAYED
@@ -17975,12 +18218,14 @@ do
     ClassName = "MENU_GROUP_DELAYED"
   }
 
-  --- MENU_GROUP_DELAYED constructor. Creates a new radio menu item for a group.
+  --- MENU_GROUP_DELAYED constructor. Creates a new delayed radio menu item for a group. The item is added in DCS with @{#MENU_GROUP_DELAYED.Set}.
+  -- If a menu of the group with the same text exists below the same parent menu, the existing menu is returned.
+  -- An existing inactive group can receive new entries, including a group set up for late activation.
   -- @param #MENU_GROUP_DELAYED self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
   -- @param #string MenuText The text for the menu.
-  -- @param #table ParentMenu The parent menu.
-  -- @return #MENU_GROUP_DELAYED self
+  -- @param #MENU_GROUP_DELAYED ParentMenu (Optional) The parent menu. Without a parent, the menu is located in the F10 "Other" menu.
+  -- @return #MENU_GROUP_DELAYED The existing or new entry, or nil if the group is absent and no matching entry is indexed.
   function MENU_GROUP_DELAYED:New( Group, MenuText, ParentMenu )
 
     MENU_INDEX:PrepareGroup( Group )
@@ -17989,6 +18234,12 @@ do
     if GroupMenu then
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP_DELAYED for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_BASE:New( MenuText, ParentMenu ) )
       MENU_INDEX:SetGroupMenu( Group, Path, self )
       self.Group = Group
@@ -18006,10 +18257,14 @@ do
 
   end
 
-  --- Refreshes a new radio item for a group and submenus
+  --- Installs the delayed radio menu and its pending descendants.
+  -- Call this on the top menu of the delayed tree to install parents before their children.
+  -- Calling it again installs any newly prepared descendants.
   -- @param #MENU_GROUP_DELAYED self
-  -- @return #MENU_GROUP_DELAYED
   function MENU_GROUP_DELAYED:Set()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     if not self.GroupID then return end
     do
       if not self.MenuSet then
@@ -18023,10 +18278,22 @@ do
     end
   end
 
-  --- Refreshes a new radio item for a group and submenus
+  --- Refreshes the radio item for the group and its sub menus, i.e. removes them and adds them again in DCS.
+  -- Items that were not set yet with @{#MENU_GROUP_DELAYED.Set} stay unset.
   -- @param #MENU_GROUP_DELAYED self
-  -- @return #MENU_GROUP_DELAYED
+  -- @return #MENU_GROUP_DELAYED self
   function MENU_GROUP_DELAYED:Refresh()
+    -- A delayed item that was not set yet stays unset.
+    if not self.MenuSet then
+      return self
+    end
+
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
@@ -18039,32 +18306,35 @@ do
     return self
   end
 
-  --- Removes the sub menus recursively of this MENU_GROUP_DELAYED.
+  --- Removes the sub menus of this MENU_GROUP_DELAYED recursively. The menu itself is kept.
   -- @param #MENU_GROUP_DELAYED self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to child entries with this tag.
   -- @return #MENU_GROUP_DELAYED self
   function MENU_GROUP_DELAYED:RemoveSubMenus( MenuStamp, MenuTag )
     for MenuText, Menu in pairs( self.Menus or {} ) do
       Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
-
+    return self
   end
 
-  --- Removes the main menu and sub menus recursively of this MENU_GROUP.
+  --- Removes this MENU_GROUP_DELAYED and its sub menus recursively.
+  -- During filtered removal, a retained child also keeps this menu.
   -- @param #MENU_GROUP_DELAYED self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) Retain entries with this stamp, including this menu if it matches.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to entries with this tag.
+  -- @return #MENU_GROUP_DELAYED self if retained, or nil if removed or missing from the index.
   function MENU_GROUP_DELAYED:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local GroupMenu = MENU_INDEX:HasGroupMenu( self.Group, Path )
     if GroupMenu == self then
       self:RemoveSubMenus( MenuStamp, MenuTag )
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           if self.MenuPath ~= nil then
             self:F( { Group = self.GroupID, Text = self.MenuText, Path = self.MenuPath } )
@@ -18087,24 +18357,28 @@ do
   -- @type MENU_GROUP_COMMAND_DELAYED
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- Manages the command menus for coalitions, which allow players to execute functions during mission execution.
+  --- Manages the command menus for the players of a group, which allow players to execute functions during mission execution.
+  -- The creation of the menu item is delayed until @{#MENU_GROUP_COMMAND_DELAYED.Set} or @{#MENU_GROUP_DELAYED.Set} of a parent menu is called.
   --
   -- You can add menus with the @{#MENU_GROUP_COMMAND_DELAYED.New} method, which constructs a MENU_GROUP_COMMAND_DELAYED object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP_COMMAND_DELAYED.Remove}.
+  -- Using this object reference, you can then remove the menu item with @{#MENU_GROUP_COMMAND_DELAYED.Remove}.
   --
   -- @field #MENU_GROUP_COMMAND_DELAYED
   MENU_GROUP_COMMAND_DELAYED = {
     ClassName = "MENU_GROUP_COMMAND_DELAYED"
   }
 
-  --- Creates a new radio command item for a group
+  --- MENU_GROUP_COMMAND_DELAYED constructor. Creates a new delayed radio command item for a group, which calls a function with arguments.
+  -- The item is added in DCS with @{#MENU_GROUP_COMMAND_DELAYED.Set}.
+  -- If a command of the group with the same text exists below the same parent menu, the existing command is returned and gets the new function and arguments.
+  -- An existing inactive group can receive new entries, including a group set up for late activation.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
-  -- @param MenuText The text for the menu.
-  -- @param ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function.
-  -- @return #MENU_GROUP_COMMAND_DELAYED
+  -- @param #string MenuText The text for the menu.
+  -- @param #MENU_GROUP_DELAYED ParentMenu (Optional) The parent menu. Without a parent, the item is located in the F10 "Other" menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the callback, including explicit nil values.
+  -- @return #MENU_GROUP_COMMAND_DELAYED The existing or new entry, or nil if the group is absent and no matching entry is indexed.
   function MENU_GROUP_COMMAND_DELAYED:New( Group, MenuText, ParentMenu, CommandMenuFunction, ... )
     MENU_INDEX:PrepareGroup( Group )
     local Path = MENU_INDEX:ParentPath( ParentMenu, MenuText )
@@ -18114,7 +18388,14 @@ do
       GroupMenu:SetCommandMenuArguments( arg )
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP_COMMAND_DELAYED for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetGroupMenu( Group, Path, self )
 
       self.Group = Group
@@ -18131,10 +18412,13 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a group
+  --- Installs the delayed radio command if it is still pending.
+  -- For a nested command, call @{#MENU_GROUP_DELAYED.Set}() on the parent tree or install the parent before calling this method directly.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
-  -- @return #MENU_GROUP_COMMAND_DELAYED
   function MENU_GROUP_COMMAND_DELAYED:Set()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     do
       if not self.MenuSet then
         self.MenuPath = missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
@@ -18143,23 +18427,35 @@ do
     end
   end
 
-  --- Refreshes a radio item for a group
+  --- Refreshes the radio command item for the group, i.e. removes it and adds it again in DCS.
+  -- An item that was not set yet with @{#MENU_GROUP_COMMAND_DELAYED.Set} stays unset.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
-  -- @return #MENU_GROUP_COMMAND_DELAYED
+  -- @return #MENU_GROUP_COMMAND_DELAYED self
   function MENU_GROUP_COMMAND_DELAYED:Refresh()
+    -- A delayed item that was not set yet stays unset.
+    if not self.MenuSet then
+      return self
+    end
+
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
-      missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuPath = missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
     end
 
     return self
   end
 
-  --- Removes a menu structure for a group.
+  --- Removes the radio command item for the group.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to an entry with this tag.
+  -- @return #MENU_GROUP_COMMAND_DELAYED self if no removal occurs, or nil after removal.
   function MENU_GROUP_COMMAND_DELAYED:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
@@ -38160,16 +38456,16 @@ do -- COORDINATE
   end
 
 end
---- **Core** - Models a velocity or speed, which can be expressed in various formats according the settings.
+--- **Core** - Stores or reads speed and formats it according to the selected settings.
 -- 
 -- ===
 -- 
 -- ## Features:
 -- 
---   * Convert velocity in various metric systems.
---   * Set the velocity.
---   * Create a text in a specific format of a velocity.
---   
+--   * Set and get a velocity in meters per second, kilometers per hour, miles per hour or knots.
+--   * Get the current velocity of a unit, group or other positionable.
+--   * Create a text of a velocity in km/h or knots according to the player or default settings.
+--
 -- ===
 -- 
 -- ### Author: **FlightControl**
@@ -38183,35 +38479,57 @@ end
 do -- Velocity
 
   -- @type VELOCITY
+  -- @field #number Velocity The velocity in meters per second.
   -- @extends Core.Base#BASE
 
 
-  --- VELOCITY models a speed, which can be expressed in various formats according the Settings.
+  --- Stores a scalar speed in meters per second and provides conversions and text formatting.
   -- 
   -- ## VELOCITY constructor
   --   
   --   * @{#VELOCITY.New}(): Creates a new VELOCITY object.
   -- 
+  -- ## Set and get the velocity
+  --
+  --   * @{#VELOCITY.Set}() and @{#VELOCITY.Get}(): In meters per second.
+  --   * @{#VELOCITY.SetKmph}() and @{#VELOCITY.GetKmph}(): In kilometers per hour.
+  --   * @{#VELOCITY.SetMiph}() and @{#VELOCITY.GetMiph}(): In miles per hour.
+  --   * @{#VELOCITY.SetKnots}() and @{#VELOCITY.GetKnots}(): In knots.
+  --
+  -- ## Velocity text
+  --
+  -- @{#VELOCITY.GetText}() and @{#VELOCITY.ToString}() return the velocity rounded to whole km/h for metric settings and to whole knots for imperial settings.
+  -- A velocity that rounds to zero is returned as "stationary".
+  -- @{#VELOCITY.GetText}() uses the supplied settings or `_SETTINGS`. @{#VELOCITY.ToString}() can also use a player profile.
+  -- When a profile is available, explicit settings take precedence.
+  --
+  -- ## Example
+  --
+  --     local Velocity = VELOCITY:New():SetKmph( 80 )
+  --     local Mps = Velocity:Get()                -- 22.2 meters per second
+  --     local Knots = Velocity:GetKnots()         -- 43.2 knots
+  --     MESSAGE:New( "Maximum taxi speed: " .. Velocity:ToString( Client ), 10 ):ToClient( Client ) -- "80 km/h" or "43 kts"
+  --
   -- @field #VELOCITY
   VELOCITY = {
     ClassName = "VELOCITY",
   }
 
-  --- VELOCITY Constructor.
+  --- Create a new VELOCITY object.
   -- @param #VELOCITY self
-  -- @param #number VelocityMps The velocity in meters per second. 
-  -- @return #VELOCITY
+  -- @param #number VelocityMps (Optional) The velocity in meters per second. Default 0.
+  -- @return #VELOCITY self
   function VELOCITY:New( VelocityMps )
     local self = BASE:Inherit( self, BASE:New() ) -- #VELOCITY
     self:F( {} )
-    self.Velocity = VelocityMps
+    self.Velocity = VelocityMps or 0
     return self
   end
 
   --- Set the velocity in Mps (meters per second).
   -- @param #VELOCITY self
-  -- @param #number VelocityMps The velocity in meters per second. 
-  -- @return #VELOCITY
+  -- @param #number VelocityMps The velocity in meters per second.
+  -- @return #VELOCITY self
   function VELOCITY:Set( VelocityMps )
     self.Velocity = VelocityMps
     return self
@@ -38219,15 +38537,15 @@ do -- Velocity
 
   --- Get the velocity in Mps (meters per second).
   -- @param #VELOCITY self
-  -- @return #number The velocity in meters per second. 
+  -- @return #number The velocity in meters per second.
   function VELOCITY:Get()
     return self.Velocity
   end
 
   --- Set the velocity in Kmph (kilometers per hour).
   -- @param #VELOCITY self
-  -- @param #number VelocityKmph The velocity in kilometers per hour. 
-  -- @return #VELOCITY
+  -- @param #number VelocityKmph The velocity in kilometers per hour.
+  -- @return #VELOCITY self
   function VELOCITY:SetKmph( VelocityKmph )
     self.Velocity = UTILS.KmphToMps( VelocityKmph )
     return self
@@ -38235,16 +38553,15 @@ do -- Velocity
 
   --- Get the velocity in Kmph (kilometers per hour).
   -- @param #VELOCITY self
-  -- @return #number The velocity in kilometers per hour. 
+  -- @return #number The velocity in kilometers per hour.
   function VELOCITY:GetKmph()
-
-    return UTILS.MpsToKmph( self.Velocity )
+    return UTILS.MpsToKmph( self:Get() )
   end
 
   --- Set the velocity in Miph (miles per hour).
   -- @param #VELOCITY self
-  -- @param #number VelocityMiph The velocity in miles per hour. 
-  -- @return #VELOCITY
+  -- @param #number VelocityMiph The velocity in miles per hour.
+  -- @return #VELOCITY self
   function VELOCITY:SetMiph( VelocityMiph )
     self.Velocity = UTILS.MiphToMps( VelocityMiph )
     return self
@@ -38252,33 +38569,55 @@ do -- Velocity
 
   --- Get the velocity in Miph (miles per hour).
   -- @param #VELOCITY self
-  -- @return #number The velocity in miles per hour. 
+  -- @return #number The velocity in miles per hour.
   function VELOCITY:GetMiph()
-    return UTILS.MpsToMiph( self.Velocity )
+    return UTILS.MpsToMiph( self:Get() )
   end
 
-  --- Get the velocity in text, according the player @{Core.Settings}.
+  --- Set the velocity in knots.
   -- @param #VELOCITY self
-  -- @param Core.Settings#SETTINGS Settings
-  -- @return #string The velocity in text. 
+  -- @param #number VelocityKnots The velocity in knots.
+  -- @return #VELOCITY self
+  function VELOCITY:SetKnots( VelocityKnots )
+    self.Velocity = UTILS.KnotsToMps( VelocityKnots )
+    return self
+  end
+
+  --- Get the velocity in knots.
+  -- @param #VELOCITY self
+  -- @return #number The velocity in knots.
+  function VELOCITY:GetKnots()
+    return UTILS.MpsToKnots( self:Get() )
+  end
+
+  --- Get the velocity in text, according to the given or default @{Core.Settings}.
+  -- The velocity is rounded to whole km/h (metric) or whole knots (imperial). A velocity that rounds to zero is returned as "stationary".
+  -- @param #VELOCITY self
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
+  -- @return #string The velocity in text, e.g. "120 km/h", "65 kts" or "stationary".
   function VELOCITY:GetText( Settings )
     local Settings = Settings or _SETTINGS
-    if self.Velocity ~= 0 then
-      if Settings:IsMetric() then
-        return string.format( "%d km/h", UTILS.MpsToKmph( self.Velocity ) )
-      else
-        return string.format( "%d mi/h", UTILS.MpsToMiph( self.Velocity ) )
-      end
+
+    local Value, Unit
+    if Settings:IsMetric() then
+      Value, Unit = UTILS.Round( self:GetKmph(), 0 ), "km/h"
     else
+      Value, Unit = UTILS.Round( self:GetKnots(), 0 ), "kts"
+    end
+
+    if Value == 0 then
       return "stationary"
     end
+
+    return string.format( "%d %s", Value, Unit )
   end
 
-  --- Get the velocity in text, according the player or default @{Core.Settings}.
+  --- Get the velocity in text, according to the given, player or default @{Core.Settings}.
+  -- The text has the format of @{#VELOCITY.GetText}().
   -- @param #VELOCITY self
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable
-  -- @param Core.Settings#SETTINGS Settings
-  -- @return #string The velocity in text according the player or default @{Core.Settings}
+  -- @param Wrapper.Controllable#CONTROLLABLE VelocityGroup (Optional) The unit or group whose player settings are used. For a group, this is the player of the first unit.
+  -- @param Core.Settings#SETTINGS Settings (Optional) Settings to use for formatting. If omitted, use the player profile of `VelocityGroup` when available, or `_SETTINGS`.
+  -- @return #string The velocity in text, e.g. "120 km/h", "65 kts" or "stationary".
   function VELOCITY:ToString( VelocityGroup, Settings ) -- R2.3
     self:F( { Group = VelocityGroup and VelocityGroup:GetName() } )
     local Settings = Settings or ( VelocityGroup and _DATABASE:GetPlayerSettings( VelocityGroup:GetPlayerName() ) ) or _SETTINGS
@@ -38290,26 +38629,40 @@ end
 do -- VELOCITY_POSITIONABLE
 
   -- @type VELOCITY_POSITIONABLE
-  -- @extends Core.Base#BASE
+  -- @field Wrapper.Positionable#POSITIONABLE Positionable The monitored positionable.
+  -- @extends Core.Velocity#VELOCITY
 
 
-  --- # VELOCITY_POSITIONABLE class, extends @{Core.Base#BASE}
-  -- 
-  -- @{#VELOCITY_POSITIONABLE} monitors the speed of a @{Wrapper.Positionable#POSITIONABLE} in the simulation, which can be expressed in various formats according the Settings.
+  --- Reads the current speed of a @{Wrapper.Positionable#POSITIONABLE} in the simulation.
+  --
+  -- @{Wrapper.Positionable#POSITIONABLE.GetVelocity}() returns a `VELOCITY_POSITIONABLE` that can be kept and queried repeatedly.
   -- 
   -- ## 1. VELOCITY_POSITIONABLE constructor
   --   
   --   * @{#VELOCITY_POSITIONABLE.New}(): Creates a new VELOCITY_POSITIONABLE object.
   -- 
+  -- ## 2. Velocity
+  --
+  -- The numeric getters and text methods read the current speed on each call.
+  -- If the DCS object is unavailable, the numeric getters return 0 and the text methods return `"stationary"`.
+  -- A group's speed is the magnitude of the mean velocity vector of its active units.
+  -- Use @{Core.Velocity#VELOCITY} for an independently settable speed value.
+  --
+  -- ## 3. Velocity text
+  --
+  -- The inherited @{Core.Velocity#VELOCITY.GetText}() uses the supplied settings or `_SETTINGS`.
+  -- @{#VELOCITY_POSITIONABLE.ToString}() uses the supplied settings, the player profile of a unit, client or group when available,
+  -- then `_SETTINGS`. Statics and other positionables without a player profile use `_SETTINGS` by default.
+  --
   -- @field #VELOCITY_POSITIONABLE
   VELOCITY_POSITIONABLE = {
     ClassName = "VELOCITY_POSITIONABLE",
   }
 
-  --- VELOCITY_POSITIONABLE Constructor.
+  --- Create a new VELOCITY_POSITIONABLE object.
   -- @param #VELOCITY_POSITIONABLE self
-  -- @param Wrapper.Positionable#POSITIONABLE Positionable The Positionable to monitor the speed. 
-  -- @return #VELOCITY_POSITIONABLE
+  -- @param Wrapper.Positionable#POSITIONABLE Positionable The unit, group or other positionable whose speed is returned.
+  -- @return #VELOCITY_POSITIONABLE self
   function VELOCITY_POSITIONABLE:New( Positionable )
     local self = BASE:Inherit( self, VELOCITY:New() ) -- #VELOCITY_POSITIONABLE
     self:F( {} )
@@ -38317,39 +38670,33 @@ do -- VELOCITY_POSITIONABLE
     return self
   end
 
-  --- Get the velocity in Mps (meters per second).
+  --- Returns the current speed of the positionable in meters per second.
   -- @param #VELOCITY_POSITIONABLE self
-  -- @return #number The velocity in meters per second. 
+  -- @return #number The velocity in meters per second, or 0 if the positionable does not exist.
   function VELOCITY_POSITIONABLE:Get()
     return self.Positionable:GetVelocityMPS() or 0
   end
 
-  --- Get the velocity in Kmph (kilometers per hour).
+  --- Get the current velocity in text, according to the given, player or default @{Core.Settings}.
+  -- The text has the format of @{Core.Velocity#VELOCITY.GetText}().
   -- @param #VELOCITY_POSITIONABLE self
-  -- @return #number The velocity in kilometers per hour. 
-  function VELOCITY_POSITIONABLE:GetKmph()
+  -- @param Core.Settings#SETTINGS Settings (Optional) Settings to use for formatting. If omitted, use the player profile of the unit or the group's first unit when available, or `_SETTINGS`.
+  -- @return #string The velocity in text, e.g. "120 km/h", "65 kts" or "stationary".
+  function VELOCITY_POSITIONABLE:ToString( Settings ) -- R2.3
+    local Positionable = self.Positionable
+    self:F( { Group = Positionable and Positionable:GetName() } )
 
-    return UTILS.MpsToKmph( self.Positionable:GetVelocityMPS() or 0)
+    -- Only units (including clients) and groups have players with own settings.
+    local PlayerSettings = nil
+    if Positionable and ( Positionable:IsInstanceOf( "UNIT" ) or Positionable:IsInstanceOf( "GROUP" ) ) then
+      PlayerSettings = _DATABASE:GetPlayerSettings( Positionable:GetPlayerName() )
+    end
+
+    return self:GetText( Settings or PlayerSettings or _SETTINGS )
   end
 
-  --- Get the velocity in Miph (miles per hour).
-  -- @param #VELOCITY_POSITIONABLE self
-  -- @return #number The velocity in miles per hour. 
-  function VELOCITY_POSITIONABLE:GetMiph()
-    return UTILS.MpsToMiph( self.Positionable:GetVelocityMPS() or 0 )
-  end
-
-  --- Get the velocity in text, according the player or default @{Core.Settings}.
-  -- @param #VELOCITY_POSITIONABLE self
-  -- @return #string The velocity in text according the player or default @{Core.Settings}
-  function VELOCITY_POSITIONABLE:ToString() -- R2.3
-    self:F( { Group = self.Positionable and self.Positionable:GetName() } )
-    local Settings = Settings or ( self.Positionable and _DATABASE:GetPlayerSettings( self.Positionable:GetPlayerName() ) ) or _SETTINGS
-    self.Velocity = self.Positionable:GetVelocityMPS()
-    return self:GetText( Settings )
-  end
-
-end--- **Core** - Informs the players using messages during a simulation.
+end
+--- **Core** - Informs the players using messages during a simulation.
 --
 -- ===
 --
@@ -46234,16 +46581,19 @@ do -- Goal
   --
   -- # 4. Goal achievement.
   --
-  -- Once the goal is achieved, the mission designer will need to trigger the goal achievement using the **Achieved** event.
-  -- The underlying 2 examples will achieve the goals for the `Goal` object:
+  -- Trigger the **Achieved** event when the goal's objective has been met. Use either form below.
   --
-  --       Goal:Achieved() -- Achieve the goal immediately.
-  --       Goal:__Achieved( 30 ) -- Achieve the goal within 30 seconds.
+  --       Goal:Achieved() -- Trigger the event immediately.
+  --       Goal:__Achieved( 30 ) -- Schedule the event for 30 seconds later.
+  --
+  -- An accepted **Achieved** event runs the completion callbacks even if the goal is already in the **Achieved** state.
+  -- For example, @{Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION} triggers it on every capture of the same zone.
+  -- Player contributions are not reset by the **Achieved** event. They add up over all achievements and coalitions.
   --
   -- # 5. Check goal achievement.
   --
-  -- The method @{#GOAL.IsAchieved}() will return true if the goal is achieved (the trigger **Achieved** was executed).
-  -- You can use this method to check asynchronously if a goal has been achieved, for example using a scheduler.
+  -- @{#GOAL.IsAchieved}() reports whether the goal is currently in the **Achieved** state.
+  -- If a callback rejects the first **Achieved** event, the goal stays **Pending**.
   --
   -- @field #GOAL
   GOAL = {
@@ -46285,13 +46635,13 @@ do -- Goal
     self:SetStartState( "Pending" )
     self:AddTransition( "*", "Achieved", "Achieved" )
 
-    --- Achieved Handler OnBefore for GOAL
+    --- Runs before the Achieved transition.
     -- @function [parent=#GOAL] OnBeforeAchieved
     -- @param #GOAL self
     -- @param #string From
     -- @param #string Event
     -- @param #string To
-    -- @return #boolean
+    -- @return #boolean Return false to cancel the transition.
 
     --- Achieved Handler OnAfter for GOAL
     -- @function [parent=#GOAL] OnAfterAchieved
@@ -46304,10 +46654,10 @@ do -- Goal
     -- @function [parent=#GOAL] Achieved
     -- @param #GOAL self
 
-    --- Achieved Asynchronous Trigger for GOAL
+    --- Schedules the Achieved event for a later time.
     -- @function [parent=#GOAL] __Achieved
     -- @param #GOAL self
-    -- @param #number Delay
+    -- @param #number Delay Delay in seconds, following the asynchronous event conventions of @{Core.Fsm#FSM}.
 
     self:SetEventPriority( 5 )
 
@@ -46315,27 +46665,42 @@ do -- Goal
   end
 
   --- Add a new contribution by a player.
+  -- A missing player name is logged and not counted.
   -- @param #GOAL self
   -- @param #string PlayerName The name of the player.
   function GOAL:AddPlayerContribution( PlayerName )
     self:F( { PlayerName } )
+
+    if PlayerName == nil then
+      self:E( "GOAL:AddPlayerContribution() called without a player name. The contribution is not counted." )
+      return
+    end
+
     self.Players[PlayerName] = self.Players[PlayerName] or 0
     self.Players[PlayerName] = self.Players[PlayerName] + 1
     self.TotalContributions = self.TotalContributions + 1
   end
 
+  --- Get the number of contributions of a player.
   -- @param #GOAL self
-  -- @param #number Player contribution.
+  -- @param #string PlayerName The name of the player.
+  -- @return #number The number of contributions of the player. 0 is returned if the player did not contribute (yet).
   function GOAL:GetPlayerContribution( PlayerName )
     return self.Players[PlayerName] or 0
   end
 
   --- Get the players who contributed to achieve the goal.
-  -- The result is a list of players, sorted by the name of the players.
+  -- The result is a copy. Changing it does not change the contributions of the goal.
   -- @param #GOAL self
-  -- @return #list The list of players, indexed by the player name.
+  -- @return #table Unsorted table of the number of contributions, indexed by the player name. The table is empty if there were no contributions (yet).
   function GOAL:GetPlayerContributions()
-    return self.Players or {}
+
+    local Contributions = {}
+    for PlayerName, Count in pairs( self.Players ) do
+      Contributions[PlayerName] = Count
+    end
+
+    return Contributions
   end
 
   --- Gets the total contributions that happened to achieve the goal.
@@ -46346,43 +46711,44 @@ do -- Goal
     return self.TotalContributions or 0
   end
 
-  --- Validates if the goal is achieved.
+  --- Checks the current goal state.
   -- @param #GOAL self
-  -- @return #boolean true if the goal is achieved.
+  -- @return #boolean True if the current state is Achieved, otherwise false.
   function GOAL:IsAchieved()
     return self:Is( "Achieved" )
   end
 
 end
---- **Core** - Management of spotting logistics, that can be activated and deactivated upon command.
+--- **Core** - Laser and infrared marking of units and coordinates, which can be switched on and off on command.
 --
 -- ===
--- 
--- SPOT implements the DCS Spot class functionality, but adds additional luxury to be able to:
--- 
---   * Spot for a defined duration.
---   * Updates of laser spot position every 0.2 seconds for moving targets.
---   * Wiggle the spot at the target.
---   * Provide a @{Wrapper.Unit} as a target, instead of a point.
---   * Implement a status machine, LaseOn, LaseOff.
+--
+-- SPOT wraps the DCS Spot class and adds:
+--
+--   * Lasing for a defined duration.
+--   * Periodic position updates and checks for loss of the source or target.
+--   * A slight wiggle of the infrared spot at the target.
+--   * A @{Wrapper.Unit} or @{Wrapper.Static} as target, or a @{Core.Point#COORDINATE}.
+--   * Automatic switch off when the target or the lasing unit is destroyed or removed.
+--   * A state machine with the events LaseOn, LaseOnCoordinate, LaseOff and Destroyed.
 --
 -- ===
--- 
+--
 -- # Demo Missions
 --
 -- ### [Demo Missions on GitHub](https://github.com/FlightControl-Master/MOOSE_MISSIONS)
--- 
+--
 -- ===
--- 
+--
 -- ### Author: **FlightControl**
--- ### Contributions: 
--- 
+-- ### Contributions:
+--
 --   * **Ciribob**: Showing the way how to lase targets + how laser codes work!!! Explained the autolase script.
 --   * **EasyEB**: Ideas and Beta Testing
 --   * **Wingthor**: Beta Testing
--- 
+--
 -- ===
--- 
+--
 -- @module Core.Spot
 -- @image Core_Spot.JPG
 
@@ -46391,42 +46757,81 @@ do
 
   ---
   -- @type SPOT
+  -- @field #string ClassName Name of the class.
+  -- @field Wrapper.Positionable#POSITIONABLE Recce The unit, client or static that is lasing.
+  -- @field #string RecceName Name of the lasing object.
+  -- @field Wrapper.Positionable#POSITIONABLE Target The unit or static being lased, or nil when lasing a coordinate or when off.
+  -- @field #string TargetName Name of the target unit or static, or nil.
+  -- @field Core.Point#COORDINATE TargetCoord The coordinate being lased, or nil when lasing a unit or static or when off.
+  -- @field #number LaserCode Laser code assigned when creating the spots.
+  -- @field DCS#Spot SpotIR The DCS infrared spot while lasing.
+  -- @field DCS#Spot SpotLaser The DCS laser spot while lasing.
+  -- @field #boolean LasingActive True after both spots have been created and until lasing stops. Use @{#SPOT.IsLasing}().
+  -- @field DCS#Vec3 relstartpos Start position of the spots relative to the lasing object, set by @{#SPOT.SetRelativeStartPosition}().
   -- @extends Core.Fsm#FSM
 
 
-  --- Implements the target spotting or marking functionality, but adds additional luxury to be able to:
-  -- 
-  --   * Mark targets for a defined duration.
-  --   * Updates of laser spot position every 0.25 seconds for moving targets.
-  --   * Wiggle the spot at the target.
-  --   * Provide a @{Wrapper.Unit} as a target, instead of a point.
-  --   * Implement a status machine, LaseOn, LaseOff.
-  -- 
+  --- Laser and infrared marking of a unit, static or coordinate by a lasing unit.
+  --
+  -- A SPOT creates two DCS spots from the lasing unit (the "recce") to the target: an infrared spot, visible with night vision
+  -- and slightly wiggling around the target, and a laser spot with a laser code for laser guided weapons and laser trackers.
+  -- For a unit or static target, the laser aims 1 m above the target and the infrared spot moves around that point.
+  -- For a coordinate target, the laser aims at the supplied point.
+  -- SPOT schedules the first update after 1 second and subsequent updates every 0.2 seconds.
+  --
   -- ## 1. SPOT constructor
-  --   
-  --   * @{#SPOT.New}(): Creates a new SPOT object.
-  -- 
+  --
+  --   * @{#SPOT.New}(Recce): Creates a new SPOT object for the lasing unit. The SPOT starts in state **Off**.
+  --
+  -- Instead of using SPOT directly, a @{Wrapper.Positionable#POSITIONABLE} can lase with
+  -- @{Wrapper.Positionable#POSITIONABLE.LaseUnit}(), @{Wrapper.Positionable#POSITIONABLE.LaseCoordinate}() and @{Wrapper.Positionable#POSITIONABLE.LaseOff}().
+  --
   -- ## 2. SPOT is a FSM
-  -- 
-  -- ![Process]()
-  -- 
+  --
   -- ### 2.1 SPOT States
-  -- 
-  --   * **Off**: Lasing is switched off.
+  --
+  --   * **Off**: Lasing is switched off. This is the start state.
   --   * **On**: Lasing is switched on.
-  --   * **Destroyed**: Target is destroyed.
-  -- 
+  --   * **Destroyed**: The state entered when SPOT signals target loss.
+  --
   -- ### 2.2 SPOT Events
-  -- 
-  --   * **@{#SPOT.LaseOn}(Target, LaserCode, Duration)**: Lase to a target.
-  --   * **@{#SPOT.LaseOff}()**: Stop lasing the target.
-  --   * **@{#SPOT.Lasing}()**: Target is being lased.
-  --   * **@{#SPOT.Destroyed}()**: Triggered when target is destroyed.
-  -- 
-  -- ## 3. Check if a Target is being lased
-  -- 
-  -- The method @{#SPOT.IsLasing}() indicates whether lasing is on or off.
-  -- 
+  --
+  --   * **@{#SPOT.LaseOn}(Target, LaserCode, Duration)**: Lase a unit or static. Off -> On.
+  --   * **@{#SPOT.LaseOnCoordinate}(Coordinate, LaserCode, Duration)**: Lase a coordinate. Off -> On.
+  --   * **@{#SPOT.LaseOff}()**: Stop lasing and destroy the spots. On or Destroyed -> Off.
+  --   * **@{#SPOT.Lasing}()**: Updates the spots and checks whether the source and target are still available. On -> On.
+  --   * **@{#SPOT.Destroyed}()**: Signals the loss of a unit or static target. When SPOT detects that loss, it requests `LaseOff` after this event.
+  --
+  -- Both start events require a numeric laser code, such as 1688. The optional duration in seconds sets the time limit.
+  -- A start requires a live source and either a live unit or static target or a coordinate, depending on the event.
+  -- A running SPOT must be switched off before it can start again.
+  --
+  -- SPOT requests `LaseOff` when the duration expires or when the source or a unit or static target dies or is removed.
+  -- When a stop succeeds, SPOT destroys both spots, cancels the pending duration and update calls, and unsubscribes from `Dead`.
+  -- A mission callback can veto the stop by returning false from @{#SPOT.OnBeforeLaseOff}().
+  --
+  -- ## 3. Start position of the spots
+  --
+  -- By default, the spots start 2 m above the source's origin for unit or static targets and 1 m above it for coordinates.
+  -- @{#SPOT.SetRelativeStartPosition}() sets another start position, e.g. the position of the optics, for both kinds of targets.
+  --
+  -- ## 4. Check if a Target is being lased
+  --
+  -- Use @{#SPOT.IsLasing}() to check whether lasing has started and is still active.
+  --
+  -- @usage
+  --      -- Lase a target unit with code 1688 for 60 seconds.
+  --      local Recce = UNIT:FindByName( "JTAC" )
+  --      local Spot = SPOT:New( Recce )
+  --
+  --      -- React when the target is destroyed or removed.
+  --      function Spot:OnAfterDestroyed( From, Event, To )
+  --        MESSAGE:New( "Target lost", 10 ):ToAll()
+  --      end
+  --
+  --      Spot:LaseOn( UNIT:FindByName( "Target" ), 1688, 60 )
+  --      -- To stop early, call Spot:LaseOff().
+  --
   -- @field #SPOT
   SPOT = {
     ClassName = "SPOT",
@@ -46434,8 +46839,8 @@ do
   
   --- SPOT Constructor.
   -- @param #SPOT self
-  -- @param Wrapper.Unit#UNIT Recce Unit that is lasing
-  -- @return #SPOT
+  -- @param Wrapper.Positionable#POSITIONABLE Recce Unit, client or static that is lasing.
+  -- @return #SPOT The new SPOT object in state **Off**.
   function SPOT:New( Recce )
   
     local self = BASE:Inherit( self, FSM:New() ) -- #SPOT
@@ -46444,122 +46849,144 @@ do
     self:SetStartState( "Off" )
     self:AddTransition( "Off", "LaseOn", "On" )
     
-    --- LaseOn Handler OnBefore for SPOT
+    --- LaseOn Handler OnBefore for SPOT. Return false to cancel the start.
     -- @function [parent=#SPOT] OnBeforeLaseOn
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
-    -- @return #boolean
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
+    -- @param #number LaserCode Laser code.
+    -- @param #number Duration (Optional) Duration of lasing in seconds.
+    -- @return #boolean If false, the transition is cancelled.
     
-    --- LaseOn Handler OnAfter for SPOT
+    --- Runs after the LaseOn transition is accepted. Use @{#SPOT.IsLasing}() to check whether the start succeeded.
     -- @function [parent=#SPOT] OnAfterLaseOn
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
+    -- @param #number LaserCode Laser code.
+    -- @param #number Duration (Optional) Duration of lasing in seconds.
     
-    --- LaseOn Trigger for SPOT
+    --- LaseOn Trigger for SPOT. Lase a unit or static.
     -- @function [parent=#SPOT] LaseOn
     -- @param #SPOT self
-    -- @param Wrapper.Positionable#POSITIONABLE Target
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
     
-    --- LaseOn Asynchronous Trigger for SPOT
+    --- LaseOn Asynchronous Trigger for SPOT. Lase a unit or static.
     -- @function [parent=#SPOT] __LaseOn
     -- @param #SPOT self
-    -- @param #number Delay
-    -- @param Wrapper.Positionable#POSITIONABLE Target
+    -- @param #number Delay Delay in seconds.
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
 
     self:AddTransition( "Off", "LaseOnCoordinate", "On" )
     
-    --- LaseOnCoordinate Handler OnBefore for SPOT.
+    --- LaseOnCoordinate Handler OnBefore for SPOT. Return false to cancel the start.
     -- @function [parent=#SPOT] OnBeforeLaseOnCoordinate
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
-    -- @return #boolean
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
+    -- @param #number LaserCode Laser code.
+    -- @param #number Duration (Optional) Duration of lasing in seconds.
+    -- @return #boolean If false, the transition is cancelled.
     
-    --- LaseOnCoordinate Handler OnAfter for SPOT.
+    --- Runs after the LaseOnCoordinate transition is accepted. Use @{#SPOT.IsLasing}() to check whether the start succeeded.
     -- @function [parent=#SPOT] OnAfterLaseOnCoordinate
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
+    -- @param #number LaserCode Laser code.
+    -- @param #number Duration (Optional) Duration of lasing in seconds.
     
-    --- LaseOnCoordinate Trigger for SPOT.
+    --- LaseOnCoordinate Trigger for SPOT. Lase a coordinate.
     -- @function [parent=#SPOT] LaseOnCoordinate
     -- @param #SPOT self
     -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
     
-    --- LaseOn Asynchronous Trigger for SPOT
-    -- @function [parent=#SPOT] __LaseOn
+    --- LaseOnCoordinate Asynchronous Trigger for SPOT. Lase a coordinate.
+    -- @function [parent=#SPOT] __LaseOnCoordinate
     -- @param #SPOT self
-    -- @param #number Delay
-    -- @param Wrapper.Positionable#POSITIONABLE Target
+    -- @param #number Delay Delay in seconds.
+    -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
 
-    
-    
     self:AddTransition( "On",  "Lasing", "On" )
+
+    --- Runs after a Lasing event, including one that detects a lost source or target and stops the run.
+    -- @function [parent=#SPOT] OnAfterLasing
+    -- @param #SPOT self
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+
+    --- Updates the spot position and schedules the next update in 0.2 seconds while lasing is active.
+    -- @function [parent=#SPOT] Lasing
+    -- @param #SPOT self
+
     self:AddTransition( { "On", "Destroyed" } , "LaseOff", "Off" )
     
-    --- LaseOff Handler OnBefore for SPOT
+    --- Runs before a manual or automatic LaseOff transition. Return false to veto the stop.
     -- @function [parent=#SPOT] OnBeforeLaseOff
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
-    -- @return #boolean
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @return #boolean If false, the transition is cancelled.
     
-    --- LaseOff Handler OnAfter for SPOT
+    --- LaseOff Handler OnAfter for SPOT. Called when lasing has stopped and the spots are destroyed.
     -- @function [parent=#SPOT] OnAfterLaseOff
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
     
-    --- LaseOff Trigger for SPOT
+    --- LaseOff Trigger for SPOT. Stop lasing and destroy the spots.
     -- @function [parent=#SPOT] LaseOff
     -- @param #SPOT self
-    
-    --- LaseOff Asynchronous Trigger for SPOT
+
+    --- LaseOff Asynchronous Trigger for SPOT. Stop lasing and destroy the spots.
     -- @function [parent=#SPOT] __LaseOff
     -- @param #SPOT self
-    -- @param #number Delay
+    -- @param #number Delay Delay in seconds.
     
     self:AddTransition( "*" , "Destroyed", "Destroyed" )
     
-    --- Destroyed Handler OnBefore for SPOT
+    --- Destroyed Handler OnBefore for SPOT.
     -- @function [parent=#SPOT] OnBeforeDestroyed
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
-    -- @return #boolean
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @return #boolean If false, the transition is cancelled.
     
-    --- Destroyed Handler OnAfter for SPOT
+    --- Runs after the Destroyed transition. When SPOT detects target loss, it requests LaseOff after this callback.
     -- @function [parent=#SPOT] OnAfterDestroyed
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
     
-    --- Destroyed Trigger for SPOT
+    --- Destroyed Trigger for SPOT. Used internally when the target was destroyed or removed.
     -- @function [parent=#SPOT] Destroyed
     -- @param #SPOT self
-    
-    --- Destroyed Asynchronous Trigger for SPOT
+
+    --- Destroyed Asynchronous Trigger for SPOT.
     -- @function [parent=#SPOT] __Destroyed
     -- @param #SPOT self
-    -- @param #number Delay
+    -- @param #number Delay Delay in seconds.
     
     
   
@@ -46571,180 +46998,319 @@ do
   
     self:SetEventPriority( 5 )
     
-    self.Lasing = false
+    -- Lasing state. Not named "Lasing", which is the trigger of the Lasing event.
+    self.LasingActive = false
   
     return self
   end
   
+  --- On before LaseOn event. Rejects lasing if the lasing unit or the target is not alive, or if the laser code is not a number.
+  -- @param #SPOT self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Wrapper.Positionable#POSITIONABLE Target Unit or static that is being lased.
+  -- @param #number LaserCode Laser code.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #boolean If false, lasing is not started.
+  function SPOT:onbeforeLaseOn( From, Event, To, Target, LaserCode, Duration )
+
+    if not self:_IsRecceAlive() then
+      self:E( { "Cannot lase, lasing unit is not alive", Recce = self.RecceName } )
+      return false
+    end
+
+    if not ( Target and Target:IsAlive() ) then
+      self:E( { "Cannot lase, target is not alive", Recce = self.RecceName, Target = Target and Target:GetName() } )
+      return false
+    end
+
+    if type( LaserCode ) ~= "number" then
+      self:E( { "Cannot lase, laser code is not a number", Recce = self.RecceName, LaserCode = LaserCode } )
+      return false
+    end
+
+    return true
+  end
+
   --- On after LaseOn event. Activates the laser spot.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
-  -- @param Wrapper.Positionable#POSITIONABLE Target Unit that is being lased.
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Wrapper.Positionable#POSITIONABLE Target Unit or static that is being lased.
   -- @param #number LaserCode Laser code.
-  -- @param #number Duration Duration of lasing in seconds.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #SPOT self
   function SPOT:onafterLaseOn( From, Event, To, Target, LaserCode, Duration )
     self:T({From, Event, To})
     self:T2( { "LaseOn", Target, LaserCode, Duration } )
 
-    local function StopLase( self )
-      self:LaseOff()
-    end
-    
     self.Target = Target
-    
     self.TargetName = Target:GetName()
-    
-    self.LaserCode = LaserCode
-    
-    self.Lasing = true
-    
-    local RecceDcsUnit = self.Recce:GetDCSObject()
-    
-    local relativespot = self.relstartpos or { x = 0, y = 2, z = 0 }
-    
-    self.SpotIR = Spot.createInfraRed( RecceDcsUnit, relativespot, Target:GetPointVec3():AddY(1):GetVec3() )
-    self.SpotLaser = Spot.createLaser( RecceDcsUnit, relativespot, Target:GetPointVec3():AddY(1):GetVec3(), LaserCode )
+    self.TargetCoord = nil
 
-    if Duration then
-      self.ScheduleID = self.LaseScheduler:Schedule( self, StopLase, {self}, Duration )
-    end
-    
-    self:HandleEvent( EVENTS.Dead )
-    
-    self:__Lasing( -1 )
-    
+    -- Resolve the target position again, a mission callback (OnBeforeLaseOn) may have removed the target after onbeforeLaseOn.
+    local TargetCoordinate = Target:IsAlive() and Target:GetPointVec3()
+    local TargetVec3 = TargetCoordinate and TargetCoordinate:AddY( 1 ):GetVec3()
+
+    local RelativePosition = self.relstartpos or { x = 0, y = 2, z = 0 }
+    self:_StartLasing( TargetVec3, RelativePosition, LaserCode, Duration )
+
     return self
   end
-  
-  
-  --- On after LaseOnCoordinate event. Activates the laser spot.
+
+  --- On before LaseOnCoordinate event. Rejects lasing if the lasing unit is not alive, no coordinate is given, or the laser code is not a number.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
   -- @param Core.Point#COORDINATE Coordinate The coordinate at which the laser is pointing.
   -- @param #number LaserCode Laser code.
-  -- @param #number Duration Duration of lasing in seconds.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #boolean If false, lasing is not started.
+  function SPOT:onbeforeLaseOnCoordinate( From, Event, To, Coordinate, LaserCode, Duration )
+
+    if not self:_IsRecceAlive() then
+      self:E( { "Cannot lase coordinate, lasing unit is not alive", Recce = self.RecceName } )
+      return false
+    end
+
+    if not Coordinate then
+      self:E( { "Cannot lase coordinate, no coordinate given", Recce = self.RecceName } )
+      return false
+    end
+
+    if type( LaserCode ) ~= "number" then
+      self:E( { "Cannot lase coordinate, laser code is not a number", Recce = self.RecceName, LaserCode = LaserCode } )
+      return false
+    end
+
+    return true
+  end
+
+  --- On after LaseOnCoordinate event. Activates the laser spot.
+  -- @param #SPOT self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Core.Point#COORDINATE Coordinate The coordinate at which the laser is pointing.
+  -- @param #number LaserCode Laser code.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #SPOT self
   function SPOT:onafterLaseOnCoordinate(From, Event, To, Coordinate, LaserCode, Duration)
     self:T2( { "LaseOnCoordinate", Coordinate, LaserCode, Duration } )
 
+    self.Target = nil
+    self.TargetName = nil
+    self.TargetCoord = Coordinate
+
+    -- Without a set start position, keep the previous default of 1 m above the lasing unit.
+    local RelativePosition = self.relstartpos or { x = 0, y = 1, z = 0 }
+    self:_StartLasing( Coordinate:GetVec3(), RelativePosition, LaserCode, Duration )
+
+    return self
+  end
+
+  --- Create the IR and laser spots and start the updates of their position.
+  -- If the lasing unit or the target point is not available anymore, lasing is switched off again.
+  -- @param #SPOT self
+  -- @param DCS#Vec3 Vec3 Point the spots are pointing at, or nil if the target is not available anymore.
+  -- @param DCS#Vec3 RelativePosition Start position of the spots relative to the lasing unit.
+  -- @param #number LaserCode Laser code.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  function SPOT:_StartLasing( Vec3, RelativePosition, LaserCode, Duration )
+
     local function StopLase( self )
       self:LaseOff()
     end
-    
-    self.Target = nil
-    self.TargetCoord=Coordinate
+
+    -- Resolve the lasing unit again, a mission callback may have removed it after the onbefore check.
+    local RecceDcsUnit = self:_IsRecceAlive() and self.Recce:GetDCSObject()
+
+    if not ( RecceDcsUnit and Vec3 ) then
+      self:E( { "Cannot lase, lasing unit or target not available anymore", Recce = self.RecceName, Target = self.TargetName } )
+      self:LaseOff()
+      return
+    end
+
     self.LaserCode = LaserCode
-    
-    self.Lasing = true
-    
-    local RecceDcsUnit = self.Recce:GetDCSObject()
-    
-    self.SpotIR = Spot.createInfraRed( RecceDcsUnit, { x = 0, y = 1, z = 0 }, Coordinate:GetVec3() )
-    self.SpotLaser = Spot.createLaser( RecceDcsUnit, { x = 0, y = 1, z = 0 }, Coordinate:GetVec3(), LaserCode )
+
+    self.SpotIR = Spot.createInfraRed( RecceDcsUnit, RelativePosition, Vec3 )
+    self.SpotLaser = Spot.createLaser( RecceDcsUnit, RelativePosition, Vec3, LaserCode )
+
+    -- Lasing is active only once both spots exist.
+    self.LasingActive = true
 
     if Duration then
       self.ScheduleID = self.LaseScheduler:Schedule( self, StopLase, {self}, Duration )
     end
-    
-    self:__Lasing(-1)
-    return self
-  end  
-  
-  ---
+
+    -- Switch off when the target or the lasing unit dies.
+    self:HandleEvent( EVENTS.Dead )
+
+    self:_ScheduleLasing( 1 )
+  end
+
+  --- Schedule the next position update (Lasing event). Replaces an update that is still scheduled, so that only one update loop runs.
   -- @param #SPOT self
-  -- @param Core.Event#EVENTDATA EventData
+  -- @param #number Delay Delay in seconds.
+  function SPOT:_ScheduleLasing( Delay )
+
+    local function Update( self )
+      -- This update is running now, so there is no pending one to remove anymore.
+      self.LasingScheduleID = nil
+      self:Lasing()
+    end
+
+    if self.LasingScheduleID then
+      self.LaseScheduler:Remove( self.LasingScheduleID )
+    end
+
+    self.LasingScheduleID = self.LaseScheduler:Schedule( self, Update, {}, Delay )
+  end
+
+  --- Check if the lasing unit is alive.
+  -- @param #SPOT self
+  -- @return #boolean If true, the lasing unit is alive.
+  function SPOT:_IsRecceAlive()
+    return self.Recce ~= nil and self.Recce:IsAlive() == true
+  end
+
+  --- Handle the Dead event of the target or the lasing unit. A dead target triggers Destroyed and LaseOff, a dead lasing unit triggers LaseOff.
+  -- @param #SPOT self
+  -- @param Core.Event#EVENTDATA EventData Event data.
+  -- @return #SPOT self
   function SPOT:OnEventDead(EventData)
-    self:T2( { Dead = EventData.IniDCSUnitName, Target = self.Target } )
-    if self.Target then
-      if EventData.IniDCSUnitName == self.TargetName then
-        self:F( {"Target dead ", self.TargetName } )
-        self:Destroyed()
-        self:LaseOff()
-      end
+    self:T2( { Dead = EventData.IniDCSUnitName, Target = self.TargetName } )
+
+    if not self:Is( "On" ) then
+      return self
     end
-    if self.Recce then
-      if EventData.IniDCSUnitName == self.RecceName then
-        self:F( {"Recce dead ", self.RecceName } )
-        self:LaseOff()
-      end
+
+    if self.TargetName and EventData.IniDCSUnitName == self.TargetName then
+      self:F( {"Target dead ", self.TargetName } )
+      self:Destroyed()
+      self:LaseOff()
+    elseif EventData.IniDCSUnitName == self.RecceName then
+      self:F( {"Recce dead ", self.RecceName } )
+      self:LaseOff()
     end
+
     return self
   end
-  
-  ---
+
+  --- Updates the spot positions and schedules the next update.
+  -- Requests LaseOff if the source or a unit or static target is no longer available.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @return #SPOT self
   function SPOT:onafterLasing( From, Event, To )
     self:T({From, Event, To})
-    
-    if self.Lasing then
-      if self.Target and self.Target:IsAlive() then
-        
-        self.SpotIR:setPoint( self.Target:GetPointVec3():AddY(1):AddY(math.random(-100,100)/200):AddX(math.random(-100,100)/200):GetVec3() )
-        self.SpotLaser:setPoint( self.Target:GetPointVec3():AddY(1):GetVec3() )
-        
-        self:__Lasing(0.2)
-      elseif self.TargetCoord then
-      
-        -- Wiggle the IR spot a bit.  
-        local irvec3={x=self.TargetCoord.x+math.random(-100,100)/200, y=self.TargetCoord.y+math.random(-100,100)/200, z=self.TargetCoord.z} --#DCS.Vec3
-        local lsvec3={x=self.TargetCoord.x, y=self.TargetCoord.y, z=self.TargetCoord.z} --#DCS.Vec3
-        
-        self.SpotIR:setPoint(irvec3)
-        self.SpotLaser:setPoint(lsvec3)
-        
-        self:__Lasing(0.2)    
-      else
-        self:F( { "Target is not alive", self.Target:IsAlive() } )
-      end
+
+    if not self.LasingActive then
+      return self
     end
+
+    -- Lasing unit removed without a Dead event, e.g. a player left the slot.
+    if not self:_IsRecceAlive() then
+      self:F( { "Recce not alive, stop lasing", self.RecceName } )
+      self:LaseOff()
+      return self
+    end
+
+    if self.Target then
+
+      -- Target removed or dead without a Dead event for this SPOT.
+      if not self.Target:IsAlive() then
+        self:F( { "Target not alive, stop lasing", self.TargetName } )
+        self:Destroyed()
+        self:LaseOff()
+        return self
+      end
+
+      -- Wiggle the IR spot a bit.
+      local TargetVec3 = self.Target:GetPointVec3():AddY( 1 ):GetVec3()
+      local irvec3 = { x = TargetVec3.x + math.random( -100, 100 ) / 200, y = TargetVec3.y + math.random( -100, 100 ) / 200, z = TargetVec3.z } -- DCS#Vec3
+
+      self.SpotIR:setPoint( irvec3 )
+      self.SpotLaser:setPoint( TargetVec3 )
+
+    elseif self.TargetCoord then
+
+      -- Wiggle the IR spot a bit.
+      local irvec3={x=self.TargetCoord.x+math.random(-100,100)/200, y=self.TargetCoord.y+math.random(-100,100)/200, z=self.TargetCoord.z} --#DCS.Vec3
+      local lsvec3={x=self.TargetCoord.x, y=self.TargetCoord.y, z=self.TargetCoord.z} --#DCS.Vec3
+
+      self.SpotIR:setPoint(irvec3)
+      self.SpotLaser:setPoint(lsvec3)
+
+    end
+
+    self:_ScheduleLasing( 0.2 )
+
     return self
   end
-  
-  ---
+
+  --- Destroys the spots, removes pending calls and the Dead subscription, and clears the target.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
   -- @return #SPOT
   function SPOT:onafterLaseOff( From, Event, To )
     self:T({From, Event, To})
-    
-    self:T2( {"Stopped lasing for ", self.Target and self.Target:GetName() or "coord", SpotIR = self.SportIR, SpotLaser = self.SpotLaser } )
-    
-    self.Lasing = false
-    
-    self.SpotIR:destroy()
-    self.SpotLaser:destroy()
+
+    self:T2( {"Stopped lasing for ", self.TargetName or "coord", SpotIR = self.SpotIR, SpotLaser = self.SpotLaser } )
+
+    self.LasingActive = false
+
+    if self.SpotIR then
+      self.SpotIR:destroy()
+    end
+    if self.SpotLaser then
+      self.SpotLaser:destroy()
+    end
 
     self.SpotIR = nil
     self.SpotLaser = nil
-    
+
+    -- Remove the scheduled stop of a given duration.
     if self.ScheduleID then
-      self.LaseScheduler:Stop(self.ScheduleID)
+      self.LaseScheduler:Remove(self.ScheduleID)
     end
     self.ScheduleID = nil
-    
+
+    -- Remove the pending position update and the Dead subscription of this run.
+    if self.LasingScheduleID then
+      self.LaseScheduler:Remove(self.LasingScheduleID)
+    end
+    self.LasingScheduleID = nil
+
+    self:UnHandleEvent( EVENTS.Dead )
+
     self.Target = nil
-    
+    self.TargetName = nil
+    self.TargetCoord = nil
+
     return self
   end
   
-  --- Check if the SPOT is lasing
+  --- Check if the SPOT is lasing.
   -- @param #SPOT self
-  -- @return #boolean true if it is lasing
+  -- @return #boolean True after both spots have been created and until lasing stops.
   function SPOT:IsLasing()
-    return self.Lasing
+    return self.LasingActive
   end
   
-  --- Set laser start position relative to the lasing unit.
+  --- Sets the start position of both spots for subsequent calls to @{#SPOT.LaseOn}() and @{#SPOT.LaseOnCoordinate}().
+  -- If this method has never been called, the defaults are `{ x = 0, y = 2, z = 0 }` for unit or static targets and
+  -- `{ x = 0, y = 1, z = 0 }` for coordinates.
   -- @param #SPOT self
-  -- @param #table position (Optional) Start position of the laser relative to the lasing unit. Default is { x = 0, y = 2, z = 0 }
+  -- @param DCS#Vec3 position (Optional) Offset in meters in the source's body frame with x forward, y up and z right.
+  -- Passing nil sets `{ x = 0, y = 2, z = 0 }` for both target types.
   -- @return #SPOT self
   -- @usage
   --      -- Set lasing position to be the position of the optics of the Gazelle M:
@@ -50569,9 +51135,9 @@ end
 --
 -- ## Get the current speed
 --
--- There are 3 methods that can be used to determine the speed.
--- Use @{#POSITIONABLE.GetVelocityKMH}() to retrieve the current speed in km/h. Use @{#POSITIONABLE.GetVelocityMPS}() to retrieve the speed in meters per second.
--- The method @{#POSITIONABLE.GetVelocity}() returns the speed vector (a Vec3).
+-- Use @{#POSITIONABLE.GetVelocityMPS}(), @{#POSITIONABLE.GetVelocityKMH}() or @{#POSITIONABLE.GetVelocityKNOTS}() to retrieve the current speed in meters per second, km/h or knots.
+-- The method @{#POSITIONABLE.GetVelocityVec3}() returns the velocity vector (a Vec3).
+-- The method @{#POSITIONABLE.GetVelocity}() returns a @{Core.Velocity#VELOCITY_POSITIONABLE} object, which also creates a speed text according to the settings.
 --
 -- ## Get the current altitude
 --
@@ -51459,17 +52025,19 @@ function POSITIONABLE:InAir()
   return nil
 end
 
---- Returns the @{Core.Velocity} object from the POSITIONABLE.
+--- Returns a @{Core.Velocity#VELOCITY_POSITIONABLE} that reads the object's current speed.
+-- Use @{Core.Velocity#VELOCITY_POSITIONABLE.Get}() for meters per second or
+-- @{Core.Velocity#VELOCITY_POSITIONABLE.ToString}() for formatted speed.
+-- A previously returned velocity object reports 0 if the DCS object becomes unavailable.
 -- @param #POSITIONABLE self
--- @return Core.Velocity#VELOCITY Velocity The Velocity object.
--- @return #nil The POSITIONABLE is not existing or alive.
+-- @return Core.Velocity#VELOCITY_POSITIONABLE The velocity object, or nil if no DCS object is available when this method is called.
 function POSITIONABLE:GetVelocity()
   self:F2( self.PositionableName )
 
   local DCSPositionable = self:GetDCSObject()
 
   if DCSPositionable then
-    local Velocity = VELOCITY:New( self )
+    local Velocity = VELOCITY_POSITIONABLE:New( self )
     return Velocity
   end
 
@@ -52207,19 +52775,26 @@ function POSITIONABLE:GetBeacon()
   return BEACON:New( self )
 end
 
---- Start Lasing a POSITIONABLE.
+--- Starts lasing a unit or static with a new @{Core.Spot#SPOT}.
+-- Stops the previous spot before attempting the new start. If the stop is rejected, the previous spot is retained.
 -- @param #POSITIONABLE self
--- @param #POSITIONABLE Target The target to lase.
--- @param #number LaserCode Laser code or random number in [1000, 9999].
--- @param #number Duration Duration of lasing in seconds.
--- @return Core.Spot#SPOT
+-- @param #POSITIONABLE Target The unit or static to lase.
+-- @param #number LaserCode (Optional) Laser code. Defaults to a random integer from 1000 to 9999.
+-- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
+-- @return Core.Spot#SPOT The new spot, or nil if the previous spot could not be stopped.
+-- Use @{Core.Spot#SPOT.IsLasing}() on the returned spot to check whether the start succeeded.
 function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
 
-  local RecceDcsUnit = self:GetDCSObject()
-  local TargetVec3 = Target:GetVec3()
+  -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  -- If a mission callback rejects this, keep the running spot and do not start a second one.
+  self:LaseOff()
+  if self.Spot then
+    self:E( { "Cannot start lasing, the running spot was not switched off", Positionable = self:GetName() } )
+    return nil
+  end
 
   self:F( "building spot" )
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
@@ -52230,16 +52805,26 @@ function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
 
 end
 
---- Start Lasing a COORDINATE.
+--- Starts lasing a coordinate with a new @{Core.Spot#SPOT}.
+-- Stops the previous spot before attempting the new start. If the stop is rejected, the previous spot is retained.
 -- @param #POSITIONABLE self
--- @param Core.Point#COORDINATE Coordinate The coordinate where the lase is pointing at.
--- @param #number LaserCode Laser code or random number in [1000, 9999].
--- @param #number Duration Duration of lasing in seconds.
--- @return Core.Spot#SPOT
+-- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
+-- @param #number LaserCode (Optional) Laser code. Defaults to a random integer from 1000 to 9999.
+-- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
+-- @return Core.Spot#SPOT The new spot, or nil if the previous spot could not be stopped.
+-- Use @{Core.Spot#SPOT.IsLasing}() on the returned spot to check whether the start succeeded.
 function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
+
+  -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  -- If a mission callback rejects this, keep the running spot and do not start a second one.
+  self:LaseOff()
+  if self.Spot then
+    self:E( { "Cannot start lasing, the running spot was not switched off", Positionable = self:GetName() } )
+    return nil
+  end
 
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
   self.Spot:LaseOnCoordinate( Coordinate, LaserCode, Duration )
@@ -52248,15 +52833,18 @@ function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   return self.Spot
 end
 
---- Stop Lasing a POSITIONABLE.
+--- Stops the tracked spot, if any.
+-- Clears the reference when the spot is in the Off state. A mission callback can reject the stop, in which case the spot is retained.
 -- @param #POSITIONABLE self
--- @return #POSITIONABLE
+-- @return #POSITIONABLE self
 function POSITIONABLE:LaseOff()
   self:F2()
 
   if self.Spot then
     self.Spot:LaseOff()
-    self.Spot = nil
+    if self.Spot:Is( "Off" ) then
+      self.Spot = nil
+    end
   end
 
   return self
@@ -79325,7 +79913,7 @@ function ATC_GROUND:_AirbaseMonitor()
                 if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
-                                  Velocity:ToString() , 20, "ATC" )
+                                  Velocity:ToString( Client ) , 20, "ATC" )
                   Client:SetState( self, "Taxi", true )
                 end
   
@@ -79786,7 +80374,7 @@ function ATC_GROUND_UNIVERSAL:_AirbaseMonitor()
                 if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
-                                  Velocity:ToString() , 20, "ATC" )
+                                  Velocity:ToString( Client ) , 20, "ATC" )
                   Client:SetState( self, "Taxi", true )
                   Client:SetState( self, "Speeding", false )
                   Client:SetState( self, "Warnings", 0 )
@@ -85526,7 +86114,7 @@ do -- DESIGNATE
                           -- OK. We have assigned for the Recce a TargetUnit. We can exit the function.
                           MarkingCount = MarkingCount + 1
                           local TargetUnitType = TargetUnit:GetTypeName()
-                          RecceUnit:MessageToSetGroup( "Marking " .. TargetUnitType .. " with laser " .. RecceUnit:GetSpot().LaserCode .. " for " .. Duration .. "s.", 
+                          RecceUnit:MessageToSetGroup( "Marking " .. TargetUnitType .. " with laser " .. LaserCode .. " for " .. Duration .. "s.",
                                                      10, self.AttackSet, DesignateName )
                           if not MarkedTypes[TargetUnitType] then
                             MarkedTypes[TargetUnitType] = true
@@ -85547,7 +86135,7 @@ do -- DESIGNATE
     
                         if Recce then
                           Recce:LaseOff()
-                          Recce:MessageToSetGroup( "Target " .. TargetUnit:GetTypeName() "out of LOS. Cancelling lase!", 10, self.AttackSet, self.DesignateName )
+                          Recce:MessageToSetGroup( "Target " .. TargetUnit:GetTypeName() .. " out of LOS. Cancelling lase!", 10, self.AttackSet, self.DesignateName )
                         end
                       else
                         --MarkingCount = MarkingCount + 1
@@ -85609,7 +86197,12 @@ do -- DESIGNATE
     
     for TargetID, RecceData in pairs( Recces ) do
       local Recce = RecceData -- Wrapper.Unit#UNIT
-      Recce:MessageToSetGroup( "Stopped lasing " .. Recce:GetSpot().Target:GetTypeName() .. ".", 5, self.AttackSet, self.DesignateName )
+      -- The spot has no target anymore if it was switched off already, e.g. after the target died.
+      local Spot = Recce:GetSpot() -- Core.Spot#SPOT
+      local TargetTypeName = Spot and Spot.Target and Spot.Target:GetTypeName()
+      if TargetTypeName then
+        Recce:MessageToSetGroup( "Stopped lasing " .. TargetTypeName .. ".", 5, self.AttackSet, self.DesignateName )
+      end
       Recce:LaseOff()
     end
     

@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-05T12:55:54+01:00-a32216f83b3c2bbdb2aa086e24a39e8dc0a469b3 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T10:00:51+01:00-099405eb48fe284255c1a9856a34d8fca6db0a9d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -9317,10 +9317,9 @@ Event=nil
 end
 EVENTHANDLER={
 ClassName="EVENTHANDLER",
-ClassID=0,
 }
 function EVENTHANDLER:New()
-self=BASE:Inherit(self,BASE:New())
+local self=BASE:Inherit(self,BASE:New())
 return self
 end
 SETTINGS={
@@ -9790,10 +9789,36 @@ self.Coalition[CoalitionSide]=self.Coalition[CoalitionSide]or{}
 self.Coalition[CoalitionSide].Menus=self.Coalition[CoalitionSide].Menus or{}
 end
 function MENU_INDEX:PrepareGroup(Group)
-if Group and Group:IsAlive()~=nil then
+if Group then
 local GroupName=Group:GetName()
 self.Group[GroupName]=self.Group[GroupName]or{}
-self.Group[GroupName].Menus=self.Group[GroupName].Menus or{}
+local GroupIndex=self.Group[GroupName]
+GroupIndex.Menus=GroupIndex.Menus or{}
+local GroupID=Group:IsAlive()~=nil and Group:GetID()or nil
+if GroupID and GroupID~=GroupIndex.GroupID then
+local OldGroupID=GroupIndex.GroupID
+GroupIndex.GroupID=GroupID
+if OldGroupID then
+self:_MoveGroupMenus(GroupIndex,GroupID)
+return true
+end
+end
+end
+return false
+end
+function MENU_INDEX:_MoveGroupMenus(GroupIndex,GroupID)
+for Path,Menu in pairs(GroupIndex.Menus)do
+if not Menu.ParentMenu and Menu.MenuPath then
+missionCommands.removeItemForGroup(Menu.GroupID,Menu.MenuPath)
+end
+end
+for Path,Menu in pairs(GroupIndex.Menus)do
+Menu.GroupID=GroupID
+end
+for Path,Menu in pairs(GroupIndex.Menus)do
+if not Menu.ParentMenu then
+Menu:Refresh()
+end
 end
 end
 function MENU_INDEX:HasMissionMenu(Path)
@@ -9815,7 +9840,7 @@ function MENU_INDEX:ClearCoalitionMenu(Coalition,Path)
 self.Coalition[Coalition].Menus[Path]=nil
 end
 function MENU_INDEX:HasGroupMenu(Group,Path)
-if Group and Group:IsAlive()then
+if Group then
 local MenuGroupName=Group:GetName()
 if self.Group[MenuGroupName]and self.Group[MenuGroupName].Menus and self.Group[MenuGroupName].Menus[Path]then
 return self.Group[MenuGroupName].Menus[Path]
@@ -9832,18 +9857,20 @@ local MenuGroupName=Group:GetName()
 self.Group[MenuGroupName].Menus[Path]=nil
 end
 function MENU_INDEX:Refresh(Group)
-for MenuID,Menu in pairs(self.MenuMission.Menus)do
+local function RefreshTopMenus(Menus)
+for MenuID,Menu in pairs(Menus or{})do
+if not Menu.ParentMenu then
 Menu:Refresh()
 end
-for MenuID,Menu in pairs(self.Coalition[coalition.side.BLUE].Menus)do
-Menu:Refresh()
 end
-for MenuID,Menu in pairs(self.Coalition[coalition.side.RED].Menus)do
-Menu:Refresh()
 end
-local GroupName=Group:GetName()
-for MenuID,Menu in pairs(self.Group[GroupName].Menus)do
-Menu:Refresh()
+RefreshTopMenus(self.MenuMission.Menus)
+RefreshTopMenus(self.Coalition[coalition.side.BLUE].Menus)
+RefreshTopMenus(self.Coalition[coalition.side.RED].Menus)
+local Moved=self:PrepareGroup(Group)
+local GroupMenus=self.Group[Group:GetName()]
+if GroupMenus and not Moved then
+RefreshTopMenus(GroupMenus.Menus)
 end
 return self
 end
@@ -9902,7 +9929,7 @@ self.MenuStamp=MenuStamp
 return self
 end
 function MENU_BASE:GetStamp()
-return timer.getTime()
+return self.MenuStamp
 end
 function MENU_BASE:SetTime(MenuStamp)
 self.MenuStamp=MenuStamp
@@ -9917,27 +9944,32 @@ do
 MENU_COMMAND_BASE={
 ClassName="MENU_COMMAND_BASE",
 CommandMenuFunction=nil,
-CommandMenuArgument=nil,
+CommandMenuArguments=nil,
 MenuCallHandler=nil,
 }
 function MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,CommandMenuArguments)
 local self=BASE:Inherit(self,MENU_BASE:New(MenuText,ParentMenu))
-local ErrorHandler=function(errmsg)
-env.info("MOOSE error in MENU COMMAND function: "..errmsg)
+self:SetCommandMenuFunction(CommandMenuFunction)
+self:SetCommandMenuArguments(CommandMenuArguments)
+self.MenuCallHandler=self:_NewCallHandler()
+return self
+end
+function MENU_COMMAND_BASE:_NewCallHandler()
+local function ErrorHandler(errmsg)
+env.info("MOOSE error in MENU COMMAND function: "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
 return errmsg
 end
-self:SetCommandMenuFunction(CommandMenuFunction)
-self:SetCommandMenuArguments(CommandMenuArguments)
-self.MenuCallHandler=function()
+local Menu=self
+return function()
 local function MenuFunction()
-return self.CommandMenuFunction(unpack(self.CommandMenuArguments))
+local Arguments=Menu.CommandMenuArguments or{}
+return Menu.CommandMenuFunction(unpack(Arguments,1,Arguments.n or#Arguments))
 end
-local Status,Result=xpcall(MenuFunction,ErrorHandler)
+xpcall(MenuFunction,ErrorHandler)
 end
-return self
 end
 function MENU_COMMAND_BASE:SetCommandMenuFunction(CommandMenuFunction)
 self.CommandMenuFunction=CommandMenuFunction
@@ -9970,22 +10002,26 @@ function MENU_MISSION:Refresh()
 do
 missionCommands.removeItem(self.MenuPath)
 self.MenuPath=missionCommands.addSubMenu(self.MenuText,self.MenuParentPath)
+for MenuText,Menu in pairs(self.Menus or{})do
+Menu:Refresh()
+end
 end
 return self
 end
-function MENU_MISSION:RemoveSubMenus()
+function MENU_MISSION:RemoveSubMenus(MenuStamp,MenuTag)
 for MenuID,Menu in pairs(self.Menus or{})do
-Menu:Remove()
+Menu:Remove(MenuStamp,MenuTag)
 end
-self.Menus=nil
+return self
 end
 function MENU_MISSION:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareMission()
 local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local MissionMenu=MENU_INDEX:HasMissionMenu(Path)
 if MissionMenu==self then
-self:RemoveSubMenus()
-if not MenuStamp or self.MenuStamp~=MenuStamp then
+self:RemoveSubMenus(MenuStamp,MenuTag)
+local SubMenusKept=(MenuStamp~=nil or MenuTag~=nil)and next(self.Menus or{})~=nil
+if(not MenuStamp or self.MenuStamp~=MenuStamp)and not SubMenusKept then
 if(not MenuTag)or(MenuTag and self.MenuTag and MenuTag==self.MenuTag)then
 self:F({Text=self.MenuText,Path=self.MenuPath})
 if self.MenuPath~=nil then
@@ -10016,6 +10052,7 @@ MissionMenu:SetCommandMenuArguments(arg)
 return MissionMenu
 else
 local self=BASE:Inherit(self,MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,arg))
+self.MenuCallHandler=self:_NewCallHandler()
 MENU_INDEX:SetMissionMenu(Path,self)
 self.MenuPath=missionCommands.addCommand(MenuText,self.MenuParentPath,self.MenuCallHandler)
 self:SetParentMenu(self.MenuText,self)
@@ -10025,11 +10062,11 @@ end
 function MENU_MISSION_COMMAND:Refresh()
 do
 missionCommands.removeItem(self.MenuPath)
-missionCommands.addCommand(self.MenuText,self.MenuParentPath,self.MenuCallHandler)
+self.MenuPath=missionCommands.addCommand(self.MenuText,self.MenuParentPath,self.MenuCallHandler)
 end
 return self
 end
-function MENU_MISSION_COMMAND:Remove()
+function MENU_MISSION_COMMAND:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareMission()
 local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local MissionMenu=MENU_INDEX:HasMissionMenu(Path)
@@ -10073,23 +10110,27 @@ end
 function MENU_COALITION:Refresh()
 do
 missionCommands.removeItemForCoalition(self.Coalition,self.MenuPath)
-missionCommands.addSubMenuForCoalition(self.Coalition,self.MenuText,self.MenuParentPath)
+self.MenuPath=missionCommands.addSubMenuForCoalition(self.Coalition,self.MenuText,self.MenuParentPath)
+for MenuText,Menu in pairs(self.Menus or{})do
+Menu:Refresh()
+end
 end
 return self
 end
-function MENU_COALITION:RemoveSubMenus()
+function MENU_COALITION:RemoveSubMenus(MenuStamp,MenuTag)
 for MenuID,Menu in pairs(self.Menus or{})do
-Menu:Remove()
+Menu:Remove(MenuStamp,MenuTag)
 end
-self.Menus=nil
+return self
 end
 function MENU_COALITION:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareCoalition(self.Coalition)
 local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local CoalitionMenu=MENU_INDEX:HasCoalitionMenu(self.Coalition,Path)
 if CoalitionMenu==self then
-self:RemoveSubMenus()
-if not MenuStamp or self.MenuStamp~=MenuStamp then
+self:RemoveSubMenus(MenuStamp,MenuTag)
+local SubMenusKept=(MenuStamp~=nil or MenuTag~=nil)and next(self.Menus or{})~=nil
+if(not MenuStamp or self.MenuStamp~=MenuStamp)and not SubMenusKept then
 if(not MenuTag)or(MenuTag and self.MenuTag and MenuTag==self.MenuTag)then
 self:F({Coalition=self.Coalition,Text=self.MenuText,Path=self.MenuPath})
 if self.MenuPath~=nil then
@@ -10120,6 +10161,7 @@ CoalitionMenu:SetCommandMenuArguments(arg)
 return CoalitionMenu
 else
 local self=BASE:Inherit(self,MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,arg))
+self.MenuCallHandler=self:_NewCallHandler()
 MENU_INDEX:SetCoalitionMenu(Coalition,Path,self)
 self.Coalition=Coalition
 self.MenuPath=missionCommands.addCommandForCoalition(self.Coalition,MenuText,self.MenuParentPath,self.MenuCallHandler)
@@ -10130,7 +10172,7 @@ end
 function MENU_COALITION_COMMAND:Refresh()
 do
 missionCommands.removeItemForCoalition(self.Coalition,self.MenuPath)
-missionCommands.addCommandForCoalition(self.Coalition,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
+self.MenuPath=missionCommands.addCommandForCoalition(self.Coalition,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
 end
 return self
 end
@@ -10157,7 +10199,6 @@ return self
 end
 end
 do
-local _MENUGROUPS={}
 MENU_GROUP={
 ClassName="MENU_GROUP"
 }
@@ -10168,6 +10209,10 @@ local GroupMenu=MENU_INDEX:HasGroupMenu(Group,Path)
 if GroupMenu then
 return GroupMenu
 else
+if not Group or Group:IsAlive()==nil then
+BASE:E({"Cannot create MENU_GROUP for a group that does not exist",Group=Group and Group:GetName(),MenuText=MenuText})
+return nil
+end
 self=BASE:Inherit(self,MENU_BASE:New(MenuText,ParentMenu))
 MENU_INDEX:SetGroupMenu(Group,Path,self)
 self.Group=Group
@@ -10178,46 +10223,47 @@ return self
 end
 end
 function MENU_GROUP:Refresh()
+if MENU_INDEX:PrepareGroup(self.Group)then
+return self
+end
 do
 missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
 missionCommands.addSubMenuForGroup(self.GroupID,self.MenuText,self.MenuParentPath)
-for MenuText,Menu in pairs(self.Menus or{})do
+for _,Menu in ipairs(self:_GetSubMenus())do
 Menu:Refresh()
 end
 end
 return self
 end
 function MENU_GROUP:RefreshAndOrderByTag()
-do
-missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
-missionCommands.addSubMenuForGroup(self.GroupID,self.MenuText,self.MenuParentPath)
+self.MenuOrderByTag=true
+return self:Refresh()
+end
+function MENU_GROUP:_GetSubMenus()
 local MenuTable={}
 for MenuText,Menu in pairs(self.Menus or{})do
-local tag=Menu.MenuTag or math.random(1,10000)
-MenuTable[#MenuTable+1]={Tag=tag,Entry=Menu}
+MenuTable[#MenuTable+1]=Menu
 end
-local function SortTable(k1,k2)
-if not k1 then
-if not k2 then return true else return false end
-elseif not k2 then
-if not k1 then return true else return false end
-else
-return(k1.Tag or 15)<=(k2.Tag or 15)
+if self.MenuOrderByTag then
+local function SortByTag(Menu1,Menu2)
+local Tag1=type(Menu1.MenuTag)=="number"and Menu1.MenuTag or nil
+local Tag2=type(Menu2.MenuTag)=="number"and Menu2.MenuTag or nil
+if Tag1 and Tag2 and Tag1~=Tag2 then
+return Tag1<Tag2
+elseif(Tag1==nil)~=(Tag2==nil)then
+return Tag1~=nil
 end
-return false
+return tostring(Menu1.MenuText)<tostring(Menu2.MenuText)
 end
-table.sort(MenuTable,SortTable)
-for _,Menu in ipairs(MenuTable)do
-Menu.Entry:Refresh()
+table.sort(MenuTable,SortByTag)
 end
-end
-return self
+return MenuTable
 end
 function MENU_GROUP:RemoveSubMenus(MenuStamp,MenuTag)
 for MenuText,Menu in pairs(self.Menus or{})do
 Menu:Remove(MenuStamp,MenuTag)
 end
-self.Menus=nil
+return self
 end
 function MENU_GROUP:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareGroup(self.Group)
@@ -10225,7 +10271,8 @@ local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local GroupMenu=MENU_INDEX:HasGroupMenu(self.Group,Path)
 if GroupMenu==self then
 self:RemoveSubMenus(MenuStamp,MenuTag)
-if not MenuStamp or self.MenuStamp~=MenuStamp then
+local SubMenusKept=(MenuStamp~=nil or MenuTag~=nil)and next(self.Menus or{})~=nil
+if(not MenuStamp or self.MenuStamp~=MenuStamp)and not SubMenusKept then
 if(not MenuTag)or(MenuTag and self.MenuTag and MenuTag==self.MenuTag)then
 if self.MenuPath~=nil then
 self:F({Group=self.GroupID,Text=self.MenuText,Path=self.MenuPath})
@@ -10254,7 +10301,12 @@ GroupMenu:SetCommandMenuFunction(CommandMenuFunction)
 GroupMenu:SetCommandMenuArguments(arg)
 return GroupMenu
 else
+if not Group or Group:IsAlive()==nil then
+BASE:E({"Cannot create MENU_GROUP_COMMAND for a group that does not exist",Group=Group and Group:GetName(),MenuText=MenuText})
+return nil
+end
 self=BASE:Inherit(self,MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,arg))
+self.MenuCallHandler=self:_NewCallHandler()
 MENU_INDEX:SetGroupMenu(Group,Path,self)
 self.Group=Group
 self.GroupID=Group:GetID()
@@ -10264,6 +10316,9 @@ return self
 end
 end
 function MENU_GROUP_COMMAND:Refresh()
+if MENU_INDEX:PrepareGroup(self.Group)then
+return self
+end
 do
 missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
 missionCommands.addCommandForGroup(self.GroupID,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
@@ -10303,6 +10358,10 @@ local GroupMenu=MENU_INDEX:HasGroupMenu(Group,Path)
 if GroupMenu then
 return GroupMenu
 else
+if not Group or Group:IsAlive()==nil then
+BASE:E({"Cannot create MENU_GROUP_DELAYED for a group that does not exist",Group=Group and Group:GetName(),MenuText=MenuText})
+return nil
+end
 self=BASE:Inherit(self,MENU_BASE:New(MenuText,ParentMenu))
 MENU_INDEX:SetGroupMenu(Group,Path,self)
 self.Group=Group
@@ -10318,6 +10377,7 @@ return self
 end
 end
 function MENU_GROUP_DELAYED:Set()
+MENU_INDEX:PrepareGroup(self.Group)
 if not self.GroupID then return end
 do
 if not self.MenuSet then
@@ -10330,6 +10390,12 @@ end
 end
 end
 function MENU_GROUP_DELAYED:Refresh()
+if not self.MenuSet then
+return self
+end
+if MENU_INDEX:PrepareGroup(self.Group)then
+return self
+end
 do
 missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
 missionCommands.addSubMenuForGroup(self.GroupID,self.MenuText,self.MenuParentPath)
@@ -10343,7 +10409,7 @@ function MENU_GROUP_DELAYED:RemoveSubMenus(MenuStamp,MenuTag)
 for MenuText,Menu in pairs(self.Menus or{})do
 Menu:Remove(MenuStamp,MenuTag)
 end
-self.Menus=nil
+return self
 end
 function MENU_GROUP_DELAYED:Remove(MenuStamp,MenuTag)
 MENU_INDEX:PrepareGroup(self.Group)
@@ -10351,7 +10417,8 @@ local Path=MENU_INDEX:ParentPath(self.ParentMenu,self.MenuText)
 local GroupMenu=MENU_INDEX:HasGroupMenu(self.Group,Path)
 if GroupMenu==self then
 self:RemoveSubMenus(MenuStamp,MenuTag)
-if not MenuStamp or self.MenuStamp~=MenuStamp then
+local SubMenusKept=(MenuStamp~=nil or MenuTag~=nil)and next(self.Menus or{})~=nil
+if(not MenuStamp or self.MenuStamp~=MenuStamp)and not SubMenusKept then
 if(not MenuTag)or(MenuTag and self.MenuTag and MenuTag==self.MenuTag)then
 if self.MenuPath~=nil then
 self:F({Group=self.GroupID,Text=self.MenuText,Path=self.MenuPath})
@@ -10380,7 +10447,12 @@ GroupMenu:SetCommandMenuFunction(CommandMenuFunction)
 GroupMenu:SetCommandMenuArguments(arg)
 return GroupMenu
 else
+if not Group or Group:IsAlive()==nil then
+BASE:E({"Cannot create MENU_GROUP_COMMAND_DELAYED for a group that does not exist",Group=Group and Group:GetName(),MenuText=MenuText})
+return nil
+end
 self=BASE:Inherit(self,MENU_COMMAND_BASE:New(MenuText,ParentMenu,CommandMenuFunction,arg))
+self.MenuCallHandler=self:_NewCallHandler()
 MENU_INDEX:SetGroupMenu(Group,Path,self)
 self.Group=Group
 self.GroupID=Group:GetID()
@@ -10395,6 +10467,7 @@ return self
 end
 end
 function MENU_GROUP_COMMAND_DELAYED:Set()
+MENU_INDEX:PrepareGroup(self.Group)
 do
 if not self.MenuSet then
 self.MenuPath=missionCommands.addCommandForGroup(self.GroupID,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
@@ -10403,9 +10476,15 @@ end
 end
 end
 function MENU_GROUP_COMMAND_DELAYED:Refresh()
+if not self.MenuSet then
+return self
+end
+if MENU_INDEX:PrepareGroup(self.Group)then
+return self
+end
 do
 missionCommands.removeItemForGroup(self.GroupID,self.MenuPath)
-missionCommands.addCommandForGroup(self.GroupID,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
+self.MenuPath=missionCommands.addCommandForGroup(self.GroupID,self.MenuText,self.MenuParentPath,self.MenuCallHandler)
 end
 return self
 end
@@ -20041,7 +20120,7 @@ ClassName="VELOCITY",
 function VELOCITY:New(VelocityMps)
 local self=BASE:Inherit(self,BASE:New())
 self:F({})
-self.Velocity=VelocityMps
+self.Velocity=VelocityMps or 0
 return self
 end
 function VELOCITY:Set(VelocityMps)
@@ -20056,26 +20135,34 @@ self.Velocity=UTILS.KmphToMps(VelocityKmph)
 return self
 end
 function VELOCITY:GetKmph()
-return UTILS.MpsToKmph(self.Velocity)
+return UTILS.MpsToKmph(self:Get())
 end
 function VELOCITY:SetMiph(VelocityMiph)
 self.Velocity=UTILS.MiphToMps(VelocityMiph)
 return self
 end
 function VELOCITY:GetMiph()
-return UTILS.MpsToMiph(self.Velocity)
+return UTILS.MpsToMiph(self:Get())
+end
+function VELOCITY:SetKnots(VelocityKnots)
+self.Velocity=UTILS.KnotsToMps(VelocityKnots)
+return self
+end
+function VELOCITY:GetKnots()
+return UTILS.MpsToKnots(self:Get())
 end
 function VELOCITY:GetText(Settings)
 local Settings=Settings or _SETTINGS
-if self.Velocity~=0 then
+local Value,Unit
 if Settings:IsMetric()then
-return string.format("%d km/h",UTILS.MpsToKmph(self.Velocity))
+Value,Unit=UTILS.Round(self:GetKmph(),0),"km/h"
 else
-return string.format("%d mi/h",UTILS.MpsToMiph(self.Velocity))
+Value,Unit=UTILS.Round(self:GetKnots(),0),"kts"
 end
-else
+if Value==0 then
 return"stationary"
 end
+return string.format("%d %s",Value,Unit)
 end
 function VELOCITY:ToString(VelocityGroup,Settings)
 self:F({Group=VelocityGroup and VelocityGroup:GetName()})
@@ -20096,17 +20183,14 @@ end
 function VELOCITY_POSITIONABLE:Get()
 return self.Positionable:GetVelocityMPS()or 0
 end
-function VELOCITY_POSITIONABLE:GetKmph()
-return UTILS.MpsToKmph(self.Positionable:GetVelocityMPS()or 0)
+function VELOCITY_POSITIONABLE:ToString(Settings)
+local Positionable=self.Positionable
+self:F({Group=Positionable and Positionable:GetName()})
+local PlayerSettings=nil
+if Positionable and(Positionable:IsInstanceOf("UNIT")or Positionable:IsInstanceOf("GROUP"))then
+PlayerSettings=_DATABASE:GetPlayerSettings(Positionable:GetPlayerName())
 end
-function VELOCITY_POSITIONABLE:GetMiph()
-return UTILS.MpsToMiph(self.Positionable:GetVelocityMPS()or 0)
-end
-function VELOCITY_POSITIONABLE:ToString()
-self:F({Group=self.Positionable and self.Positionable:GetName()})
-local Settings=Settings or(self.Positionable and _DATABASE:GetPlayerSettings(self.Positionable:GetPlayerName()))or _SETTINGS
-self.Velocity=self.Positionable:GetVelocityMPS()
-return self:GetText(Settings)
+return self:GetText(Settings or PlayerSettings or _SETTINGS)
 end
 end
 MESSAGE={
@@ -23481,6 +23565,10 @@ return self
 end
 function GOAL:AddPlayerContribution(PlayerName)
 self:F({PlayerName})
+if PlayerName==nil then
+self:E("GOAL:AddPlayerContribution() called without a player name. The contribution is not counted.")
+return
+end
 self.Players[PlayerName]=self.Players[PlayerName]or 0
 self.Players[PlayerName]=self.Players[PlayerName]+1
 self.TotalContributions=self.TotalContributions+1
@@ -23489,7 +23577,11 @@ function GOAL:GetPlayerContribution(PlayerName)
 return self.Players[PlayerName]or 0
 end
 function GOAL:GetPlayerContributions()
-return self.Players or{}
+local Contributions={}
+for PlayerName,Count in pairs(self.Players)do
+Contributions[PlayerName]=Count
+end
+return Contributions
 end
 function GOAL:GetTotalContributions()
 return self.TotalContributions or 0
@@ -23515,101 +23607,166 @@ self.Recce=Recce
 self.RecceName=self.Recce:GetName()
 self.LaseScheduler=SCHEDULER:New(self)
 self:SetEventPriority(5)
-self.Lasing=false
+self.LasingActive=false
 return self
+end
+function SPOT:onbeforeLaseOn(From,Event,To,Target,LaserCode,Duration)
+if not self:_IsRecceAlive()then
+self:E({"Cannot lase, lasing unit is not alive",Recce=self.RecceName})
+return false
+end
+if not(Target and Target:IsAlive())then
+self:E({"Cannot lase, target is not alive",Recce=self.RecceName,Target=Target and Target:GetName()})
+return false
+end
+if type(LaserCode)~="number"then
+self:E({"Cannot lase, laser code is not a number",Recce=self.RecceName,LaserCode=LaserCode})
+return false
+end
+return true
 end
 function SPOT:onafterLaseOn(From,Event,To,Target,LaserCode,Duration)
 self:T({From,Event,To})
 self:T2({"LaseOn",Target,LaserCode,Duration})
+self.Target=Target
+self.TargetName=Target:GetName()
+self.TargetCoord=nil
+local TargetCoordinate=Target:IsAlive()and Target:GetPointVec3()
+local TargetVec3=TargetCoordinate and TargetCoordinate:AddY(1):GetVec3()
+local RelativePosition=self.relstartpos or{x=0,y=2,z=0}
+self:_StartLasing(TargetVec3,RelativePosition,LaserCode,Duration)
+return self
+end
+function SPOT:onbeforeLaseOnCoordinate(From,Event,To,Coordinate,LaserCode,Duration)
+if not self:_IsRecceAlive()then
+self:E({"Cannot lase coordinate, lasing unit is not alive",Recce=self.RecceName})
+return false
+end
+if not Coordinate then
+self:E({"Cannot lase coordinate, no coordinate given",Recce=self.RecceName})
+return false
+end
+if type(LaserCode)~="number"then
+self:E({"Cannot lase coordinate, laser code is not a number",Recce=self.RecceName,LaserCode=LaserCode})
+return false
+end
+return true
+end
+function SPOT:onafterLaseOnCoordinate(From,Event,To,Coordinate,LaserCode,Duration)
+self:T2({"LaseOnCoordinate",Coordinate,LaserCode,Duration})
+self.Target=nil
+self.TargetName=nil
+self.TargetCoord=Coordinate
+local RelativePosition=self.relstartpos or{x=0,y=1,z=0}
+self:_StartLasing(Coordinate:GetVec3(),RelativePosition,LaserCode,Duration)
+return self
+end
+function SPOT:_StartLasing(Vec3,RelativePosition,LaserCode,Duration)
 local function StopLase(self)
 self:LaseOff()
 end
-self.Target=Target
-self.TargetName=Target:GetName()
+local RecceDcsUnit=self:_IsRecceAlive()and self.Recce:GetDCSObject()
+if not(RecceDcsUnit and Vec3)then
+self:E({"Cannot lase, lasing unit or target not available anymore",Recce=self.RecceName,Target=self.TargetName})
+self:LaseOff()
+return
+end
 self.LaserCode=LaserCode
-self.Lasing=true
-local RecceDcsUnit=self.Recce:GetDCSObject()
-local relativespot=self.relstartpos or{x=0,y=2,z=0}
-self.SpotIR=Spot.createInfraRed(RecceDcsUnit,relativespot,Target:GetPointVec3():AddY(1):GetVec3())
-self.SpotLaser=Spot.createLaser(RecceDcsUnit,relativespot,Target:GetPointVec3():AddY(1):GetVec3(),LaserCode)
+self.SpotIR=Spot.createInfraRed(RecceDcsUnit,RelativePosition,Vec3)
+self.SpotLaser=Spot.createLaser(RecceDcsUnit,RelativePosition,Vec3,LaserCode)
+self.LasingActive=true
 if Duration then
 self.ScheduleID=self.LaseScheduler:Schedule(self,StopLase,{self},Duration)
 end
 self:HandleEvent(EVENTS.Dead)
-self:__Lasing(-1)
-return self
+self:_ScheduleLasing(1)
 end
-function SPOT:onafterLaseOnCoordinate(From,Event,To,Coordinate,LaserCode,Duration)
-self:T2({"LaseOnCoordinate",Coordinate,LaserCode,Duration})
-local function StopLase(self)
-self:LaseOff()
+function SPOT:_ScheduleLasing(Delay)
+local function Update(self)
+self.LasingScheduleID=nil
+self:Lasing()
 end
-self.Target=nil
-self.TargetCoord=Coordinate
-self.LaserCode=LaserCode
-self.Lasing=true
-local RecceDcsUnit=self.Recce:GetDCSObject()
-self.SpotIR=Spot.createInfraRed(RecceDcsUnit,{x=0,y=1,z=0},Coordinate:GetVec3())
-self.SpotLaser=Spot.createLaser(RecceDcsUnit,{x=0,y=1,z=0},Coordinate:GetVec3(),LaserCode)
-if Duration then
-self.ScheduleID=self.LaseScheduler:Schedule(self,StopLase,{self},Duration)
+if self.LasingScheduleID then
+self.LaseScheduler:Remove(self.LasingScheduleID)
 end
-self:__Lasing(-1)
-return self
+self.LasingScheduleID=self.LaseScheduler:Schedule(self,Update,{},Delay)
+end
+function SPOT:_IsRecceAlive()
+return self.Recce~=nil and self.Recce:IsAlive()==true
 end
 function SPOT:OnEventDead(EventData)
-self:T2({Dead=EventData.IniDCSUnitName,Target=self.Target})
-if self.Target then
-if EventData.IniDCSUnitName==self.TargetName then
+self:T2({Dead=EventData.IniDCSUnitName,Target=self.TargetName})
+if not self:Is("On")then
+return self
+end
+if self.TargetName and EventData.IniDCSUnitName==self.TargetName then
 self:F({"Target dead ",self.TargetName})
 self:Destroyed()
 self:LaseOff()
-end
-end
-if self.Recce then
-if EventData.IniDCSUnitName==self.RecceName then
+elseif EventData.IniDCSUnitName==self.RecceName then
 self:F({"Recce dead ",self.RecceName})
 self:LaseOff()
-end
 end
 return self
 end
 function SPOT:onafterLasing(From,Event,To)
 self:T({From,Event,To})
-if self.Lasing then
-if self.Target and self.Target:IsAlive()then
-self.SpotIR:setPoint(self.Target:GetPointVec3():AddY(1):AddY(math.random(-100,100)/200):AddX(math.random(-100,100)/200):GetVec3())
-self.SpotLaser:setPoint(self.Target:GetPointVec3():AddY(1):GetVec3())
-self:__Lasing(0.2)
+if not self.LasingActive then
+return self
+end
+if not self:_IsRecceAlive()then
+self:F({"Recce not alive, stop lasing",self.RecceName})
+self:LaseOff()
+return self
+end
+if self.Target then
+if not self.Target:IsAlive()then
+self:F({"Target not alive, stop lasing",self.TargetName})
+self:Destroyed()
+self:LaseOff()
+return self
+end
+local TargetVec3=self.Target:GetPointVec3():AddY(1):GetVec3()
+local irvec3={x=TargetVec3.x+math.random(-100,100)/200,y=TargetVec3.y+math.random(-100,100)/200,z=TargetVec3.z}
+self.SpotIR:setPoint(irvec3)
+self.SpotLaser:setPoint(TargetVec3)
 elseif self.TargetCoord then
 local irvec3={x=self.TargetCoord.x+math.random(-100,100)/200,y=self.TargetCoord.y+math.random(-100,100)/200,z=self.TargetCoord.z}
 local lsvec3={x=self.TargetCoord.x,y=self.TargetCoord.y,z=self.TargetCoord.z}
 self.SpotIR:setPoint(irvec3)
 self.SpotLaser:setPoint(lsvec3)
-self:__Lasing(0.2)
-else
-self:F({"Target is not alive",self.Target:IsAlive()})
 end
-end
+self:_ScheduleLasing(0.2)
 return self
 end
 function SPOT:onafterLaseOff(From,Event,To)
 self:T({From,Event,To})
-self:T2({"Stopped lasing for ",self.Target and self.Target:GetName()or"coord",SpotIR=self.SportIR,SpotLaser=self.SpotLaser})
-self.Lasing=false
+self:T2({"Stopped lasing for ",self.TargetName or"coord",SpotIR=self.SpotIR,SpotLaser=self.SpotLaser})
+self.LasingActive=false
+if self.SpotIR then
 self.SpotIR:destroy()
+end
+if self.SpotLaser then
 self.SpotLaser:destroy()
+end
 self.SpotIR=nil
 self.SpotLaser=nil
 if self.ScheduleID then
-self.LaseScheduler:Stop(self.ScheduleID)
+self.LaseScheduler:Remove(self.ScheduleID)
 end
 self.ScheduleID=nil
+if self.LasingScheduleID then
+self.LaseScheduler:Remove(self.LasingScheduleID)
+end
+self.LasingScheduleID=nil
+self:UnHandleEvent(EVENTS.Dead)
 self.Target=nil
+self.TargetName=nil
+self.TargetCoord=nil
 return self
 end
 function SPOT:IsLasing()
-return self.Lasing
+return self.LasingActive
 end
 function SPOT:SetRelativeStartPosition(position)
 self.relstartpos=position or{x=0,y=2,z=0}
@@ -25739,7 +25896,7 @@ function POSITIONABLE:GetVelocity()
 self:F2(self.PositionableName)
 local DCSPositionable=self:GetDCSObject()
 if DCSPositionable then
-local Velocity=VELOCITY:New(self)
+local Velocity=VELOCITY_POSITIONABLE:New(self)
 return Velocity
 end
 BASE:E({"Cannot GetVelocity",Positionable=self,Alive=self:IsAlive()})
@@ -26109,8 +26266,11 @@ end
 function POSITIONABLE:LaseUnit(Target,LaserCode,Duration)
 self:F2()
 LaserCode=LaserCode or math.random(1000,9999)
-local RecceDcsUnit=self:GetDCSObject()
-local TargetVec3=Target:GetVec3()
+self:LaseOff()
+if self.Spot then
+self:E({"Cannot start lasing, the running spot was not switched off",Positionable=self:GetName()})
+return nil
+end
 self:F("building spot")
 self.Spot=SPOT:New(self)
 self.Spot:LaseOn(Target,LaserCode,Duration)
@@ -26120,6 +26280,11 @@ end
 function POSITIONABLE:LaseCoordinate(Coordinate,LaserCode,Duration)
 self:F2()
 LaserCode=LaserCode or math.random(1000,9999)
+self:LaseOff()
+if self.Spot then
+self:E({"Cannot start lasing, the running spot was not switched off",Positionable=self:GetName()})
+return nil
+end
 self.Spot=SPOT:New(self)
 self.Spot:LaseOnCoordinate(Coordinate,LaserCode,Duration)
 self.LaserCode=LaserCode
@@ -26129,7 +26294,9 @@ function POSITIONABLE:LaseOff()
 self:F2()
 if self.Spot then
 self.Spot:LaseOff()
+if self.Spot:Is("Off")then
 self.Spot=nil
+end
 end
 return self
 end
@@ -40215,7 +40382,7 @@ self:T(Taxi)
 if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
-Velocity:ToString(),20,"ATC")
+Velocity:ToString(Client),20,"ATC")
 Client:SetState(self,"Taxi",true)
 end
 local Velocity=VELOCITY_POSITIONABLE:New(Client)
@@ -40470,7 +40637,7 @@ self:T(Taxi)
 if Taxi~=true then
 local Velocity=VELOCITY:New(AirbaseMeta.KickSpeed or self.KickSpeed)
 Client:Message("Welcome to "..AirbaseID..". The maximum taxiing speed is "..
-Velocity:ToString(),20,"ATC")
+Velocity:ToString(Client),20,"ATC")
 Client:SetState(self,"Taxi",true)
 Client:SetState(self,"Speeding",false)
 Client:SetState(self,"Warnings",0)
@@ -42795,7 +42962,7 @@ end
 self.Recces[TargetUnit]=RecceUnit
 MarkingCount=MarkingCount+1
 local TargetUnitType=TargetUnit:GetTypeName()
-RecceUnit:MessageToSetGroup("Marking "..TargetUnitType.." with laser "..RecceUnit:GetSpot().LaserCode.." for "..Duration.."s.",
+RecceUnit:MessageToSetGroup("Marking "..TargetUnitType.." with laser "..LaserCode.." for "..Duration.."s.",
 10,self.AttackSet,DesignateName)
 if not MarkedTypes[TargetUnitType]then
 MarkedTypes[TargetUnitType]=true
@@ -42809,7 +42976,7 @@ if not RecceUnit:IsDetected(TargetUnit)or not RecceUnit:IsLOS(TargetUnit)then
 local Recce=self.Recces[TargetUnit]
 if Recce then
 Recce:LaseOff()
-Recce:MessageToSetGroup("Target "..TargetUnit:GetTypeName()"out of LOS. Cancelling lase!",10,self.AttackSet,self.DesignateName)
+Recce:MessageToSetGroup("Target "..TargetUnit:GetTypeName().." out of LOS. Cancelling lase!",10,self.AttackSet,self.DesignateName)
 end
 else
 local TargetUnitType=TargetUnit:GetTypeName()
@@ -42845,7 +43012,11 @@ local TargetSetUnit=self.Detection:GetDetectedItemSet(DetectedItem)
 local Recces=self.Recces
 for TargetID,RecceData in pairs(Recces)do
 local Recce=RecceData
-Recce:MessageToSetGroup("Stopped lasing "..Recce:GetSpot().Target:GetTypeName()..".",5,self.AttackSet,self.DesignateName)
+local Spot=Recce:GetSpot()
+local TargetTypeName=Spot and Spot.Target and Spot.Target:GetTypeName()
+if TargetTypeName then
+Recce:MessageToSetGroup("Stopped lasing "..TargetTypeName..".",5,self.AttackSet,self.DesignateName)
+end
 Recce:LaseOff()
 end
 Recces=nil
