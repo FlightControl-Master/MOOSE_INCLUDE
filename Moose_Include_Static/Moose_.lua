@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T17:18:09+01:00-8b74546ba930588fd7cd44c10887c6634fd02fff ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T17:47:06+01:00-5c49c250947c56b0885e86a6f88341269c0f6948 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -8037,7 +8037,7 @@ Title="",
 function REPORT:New(Title)
 local self=BASE:Inherit(self,BASE:New())
 self.Report={}
-self:SetTitle(Title or"")
+self:SetTitle(Title)
 self:SetIndent(3)
 return self
 end
@@ -8045,24 +8045,45 @@ function REPORT:HasText()
 return#self.Report>0
 end
 function REPORT:SetIndent(Indent)
-self.Indent=Indent
+self.Indent=Indent or 3
 return self
 end
 function REPORT:Add(Text)
-self.Report[#self.Report+1]=Text
+if Text~=nil then
+self.Report[#self.Report+1]=tostring(Text)
+end
 return self
 end
 function REPORT:AddIndent(Text,Separator)
-self.Report[#self.Report+1]=((Separator and Separator..string.rep(" ",self.Indent-1))or string.rep(" ",self.Indent))..Text:gsub("\n","\n"..string.rep(" ",self.Indent))
+if Text==nil then
+return self
+end
+local Width=self.Indent
+local Prefix
+if Separator then
+Separator=tostring(Separator)
+local SeparatorWidth=#(Separator:gsub("[\128-\191]",""))
+Width=math.max(Width,SeparatorWidth+1)
+Prefix=Separator..string.rep(" ",Width-SeparatorWidth)
+else
+Prefix=string.rep(" ",Width)
+end
+local Lines=tostring(Text):gsub("\n","\n"..string.rep(" ",Width))
+self.Report[#self.Report+1]=Prefix..Lines
 return self
 end
 function REPORT:Text(Delimiter)
 Delimiter=Delimiter or"\n"
-local ReportText=(self.Title~=""and self.Title..Delimiter or self.Title)..table.concat(self.Report,Delimiter)or""
+local ReportText=table.concat(self.Report,Delimiter)
+if self.Title~=""and#self.Report>0 then
+ReportText=self.Title..Delimiter..ReportText
+elseif self.Title~=""then
+ReportText=self.Title
+end
 return ReportText
 end
 function REPORT:SetTitle(Title)
-self.Title=Title
+self.Title=Title~=nil and tostring(Title)or""
 return self
 end
 function REPORT:GetCount()
