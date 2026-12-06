@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:17:19+01:00-b23d0e385aba6a7226d65e9a758fe7f5cfc7f6a8 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:28:27+01:00-2ee77d37496f1058b8b47b5d90e44acf466ab37a ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -31134,6 +31134,17 @@ local From={x=Template.x,y=Template.y}
 Template.x=Vec3.x
 Template.y=Vec3.z
 local NewPos={x=Vec3.x,y=Vec3.z}
+local function _UnitVec3(TemplateUnitData)
+if Zone and not self.InitCoord then
+if self.InitRespawnRandomizePositionZone then
+return Zone:GetRandomVec3()
+elseif self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
+return _RandomInBand()
+end
+end
+local alt=(Zone or self.InitCoord)and Vec3.y or TemplateUnitData.alt
+return{x=(TemplateUnitData.x-From.x)+Vec3.x,y=alt,z=(TemplateUnitData.y-From.y)+Vec3.z}
+end
 if Reset==true then
 local AliveUnits={}
 for _,_unit in pairs(self:GetUnits()or{})do
@@ -31144,60 +31155,29 @@ end
 end
 for UnitID,TemplateUnitData in pairs(Template.units)do
 local GroupUnit=AliveUnits[TemplateUnitData.name]
-if GroupUnit then
-local GroupUnitVec3=GroupUnit:GetVec3()
-if Zone then
-if self.InitRespawnRandomizePositionZone then
-GroupUnitVec3=Zone:GetRandomVec3()
-else
-if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-GroupUnitVec3=_RandomInBand()
-else
-GroupUnitVec3=Zone:GetVec3()
+local GroupUnitVec3=nil
+if GroupUnit and not(Zone or self.InitCoord)then
+GroupUnitVec3=GroupUnit:GetVec3()
 end
-end
-end
-if self.InitCoord then
-GroupUnitVec3=self.InitCoord:GetVec3()
-end
+GroupUnitVec3=GroupUnitVec3 or _UnitVec3(TemplateUnitData)
 if GroupUnitVec3 then
 TemplateUnitData.alt=self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
-if Zone or self.InitCoord then
-TemplateUnitData.x=(TemplateUnitData.x-From.x)+GroupUnitVec3.x
-TemplateUnitData.y=(TemplateUnitData.y-From.y)+GroupUnitVec3.z
-else
 TemplateUnitData.x=GroupUnitVec3.x
 TemplateUnitData.y=GroupUnitVec3.z
-end
-local heading=self.InitRespawnHeading or GroupUnit:GetHeading()
+local heading=self.InitRespawnHeading or(GroupUnit and GroupUnit:GetHeading())
 if heading then
 TemplateUnitData.heading=_Heading(heading)
 TemplateUnitData.psi=-TemplateUnitData.heading
 end
 end
 end
-end
 Template=TransFormRoute(Template,OldPos,NewPos)
 elseif Reset==false then
 for UnitID,TemplateUnitData in pairs(Template.units)do
-local GroupUnitVec3={x=Vec3.x,y=TemplateUnitData.alt,z=Vec3.z}
-if Zone then
-if self.InitRespawnRandomizePositionZone then
-GroupUnitVec3=Zone:GetRandomVec3()
-else
-if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-GroupUnitVec3=_RandomInBand()
-else
-GroupUnitVec3=Zone:GetVec3()
-end
-end
-end
-if self.InitCoord then
-GroupUnitVec3=self.InitCoord:GetVec3()
-end
+local GroupUnitVec3=_UnitVec3(TemplateUnitData)
 TemplateUnitData.alt=self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
-TemplateUnitData.x=(TemplateUnitData.x-From.x)+GroupUnitVec3.x
-TemplateUnitData.y=(TemplateUnitData.y-From.y)+GroupUnitVec3.z
+TemplateUnitData.x=GroupUnitVec3.x
+TemplateUnitData.y=GroupUnitVec3.z
 if self.InitRespawnHeading then
 TemplateUnitData.heading=_Heading(self.InitRespawnHeading)
 TemplateUnitData.psi=-TemplateUnitData.heading
@@ -35143,7 +35123,6 @@ Vwind.z=Vwind.z/norm
 local dotmin=nil
 for i,_runway in pairs(runways)do
 local runway=_runway
-if PreferLeft==nil or PreferLeft==runway.isLeft then
 local alpha=math.rad(runway.heading)
 local Vrunway={x=math.cos(alpha),y=0,z=math.sin(alpha)}
 local dot=UTILS.VecDot(Vwind,Vrunway)
@@ -35152,9 +35131,16 @@ dotmin=dot
 iact=i
 end
 end
+local best=runways[iact]
+if PreferLeft~=nil and best and best.isLeft~=PreferLeft then
+for i,_runway in pairs(runways)do
+local runway=_runway
+local dhdg=math.abs(((runway.heading-best.heading)+180)%360-180)
+if dhdg<=10 and runway.isLeft==PreferLeft then
+iact=i
+break
 end
-if dotmin==nil and PreferLeft~=nil then
-return self:GetRunwayIntoWind(nil)
+end
 end
 else
 self:E("WARNING: Norm of wind is zero! Cannot determine runway based on wind direction")
@@ -36033,14 +36019,16 @@ coord:SmokeBlue()
 local d=UTILS.VecDist3D(ip,self.vec3)
 self:I(self.lid..string.format("FF d(ip, vec3)=%.3f meters",d))
 end
-self.vec3=self.vec3 or self.coordinate:GetVec3()
 self.impactVec3=ip or self.vec3
-self.impactCoord=COORDINATE:NewFromVec3(self.impactVec3)
+self.impactCoord=self.impactVec3 and COORDINATE:NewFromVec3(self.impactVec3)or nil
 self.impactHeading=self.last_velocity and UTILS.VecHdg(self.last_velocity)or nil
-if self.impactMark then
+if not self.impactCoord then
+self:T(self.lid..string.format("Weapon %s vanished before its position could be tracked - impact point unknown!",tostring(self.name)))
+end
+if self.impactMark and self.impactCoord then
 self.impactCoord:MarkToAll(string.format("Impact point of weapon %s\ntype=%s\nlauncher=%s",self.name,self.typeName,self.launcherName))
 end
-if self.impactSmoke then
+if self.impactSmoke and self.impactCoord then
 self.impactCoord:Smoke(self.impactSmokeColor)
 end
 if self.impactFunc then
@@ -36197,11 +36185,13 @@ if not name then
 self:F(self.lid.."Block: No Client or PlayerName given or nothing found!")
 return self
 end
-local ucid=self:GetPlayerUCID(Client,name)
+local ucid=self:GetPlayerUCID(nil,name)
 local addon=Seconds or self.BlockTime
 self.BlockedPilots[name]=timer.getTime()+addon
 if ucid then
 self.BlockedUCIDs[ucid]=timer.getTime()+addon
+self.BlockedPilotUCIDs=self.BlockedPilotUCIDs or{}
+self.BlockedPilotUCIDs[name]=ucid
 end
 local message=Message or self.BlockMessage
 self:SendChatToPlayer(message,name)
@@ -36276,11 +36266,17 @@ if not name then
 self:F(self.lid.."Unblock: No PlayerName given or not found!")
 return self
 end
-local ucid=self:GetPlayerUCID(Client,name)
+self.BlockedPilotUCIDs=self.BlockedPilotUCIDs or{}
+local ucid=self:GetPlayerUCID(nil,name)or self.BlockedPilotUCIDs[name]
 self.BlockedPilots[name]=nil
 if ucid then
 self.BlockedUCIDs[ucid]=nil
 end
+local storeducid=self.BlockedPilotUCIDs[name]
+if storeducid and storeducid~=ucid then
+self.BlockedUCIDs[storeducid]=nil
+end
+self.BlockedPilotUCIDs[name]=nil
 local message=Message or self.UnblockMessage
 self:SendChatToPlayer(message,name)
 self:__PlayerUnblocked(1,Client,name)
@@ -37421,7 +37417,7 @@ return hovering,Height
 end
 return false,0
 end
-function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
+function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading,moveVec)
 local set=_DYNAMICCARGO_HELOS:GetAliveSet()
 local success=false
 local Helo=nil
@@ -37459,7 +37455,21 @@ success=true
 Helo=helo
 Playername=name
 end
-if loading==true and((delta2D<dimensions.length and delta2D<dimensions.width and helolanded)or(delta3D<=dimensions.ropelength and helo:InAir()))then
+local slung=false
+if loading==true and delta3D<=dimensions.ropelength and helo:InAir()then
+local below=hpos.y-pos.y
+slung=below>2 and delta2D<=math.max(below,dimensions.width)
+if slung and moveVec then
+local hvel=helo:GetVelocityVec3()
+local hspeed2D=hvel and math.sqrt(hvel.x^2+hvel.z^2)or 0
+local cmove2D=math.sqrt(moveVec.x^2+moveVec.z^2)
+if hspeed2D>2 and cmove2D>0.1 then
+local cosang=(hvel.x*moveVec.x+hvel.z*moveVec.z)/(hspeed2D*cmove2D)
+slung=cosang>0.5
+end
+end
+end
+if loading==true and((delta2D<dimensions.length and delta2D<dimensions.width and helolanded)or slung)then
 success=true
 Helo=helo
 Playername=name
@@ -37487,7 +37497,8 @@ self:_UpdatePositionC130(pos)
 self.LastPosition=pos
 elseif moved then
 if self.CargoState==DYNAMICCARGO.State.NEW or self.CargoState==DYNAMICCARGO.State.UNLOADED then
-local isloaded,client,playername=self:_GetPossibleHeloNearby(pos,true)
+local moveVec={x=pos.x-self.LastPosition.x,y=pos.y-self.LastPosition.y,z=pos.z-self.LastPosition.z}
+local isloaded,client,playername=self:_GetPossibleHeloNearby(pos,true,moveVec)
 if isloaded then
 self:T(self.lid.." moved! NEW -> LOADED by "..tostring(playername))
 self.CargoState=DYNAMICCARGO.State.LOADED
@@ -47486,6 +47497,10 @@ local _callsign=self:_myname(playerData.unitname)
 local _playername=playerData.playername
 local _unit=playerData.unit
 local impactcoord=weapon:GetImpactCoordinate()
+if not impactcoord then
+self:T(self.lid.."Impact point of weapon unknown, bomb result ignored.")
+return
+end
 local insidezone=self.rangezone:IsCoordinateInZone(impactcoord)
 if playerData and playerData.smokebombimpact and insidezone then
 if playerData.delaysmoke then
@@ -49987,7 +50002,7 @@ end
 function ARTY._FuncImpact(weapon,self,target)
 self:I(self.lid..string.format("ARTY %s weapon NOT ALIVE any more.",self.groupname))
 local _impactcoord=weapon:GetImpactCoordinate()
-if target.weapontype==ARTY.WeaponType.TacticalNukes then
+if target.weapontype==ARTY.WeaponType.TacticalNukes and _impactcoord then
 self:T(self.lid..string.format("ARTY %s triggering nuclear explosion in one second.",self.groupname))
 self:ScheduleOnce(1.0,ARTY._NuclearBlast,self,_impactcoord)
 end
@@ -95639,7 +95654,7 @@ end
 do
 AWACS={
 ClassName="AWACS",
-version="0.2.75",
+version="0.2.76",
 lid="",
 coalition=coalition.side.BLUE,
 coalitiontxt="blue",
@@ -95841,6 +95856,8 @@ ANGELS=". Angels ",
 ZERO="zero",
 VANISHED="%s, %s Group. Vanished.",
 VANISHEDTTS="%s, %s group vanished.",
+FADED="%s, %s Group. Faded.",
+FADEDTTS="%s, %s group faded.",
 SHIFTCHANGE="%s shift change for %s control.",
 GROUPCAP="Group",
 GROUP="group",
@@ -100128,6 +100145,53 @@ return self
 end
 function AWACS:onafterLostCluster(From,Event,To,Cluster,Mission)
 self:T({From,Event,To})
+local CID=Cluster and Cluster.CID
+if not CID then return self end
+local contact=self.Contacts:ReadByID(CID)
+if not contact then return self end
+local groups={}
+for _,_c in pairs(Cluster.Contacts or{})do
+if _c and _c.group then table.insert(groups,_c.group)end
+end
+if contact.Contact and contact.Contact.group then
+table.insert(groups,contact.Contact.group)
+end
+local anyalive=false
+for _,_grp in pairs(groups)do
+local grp=_grp
+if grp:IsAlive()then
+anyalive=true
+if self.intel and self.intel:GetContactByName(grp:GetName())then
+self:T(self.lid.."LostCluster CID="..CID.." - group still detected in another cluster, no fade.")
+return self
+end
+end
+end
+if not anyalive then return self end
+if not self.NoGroupTags then
+local faded=self.gettext:GetEntry("FADED",self.locale)
+local fadedtts=self.gettext:GetEntry("FADEDTTS",self.locale)
+local text=string.format(fadedtts,self.callsigntxt,contact.TargetGroupNaming)
+local textScreen=string.format(faded,self.callsigntxt,contact.TargetGroupNaming)
+self:_NewRadioEntry(text,textScreen,0,false,self.debug,true,false,true)
+end
+for _,_entry in pairs(self.ManagedTasks:GetPointerStack()or{})do
+local task=_entry.data
+if task and(task.ToDo==AWACS.TaskDescription.INTERCEPT or task.ToDo==AWACS.TaskDescription.VID)then
+local match=(task.Contact and task.Contact.CID==CID)or(task.Cluster and task.Cluster.CID==CID)
+or(contact.Target and task.Target==contact.Target)
+if match then
+self:T(self.lid.."LostCluster CID="..CID.." - failing task TID="..tostring(task.TID))
+task.Status=AWACS.TaskStatus.FAILED
+local auftrag=task.Auftrag
+if auftrag and auftrag:IsNotOver()then
+auftrag:__Cancel(1)
+end
+end
+end
+end
+self.Contacts:PullByID(CID)
+self:ScheduleOnce(30,self._StopContactTarget,self,contact)
 return self
 end
 function AWACS:onafterCheckTacticalQueue(From,Event,To)

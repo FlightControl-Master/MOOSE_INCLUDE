@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:17:19+01:00-b23d0e385aba6a7226d65e9a758fe7f5cfc7f6a8 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:28:27+01:00-2ee77d37496f1058b8b47b5d90e44acf466ab37a ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -61573,7 +61573,7 @@ end
 
 --- Randomize the positions of the units of the respawned group within the @{Core.Zone}.
 -- When a Respawn happens, the units of the group will be placed at random positions within the Zone (selected).
--- NOTE: InitRandomizePositionZone will not ensure, that every unit is placed within the zone!
+-- Each unit gets its own random position, the template formation is not kept.
 -- @param #GROUP self
 -- @param #boolean PositionZone true will randomize the positions within the Zone.
 -- @return #GROUP self
@@ -61590,7 +61590,8 @@ end
 --- Randomize the positions of the units of the respawned group in a circle band.
 -- When a Respawn happens, the units of the group will be positioned at random places within the Outer and Inner radius.
 -- Thus, a band is created around the respawn location where the units will be placed at random positions.
--- **Note:** This is only applied if a respawn zone is set via @{#GROUP.InitZone}.
+-- Each unit gets its own random position within the band, the template formation is not kept.
+-- **Note:** This is only applied if a respawn zone is set via @{#GROUP.InitZone} (and no @{#GROUP.InitCoordinate}).
 -- @param #GROUP self
 -- @param #number OuterRadius Outer band in meters from the center.
 -- @param #number InnerRadius Inner band in meters from the center.
@@ -61686,6 +61687,7 @@ end
 -- @param #boolean Reset (Optional) Controls the unit positions if the group is alive:
 --
 --   * `true`: Units are placed at their current positions and headings (or translated to the respawn zone/coordinate, keeping the template formation).
+--     Destroyed units are restored at their template formation position relative to the new group position.
 --   * `false`: The template formation is translated to the respawn zone/coordinate or, if none is set, to the current group position.
 --   * `nil`: Units are placed at their current positions and headings.
 --
@@ -61760,6 +61762,22 @@ function GROUP:Respawn( Template, Reset )
     -- Debug number of units.
     --self:F( #Template.units )
 
+    -- Fix: new helper. Final position of a template unit at the new group position. Previously the formation offset was added *after*
+    -- the random choice, so units ended up outside the zone/band (40 m outer radius -> 130 m from the centre). Now a randomized position
+    -- (zone or band, only with InitZone and without InitCoord as before) is the final unit position; otherwise the template formation
+    -- is translated to the new group centre. Altitude: respawn position height with zone/coordinate, else the template altitude.
+    local function _UnitVec3(TemplateUnitData)
+      if Zone and not self.InitCoord then
+        if self.InitRespawnRandomizePositionZone then
+          return Zone:GetRandomVec3()
+        elseif self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
+          return _RandomInBand()
+        end
+      end
+      local alt = (Zone or self.InitCoord) and Vec3.y or TemplateUnitData.alt
+      return { x = ( TemplateUnitData.x - From.x ) + Vec3.x, y = alt, z = ( TemplateUnitData.y - From.y ) + Vec3.z }
+    end
+
     -- Reset position etc?
     if Reset == true then
 
@@ -61779,52 +61797,31 @@ function GROUP:Respawn( Template, Reset )
 
         local GroupUnit = AliveUnits[TemplateUnitData.name] -- Wrapper.Unit#UNIT
 
-        if GroupUnit then
+        -- Fix: destroyed units (not alive, but still in the template) kept their old template position and reappeared at the
+        -- old place when the group was relocated. Now every template unit is placed relative to the new group position.
+        -- Alive units without zone/coordinate keep their current position as before.
+        local GroupUnitVec3 = nil
+        if GroupUnit and not (Zone or self.InitCoord) then
+          GroupUnitVec3 = GroupUnit:GetVec3()
+        end
+        GroupUnitVec3 = GroupUnitVec3 or _UnitVec3(TemplateUnitData)
 
-          -- Get unit position vector.
-          local GroupUnitVec3 = GroupUnit:GetVec3()
+        if GroupUnitVec3 then
 
-          -- Check if respawn zone is set.
-          if Zone then
-            if self.InitRespawnRandomizePositionZone then
-              GroupUnitVec3 = Zone:GetRandomVec3()
-            else
-              if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-                GroupUnitVec3 = _RandomInBand()
-              else
-                GroupUnitVec3 = Zone:GetVec3()
-              end
-            end
+          -- Altitude
+          TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
+
+          -- Unit position. Fix: InitCoord is now treated like a zone (before, all units were placed on the same point).
+          TemplateUnitData.x = GroupUnitVec3.x
+          TemplateUnitData.y = GroupUnitVec3.z
+
+          -- Set heading. Fix: GetHeading() can return nil, which crashed _Heading(). Now the template heading is kept in that case.
+          local heading = self.InitRespawnHeading or (GroupUnit and GroupUnit:GetHeading())
+          if heading then
+            TemplateUnitData.heading = _Heading(heading)
+            TemplateUnitData.psi     = -TemplateUnitData.heading
           end
 
-          -- Coordinate where the group should be respawned.
-          if self.InitCoord then
-            GroupUnitVec3=self.InitCoord:GetVec3()
-          end
-
-          if GroupUnitVec3 then
-
-            -- Altitude
-            TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
-
-            -- Unit position. With zone or coordinate, the template formation is translated to the new position.
-            -- Fix: InitCoord is now treated like a zone (before, all units were placed on the same point).
-            if Zone or self.InitCoord then
-              TemplateUnitData.x = ( TemplateUnitData.x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
-              TemplateUnitData.y = ( TemplateUnitData.y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
-            else
-              TemplateUnitData.x=GroupUnitVec3.x
-              TemplateUnitData.y=GroupUnitVec3.z
-            end
-
-            -- Set heading. Fix: GetHeading() can return nil, which crashed _Heading(). Now the template heading is kept in that case.
-            local heading = self.InitRespawnHeading or GroupUnit:GetHeading()
-            if heading then
-              TemplateUnitData.heading = _Heading(heading)
-              TemplateUnitData.psi     = -TemplateUnitData.heading
-            end
-
-          end
         end
       end
 
@@ -61835,36 +61832,17 @@ function GROUP:Respawn( Template, Reset )
       -- Loop over template units.
       for UnitID, TemplateUnitData in pairs( Template.units ) do
 
-        -- Default: New group position (keeps the template altitude).
-        -- Fix: Previously the default was the template unit position itself. Combined with the translation below
+        -- Fix: Previously the default was the template unit position itself. Combined with the translation
         -- ((x - From.x) + x) this gave 2*x - From.x, i.e. wrong positions for Respawn(nil, false) without zone.
-        -- Now the template formation is translated to the new group position.
-        local GroupUnitVec3 = { x = Vec3.x, y = TemplateUnitData.alt, z = Vec3.z }
-
-        -- Respawn zone position.
-        if Zone then
-          if self.InitRespawnRandomizePositionZone then
-            GroupUnitVec3 = Zone:GetRandomVec3()
-          else
-            if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-              GroupUnitVec3 = _RandomInBand()
-            else
-              GroupUnitVec3 = Zone:GetVec3()
-            end
-          end
-        end
-
-        -- Coordinate where the group should be respawned.
-        if self.InitCoord then
-          GroupUnitVec3=self.InitCoord:GetVec3()
-        end
+        -- Now the template formation is translated to the new group position, or the randomized position is used directly (see _UnitVec3).
+        local GroupUnitVec3 = _UnitVec3(TemplateUnitData)
 
         -- Set altitude.
         TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
 
         -- Unit position.
-        TemplateUnitData.x = ( TemplateUnitData.x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
-        TemplateUnitData.y = ( TemplateUnitData.y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
+        TemplateUnitData.x = GroupUnitVec3.x
+        TemplateUnitData.y = GroupUnitVec3.z
 
         -- Heading. Template heading is in radians, InitHeading in degrees.
         -- Fix: InitHeading (degrees) was written directly into the template (radians). Now converted via _Heading().
@@ -69787,36 +69765,43 @@ function AIRBASE:GetRunwayIntoWind(PreferLeft)
     Vwind.y=0
     Vwind.z=Vwind.z/norm
 
+    -- Fix: PreferLeft was applied as a filter before the wind check, so all single runways (isLeft==nil) were skipped and e.g. 33L was
+    -- chosen although runway 36 had more headwind (and with no parallel runways at all, runway #1 was returned regardless of the wind).
+    -- Now the best runway direction is determined by wind first; the left/right preference is applied among the runways parallel to it.
+
     -- Loop over runways.
     local dotmin=nil
-    for i                                                                                                                                                                                                             ,_runway in pairs(runways) do
-      local runway=_runway --#AIRBASE.Runway                                                                    
+    for i,_runway in pairs(runways) do
+      local runway=_runway --#AIRBASE.Runway
 
-      if PreferLeft==nil or PreferLeft==runway.isLeft then
+      -- Angle in rad.
+      local alpha=math.rad(runway.heading)
 
-        -- Angle in rad.
-        local alpha=math.rad(runway.heading)
+      -- Runway vector.
+      local Vrunway={x=math.cos(alpha), y=0, z=math.sin(alpha)}
 
-        -- Runway vector.
-        local Vrunway={x=math.cos(alpha), y=0, z=math.sin(alpha)}
+      -- Dot product: parallel component of the two vectors.
+      local dot=UTILS.VecDot(Vwind, Vrunway)
 
-        -- Dot product: parallel component of the two vectors.
-        local dot=UTILS.VecDot(Vwind, Vrunway)
-
-        -- New min?
-        if dotmin==nil or dot<dotmin then
-          dotmin=dot
-          iact=i
-        end
-
+      -- New min?
+      if dotmin==nil or dot<dotmin then
+        dotmin=dot
+        iact=i
       end
 
     end
 
-    -- Fix: With PreferLeft set at an airbase without parallel runways (isLeft==nil everywhere) no runway matched and runway #1 was returned regardless of the wind.
-    -- Now the wind check is repeated without left/right preference in that case.
-    if dotmin==nil and PreferLeft~=nil then
-      return self:GetRunwayIntoWind(nil)
+    -- Left/right preference within the parallel runways (heading difference <= 10 deg) of the best direction.
+    local best=runways[iact]
+    if PreferLeft~=nil and best and best.isLeft~=PreferLeft then
+      for i,_runway in pairs(runways) do
+        local runway=_runway --#AIRBASE.Runway
+        local dhdg=math.abs(((runway.heading - best.heading) + 180) % 360 - 180)
+        if dhdg<=10 and runway.isLeft==PreferLeft then
+          iact=i
+          break
+        end
+      end
     end
   else
     self:E("WARNING: Norm of wind is zero! Cannot determine runway based on wind direction")
@@ -71753,6 +71738,7 @@ function WEAPON:GetDCSObject()
 end
 
 --- Get the impact position vector. Note that this might not exist if the weapon has not impacted yet!
+-- It is also `nil` (even in the impact callback) if the weapon vanished before its position could be tracked once.
 -- @param #WEAPON self
 -- @return DCS#Vec3 Impact position vector (if any).
 function WEAPON:GetImpactVec3()
@@ -71760,6 +71746,7 @@ function WEAPON:GetImpactVec3()
 end
 
 --- Get the impact coordinate. Note that this might not exist if the weapon has not impacted yet!
+-- It is also `nil` (even in the impact callback) if the weapon vanished before its position could be tracked once.
 -- @param #WEAPON self
 -- @return Core.Point#COORDINATE Impact coordinate (if any).
 function WEAPON:GetImpactCoordinate()
@@ -72067,27 +72054,32 @@ function WEAPON:_TrackWeapon(time)
 
     end
 
-    -- Fix: If the weapon was never tracked successfully (gone before the first tick), self.vec3 was nil and the lines below crashed. Now the initial (launcher) position is used.
-    self.vec3 = self.vec3 or self.coordinate:GetVec3()
+    -- Fix: If the weapon was never tracked successfully (gone before the first tick), self.vec3 was nil and the lines below crashed.
+    -- A previous fix used the launch (launcher) position instead, which was then reported as impact point (e.g. a hit right at the
+    -- shooter in RANGE). Now the impact point stays unknown (impactVec3/impactCoord nil) in that case; impact callbacks must handle nil.
 
     -- Safe impact vec3.
     self.impactVec3=ip or self.vec3
 
     -- Safe impact coordinate.
     -- Fix: Was created from self.vec3, i.e. the intercept point estimate was used for impactVec3 but ignored for impactCoord (and thus for mark, smoke, RANGE, ARTY). Now both use the same point.
-    self.impactCoord=COORDINATE:NewFromVec3(self.impactVec3)
+    self.impactCoord=self.impactVec3 and COORDINATE:NewFromVec3(self.impactVec3) or nil
 
     -- Safe impact heading, using last_velocity because self:GetVelocityVec3() is no longer possible
     -- Fix: VecHdg(nil) crashed without any tracked velocity. Now nil.
     self.impactHeading = self.last_velocity and UTILS.VecHdg(self.last_velocity) or nil
 
+    if not self.impactCoord then
+      self:T(self.lid..string.format("Weapon %s vanished before its position could be tracked - impact point unknown!", tostring(self.name)))
+    end
+
     -- Mark impact point on F10 map.
-    if self.impactMark then
+    if self.impactMark and self.impactCoord then
       self.impactCoord:MarkToAll(string.format("Impact point of weapon %s\ntype=%s\nlauncher=%s", self.name, self.typeName, self.launcherName))
     end
 
     -- Smoke on impact point.
-    if self.impactSmoke then
+    if self.impactSmoke and self.impactCoord then
       self.impactCoord:Smoke(self.impactSmokeColor)
     end
 
@@ -72432,12 +72424,17 @@ function NET:BlockPlayer(Client,PlayerName,Seconds,Message)
     self:F(self.lid.."Block: No Client or PlayerName given or nothing found!")
     return self
   end
-  local ucid = self:GetPlayerUCID(Client,name)
+  -- Fix: The UCID was resolved from the Client slot first. If PlayerName and the current slot holder differed, the name of one and the UCID
+  -- of the other player were blocked. Now the UCID is always resolved from the name that gets blocked.
+  local ucid = self:GetPlayerUCID(nil,name)
   local addon = Seconds or self.BlockTime
   self.BlockedPilots[name] = timer.getTime()+addon
   -- Fix: The UCID is nil if the player is not connected (or in single player), which crashed with "table index is nil". Now only stored if known.
   if ucid then
     self.BlockedUCIDs[ucid] = timer.getTime()+addon
+    -- Fix: new. Remember the UCID per name, so UnblockPlayer() can lift the UCID block even if the player is no longer connected.
+    self.BlockedPilotUCIDs = self.BlockedPilotUCIDs or {}
+    self.BlockedPilotUCIDs[name] = ucid
   end
   local message = Message or self.BlockMessage
   -- Fix: The else branch concatenated the nil name and would have crashed. Removed, name is always set here.
@@ -72569,13 +72566,21 @@ function NET:UnblockPlayer(Client,PlayerName,Message)
     self:F(self.lid.."Unblock: No PlayerName given or not found!")
     return self
   end
-  local ucid = self:GetPlayerUCID(Client,name)
+  -- Fix: The UCID was resolved from the Client slot first, so with a different slot holder the wrong UCID was unblocked.
+  -- Now it is resolved from the unblocked name, falling back to the UCID stored by BlockPlayer() (player disconnected).
+  self.BlockedPilotUCIDs = self.BlockedPilotUCIDs or {}
+  local ucid = self:GetPlayerUCID(nil,name) or self.BlockedPilotUCIDs[name]
   self.BlockedPilots[name] = nil
   -- Fix: A nil UCID (player not connected) crashed with "table index is nil". Now only cleared if known.
-  -- Note: if the player is disconnected, the UCID cannot be resolved and its block runs until it expires.
   if ucid then
     self.BlockedUCIDs[ucid] = nil
   end
+  local storeducid = self.BlockedPilotUCIDs[name]
+  if storeducid and storeducid ~= ucid then
+    -- Fix: the player reconnected with another UCID; lift the stored one as well.
+    self.BlockedUCIDs[storeducid] = nil
+  end
+  self.BlockedPilotUCIDs[name] = nil
   local message = Message or self.UnblockMessage
   -- Fix: The else branch concatenated the nil name and would have crashed. Removed, name is always set here.
   self:SendChatToPlayer(message,name)
@@ -74792,10 +74797,11 @@ end
 -- @param #DYNAMICCARGO self
 -- @param Core.Point#COORDINATE pos
 -- @param #boolean loading If true measure distance for loading else for unloading
+-- @param #table moveVec (Optional) Cargo displacement {x,y,z} since the last check, used to verify joint movement when sling loading.
 -- @return #boolean Success
 -- @return Wrapper.Client#CLIENT Helo
 -- @return #string PlayerName
-function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
+function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading,moveVec)
   local set = _DYNAMICCARGO_HELOS:GetAliveSet()
   local success = false
   local Helo = nil
@@ -74841,7 +74847,23 @@ function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
         end
         -- loading
         -- Fix: Sling check was "delta3D == ropelength", an exact float comparison that is practically never true, so sling loading was never detected. Now "<=".
-        if loading == true and ((delta2D < dimensions.length and delta2D < dimensions.width and helolanded) or (delta3D <= dimensions.ropelength and helo:InAir())) then -- Loaded via ground or sling
+        -- Fix: "<=" alone let a helo flying past within rope length (e.g. 25 m to the side) "load" a crate that moved for another reason.
+        -- Now the cargo must also hang below the helo (rope angle <= 45 deg) and, if the helo is moving, move in the same direction.
+        local slung = false
+        if loading == true and delta3D <= dimensions.ropelength and helo:InAir() then
+          local below = hpos.y - pos.y
+          slung = below > 2 and delta2D <= math.max(below, dimensions.width)
+          if slung and moveVec then
+            local hvel = helo:GetVelocityVec3()
+            local hspeed2D = hvel and math.sqrt(hvel.x^2 + hvel.z^2) or 0
+            local cmove2D = math.sqrt(moveVec.x^2 + moveVec.z^2)
+            if hspeed2D > 2 and cmove2D > 0.1 then
+              local cosang = (hvel.x*moveVec.x + hvel.z*moveVec.z) / (hspeed2D*cmove2D)
+              slung = cosang > 0.5
+            end
+          end
+        end
+        if loading == true and ((delta2D < dimensions.length and delta2D < dimensions.width and helolanded) or slung) then -- Loaded via ground or sling
           success = true
           Helo = helo
           Playername = name
@@ -74877,7 +74899,9 @@ function DYNAMICCARGO:_UpdatePosition()
         -- LOAD Cargo
         ---------------
         if self.CargoState == DYNAMICCARGO.State.NEW or self.CargoState == DYNAMICCARGO.State.UNLOADED then
-          local isloaded, client, playername = self:_GetPossibleHeloNearby(pos,true)
+          -- Fix: pass the cargo displacement so the sling check can verify that cargo and helo move together.
+          local moveVec = { x = pos.x - self.LastPosition.x, y = pos.y - self.LastPosition.y, z = pos.z - self.LastPosition.z }
+          local isloaded, client, playername = self:_GetPossibleHeloNearby(pos,true,moveVec)
           if isloaded then
             self:T(self.lid.." moved! NEW -> LOADED by "..tostring(playername))
             self.CargoState = DYNAMICCARGO.State.LOADED
@@ -95052,6 +95076,12 @@ function RANGE._OnImpact(weapon, self, playerData, attackHdg, attackAlt, attackV
   -- Coordinate of impact point.
   local impactcoord = weapon:GetImpactCoordinate()
 
+  -- Fix: WEAPON now returns nil if the weapon vanished before it could be tracked (previously the launch position was reported). No scoring then.
+  if not impactcoord then
+    self:T(self.lid.."Impact point of weapon unknown, bomb result ignored.")
+    return
+  end
+
   -- Check if impact happened in range zone.+
   local insidezone = self.rangezone:IsCoordinateInZone( impactcoord )
 
@@ -100765,9 +100795,10 @@ function ARTY._FuncImpact(weapon, self, target)
 
   -- Get impact coordinate.
   local _impactcoord=weapon:GetImpactCoordinate()
-    
+
   -- Create a "nuclear" explosion and blast at the impact point.
-  if target.weapontype==ARTY.WeaponType.TacticalNukes then
+  -- Fix: the impact coordinate can be nil now (weapon vanished before it was tracked); no blast without a known impact point.
+  if target.weapontype==ARTY.WeaponType.TacticalNukes and _impactcoord then
     self:T(self.lid..string.format("ARTY %s triggering nuclear explosion in one second.", self.groupname))
     --SCHEDULER:New(nil, ARTY._NuclearBlast, {self,_impactcoord}, 1.0)
     self:ScheduleOnce(1.0, ARTY._NuclearBlast, self, _impactcoord)
@@ -188982,7 +189013,6 @@ do
 -- 
 -- # AWACS AI Air Controller
 -- 
---  * WIP (beta)
 --  * AWACS replacement for the in-game AWACS
 --  * Will control a fighter engagement zone and assign tasks to AI and human CAP flights
 --  * Callouts referenced from:   
@@ -189277,6 +189307,8 @@ do
 --          ZERO = "zero",
 --          VANISHED = "%s, %s Group. Vanished.",
 --          VANISHEDTTS = "%s, %s group vanished.",
+--          FADED = "%s, %s Group. Faded.",
+--          FADEDTTS = "%s, %s group faded.",
 --          SHIFTCHANGE = "%s shift change for %s control.",
 --          GROUPCAP = "Group",
 --          GROUP = "group",
@@ -189357,7 +189389,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.75", -- #string
+  version = "0.2.76", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -189589,6 +189621,8 @@ AWACS.Messages = {
     ZERO = "zero",
     VANISHED = "%s, %s Group. Vanished.",
     VANISHEDTTS = "%s, %s group vanished.",
+    FADED = "%s, %s Group. Faded.", -- Fix: new. Radar contact lost while the group is still alive.
+    FADEDTTS = "%s, %s group faded.",
     SHIFTCHANGE = "%s shift change for %s control.",
     GROUPCAP = "Group",
     GROUP = "group",
@@ -195879,9 +195913,13 @@ function AWACS:onafterLostContact(From,Event,To,Contact)
   return self
 end
   
---- [Internal] onafterLostCluster
+--- [Internal] onafterLostCluster. The radar (INTEL) lost a cluster. If its groups are still alive and not detected any more
+-- (i.e. not just moved to another cluster), the managed contact is announced as "faded" and removed from the picture.
+-- Open INTERCEPT/VID tasks on this contact are failed (AI missions cancelled), so the flights get released and re-anchored.
+-- If the group is detected again later, INTEL creates a new cluster and AWACS announces it as new contact.
+-- Dead contacts are not handled here but in _CleanUpContacts() ("vanished").
 -- @param #AWACS self
--- @param #string From 
+-- @param #string From
 -- @param #string Event
 -- @param #string To
 -- @param Ops.Intel#INTEL.Cluster Cluster
@@ -195889,6 +195927,71 @@ end
 -- @return #AWACS self
 function AWACS:onafterLostCluster(From,Event,To,Cluster,Mission)
   self:T({From, Event, To})
+  -- Fix: new. Previously nothing happened here, so a contact lost by the radar but still alive stayed in the picture and
+  -- Bogey Dope at its frozen last cluster position, and tasks on it stayed active, until the group died.
+  local CID = Cluster and Cluster.CID
+  if not CID then return self end
+  local contact = self.Contacts:ReadByID(CID) -- #AWACS.ManagedContact
+  if not contact then return self end
+
+  -- Collect the groups of this contact.
+  local groups = {}
+  for _,_c in pairs(Cluster.Contacts or {}) do
+    if _c and _c.group then table.insert(groups,_c.group) end
+  end
+  if contact.Contact and contact.Contact.group then
+    table.insert(groups,contact.Contact.group)
+  end
+
+  local anyalive = false
+  for _,_grp in pairs(groups) do
+    local grp = _grp -- Wrapper.Group#GROUP
+    if grp:IsAlive() then
+      anyalive = true
+      -- Still detected, just moved to another cluster (INTEL re-clustering)? Then this is not a fade.
+      if self.intel and self.intel:GetContactByName(grp:GetName()) then
+        self:T(self.lid.."LostCluster CID="..CID.." - group still detected in another cluster, no fade.")
+        return self
+      end
+    end
+  end
+
+  -- All dead: _CleanUpContacts() removes it and announces "vanished".
+  if not anyalive then return self end
+
+  -- Announce, unless group tags are switched off.
+  if not self.NoGroupTags then
+    local faded = self.gettext:GetEntry("FADED",self.locale)
+    local fadedtts = self.gettext:GetEntry("FADEDTTS",self.locale)
+    local text = string.format(fadedtts,self.callsigntxt, contact.TargetGroupNaming)
+    local textScreen = string.format(faded, self.callsigntxt, contact.TargetGroupNaming)
+    self:_NewRadioEntry(text,textScreen,0,false,self.debug,true,false,true)
+  end
+
+  -- Fail open tasks on this contact. _CheckTaskQueue() then releases and re-anchors the flights.
+  for _,_entry in pairs(self.ManagedTasks:GetPointerStack() or {}) do
+    local task = _entry.data -- #AWACS.ManagedTask
+    if task and (task.ToDo == AWACS.TaskDescription.INTERCEPT or task.ToDo == AWACS.TaskDescription.VID) then
+      local match = (task.Contact and task.Contact.CID == CID) or (task.Cluster and task.Cluster.CID == CID)
+        or (contact.Target and task.Target == contact.Target)
+      if match then
+        self:T(self.lid.."LostCluster CID="..CID.." - failing task TID="..tostring(task.TID))
+        task.Status = AWACS.TaskStatus.FAILED
+        -- AI: the task status follows the AUFTRAG, so cancel it (target alive + mission over -> FAILED).
+        local auftrag = task.Auftrag -- Ops.Auftrag#AUFTRAG
+        if auftrag and auftrag:IsNotOver() then
+          auftrag:__Cancel(1)
+        end
+      end
+    end
+  end
+
+  -- Remove the contact from the picture.
+  self.Contacts:PullByID(CID)
+
+  -- Stop its TARGET once the tasks/missions are gone (_StopContactTarget skips it while still in use).
+  self:ScheduleOnce(30, self._StopContactTarget, self, contact)
+
   return self
 end
 
