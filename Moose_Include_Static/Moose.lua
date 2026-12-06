@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T10:00:51+01:00-099405eb48fe284255c1a9856a34d8fca6db0a9d ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T14:13:27+01:00-d9732cb02b8490dee3a2c1dc8a33524edfeddbe6 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -50706,7 +50706,7 @@ end
 -- 
 -- ### Author: **FlightControl**
 -- 
--- ### Contributions: **funkyfranky
+-- ### Contributions: **funkyfranky**
 -- 
 -- ===
 -- 
@@ -50761,9 +50761,10 @@ function OBJECT:New( ObjectName)
 end
 
 
---- Returns the unit's unique identifier.
+--- Returns the object's unique identifier.
+-- **Note:** OBJECT itself has no `GetDCSObject()`; this is provided by the derived classes (UNIT, GROUP, STATIC, ...).
 -- @param Wrapper.Object#OBJECT self
--- @return DCS#Object.ID ObjectID or #nil if the DCS Object is not existing or alive. Note that the ID is passed as a string and not a number. 
+-- @return DCS#Object.ID ObjectID (a number) or #nil if the DCS Object is not existing or alive.
 function OBJECT:GetID()
 
   local DCSObject = self:GetDCSObject()
@@ -50779,15 +50780,16 @@ function OBJECT:GetID()
 end
 
 --- Destroys the OBJECT.
+-- **Note:** No DCS event (dead, crash, ...) is triggered by this. Derived classes (POSITIONABLE and thus UNIT, STATIC, ..., as well as GROUP) have their own `Destroy()` with an option to generate an event.
 -- @param #OBJECT self
--- @return #boolean Returns `true` if the object is destroyed or #nil if the object is nil.
+-- @return #boolean Returns `true` if the object is destroyed or #nil if the DCS object does not exist.
 function OBJECT:Destroy()
 
   local DCSObject = self:GetDCSObject()
-  
+
   if DCSObject then
-    --BASE:CreateEventCrash( timer.getTime(), DCSObject )
-    DCSObject:destroy( false )
+    -- Fix: Was called as destroy(false), but the DCS function takes no argument. No functional change.
+    DCSObject:destroy()
     return true
   end
 
@@ -50807,8 +50809,8 @@ end
 -- 
 -- ### Author: **FlightControl**
 -- 
--- ### Contributions: 
--- 
+-- ### Contributions:
+--
 -- ===
 -- 
 -- @module Wrapper.Identifiable
@@ -50840,7 +50842,7 @@ IDENTIFIABLE = {
 local _CategoryName = { 
   [Unit.Category.AIRPLANE]      = "Airplane",
   [Unit.Category.HELICOPTER]    = "Helicopter",
-  [Unit.Category.GROUND_UNIT]   = "Ground Identifiable",
+  [Unit.Category.GROUND_UNIT]   = "Ground Unit", -- Fix: Was "Ground Identifiable" (search/replace leftover). Now consistent with UNIT:GetCategoryName().
   [Unit.Category.SHIP]          = "Ship",
   [Unit.Category.STRUCTURE]     = "Structure",
   }
@@ -50856,11 +50858,12 @@ function IDENTIFIABLE:New( IdentifiableName )
   return self
 end
 
---- Returns if the Identifiable is alive.  
--- If the Identifiable is not alive, nil is returned.  
--- If the Identifiable is alive, true is returned.  
+--- Returns if the Identifiable is alive, i.e. the DCS object exists.
+-- If the DCS object cannot be found, `false` is returned.
+-- Otherwise the result of the DCS function `isExist()` is returned.
+-- **Note:** UNIT and GROUP override this and return `nil` if the object does not exist.
 -- @param #IDENTIFIABLE self
--- @return #boolean true if Identifiable is alive or `#nil` if the Identifiable is not existing or is not alive.  
+-- @return #boolean `true` if Identifiable is alive, `false` if it does not exist.
 function IDENTIFIABLE:IsAlive()
   self:F3( self.IdentifiableName )
 
@@ -50941,13 +50944,16 @@ end
 
 
 --- Returns the DCS Identifiable category name as defined within the DCS Identifiable Descriptor.
+-- The name is derived from the `Unit.Category` of the descriptor: "Airplane", "Helicopter", "Ground Unit", "Ship" or "Structure".
 -- @param #IDENTIFIABLE self
--- @return #string The DCS Identifiable Category Name
+-- @return #string The DCS Identifiable Category Name or #nil if it cannot be determined.
 function IDENTIFIABLE:GetCategoryName()
   local DCSIdentifiable = self:GetDCSObject()
-  
+
   if DCSIdentifiable then
-    local IdentifiableCategoryName = _CategoryName[ self:GetDesc().category ]
+    -- Fix: self:GetDesc().category crashed if GetDesc() returned nil. Now checked.
+    local Desc = self:GetDesc()
+    local IdentifiableCategoryName = Desc and _CategoryName[ Desc.category ] or nil
     return IdentifiableCategoryName
   end
   
@@ -51037,15 +51043,20 @@ end
 
 --- Returns country name of the Identifiable.
 -- @param #IDENTIFIABLE self
--- @return #string Name of the country.  
+-- @return #string Name of the country (key of `country.id`) or #nil if the DCS Identifiable is not existing.
 function IDENTIFIABLE:GetCountryName()
-  self:F2( self.IdentifiableName ) 
+  self:F2( self.IdentifiableName )
   local countryid=self:GetCountry()
+  -- Fix: Without country (object not existing) the whole country.id table was searched for nil. Now nil is returned directly.
+  if countryid==nil then
+    return nil
+  end
   for name,id in pairs(country.id) do
     if countryid==id then
       return name
     end
   end
+  return nil
 end
 
 --- Returns Identifiable descriptor. Descriptor type depends on Identifiable category.
@@ -51174,19 +51185,20 @@ function POSITIONABLE:New( PositionableName )
 end
 
 --- Destroys the POSITIONABLE.
+-- **Note:** If the POSITIONABLE belongs to a group, the user flag with the name of the group is set to 100 (legacy behaviour).
 -- @param #POSITIONABLE self
--- @param #boolean GenerateEvent (Optional) If true, generates a crash or dead event for the unit. If false, no event generated. If nil, a remove event is generated. 
--- @return #nil The DCS Unit is not existing or alive.
+-- @param #boolean GenerateEvent (Optional) If true, generates a crash (air) or dead (other) event for the object. If false, no event generated. If nil, a remove event is generated.
+-- @return #nil Always nil.
 -- @usage
 --
--- Air unit example: destroy the Helicopter and generate a S_EVENT_CRASH for each unit in the Helicopter group.
+-- -- Air unit example: destroy the Helicopter and generate a S_EVENT_CRASH.
 -- Helicopter = UNIT:FindByName( "Helicopter" )
 -- Helicopter:Destroy( true )
 --
 -- @usage
--- -- Ground unit example: destroy the Tanks and generate a S_EVENT_DEAD for each unit in the Tanks group.
--- Tanks = UNIT:FindByName( "Tanks" )
--- Tanks:Destroy( true )
+-- -- Ground unit example: destroy the Tank and generate a S_EVENT_DEAD.
+-- Tank = UNIT:FindByName( "Tank" )
+-- Tank:Destroy( true )
 --
 -- @usage
 -- -- Ship unit example: destroy the Ship silently.
@@ -51205,8 +51217,10 @@ function POSITIONABLE:Destroy( GenerateEvent )
 
   if DCSObject then
 
-    local UnitGroup = self:GetGroup()
-    local UnitGroupName = UnitGroup:GetName()
+    -- Not all positionables have a group (e.g. AIRBASE) and the group might already be gone.
+    -- Fix: self:GetGroup():GetName() crashed in both cases. Now the user flag is only set if there is a group.
+    local UnitGroup = self.GetGroup and self:GetGroup() or nil
+    local UnitGroupName = UnitGroup and UnitGroup:GetName() or nil
     self:F( { UnitGroupName = UnitGroupName } )
 
     if GenerateEvent and GenerateEvent == true then
@@ -51224,7 +51238,9 @@ function POSITIONABLE:Destroy( GenerateEvent )
       --self:ScheduleOnce(1,self.CreateEventRemoveUnit,self,timer.getTime(),DCSObject)
     end
 
-    USERFLAG:New( UnitGroupName ):Set( 100 )
+    if UnitGroupName then
+      USERFLAG:New( UnitGroupName ):Set( 100 )
+    end
     DCSObject:destroy()
   end
 
@@ -51246,9 +51262,12 @@ function POSITIONABLE:GetPosition()
   self:F2( self.PositionableName )
 
   local DCSPositionable = self:GetDCSObject()
-  
+
+  -- A DCS group has no position. Use the first alive unit.
+  -- Fix: GetFirstUnitAlive() is nil if no unit is alive, which crashed on :GetDCSObject(). Now checked.
   if self:IsInstanceOf("GROUP") then
-    DCSPositionable = self:GetFirstUnitAlive():GetDCSObject()
+    local FirstUnit = self:GetFirstUnitAlive()
+    DCSPositionable = FirstUnit and FirstUnit:GetDCSObject() or nil
   end
     
   if DCSPositionable then
@@ -51396,9 +51415,12 @@ function POSITIONABLE:GetVec2()
 
   if DCSPositionable then
 
-    local Vec3 = DCSPositionable:getPoint() -- DCS#Vec3
+    -- Fix: Used DCSPositionable:getPoint() without nil check. Now GetVec3() is used, which has a fallback to getPosition().p.
+    local Vec3 = self:GetVec3() -- DCS#Vec3
 
-    return { x = Vec3.x, y = Vec3.z }
+    if Vec3 then
+      return { x = Vec3.x, y = Vec3.z }
+    end
   end
 
   self:E( { "Cannot GetVec2", Positionable = self, Alive = self:IsAlive() } )
@@ -51415,14 +51437,16 @@ function POSITIONABLE:GetVector()
 
   if DCSPositionable then
 
-    local Vec3 = DCSPositionable:getPoint() -- DCS#Vec3
-    
-    local vector=VECTOR:NewFromVec(Vec3)
+    local Vec3 = self:GetVec3() -- DCS#Vec3
 
-    return vector
+    -- Fix: Used DCSPositionable:getPoint() without nil check. Now GetVec3() (with fallback) is used and checked.
+    if Vec3 then
+      local vector=VECTOR:NewFromVec(Vec3)
+      return vector
+    end
   end
 
-  self:E( { "Cannot GetVec2", Positionable = self, Alive = self:IsAlive() } )
+  self:E( { "Cannot GetVector", Positionable = self, Alive = self:IsAlive() } )
 
   return nil
 end
@@ -51445,7 +51469,7 @@ function POSITIONABLE:GetPointVec2()
     return PositionablePointVec2
   end
 
-  self:E( { "Cannot Coordinate", Positionable = self, Alive = self:IsAlive() } )
+  self:E( { "Cannot GetPointVec2", Positionable = self, Alive = self:IsAlive() } )
 
   return nil
 end
@@ -51463,21 +51487,12 @@ function POSITIONABLE:GetPointVec3()
     -- Get 3D vector.
     local PositionableVec3 = self:GetPositionVec3()
 
-    if false and self.pointvec3 then
-
-      -- Update vector.
-      self.pointvec3.x = PositionableVec3.x
-      self.pointvec3.y = PositionableVec3.y
-      self.pointvec3.z = PositionableVec3.z
-
-    else
-
+    -- Fix: Removed the dead branch "if false and self.pointvec3". Added nil check of the position.
+    if PositionableVec3 then
       -- Create a new COORDINATE object.
       self.pointvec3 = COORDINATE:NewFromVec3( PositionableVec3 )
-
+      return self.pointvec3
     end
-
-    return self.pointvec3
   end
 
   BASE:E( { "Cannot GetPointVec3", Positionable = self, Alive = self:IsAlive() } )
@@ -51583,7 +51598,7 @@ end
 -- @param #number x (Optional) Offset in the direction "the nose" of the unit is pointing in meters. Default 0 m.
 -- @param #number y (Optional) Offset "above" the unit in meters. Default 0 m.
 -- @param #number z(Optional)  Offset in the direction "the wing" of the unit is pointing in meters. z>0 starboard, z<0 port. Default 0 m.
--- @return Core.Point#COORDINATE The COORDINATE of the offset with respect to the orientation of the  POSITIONABLE.
+-- @return Core.Point#COORDINATE The COORDINATE of the offset with respect to the orientation of the  POSITIONABLE or #nil if the POSITIONABLE does not exist.
 function POSITIONABLE:GetOffsetCoordinate( x, y, z )
 
   -- Default if nil.
@@ -51592,9 +51607,16 @@ function POSITIONABLE:GetOffsetCoordinate( x, y, z )
   z = z or 0
 
   -- Vectors making up the coordinate system.
-  local X = self:GetOrientationX()
-  local Y = self:GetOrientationY()
-  local Z = self:GetOrientationZ()
+  local X, Y, Z = self:GetOrientation()
+
+  -- Vector from the origin of the map to the unit.
+  local u = self:GetVec3()
+
+  -- Fix: Orientation and position were used without check, which crashed for dead objects. Now nil is returned.
+  -- GetOrientation() calls GetPosition() once instead of three times.
+  if not (X and Y and Z and u) then
+    return nil
+  end
 
   -- Offset vector: x meters ahead, z meters starboard, y meters above.
   local A = { x = x, y = y, z = z }
@@ -51607,9 +51629,6 @@ function POSITIONABLE:GetOffsetCoordinate( x, y, z )
   -- Add up vectors in the unit coordinate system ==> this gives the offset vector relative the the origin of the map.
   local a = { x = x.x + y.x + z.x, y = x.y + y.y + z.y, z = x.z + y.z + z.z }
 
-  -- Vector from the origin of the map to the unit.
-  local u = self:GetVec3()
-
   -- Translate offset vector from map origin to the unit: v=u+a.
   local v = { x = a.x + u.x, y = a.y + u.y, z = a.z + u.z }
 
@@ -51620,26 +51639,34 @@ function POSITIONABLE:GetOffsetCoordinate( x, y, z )
 end
 
 --- Returns a COORDINATE object, which is transformed to be relative to the POSITIONABLE. Inverse of @{#POSITIONABLE.GetOffsetCoordinate}.
+-- The input is a point in **world** (map) coordinates. The result contains the components of this point in the local coordinate system of the POSITIONABLE,
+-- i.e. x = distance ahead ("the nose"), y = distance above, z = distance starboard (in meters).
 -- @param #POSITIONABLE self
--- @param #number x (Optional) Offset along the world x-axis in meters. Default 0 m.
--- @param #number y (Optional) Offset along the world y-axis in meters. Default 0 m.
--- @param #number z (Optional) Offset along the world z-axis in meters. Default 0 m.
--- @return Core.Point#COORDINATE The relative COORDINATE with respect to the orientation of the  POSITIONABLE.
+-- @param #number x (Optional) World x-coordinate (North) of the point in meters. Default 0 m.
+-- @param #number y (Optional) World y-coordinate (altitude) of the point in meters. Default 0 m.
+-- @param #number z (Optional) World z-coordinate (East) of the point in meters. Default 0 m.
+-- @return Core.Point#COORDINATE The relative COORDINATE with respect to the position and orientation of the POSITIONABLE or #nil if the POSITIONABLE does not exist.
+-- @usage
+--   -- Get position of a coordinate relative to the carrier: x ahead, y up, z starboard.
+--   local rel = carrier:GetRelativeCoordinate( coord.x, coord.y, coord.z )
 function POSITIONABLE:GetRelativeCoordinate( x, y, z )
 
   -- Default if nil.
   x = x or 0
   y = y or 0
   z = z or 0
-  
-  
+
+
   -- Vector from the origin of the map to self.
   local selfPos = self:GetVec3()
-  
+
   -- Vectors making up self's local coordinate system.
-  local X = self:GetOrientationX()
-  local Y = self:GetOrientationY()
-  local Z = self:GetOrientationZ()
+  local X, Y, Z = self:GetOrientation()
+
+  -- Fix: Orientation and position were used without check, which crashed for dead objects. Now nil is returned.
+  if not (X and Y and Z and selfPos) then
+    return nil
+  end
   
   -- Offset from self to self's position (still in the world coordinate system).
   local off = {
@@ -51845,8 +51872,9 @@ function POSITIONABLE:GetAltitude(FromGround)
     local point = DCSPositionable:getPoint() --DCS#Vec3
     altitude = point.y
     if FromGround then
-        local land = land.getHeight({ x = point.x, y = point.z }) or 0
-        altitude = altitude - land
+        -- Fix: The local variable was named "land" and shadowed the DCS table "land". Renamed for clarity (no functional change).
+        local landheight = land.getHeight({ x = point.x, y = point.z }) or 0
+        altitude = altitude - landheight
     end
     return altitude
   end
@@ -51880,6 +51908,9 @@ function POSITIONABLE:IsAboveRunway()
   return nil
 end
 
+--- Returns the "size" of the POSITIONABLE, i.e. the number of objects it consists of. Polymorphic, overridden in GROUP.
+-- @param #POSITIONABLE self
+-- @return #number 1 if the DCS object exists, 0 otherwise.
 function POSITIONABLE:GetSize()
 
   local DCSObject = self:GetDCSObject()
@@ -52084,25 +52115,31 @@ function POSITIONABLE:GetVelocityVector()
   return nil
 end
 
---- Get relative velocity with respect to another POSITIONABLE.
+--- Get relative velocity with respect to another POSITIONABLE, i.e. the norm of the difference of both velocity vectors.
 -- @param #POSITIONABLE self
 -- @param #POSITIONABLE Positionable Other POSITIONABLE.
--- @return #number Relative velocity in m/s.
+-- @return #number Relative velocity in m/s or #nil if one of the objects does not exist.
 function POSITIONABLE:GetRelativeVelocity( Positionable )
   self:F2( self.PositionableName )
 
   local v1 = self:GetVelocityVec3()
-  local v2 = Positionable:GetVelocityVec3()
+  local v2 = Positionable and Positionable:GetVelocityVec3()
 
-  local vtot = UTILS.VecAdd( v1, v2 )
+  if not (v1 and v2) then
+    return nil
+  end
 
-  return UTILS.VecNorm( vtot )
+  -- Fix: Used UTILS.VecAdd(v1, v2), i.e. the sum of both velocities. Relative velocity is the difference v1 - v2.
+  -- Also both vectors are now checked for nil.
+  local vrel = UTILS.VecSubstract( v1, v2 )
+
+  return UTILS.VecNorm( vrel )
 end
 
 
 --- Returns the POSITIONABLE height above sea level in meters.
 -- @param #POSITIONABLE self
--- @return DCS#Vec3 Height of the positionable in meters (or nil, if the object does not exist).
+-- @return #number Height of the positionable in meters (or nil, if the object does not exist).
 function POSITIONABLE:GetHeight() --R2.1
   self:F2( self.PositionableName )
 
@@ -52187,12 +52224,15 @@ function POSITIONABLE:GetAirspeedTrue()
     -- Velocity vector.
     local vvec3=self:GetVelocityVec3()
 
-    --GS=TAS+WIND ==> TAS=GS-WIND
-    local tasvec3=UTILS.VecSubstract(vvec3, wvec3)
+    -- Fix: Velocity or wind vector could be nil, which crashed VecSubstract. Now TAS stays 0 in that case.
+    if vvec3 and wvec3 then
+      --GS=TAS+WIND ==> TAS=GS-WIND
+      local tasvec3=UTILS.VecSubstract(vvec3, wvec3)
 
-    -- True airspeed in m/s
-    tas=UTILS.VecNorm(tasvec3)
-  
+      -- True airspeed in m/s
+      tas=UTILS.VecNorm(tasvec3)
+    end
+
   end
 
   return tas
@@ -52210,7 +52250,12 @@ function POSITIONABLE:GetAirspeedIndicated(oatcorr)
   
   -- Get altitude.
   local altitude=self:GetAltitude()
-  
+
+  -- Fix: altitude is nil for dead objects, which crashed UTILS.TasToIas (MetersToFeet(nil)). Now 0 is returned.
+  if not altitude then
+    return 0
+  end
+
   -- Convert TAS to IAS.
   local ias=UTILS.TasToIas(tas, altitude, oatcorr)
 
@@ -52228,9 +52273,12 @@ function POSITIONABLE:GetGroundSpeed()
   
   if vel then
     
+    -- Project out the vertical component. Note DCS: x=North, z=East, y=up.
+    -- Fix: vec2 was built but UTILS.Vec2Norm(vel) was called with the Vec3. Vec2Norm uses x and y, i.e. North and *vertical*
+    -- instead of North and East (e.g. a ship heading East had ~0 ground speed). Now the horizontal vec2 is used.
     local vec2={x=vel.x, y=vel.z}
-    
-    gs=UTILS.Vec2Norm(vel)
+
+    gs=UTILS.Vec2Norm(vec2)
   
   end
 
@@ -52270,7 +52318,13 @@ function POSITIONABLE:GetAoA()
       AxialVel.z = UTILS.VecDot( unitpos.z, unitvel )
 
       -- AoA is angle between unitpos.x and the x and y velocities.
-      local AoA = math.acos( UTILS.VecDot( { x = 1, y = 0, z = 0 }, { x = AxialVel.x, y = AxialVel.y, z = 0 } ) / UTILS.VecNorm( { x = AxialVel.x, y = AxialVel.y, z = 0 } ) )
+      -- Fix: Division by a zero norm (velocity purely sideways) gave NaN, and rounding could push the acos argument
+      -- slightly beyond [-1,1] (NaN). Now 0 is returned for a zero norm and the argument is clamped.
+      local norm = UTILS.VecNorm( { x = AxialVel.x, y = AxialVel.y, z = 0 } )
+      if norm == 0 then
+        return 0
+      end
+      local AoA = math.acos( math.max( -1, math.min( 1, AxialVel.x / norm ) ) )
 
       -- Set correct direction:
       if AxialVel.y > 0 then
@@ -52332,9 +52386,9 @@ function POSITIONABLE:GetPitch()
   return nil
 end
 
---- Returns the roll angle of a unit.
+--- Returns the roll angle of a unit. Right roll is positive.
 -- @param #POSITIONABLE self
--- @return #number Pitch angle in degrees.
+-- @return #number Roll angle in degrees.
 -- @return #nil The POSITIONABLE is not existing or alive.
 function POSITIONABLE:GetRoll()
 
@@ -52349,8 +52403,16 @@ function POSITIONABLE:GetRoll()
     -- Now, get dot product of of this cross product with unitpos.z
     local dp = UTILS.VecDot( cp, unitpos.z )
 
-    -- Now get the magnitude of the roll (magnitude of the angle between two vectors is acos(vec1.vec2/|vec1||vec2|)
-    local Roll = math.acos( dp / (UTILS.VecNorm( cp ) * UTILS.VecNorm( unitpos.z )) )
+    -- Norms. If the nose points straight up or down, the cross product vanishes and the roll is undefined.
+    -- Fix: This case divided by zero (NaN). Now 0 is returned. The acos argument is clamped against rounding errors.
+    local norm = UTILS.VecNorm( cp ) * UTILS.VecNorm( unitpos.z )
+    if norm == 0 then
+      return 0
+    end
+
+    -- Now get the magnitude of the roll (magnitude of the angle between two vectors is acos(vec1.vec2/|vec1||vec2|).
+    -- Clamp to [-1,1] to avoid NaN due to rounding errors.
+    local Roll = math.acos( math.max( -1, math.min( 1, dp / norm ) ) )
 
     -- Now, have to get sign of roll. By convention, making right roll positive
     -- To get sign of roll, use the y component of unitpos.z. For right roll, y component is negative.
@@ -52390,13 +52452,21 @@ function POSITIONABLE:GetYaw()
 
       -- Yaw is the angle between unitpos.x and the x and z velocities
       -- define right yaw as positive
-      local Yaw = math.acos( UTILS.VecDot( { x = 1, y = 0, z = 0 }, { x = AxialVel.x, y = 0, z = AxialVel.z } ) / UTILS.VecNorm( { x = AxialVel.x, y = 0, z = AxialVel.z } ) )
+      -- Fix: Same zero norm / acos clamp issue as in GetAoA().
+      local norm = UTILS.VecNorm( { x = AxialVel.x, y = 0, z = AxialVel.z } )
+      if norm == 0 then
+        return 0
+      end
+      local Yaw = math.acos( math.max( -1, math.min( 1, AxialVel.x / norm ) ) )
 
       -- now set correct direction:
       if AxialVel.z > 0 then
         Yaw = -Yaw
       end
-      return Yaw
+
+      -- Return yaw in degrees.
+      -- Fix: Yaw was returned in radians, although documented (and expected e.g. by AIRBOSS) in degrees.
+      return math.deg( Yaw )
     end
 
   end
@@ -52578,6 +52648,7 @@ end
 -- @param #string Name (optional) The Name of the sender. If not provided, the Name is the type of the Positionable.
 function POSITIONABLE:MessageToUnit( Message, Duration, MessageUnit, Name )
   self:F2( { Message, Duration } )
+  -- Fix: A second, identical definition of this method further below was removed.
 
   local DCSObject = self:GetDCSObject()
   if DCSObject then
@@ -52620,33 +52691,6 @@ function POSITIONABLE:MessageToGroup( Message, Duration, MessageGroup, Name )
       } )
     end
   end
-
-  return nil
-end
-
---- Send a message to a @{Wrapper.Unit}.
--- The message will appear in the message area. The message will begin with the callsign of the group and the type of the first unit sending the message.
--- @param #POSITIONABLE self
--- @param #string Message The message text
--- @param DCS#Duration Duration The duration of the message.
--- @param Wrapper.Unit#UNIT MessageUnit The UNIT object receiving the message.
--- @param #string Name (optional) The Name of the sender. If not provided, the Name is the type of the Positionable.
-function POSITIONABLE:MessageToUnit( Message, Duration, MessageUnit, Name )
-  self:F2( { Message, Duration } )
-
-  local DCSObject = self:GetDCSObject()
-  if DCSObject then
-    if DCSObject:isExist() then
-      if MessageUnit:IsAlive() then
-        self:GetMessage( Message, Duration, Name ):ToUnit( MessageUnit )
-      else
-        BASE:E( { "Message not sent to Unit; Unit is not alive...", Message = Message, MessageUnit = MessageUnit } )
-      end
-    else
-      BASE:E( { "Message not sent to Unit; Positionable is not alive ...", Message = Message, Positionable = self, MessageUnit = MessageUnit } )
-    end
-  end
-
 
   return nil
 end
@@ -52702,30 +52746,7 @@ end
 -- @param #string Name (optional) The Name of the sender. If not provided, the Name is the type of the Positionable.
 function POSITIONABLE:MessageToSetUnit( Message, Duration, MessageSetUnit, Name )
   self:F2( { Message, Duration } )
-
-  local DCSObject = self:GetDCSObject()
-  if DCSObject then
-    if DCSObject:isExist() then
-      MessageSetUnit:ForEachUnit(
-        function( MessageGroup )
-          self:GetMessage( Message, Duration, Name ):ToUnit( MessageGroup )
-        end
-      )
-    end
-  end
-
-  return nil
-end
-
---- Send a message to a @{Core.Set#SET_UNIT}.
--- The message will appear in the message area. The message will begin with the callsign of the group and the type of the first unit sending the message.
--- @param #POSITIONABLE self
--- @param #string Message The message text
--- @param DCS#Duration Duration The duration of the message.
--- @param Core.Set#SET_UNIT MessageSetUnit The SET_UNIT collection receiving the message.
--- @param #string Name (optional) The Name of the sender. If not provided, the Name is the type of the Positionable.
-function POSITIONABLE:MessageToSetUnit( Message, Duration, MessageSetUnit, Name )
-  self:F2( { Message, Duration } )
+  -- Fix: A second, identical definition of this method further below was removed.
 
   local DCSObject = self:GetDCSObject()
   if DCSObject then
@@ -52949,8 +52970,12 @@ do -- Cargo
   -- @return #number Descent number of soldiers that fit into the unit. Returns `#nil` for ground and ship units. 
   function POSITIONABLE:GetTroopCapacity()
     local DCSunit=self:GetDCSObject() --DCS#Unit
-    local capacity=DCSunit:getDescentCapacity()
-    return capacity
+    -- Fix: Crashed if the object does not exist or has no getDescentCapacity (e.g. a DCS group). Now nil is returned.
+    if DCSunit and DCSunit.getDescentCapacity then
+      local capacity=DCSunit:getDescentCapacity()
+      return capacity
+    end
+    return nil
   end
 
   --- Get Cargo Bay Free Weight in kg.
@@ -52967,7 +52992,8 @@ do -- Cargo
     for CargoName, Cargo in pairs( self.__.Cargo ) do
       CargoWeight = CargoWeight + Cargo:GetWeight()
     end
-    return self.__.CargoBayWeightLimit - CargoWeight
+    -- Fix: The limit can still be nil (no descriptor), which crashed the subtraction. Now 0 is assumed.
+    return ( self.__.CargoBayWeightLimit or 0 ) - CargoWeight
   end
   
   ---
@@ -53079,6 +53105,12 @@ do -- Cargo
       -- Descriptors that contain the type name and for aircraft also weights.
       local Desc = self:GetDesc()
       self:F({Desc=Desc})
+
+      -- Fix: Desc.typeName crashed if the object is not alive (no descriptor). Now an error is logged.
+      if not Desc then
+        self:E(string.format("ERROR: Cannot set cargo bay weight limit for %s - no descriptor (object not alive?)", tostring(self:GetName())))
+        return
+      end
       
       -- Unit type name.
       local TypeName=Desc.typeName or "Unknown Type"
@@ -53143,7 +53175,7 @@ do -- Cargo
   
   --- Get Cargo Bay Weight Limit in kg.
   -- @param #POSITIONABLE self
-  -- @return #number Max cargo weight in kg. 
+  -- @return #number Max cargo weight in kg or #nil if it could not be determined.
   function POSITIONABLE:GetCargoBayWeightLimit()
   
     if self.__.CargoBayWeightLimit==nil then
@@ -53160,55 +53192,59 @@ end --- Cargo
 -- @param Utilities.Utils#FLARECOLOR FlareColor
 function POSITIONABLE:Flare( FlareColor )
   self:F2()
-  trigger.action.signalFlare( self:GetVec3(), FlareColor, 0 )
+  -- Fix: signalFlare(nil) raised a DCS error for dead objects. Now checked. The colour variants below delegate to this method.
+  local Vec3 = self:GetVec3()
+  if Vec3 then
+    trigger.action.signalFlare( Vec3, FlareColor, 0 )
+  end
 end
 
 --- Signal a white flare at the position of the POSITIONABLE.
 -- @param #POSITIONABLE self
 function POSITIONABLE:FlareWhite()
-  self:F2()
-  trigger.action.signalFlare( self:GetVec3(), trigger.flareColor.White, 0 )
+  self:Flare( trigger.flareColor.White )
 end
 
 --- Signal a yellow flare at the position of the POSITIONABLE.
 -- @param #POSITIONABLE self
 function POSITIONABLE:FlareYellow()
-  self:F2()
-  trigger.action.signalFlare( self:GetVec3(), trigger.flareColor.Yellow, 0 )
+  self:Flare( trigger.flareColor.Yellow )
 end
 
 --- Signal a green flare at the position of the POSITIONABLE.
 -- @param #POSITIONABLE self
 function POSITIONABLE:FlareGreen()
-  self:F2()
-  trigger.action.signalFlare( self:GetVec3(), trigger.flareColor.Green, 0 )
+  self:Flare( trigger.flareColor.Green )
 end
 
 --- Signal a red flare at the position of the POSITIONABLE.
 -- @param #POSITIONABLE self
 function POSITIONABLE:FlareRed()
-  self:F2()
-  local Vec3 = self:GetVec3()
-  if Vec3 then
-    trigger.action.signalFlare( Vec3, trigger.flareColor.Red, 0 )
-  end
+  self:Flare( trigger.flareColor.Red )
 end
 
 --- Smoke the POSITIONABLE.
 -- @param #POSITIONABLE self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
--- @param #number Range The range in meters to randomize the smoking around the POSITIONABLE.
--- @param #number AddHeight The height in meters to add to the altitude of the POSITIONABLE.
+-- @param #number Range (Optional) The range in meters to randomize the smoking around the POSITIONABLE.
+-- @param #number AddHeight (Optional) The height in meters to add to the altitude of the POSITIONABLE. Default 0.
 function POSITIONABLE:Smoke( SmokeColor, Range, AddHeight )
   self:F2()
+
+  -- Fix: "Vec3.y = Vec3.y + AddHeight or 0" is evaluated as "(Vec3.y + AddHeight) or 0", so it crashed if AddHeight was nil
+  -- (e.g. ESCORT: Unit:Smoke(Color)). Also without Range the modified Vec3 was not used (AddHeight ignored).
+  -- Now: get position (random or current), add AddHeight (default 0) to a copy and smoke there. The colour variants below delegate to this method.
+  local Vec3 = nil
   if Range then
-    local Vec3 = self:GetRandomVec3( Range )
-    Vec3.y = Vec3.y + AddHeight or 0
-    trigger.action.smoke( Vec3, SmokeColor )
+    Vec3 = self:GetRandomVec3( Range )
   else
-    local Vec3 = self:GetVec3()
-    Vec3.y = Vec3.y + AddHeight or 0
-    trigger.action.smoke( self:GetVec3(), SmokeColor )
+    Vec3 = self:GetVec3()
+  end
+
+  if Vec3 then
+    -- Copy as GetVec3 might return a cached table.
+    local SmokeVec3 = { x = Vec3.x, y = Vec3.y + (AddHeight or 0), z = Vec3.z }
+    trigger.action.smoke( SmokeVec3, SmokeColor )
   end
 
 end
@@ -53216,36 +53252,31 @@ end
 --- Smoke the POSITIONABLE Green.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeGreen()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.Green )
+  self:Smoke( trigger.smokeColor.Green )
 end
 
 --- Smoke the POSITIONABLE Red.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeRed()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.Red )
+  self:Smoke( trigger.smokeColor.Red )
 end
 
 --- Smoke the POSITIONABLE White.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeWhite()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.White )
+  self:Smoke( trigger.smokeColor.White )
 end
 
 --- Smoke the POSITIONABLE Orange.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeOrange()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.Orange )
+  self:Smoke( trigger.smokeColor.Orange )
 end
 
 --- Smoke the POSITIONABLE Blue.
 -- @param #POSITIONABLE self
 function POSITIONABLE:SmokeBlue()
-  self:F2()
-  trigger.action.smoke( self:GetVec3(), trigger.smokeColor.Blue )
+  self:Smoke( trigger.smokeColor.Blue )
 end
 
 --- Returns true if the unit is within a @{Core.Zone}.
@@ -59804,8 +59835,11 @@ end
 --- Find the GROUP wrapper class instance using the DCS Group.
 -- @param #GROUP self
 -- @param DCS#Group DCSGroup The DCS Group.
--- @return #GROUP The GROUP.
+-- @return #GROUP The GROUP or #nil if not found.
 function GROUP:Find( DCSGroup )
+
+  -- Fix: DCSGroup:getName() crashed when called with nil. Now nil is returned.
+  if not DCSGroup then return nil end
 
   local GroupName = DCSGroup:getName() -- Wrapper.Group#GROUP
   local GroupFound = _DATABASE:FindGroup( GroupName )
@@ -60108,9 +60142,11 @@ function GROUP:GetCountry()
 
   local DCSGroup = self:GetDCSObject()
   if DCSGroup then
-    local GroupCountry = DCSGroup:getUnit(1):getCountry()
-    --self:T3( GroupCountry )
-    return GroupCountry
+    -- Fix: getUnit(1) can be nil (e.g. first unit dead), which crashed on :getCountry(). Now checked.
+    local DCSUnit = DCSGroup:getUnit(1)
+    if DCSUnit then
+      return DCSUnit:getCountry()
+    end
   end
 
   return nil
@@ -60263,9 +60299,10 @@ function GROUP:GetPlayerUnits()
   if DCSGroup then
     local DCSUnits = DCSGroup:getUnits()
     local Units = {}
-    for Index, UnitData in pairs( DCSUnits ) do
+    -- Fix: UNIT:Find() can return nil if the unit is not (yet) in the database. Now checked before use.
+    for Index, UnitData in pairs( DCSUnits or {} ) do
       local PlayerUnit = UNIT:Find( UnitData )
-      if PlayerUnit:GetPlayerName() then
+      if PlayerUnit and PlayerUnit:GetPlayerName() then
         Units[#Units+1] = PlayerUnit
       end
     end
@@ -60297,7 +60334,6 @@ end
 function GROUP:GetUnit( UnitNumber, DCSGroup, DCSUnits )
   DCSGroup = DCSGroup or self:GetDCSObject()
   if DCSGroup then
-    local UnitFound = nil
     -- 2.7.1 dead event bug, return the first alive unit instead
     -- Maybe fixed with 2.8?
     local units = DCSUnits or DCSGroup:getUnits() or {}
@@ -60444,14 +60480,19 @@ function GROUP:GetVelocityVec3()
 
     local VelocityVec3 = { x = 0, y = 0, z = 0 }
 
-    for _, DCSUnit in pairs( GroupUnits ) do
+    for _, DCSUnit in pairs( GroupUnits or {} ) do
         if DCSUnit:isExist() and DCSUnit:isActive() then
           local UnitVelocityVec3 = DCSUnit:getVelocity()
           VelocityVec3.x = VelocityVec3.x + UnitVelocityVec3.x
           VelocityVec3.y = VelocityVec3.y + UnitVelocityVec3.y
           VelocityVec3.z = VelocityVec3.z + UnitVelocityVec3.z
-            GroupCount = GroupCount + 1
+          GroupCount = GroupCount + 1
         end
+    end
+
+    -- Fix: Without any active unit (e.g. late activated group) the division below gave NaN. Now a zero vector is returned.
+    if GroupCount == 0 then
+      return VelocityVec3
     end
 
     VelocityVec3.x = VelocityVec3.x / GroupCount
@@ -60485,23 +60526,30 @@ function GROUP:GetHeight( FromGround )
   local DCSGroup = self:GetDCSObject()
 
   if DCSGroup then
-    local GroupUnits = DCSGroup:getUnits()
-    local GroupCount = #GroupUnits
+    -- Fix: Previously divided by #GroupUnits (NaN for 0 units) and crashed if getPosition() returned nil.
+    -- Now only units with a valid position are summed up and counted, and nil is returned if there is none.
+    local GroupUnits = DCSGroup:getUnits() or {}
+    local GroupCount = 0
 
     local GroupHeight = 0
 
     for _, DCSUnit in pairs( GroupUnits ) do
       local GroupPosition = DCSUnit:getPosition()
 
-      if FromGround == true then
-        local LandHeight =  land.getHeight( { x = GroupPosition.p.x, y = GroupPosition.p.z } )
-        GroupHeight = GroupHeight + ( GroupPosition.p.y - LandHeight )
-      else
-        GroupHeight = GroupHeight + GroupPosition.p.y
+      if GroupPosition and GroupPosition.p then
+        if FromGround == true then
+          local LandHeight =  land.getHeight( { x = GroupPosition.p.x, y = GroupPosition.p.z } )
+          GroupHeight = GroupHeight + ( GroupPosition.p.y - LandHeight )
+        else
+          GroupHeight = GroupHeight + GroupPosition.p.y
+        end
+        GroupCount = GroupCount + 1
       end
     end
 
-    return GroupHeight / GroupCount
+    if GroupCount > 0 then
+      return GroupHeight / GroupCount
+    end
   end
 
   return nil
@@ -60548,28 +60596,38 @@ end
 
 --- Activates a late activated GROUP.
 -- @param #GROUP self
--- @param #number delay Delay in seconds, before the group is activated.
+-- @param #number delay (Optional) Delay in seconds, before the group is activated.
 -- @return #GROUP self
 function GROUP:Activate(delay)
   --self:F2( { self.GroupName } )
   if delay and delay>0 then
     self:ScheduleOnce(delay, GROUP.Activate, self)
   else
-    trigger.action.activateGroup( self:GetDCSObject() )
+    -- Fix: activateGroup(nil) raised a DCS script error if the group does not exist. Now checked and logged.
+    local DCSGroup = self:GetDCSObject()
+    if DCSGroup then
+      trigger.action.activateGroup( DCSGroup )
+    else
+      self:E(string.format("ERROR: Cannot activate group %s - DCS group does not exist!", tostring(self.GroupName)))
+    end
   end
   return self
 end
 
 --- Deactivates an activated GROUP.
 -- @param #GROUP self
--- @param #number delay Delay in seconds, before the group is activated.
+-- @param #number delay (Optional) Delay in seconds, before the group is deactivated.
 -- @return #GROUP self
 function GROUP:Deactivate(delay)
   --self:F2( { self.GroupName } )
   if delay and delay>0 then
     self:ScheduleOnce(delay, GROUP.Deactivate, self)
   else
-    trigger.action.deactivateGroup( self:GetDCSObject() )
+    -- Fix: deactivateGroup(nil) raised a DCS script error if the group does not exist. Now checked.
+    local DCSGroup = self:GetDCSObject()
+    if DCSGroup then
+      trigger.action.deactivateGroup( DCSGroup )
+    end
   end
   return self
 end
@@ -60821,8 +60879,9 @@ function GROUP:GetCoordinate()
     local DCSUnits = DCSGroup:getUnits() or {}
     for _,_unit in pairs(DCSUnits) do
       if Object.isExist(_unit) then
+        -- Fix: Called the non-existing method _unit:GetPoint() (DCS uses getPoint) and crashed if position was nil.
         local position = _unit:getPosition()
-        local point = position.p ~= nil and position.p or _unit:GetPoint()
+        local point = (position and position.p) or _unit:getPoint()
         if point then
           --self:I(point)
           local coord = COORDINATE:NewFromVec3(point)
@@ -60838,7 +60897,8 @@ function GROUP:GetCoordinate()
   end
     
   BASE:E( { "Cannot GetCoordinate", Group = self, Alive = self:IsAlive() } )
-  
+
+  return nil
 end
 
 
@@ -60864,29 +60924,42 @@ function GROUP:GetRandomVec3(Radius)
   return nil
 end
 
---- Returns the mean heading of every UNIT in the GROUP in degrees
+--- Returns the mean heading of every alive UNIT in the GROUP in degrees.
+-- The mean is calculated as circular mean, i.e. the mean of 350° and 10° is 0° (and not 180°).
 -- @param #GROUP self
 -- @param DCS#Group DCSGroup (Optional) Native group resolved for this wrapper during the current synchronous operation.
 -- @param #table Units (Optional) Current Wrapper.Unit#UNIT objects from this group, not native DCS units.
--- @return #number Mean heading of the GROUP in degrees or #nil The first UNIT is not existing or alive.
+-- @return #number Mean heading of the GROUP in degrees [0,360) rounded down to an integer, or #nil if no unit is alive.
 function GROUP:GetHeading( DCSGroup, Units )
   --self:F2(self.GroupName)
 
-  --self:F2(self.GroupName)
-
+  -- Fix: Previously the arithmetic mean was used, so 350° and 10° gave 180° instead of 0°.
+  -- Also 0 alive units gave NaN and a unit returning a nil heading crashed.
+  -- Now: circular mean, i.e. sum up the unit vectors (sin/cos) of all headings and take atan2 of the sums.
   local GroupSize = self:GetSize(DCSGroup)
-  local HeadingAccumulator = 0
+  local SumSin = 0
+  local SumCos = 0
   local n=0
   local Units = Units or self:GetUnits(DCSGroup)
 
-  if GroupSize then
+  if GroupSize and Units then
     for _,unit in pairs(Units) do
       if unit and unit:IsAlive() then
-        HeadingAccumulator = HeadingAccumulator + unit:GetHeading()
-        n=n+1
+        local heading = unit:GetHeading()
+        if heading then
+          SumSin = SumSin + math.sin(math.rad(heading))
+          SumCos = SumCos + math.cos(math.rad(heading))
+          n=n+1
+        end
       end
     end
-    return math.floor(HeadingAccumulator / n)
+    if n > 0 then
+      local mean = math.deg(math.atan2(SumSin, SumCos))
+      if mean < 0 then
+        mean = mean + 360
+      end
+      return math.floor(mean) % 360
+    end
   end
 
   BASE:E( { "Cannot GetHeading", Group = self, Alive = self:IsAlive() } )
@@ -60898,8 +60971,8 @@ end
 --- Return the fuel state and unit reference for the unit with the least
 -- amount of fuel in the group.
 -- @param #GROUP self
--- @return #number The fuel state of the unit with the least amount of fuel.
--- @return Wrapper.Unit#UNIT reference to #Unit object for further processing.
+-- @return #number The relative fuel state of the unit with the least amount of fuel. 0 if the group does not exist or no unit is alive.
+-- @return Wrapper.Unit#UNIT reference to #Unit object for further processing or #nil.
 function GROUP:GetFuelMin()
   --self:F3(self.ControllableName)
 
@@ -60908,21 +60981,22 @@ function GROUP:GetFuelMin()
     return 0
   end
 
-  local min  = 65535  -- some sufficiently large number to init with
+  -- Fix: Started with min=65535, which was returned if no unit was alive (e.g. AIRBOSS showed fuel*100 = 6553500%).
+  -- A nil fuel value also crashed the comparison. Now min starts as nil, nil fuel values are skipped and 0 is returned if nothing was found.
+  local min  = nil
   local unit = nil
-  local tmp  = nil
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     if UnitData and UnitData:IsAlive() then
-      tmp = UnitData:GetFuel()
-      if tmp < min then
+      local tmp = UnitData:GetFuel()
+      if tmp and (min == nil or tmp < min) then
         min = tmp
         unit = UnitData
       end
     end
   end
 
-  return min, unit
+  return min or 0, unit
 end
 
 --- Returns relative amount of fuel (from 0.0 to 1.0) the group has in its
@@ -60937,15 +61011,20 @@ function GROUP:GetFuelAvg()
   local DCSControllable = self:GetDCSObject()
 
   if DCSControllable then
-    local GroupSize = self:GetSize()
+    -- Fix: Divided by GetSize(), which could be 0 (NaN). Now the units summed up are counted and 0 is returned if there are none.
     local TotalFuel = 0
-    for UnitID, UnitData in pairs( self:GetUnits() ) do
+    local n = 0
+    for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
       local Unit = UnitData -- Wrapper.Unit#UNIT
       local UnitFuel = Unit:GetFuel() or 0
       --self:F( { Fuel = UnitFuel } )
       TotalFuel = TotalFuel + UnitFuel
+      n = n + 1
     end
-    local GroupFuel = TotalFuel / GroupSize
+    if n == 0 then
+      return 0
+    end
+    local GroupFuel = TotalFuel / n
     return GroupFuel
   end
 
@@ -61049,10 +61128,12 @@ function GROUP:IsCompletelyInZone( Zone )
 
   if not self:IsAlive() then return false end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  -- Fix: Unit:GetVec3() can be nil (unit just died), which crashed Zone:IsVec3InZone(). Units without position are now skipped.
+  -- The same applies to IsPartlyInZone, IsNotInZone, IsAnyInZone and CountInZone below.
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
-    else
+    local vec3 = Unit:GetVec3()
+    if vec3 and not Zone:IsVec3InZone( vec3 ) then
       return false
     end
   end
@@ -61072,12 +61153,15 @@ function GROUP:IsPartlyInZone( Zone )
 
   if not self:IsAlive() then return false end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
-      IsOneUnitInZone = true
-    else
-      IsOneUnitOutsideZone = true
+    local vec3 = Unit:GetVec3()
+    if vec3 then
+      if Zone:IsVec3InZone( vec3 ) then
+        IsOneUnitInZone = true
+      else
+        IsOneUnitOutsideZone = true
+      end
     end
   end
 
@@ -61105,9 +61189,10 @@ function GROUP:IsNotInZone( Zone )
 
   if not self:IsAlive() then return true end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
+    local vec3 = Unit:GetVec3()
+    if vec3 and Zone:IsVec3InZone( vec3 ) then
       return false
     end
   end
@@ -61123,9 +61208,10 @@ function GROUP:IsAnyInZone( Zone )
 
   if not self:IsAlive() then return false end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
+    local vec3 = Unit:GetVec3()
+    if vec3 and Zone:IsVec3InZone( vec3 ) then
       return true
     end
   end
@@ -61142,9 +61228,10 @@ function GROUP:CountInZone( Zone )
 
   if not self:IsAlive() then return Count end
 
-  for UnitID, UnitData in pairs( self:GetUnits() ) do
+  for UnitID, UnitData in pairs( self:GetUnits() or {} ) do
     local Unit = UnitData -- Wrapper.Unit#UNIT
-    if Zone:IsVec3InZone( Unit:GetVec3() ) then
+    local vec3 = Unit:GetVec3()
+    if vec3 and Zone:IsVec3InZone( vec3 ) then
       Count = Count + 1
     end
   end
@@ -61310,7 +61397,7 @@ end
 --- Returns the current maximum velocity of the group.
 -- Each unit within the group gets evaluated, and the maximum velocity (= the unit which is going the fastest) is returned.
 -- @param #GROUP self
--- @return #number Maximum velocity found.
+-- @return #number Maximum velocity found in m/s.
 function GROUP:GetMaxVelocity()
   --self:F2()
 
@@ -61319,11 +61406,12 @@ function GROUP:GetMaxVelocity()
   if DCSGroup then
     local GroupVelocityMax = 0
 
-    for Index, UnitData in pairs( DCSGroup:getUnits() ) do
+    for Index, UnitData in pairs( DCSGroup:getUnits() or {} ) do
 
         if UnitData:isExist() and UnitData:isActive() then
           local UnitVelocityVec3 = UnitData:getVelocity()
-          local UnitVelocity = math.abs( UnitVelocityVec3.x ) + math.abs( UnitVelocityVec3.y ) + math.abs( UnitVelocityVec3.z )
+          -- Fix: Used |x|+|y|+|z| (up to ~70% too high for diagonal movement). Now the euclidean norm is used.
+          local UnitVelocity = UTILS.VecNorm( UnitVelocityVec3 )
 
           if UnitVelocity > GroupVelocityMax then
             GroupVelocityMax = UnitVelocity
@@ -61340,22 +61428,24 @@ end
 --- Returns the current minimum height of the group.
 -- Each unit within the group gets evaluated, and the minimum height (= the unit which is the lowest elevated) is returned.
 -- @param #GROUP self
--- @return #number Minimum height found.
+-- @return #number Minimum height (ASL) found in meters or #nil if the group does not exist or has no units.
 function GROUP:GetMinHeight()
   --self:F2()
 
   local DCSGroup = self:GetDCSObject()
 
   if DCSGroup then
-    local GroupHeightMin = 999999999
+    -- Fix: Compared the whole getPoint() Vec3 table with a number, which always crashed. Now getPoint().y is used.
+    -- Start value is nil (instead of a magic number), so nil is returned if no unit has a position.
+    local GroupHeightMin = nil
 
-    for Index, UnitData in pairs( DCSGroup:getUnits() ) do
+    for Index, UnitData in pairs( DCSGroup:getUnits() or {} ) do
       local UnitData = UnitData -- DCS#Unit
 
-      local UnitHeight = UnitData:getPoint()
+      local UnitPoint = UnitData:getPoint()
 
-      if UnitHeight < GroupHeightMin then
-        GroupHeightMin = UnitHeight
+      if UnitPoint and (GroupHeightMin == nil or UnitPoint.y < GroupHeightMin) then
+        GroupHeightMin = UnitPoint.y
       end
     end
 
@@ -61368,22 +61458,24 @@ end
 --- Returns the current maximum height of the group, i.e. the highest unit height of that group.
 -- Each unit within the group gets evaluated, and the maximum height (= the unit which is the highest elevated) is returned.
 -- @param #GROUP self
--- @return #number Maximum height found.
+-- @return #number Maximum height (ASL) found in meters or #nil if the group does not exist or has no units.
 function GROUP:GetMaxHeight()
   --self:F2()
 
   local DCSGroup = self:GetDCSObject()
 
   if DCSGroup then
-    local GroupHeightMax = -999999999
+    -- Fix: Used getPoint().p.y, but getPoint() returns a Vec3 without .p, so it always crashed. Now getPoint().y is used.
+    -- Start value is nil (instead of a magic number), so nil is returned if no unit has a position.
+    local GroupHeightMax = nil
 
-    for Index, UnitData in pairs( DCSGroup:getUnits() ) do
+    for Index, UnitData in pairs( DCSGroup:getUnits() or {} ) do
       local UnitData = UnitData -- DCS#Unit
 
-      local UnitHeight = UnitData:getPoint().p.y -- Height -- found by @Heavydrinker
+      local UnitPoint = UnitData:getPoint()
 
-      if UnitHeight > GroupHeightMax then
-        GroupHeightMax = UnitHeight
+      if UnitPoint and (GroupHeightMax == nil or UnitPoint.y > GroupHeightMax) then
+        GroupHeightMax = UnitPoint.y
       end
     end
 
@@ -61450,7 +61542,7 @@ end
 
 --- Set the heading for the units in degrees within the respawned group.
 -- @param #GROUP self
--- @param #number Heading The heading in meters.
+-- @param #number Heading The heading in degrees.
 -- @return #GROUP self
 function GROUP:InitHeading( Heading )
   self.InitRespawnHeading = Heading
@@ -61469,8 +61561,9 @@ end
 
 
 --- Set the respawn @{Core.Zone} for the respawned group.
+-- **Note:** This setting is kept for all subsequent respawns of this GROUP object (also set by @{#GROUP.Teleport}).
 -- @param #GROUP self
--- @param Core.Zone#ZONE Zone The zone in meters.
+-- @param Core.Zone#ZONE Zone The zone (or a @{Core.Point#COORDINATE}) where the group is respawned.
 -- @return #GROUP self
 function GROUP:InitZone( Zone )
   self.InitRespawnZone = Zone
@@ -61497,9 +61590,10 @@ end
 --- Randomize the positions of the units of the respawned group in a circle band.
 -- When a Respawn happens, the units of the group will be positioned at random places within the Outer and Inner radius.
 -- Thus, a band is created around the respawn location where the units will be placed at random positions.
+-- **Note:** This is only applied if a respawn zone is set via @{#GROUP.InitZone}.
 -- @param #GROUP self
--- @param #boolean OuterRadius Outer band in meters from the center.
--- @param #boolean InnerRadius Inner band in meters from the center.
+-- @param #number OuterRadius Outer band in meters from the center.
+-- @param #number InnerRadius Inner band in meters from the center.
 -- @return #GROUP self
 function GROUP:InitRandomizePositionRadius( OuterRadius, InnerRadius )
 
@@ -61589,12 +61683,23 @@ end
 --
 -- @param Wrapper.Group#GROUP self
 -- @param #table Template (optional) The template of the Group retrieved with GROUP:GetTemplate(). If the template is not provided, the template will be retrieved of the group itself.
--- @param #boolean Reset Reset positions if TRUE.
+-- @param #boolean Reset (Optional) Controls the unit positions if the group is alive:
+--
+--   * `true`: Units are placed at their current positions and headings (or translated to the respawn zone/coordinate, keeping the template formation).
+--   * `false`: The template formation is translated to the respawn zone/coordinate or, if none is set, to the current group position.
+--   * `nil`: Units are placed at their current positions and headings.
+--
 -- @return Wrapper.Group#GROUP self
 function GROUP:Respawn( Template, Reset )
 
   -- Given template or get old.
   Template = Template or self:GetTemplate()
+
+  -- Fix: Without template (e.g. group not in database) the code below crashed. Now an error is logged.
+  if not Template then
+    self:E(string.format("ERROR: Cannot respawn group %s - no template found!", tostring(self.GroupName)))
+    return self
+  end
 
   -- Get correct heading.
   local function _Heading(course)
@@ -61627,8 +61732,18 @@ function GROUP:Respawn( Template, Reset )
     -- Respawn zone.
     local Zone = self.InitRespawnZone -- Core.Zone#ZONE
 
-    -- Zone position or current group position.
-    local Vec3 = Zone and Zone:GetVec3() or self:GetVec3()
+    -- Respawn coordinate, zone position or current group position.
+    -- Fix: InitCoordinate was previously only applied per unit (all units stacked on one point with Reset=true),
+    -- while group position and route used the zone/current position. Now InitCoord is the new group centre.
+    local Vec3 =(self.InitCoord and self.InitCoord:GetVec3()) or (Zone and Zone:GetVec3()) or self:GetVec3()
+
+    -- Randomized position in a circle band around the respawn position.
+    -- Fix: Previously the fields InitRespawnRandomizePosition*s*Outer/Inner (typo) were read, which are never set,
+    -- so the radii were nil and InitRandomizePositionRadius() never worked. Also the band was centred at the old
+    -- template origin (with a Vec2 passed as Vec3 for Reset=true). Now the band is centred at the respawn position.
+    local function _RandomInBand()
+      return COORDINATE:NewFromVec3(Vec3):GetRandomVec3InRadius(self.InitRespawnRandomizePositionOuter, self.InitRespawnRandomizePositionInner)
+    end
 
     -- From point of the template.
     local From = { x = Template.x, y = Template.y }
@@ -61648,13 +61763,23 @@ function GROUP:Respawn( Template, Reset )
     -- Reset position etc?
     if Reset == true then
 
-      -- Loop over units in group.
-      for UnitID, UnitData in pairs( self:GetUnits() ) do
-        local GroupUnit = UnitData -- Wrapper.Unit#UNIT
-        --self:F(GroupUnit:GetName())
+      -- Fix: Previously looped over GetUnits() and wrote to Template.units[UnitID]. GetUnits() only contains alive units,
+      -- so after a unit died, the index was shifted and positions/headings were written to the wrong template slot.
+      -- Now the alive units are mapped by name and the template units are matched by their name.
+      local AliveUnits = {}
+      for _, _unit in pairs( self:GetUnits() or {} ) do
+        local unit = _unit -- Wrapper.Unit#UNIT
+        if unit and unit:IsAlive() then
+          AliveUnits[unit:GetName()] = unit
+        end
+      end
 
-        if GroupUnit:IsAlive() then
-          --self:I("FF Alive")
+      -- Loop over template units.
+      for UnitID, TemplateUnitData in pairs( Template.units ) do
+
+        local GroupUnit = AliveUnits[TemplateUnitData.name] -- Wrapper.Unit#UNIT
+
+        if GroupUnit then
 
           -- Get unit position vector.
           local GroupUnitVec3 = GroupUnit:GetVec3()
@@ -61665,7 +61790,7 @@ function GROUP:Respawn( Template, Reset )
               GroupUnitVec3 = Zone:GetRandomVec3()
             else
               if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-                GroupUnitVec3 = COORDINATE:NewFromVec3(From):GetRandomVec3InRadius(self.InitRespawnRandomizePositionsOuter, self.InitRespawnRandomizePositionsInner)
+                GroupUnitVec3 = _RandomInBand()
               else
                 GroupUnitVec3 = Zone:GetVec3()
               end
@@ -61677,38 +61802,44 @@ function GROUP:Respawn( Template, Reset )
             GroupUnitVec3=self.InitCoord:GetVec3()
           end
 
-          -- Altitude
-          Template.units[UnitID].alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
+          if GroupUnitVec3 then
 
-          -- Unit position. Why not simply take the current positon?
-          if Zone then
-            Template.units[UnitID].x = ( Template.units[UnitID].x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
-            Template.units[UnitID].y = ( Template.units[UnitID].y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
-          else
-            Template.units[UnitID].x=GroupUnitVec3.x
-            Template.units[UnitID].y=GroupUnitVec3.z
+            -- Altitude
+            TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
+
+            -- Unit position. With zone or coordinate, the template formation is translated to the new position.
+            -- Fix: InitCoord is now treated like a zone (before, all units were placed on the same point).
+            if Zone or self.InitCoord then
+              TemplateUnitData.x = ( TemplateUnitData.x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
+              TemplateUnitData.y = ( TemplateUnitData.y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
+            else
+              TemplateUnitData.x=GroupUnitVec3.x
+              TemplateUnitData.y=GroupUnitVec3.z
+            end
+
+            -- Set heading. Fix: GetHeading() can return nil, which crashed _Heading(). Now the template heading is kept in that case.
+            local heading = self.InitRespawnHeading or GroupUnit:GetHeading()
+            if heading then
+              TemplateUnitData.heading = _Heading(heading)
+              TemplateUnitData.psi     = -TemplateUnitData.heading
+            end
+
           end
-
-          -- Set heading.
-          Template.units[UnitID].heading = _Heading(self.InitRespawnHeading and self.InitRespawnHeading or GroupUnit:GetHeading())
-          Template.units[UnitID].psi     = -Template.units[UnitID].heading
-          
-          -- Debug.
-          --self:F( { UnitID, Template.units[UnitID], Template.units[UnitID] } )
         end
       end
-      
+
       Template = TransFormRoute(Template,OldPos,NewPos)
 
-    elseif Reset==false then  -- Reset=false or nil
+    elseif Reset==false then
 
       -- Loop over template units.
       for UnitID, TemplateUnitData in pairs( Template.units ) do
 
-        --self:F( "Reset"  )
-
-        -- Position from template.
-        local GroupUnitVec3 = { x = TemplateUnitData.x, y = TemplateUnitData.alt, z = TemplateUnitData.y }
+        -- Default: New group position (keeps the template altitude).
+        -- Fix: Previously the default was the template unit position itself. Combined with the translation below
+        -- ((x - From.x) + x) this gave 2*x - From.x, i.e. wrong positions for Respawn(nil, false) without zone.
+        -- Now the template formation is translated to the new group position.
+        local GroupUnitVec3 = { x = Vec3.x, y = TemplateUnitData.alt, z = Vec3.z }
 
         -- Respawn zone position.
         if Zone then
@@ -61716,7 +61847,7 @@ function GROUP:Respawn( Template, Reset )
             GroupUnitVec3 = Zone:GetRandomVec3()
           else
             if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-              GroupUnitVec3 = COORDINATE:NewFromVec2( From ):GetRandomPointVec3InRadius( self.InitRespawnRandomizePositionsOuter, self.InitRespawnRandomizePositionsInner )
+              GroupUnitVec3 = _RandomInBand()
             else
               GroupUnitVec3 = Zone:GetVec3()
             end
@@ -61729,24 +61860,26 @@ function GROUP:Respawn( Template, Reset )
         end
 
         -- Set altitude.
-        Template.units[UnitID].alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
+        TemplateUnitData.alt = self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
 
         -- Unit position.
-        Template.units[UnitID].x = ( Template.units[UnitID].x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
-        Template.units[UnitID].y = ( Template.units[UnitID].y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
+        TemplateUnitData.x = ( TemplateUnitData.x - From.x ) + GroupUnitVec3.x -- Keep the original x position of the template and translate to the new position.
+        TemplateUnitData.y = ( TemplateUnitData.y - From.y ) + GroupUnitVec3.z -- Keep the original z position of the template and translate to the new position.
 
-        -- Heading
-        Template.units[UnitID].heading = self.InitRespawnHeading and self.InitRespawnHeading or TemplateUnitData.heading
-        
-        -- Debug.
-        --self:F( { UnitID, Template.units[UnitID], Template.units[UnitID] } )
+        -- Heading. Template heading is in radians, InitHeading in degrees.
+        -- Fix: InitHeading (degrees) was written directly into the template (radians). Now converted via _Heading().
+        if self.InitRespawnHeading then
+          TemplateUnitData.heading = _Heading(self.InitRespawnHeading)
+          TemplateUnitData.psi     = -TemplateUnitData.heading
+        end
+
       end
-      
+
       Template = TransFormRoute(Template,OldPos,NewPos)
-      
+
     else
 
-      local units=self:GetUnits()
+      local units=self:GetUnits() or {}
 
       -- Loop over template units.
       for UnitID, Unit in pairs(Template.units) do
@@ -61755,13 +61888,18 @@ function GROUP:Respawn( Template, Reset )
           local unit=_unit --Wrapper.Unit#UNIT
 
           if unit:GetName()==Unit.name then
+            -- Fix: coord/heading can be nil (unit just died), which crashed. Now the template values are kept in that case.
             local coord=unit:GetCoordinate()
             local heading=unit:GetHeading()
-            Unit.x=coord.x
-            Unit.y=coord.z
-            Unit.alt=coord.y
-            Unit.heading=math.rad(heading)
-            Unit.psi=-Unit.heading
+            if coord then
+              Unit.x=coord.x
+              Unit.y=coord.z
+              Unit.alt=coord.y
+            end
+            if heading then
+              Unit.heading=math.rad(heading)
+              Unit.psi=-Unit.heading
+            end
           end
         end
 
@@ -61778,8 +61916,9 @@ function GROUP:Respawn( Template, Reset )
     end
   end
 
-  -- Set radio frequency and modulation.
-  if self.InitRespawnRadio then
+  -- Set radio frequency and modulation. Note that InitRespawnRadio can be false (comms off).
+  -- Fix: Was "if self.InitRespawnRadio then", so InitRadioCommsOnOff(false) was never applied.
+  if self.InitRespawnRadio ~= nil then
     Template.communication=self.InitRespawnRadio
   end
   if self.InitRespawnFreq then
@@ -61931,8 +62070,9 @@ function GROUP:RespawnAtCurrentAirbase(SpawnTemplate, Takeoff, Uncontrolled) -- 
       -- Set uncontrolled state.
       SpawnTemplate.uncontrolled=Uncontrolled
 
-      -- Set radio frequency and modulation.
-      if self.InitRespawnRadio then
+      -- Set radio frequency and modulation. Note that InitRespawnRadio can be false (comms off).
+      -- Fix: Was "if self.InitRespawnRadio then", so InitRadioCommsOnOff(false) was never applied.
+      if self.InitRespawnRadio ~= nil then
         SpawnTemplate.communication=self.InitRespawnRadio
       end
       if self.InitRespawnFreq then
@@ -61963,11 +62103,17 @@ end
 
 --- Return the mission template of the group.
 -- @param #GROUP self
--- @return #table The MissionTemplate
+-- @return #table The MissionTemplate or #nil if no template exists.
 function GROUP:GetTaskMission()
   --self:F2( self.GroupName )
 
-  return UTILS.DeepCopy( _DATABASE.Templates.Groups[self.GroupName].Template )
+  -- Fix: Indexed _DATABASE.Templates.Groups[name].Template without check, which crashed for unknown groups.
+  local entry = _DATABASE.Templates.Groups[self.GroupName]
+  if entry and entry.Template then
+    return UTILS.DeepCopy( entry.Template )
+  end
+
+  return nil
 end
 
 --- Return the mission route of the group.
@@ -62005,7 +62151,8 @@ function GROUP:CopyRoute( Begin, End, Randomize, Radius )
 
   local Template = _DATABASE.Templates.Groups[GroupName] and _DATABASE.Templates.Groups[GroupName].Template or nil
 
-  if Template then
+  -- Fix: Template.route.points was used without check (crash for templates without route).
+  if Template and Template.route and Template.route.points then
     if not Begin then
       Begin = 0
     end
@@ -62033,13 +62180,13 @@ function GROUP:CopyRoute( Begin, End, Randomize, Radius )
   return nil
 end
 
---- Calculate the maxium A2G threat level of the Group.
+--- Calculate the maxium threat level of the Group. Same as @{#GROUP.GetThreatLevel}.
 -- @param #GROUP self
 -- @return #number Number between 0 and 10.
 function GROUP:CalculateThreatLevelA2G()
 
   local MaxThreatLevelA2G = 0
-  for UnitName, UnitData in pairs( self:GetUnits() ) do
+  for UnitName, UnitData in pairs( self:GetUnits() or {} ) do
     local ThreatUnit = UnitData -- Wrapper.Unit#UNIT
     local ThreatLevelA2G = ThreatUnit:GetThreatLevel()
     if ThreatLevelA2G > MaxThreatLevelA2G then
@@ -62057,7 +62204,7 @@ end
 function GROUP:GetThreatLevel()
 
   local threatlevelMax = 0
-  for UnitName, UnitData in pairs(self:GetUnits()) do
+  for UnitName, UnitData in pairs(self:GetUnits() or {}) do
     local ThreatUnit = UnitData -- Wrapper.Unit#UNIT
 
     local threatlevel = ThreatUnit:GetThreatLevel()
@@ -62144,10 +62291,12 @@ function GROUP:IsAirborne(AllUnits)
 
         end
 
-        -- No unit is in air.
-        return false
-
       end
+
+      -- No unit is in air.
+      -- Fix: This "return false" was inside the loop, so only the first unit was checked.
+      -- Now it is only reached after all units have been checked.
+      return false
     end
   end
 
@@ -62341,7 +62490,14 @@ do -- Route methods
         -- Get group template.
         local Template=self:GetTemplate()
 
+        -- Fix: Template (and Template.route) were used without check, which crashed for groups without template.
+        if not Template then
+          self:E(string.format("ERROR: RouteRTB - no template for group %s!", tostring(self.GroupName)))
+          return self
+        end
+
         -- Set route points.
+        Template.route = Template.route or {}
         Template.route.points=Points
 
         -- Respawn the group.
@@ -62362,9 +62518,15 @@ do -- Route methods
 
 end
 
+--- Set a function that is called after the group was respawned by @{Core.Spawn#SPAWN.ReSpawn}.
+-- **Note:** It is not called by @{#GROUP.Respawn}.
+-- @param #GROUP self
+-- @param #function ReSpawnFunction The function, called as `ReSpawnFunction(Group)`.
+-- @return #GROUP self
 function GROUP:OnReSpawn( ReSpawnFunction )
 
   self.ReSpawnFunction = ReSpawnFunction
+  return self
 end
 
 do -- Event Handling
@@ -62538,13 +62700,16 @@ end
 
 --- Get skill from Group. Effectively gets the skill from Unit 1 as the group holds no skill value.
 -- @param #GROUP self
--- @return #string Skill String of skill name.
+-- @return #string Skill String of skill name. "Random" if it cannot be determined.
 function GROUP:GetSkill()
   --self:F2( self.GroupName )
+  -- Fix: Crashed if the group had no unit or the unit template was missing in the database.
+  -- Now UNIT:GetSkill() is used, which handles a missing template and returns "Random".
   local unit = self:GetUnit(1)
-  local name = unit:GetName()
-  local skill = _DATABASE.Templates.Units[name].Template.skill or "Random"
-  return skill
+  if unit then
+    return unit:GetSkill()
+  end
+  return "Random"
 end
 
 
@@ -62627,18 +62792,21 @@ function GROUP:GetCustomCallSign(ShortCallsign,Keepnumber,CallsignTranslations,C
     --self:I("CallSign = " .. callsignroot)
     local groupname = self:GetName()
     local callnumber = string.match(shortcallsign, "(%d+)$" ) or "91" -- 91
-    local callnumbermajor = string.char(string.byte(callnumber,1)) -- 9
-    local callnumberminor = string.char(string.byte(callnumber,2)) -- 1
+    -- Fix: string.char(string.byte(callnumber,2)) crashed for single digit numbers (byte returns nil). Now string.sub is used.
+    local callnumbermajor = string.sub(callnumber,1,1) -- 9
+    local callnumberminor = string.sub(callnumber,2,2) -- 1 (empty if single digit)
+    if callnumberminor == "" then callnumberminor = "1" end
     local personalized = false
-    --local playername = IsPlayer == true and self:GetPlayerName() or shortcallsign
     local playername = shortcallsign
-    
-    if IsPlayer then playername = self:GetPlayerName() end
-    
+
+    -- Note that a player slot might currently not be occupied.
+    -- Fix: GetPlayerName() is nil for an empty slot, which crashed the string concatenation below. Now falls back to the callsign.
+    if IsPlayer then playername = self:GetPlayerName() or shortcallsign end
+
     self:T2("GetCustomCallSign outcome = "..playername)
     if CustomFunction and IsPlayer then
-      local arguments = arg or {}
-      local callsign = CustomFunction(groupname,playername,unpack(arguments))
+      -- Fix: Used the implicit Lua 5.0 "arg" table. Now the varargs are passed on directly (also keeps nil arguments).
+      local callsign = CustomFunction(groupname,playername,...)
       return callsign
     end
     
@@ -62655,7 +62823,7 @@ function GROUP:GetCustomCallSign(ShortCallsign,Keepnumber,CallsignTranslations,C
       personalized = true
     elseif IsPlayer and string.find(playername,"|") then
       -- personalized flight name in group naming
-      shortcallsign = string.match(playername,"|%s*([%a]+)") or string.match(self:GetPlayerName(),"|%s*([%d]+)") or "Ghost" -- Ghostrider
+      shortcallsign = string.match(playername,"|%s*([%a]+)") or string.match(playername,"|%s*([%d]+)") or "Ghost" -- Ghostrider
       personalized = true
     end
 
@@ -62727,7 +62895,7 @@ function GROUP:GetGroupSTN()
   report:Add("Link16 S/TN Report")
   report:Add("Group: "..gname)
   report:Add("==================")
-  for _,_unit in pairs(units) do
+  for _,_unit in pairs(units or {}) do
    local unit = _unit -- Wrapper.Unit#UNIT
    if unit and unit:IsAlive() then
      local STN, VCL, VCN, Lead = unit:GetSTN()
@@ -62788,12 +62956,16 @@ end
 --- Uses UTILS.ValidateAndRepositionGroundUnits.
 -- @param #GROUP self
 -- @param #boolean Enabled Enable/disable the feature.
+-- @return #GROUP self
 function GROUP:SetValidateAndRepositionGroundUnits(Enabled)
     self.ValidateAndRepositionGroundUnits = Enabled
+    return self
 end
 
 
 --- Get the bounding box of the group combining UNIT:GetBoundingBox() units.
+-- **Note:** The unit bounding boxes are given in the local coordinate system of each unit (relative to the unit's origin).
+-- Hence, the result is the envelope of all unit boxes (i.e. the size of the largest unit in each direction) and **not** the extent of the group formation on the map.
 -- @param #GROUP self
 -- @return DCS#Box3 The bounding box of the GROUP.
 -- @return #nil The GROUP does not have any alive units.
@@ -62807,11 +62979,14 @@ function GROUP:GetBoundingBox()
         return nil
     end
 
+    local found = false
+
     for _, unit in pairs(Units) do
         if unit and unit:IsAlive() then
             local ubox = unit:GetBoundingBox()
 
             if ubox then
+                found = true
                 if ubox.min.x < bbox.min.x then
                     bbox.min.x = ubox.min.x
                 end
@@ -62833,6 +63008,11 @@ function GROUP:GetBoundingBox()
                 end
             end
         end
+    end
+
+    -- Fix: If no unit delivered a box, a box with +/-math.huge was returned. Now nil is returned as documented.
+    if not found then
+        return nil
     end
 
     return bbox
@@ -63005,26 +63185,26 @@ end
 --- Find the first(!) UNIT matching using patterns. Note that this is **a lot** slower than `:FindByName()`!
 -- @param #UNIT self
 -- @param #string Pattern The pattern to look for. Refer to [LUA patterns](http://www.easyuo.com/openeuo/wiki/index.php/Lua_Patterns_and_Captures_\(Regular_Expressions\)) for regular expressions in LUA.
--- @return #UNIT The UNIT.
+-- @return #UNIT The UNIT or #nil if no unit matches. Note that "first" refers to the (unordered) iteration over the database.
 -- @usage
---          -- Find a group with a partial group name
+--          -- Find a unit with a partial unit name
 --          local unit = UNIT:FindByMatching( "Apple" )
---          -- will return e.g. a group named "Apple-1-1"
---          
+--          -- will return e.g. a unit named "Apple-1-1"
+--
 --          -- using a pattern
 --          local unit = UNIT:FindByMatching( ".%d.%d$" )
---          -- will return the first group found ending in "-1-1" to "-9-9", but not e.g. "-10-1"
+--          -- will return the first unit found ending in "-1-1" to "-9-9", but not e.g. "-10-1"
 function UNIT:FindByMatching(Pattern)
-    local GroupFound = nil
+    local UnitFound = nil
 
-    for name, group in pairs(_DATABASE.UNITS) do
+    for name, unit in pairs(_DATABASE.UNITS) do
         if string.match(name, Pattern) then
-            GroupFound = group
+            UnitFound = unit
             break
         end
     end
 
-    return GroupFound
+    return UnitFound
 end
 
 --- Find all UNIT objects matching using patterns. Note that this is **a lot** slower than `:FindByName()`!
@@ -63032,23 +63212,23 @@ end
 -- @param #string Pattern The pattern to look for. Refer to [LUA patterns](http://www.easyuo.com/openeuo/wiki/index.php/Lua_Patterns_and_Captures_\(Regular_Expressions\)) for regular expressions in LUA.
 -- @return #table Units Table of matching #UNIT objects found
 -- @usage
---          -- Find all group with a partial group name
+--          -- Find all units with a partial unit name
 --          local unittable = UNIT:FindAllByMatching( "Apple" )
 --          -- will return all units with "Apple" in the name
---          
+--
 --          -- using a pattern
 --          local unittable = UNIT:FindAllByMatching( ".%d.%d$" )
---          -- will return the all units found ending in "-1-1" to "-9-9", but not e.g. "-10-1" or "-1-10"
+--          -- will return all units found ending in "-1-1" to "-9-9", but not e.g. "-10-1" or "-1-10"
 function UNIT:FindAllByMatching(Pattern)
-    local GroupsFound = {}
+    local UnitsFound = {}
 
-    for name, group in pairs(_DATABASE.UNITS) do
+    for name, unit in pairs(_DATABASE.UNITS) do
         if string.match(name, Pattern) then
-            GroupsFound[#GroupsFound + 1] = group
+            UnitsFound[#UnitsFound + 1] = unit
         end
     end
 
-    return GroupsFound
+    return UnitsFound
 end
 
 --- Return the name of the UNIT.
@@ -63117,8 +63297,9 @@ function UNIT:GetAltitude(FromGround)
         local point = DCSUnit:getPoint() --DCS#Vec3
         altitude = point.y
         if FromGround then
-            local land = land.getHeight({ x = point.x, y = point.z }) or 0
-            altitude = altitude - land
+            -- Fix: The local variable was named "land" and shadowed the DCS table "land". Renamed for clarity (no functional change).
+            local landheight = land.getHeight({ x = point.x, y = point.z }) or 0
+            altitude = altitude - landheight
         end
         return altitude
     end
@@ -63128,72 +63309,69 @@ function UNIT:GetAltitude(FromGround)
 end
 
 --- Respawn the @{Wrapper.Unit} using a (tweaked) template of the parent Group.
--- 
+--
 -- This function will:
--- 
---  * Get the current position and heading of the group.
---  * When the unit is alive, it will tweak the template x, y and heading coordinates of the group and the embedded units to the current units positions.
+--
+--  * Take the group template from the database.
+--  * Place this unit at the given coordinate and heading.
+--  * Place all other units of the group, which are still alive, at their current position and heading.
+--  * Remove all other units of the group, which are dead, from the template.
 --  * Then it will respawn the re-modelled group.
---  
+--
+-- **Note** that the whole group is respawned, not only this unit.
+--
 -- @param #UNIT self
 -- @param Core.Point#COORDINATE Coordinate The position where to Spawn the new Unit at.
--- @param #number Heading The heading of the unit respawn.
+-- @param #number Heading (Optional) The heading of the unit respawn in **degrees**. Default is the current heading of the unit (if alive) or the template heading.
+-- @return Wrapper.Group#GROUP The respawned group or #nil if the respawn failed.
 function UNIT:ReSpawnAt(Coordinate, Heading)
 
-    --self:T( self:Name() )
-    local SpawnGroupTemplate = UTILS.DeepCopy(_DATABASE:GetGroupTemplateFromUnitName(self:Name()))
-    --self:T( SpawnGroupTemplate )
+    -- Fix: UTILS.DeepCopy(nil) and the code below crashed if no template exists. Now an error is logged and nil returned.
+    local Template = _DATABASE:GetGroupTemplateFromUnitName(self:Name())
 
-    local SpawnGroup = self:GetGroup()
-    --self:T( { SpawnGroup = SpawnGroup } )
+    if not Template then
+        self:E(string.format("ERROR: UNIT:ReSpawnAt - no group template found for unit %s!", tostring(self:Name())))
+        return nil
+    end
 
-    if SpawnGroup then
+    local SpawnGroupTemplate = UTILS.DeepCopy(Template)
 
-        local Vec3 = SpawnGroup:GetVec3()
-        SpawnGroupTemplate.x = Coordinate.x
-        SpawnGroupTemplate.y = Coordinate.z
+    -- Group position is the new position of this unit.
+    SpawnGroupTemplate.x = Coordinate.x
+    SpawnGroupTemplate.y = Coordinate.z
 
-        --self:F( #SpawnGroupTemplate.units )
-        for UnitID, UnitData in pairs(SpawnGroup:GetUnits() or {}) do
-            local GroupUnit = UnitData -- #UNIT
-            --self:F( GroupUnit:GetName() )
-            if GroupUnit:IsAlive() then
-                local GroupUnitVec3 = GroupUnit:GetVec3()
-                local GroupUnitHeading = GroupUnit:GetHeading()
-                SpawnGroupTemplate.units[UnitID].alt = GroupUnitVec3.y
-                SpawnGroupTemplate.units[UnitID].x = GroupUnitVec3.x
-                SpawnGroupTemplate.units[UnitID].y = GroupUnitVec3.z
-                SpawnGroupTemplate.units[UnitID].heading = GroupUnitHeading
-                --self:F( { UnitID, SpawnGroupTemplate.units[UnitID], SpawnGroupTemplate.units[UnitID] } )
-            end
-        end
+    -- Heading in the template is in radians. MOOSE GetHeading() returns degrees.
+    -- Fix: Headings in degrees were written directly into the template (radians), so units spawned with wrong headings.
+    -- Now all headings are converted with math.rad(). If no heading is given, the current heading is used (was nil = 0°).
+    -- Fix: A first loop over SpawnGroup:GetUnits() was removed. It wrote positions by the index of the *alive* units,
+    -- i.e. into the wrong template slot after a unit died. The loop below sets all units by name anyway.
+    if Heading == nil and self:IsAlive() then
+        Heading = self:GetHeading()
     end
 
     for UnitTemplateID, UnitTemplateData in pairs(SpawnGroupTemplate.units) do
-        --self:T( { UnitTemplateData.name, self:Name() } )
-        SpawnGroupTemplate.units[UnitTemplateID].unitId = nil
+        UnitTemplateData.unitId = nil
         if UnitTemplateData.name == self:Name() then
-            --self:T("Adjusting")
-            SpawnGroupTemplate.units[UnitTemplateID].alt = Coordinate.y
-            SpawnGroupTemplate.units[UnitTemplateID].x = Coordinate.x
-            SpawnGroupTemplate.units[UnitTemplateID].y = Coordinate.z
-            SpawnGroupTemplate.units[UnitTemplateID].heading = Heading
-            --self:F( { UnitTemplateID, SpawnGroupTemplate.units[UnitTemplateID], SpawnGroupTemplate.units[UnitTemplateID] } )
+            UnitTemplateData.alt = Coordinate.y
+            UnitTemplateData.x = Coordinate.x
+            UnitTemplateData.y = Coordinate.z
+            if Heading then
+                UnitTemplateData.heading = math.rad(Heading)
+            end
         else
-            --self:F( SpawnGroupTemplate.units[UnitTemplateID].name )
-            local GroupUnit = UNIT:FindByName(SpawnGroupTemplate.units[UnitTemplateID].name) -- #UNIT
+            local GroupUnit = UNIT:FindByName(UnitTemplateData.name) -- #UNIT
             if GroupUnit and GroupUnit:IsAlive() then
                 local GroupUnitVec3 = GroupUnit:GetVec3()
                 local GroupUnitHeading = GroupUnit:GetHeading()
                 UnitTemplateData.alt = GroupUnitVec3.y
                 UnitTemplateData.x = GroupUnitVec3.x
                 UnitTemplateData.y = GroupUnitVec3.z
-                UnitTemplateData.heading = GroupUnitHeading
-            else
-                if SpawnGroupTemplate.units[UnitTemplateID].name ~= self:Name() then
-                    --self:T("nilling")
-                    SpawnGroupTemplate.units[UnitTemplateID].delete = true
+                if GroupUnitHeading then
+                    UnitTemplateData.heading = math.rad(GroupUnitHeading)
                 end
+            else
+                -- Unit is dead ==> remove from template.
+                UnitTemplateData.delete = true
             end
         end
     end
@@ -63220,7 +63398,8 @@ function UNIT:ReSpawnAt(Coordinate, Heading)
         UTILS.ValidateAndRepositionGroundUnits(SpawnGroupTemplate.units)
     end
 
-    _DATABASE:Spawn(SpawnGroupTemplate)
+    -- Fix: The spawned group was not returned. Now the GROUP (or nil if DCS could not spawn it) is returned.
+    return _DATABASE:Spawn(SpawnGroupTemplate)
 end
 
 
@@ -63278,9 +63457,10 @@ function UNIT:IsAlive()
     return nil
 end
 
---- Returns if the Unit is dead.
--- @param #UNIT self  
--- @return #boolean `true` if Unit is dead, else false or nil if the unit does not exist
+--- Returns if the Unit is dead, i.e. `not self:IsAlive()`.
+-- **Note:** This also returns `true` for units which exist but are not (yet) active, e.g. late activated units.
+-- @param #UNIT self
+-- @return #boolean `true` if Unit is dead, does not exist or is not active, `false` if alive and active.
 function UNIT:IsDead()
     return not self:IsAlive()
 end
@@ -63622,17 +63802,23 @@ end
 --- Returns the prefix name of the DCS Unit. A prefix name is a part of the name before a '#'-sign.
 -- DCS Units spawned with the @{Core.Spawn#SPAWN} class contain a '#'-sign to indicate the end of the (base) DCS Unit name. 
 -- The spawn sequence number and unit number are contained within the name after the '#' sign. 
+-- If the unit name does not contain a '#'-sign, the full unit name is returned.
 -- @param #UNIT self
--- @return #string The name of the DCS Unit.
--- @return #nil The DCS Unit is not existing or alive.  
+-- @return #string The prefix of the unit name.
+-- @return #nil The DCS Unit is not existing or alive.
 function UNIT:GetPrefix()
     --self:F2( self.UnitName )
 
     local DCSUnit = self:GetDCSObject()
 
     if DCSUnit then
-        local UnitPrefix = string.match(self.UnitName, ".*#"):sub(1, -2)
-        --self:T3( UnitPrefix )
+        -- Fix: string.match() returns nil if the name has no '#', and :sub() on nil crashed. Now the full name is returned in that case.
+        local UnitPrefix = string.match(self.UnitName, ".*#")
+        if UnitPrefix then
+            UnitPrefix = UnitPrefix:sub(1, -2)
+        else
+            UnitPrefix = self.UnitName
+        end
         return UnitPrefix
     end
 
@@ -63863,15 +64049,19 @@ end
 --  unit:hasSensors(Unit.SensorType.RADAR, Unit.RadarType.AS)
 
 --- Returns if the unit has sensors of a certain type.
+-- This function is more preferable than @{#UNIT.GetSensors}() if you don't want to get information about all the unit's sensors, and just want to check if the unit has specified types of sensors.
 -- @param #UNIT self
--- @return #boolean returns true if the unit has specified types of sensors. This function is more preferable than Unit.getSensors() if you don't want to get information about all the unit's sensors, and just want to check if the unit has specified types of sensors. 
+-- @param ... Sensor type and optional sub type, e.g. `Unit.SensorType.RADAR, Unit.RadarType.AS`. See [hasSensors](https://wiki.hoggitworld.com/view/DCS_func_hasSensors).
+-- @return #boolean Returns true if the unit has specified types of sensors, `nil` if the unit does not exist.
+-- @usage
+--      local hasAirRadar = myUnit:HasSensors(Unit.SensorType.RADAR, Unit.RadarType.AS)
 function UNIT:HasSensors(...)
-    --self:F2( arg )
 
     local DCSUnit = self:GetDCSObject()
 
     if DCSUnit then
-        local HasSensors = DCSUnit:hasSensors(unpack(arg))
+        -- Fix: Used unpack(arg), i.e. the implicit Lua 5.0 vararg table, which is fragile. Now the varargs are passed on directly.
+        local HasSensors = DCSUnit:hasSensors(...)
         return HasSensors
     end
 
@@ -63941,7 +64131,7 @@ end
 
 --- Returns a list of one @{Wrapper.Unit}.
 -- @param #UNIT self
--- @return #list<Wrapper.Unit#UNIT> A list of one @{Wrapper.Unit}.
+-- @return #list<Wrapper.Unit#UNIT> A list of one @{Wrapper.Unit} or #nil if the unit does not exist.
 function UNIT:GetUnits()
     --self:F3( { self.UnitName } )
     local DCSUnit = self:GetDCSObject()
@@ -63998,7 +64188,10 @@ function UNIT:GetLifeRelative()
     if self and self:IsAlive() then
         local life0 = self:GetLife0()
         local lifeN = self:GetLife()
-        return lifeN / life0
+        -- Fix: Division by life0 without check (life0 can be 0 for some objects). Now -1 is returned in that case.
+        if life0 and life0 > 0 then
+            return lifeN / life0
+        end
     end
 
     return -1
@@ -64081,61 +64274,50 @@ function UNIT:GetCategoryName()
 end
 
 
---- Returns the Unit's A2G threat level on a scale from 1 to 10 ...
--- Depending on the era and the type of unit, the following threat levels are foreseen:
--- 
--- **Modern**:
--- 
---   * Threat level  0: Unit is unarmed.
---   * Threat level  1: Unit is infantry.
---   * Threat level  2: Unit is an infantry vehicle.
---   * Threat level  3: Unit is ground artillery.
---   * Threat level  4: Unit is a tank.
---   * Threat level  5: Unit is a modern tank or ifv with ATGM.
---   * Threat level  6: Unit is a AAA.
---   * Threat level  7: Unit is a SAM or manpad, IR guided.
---   * Threat level  8: Unit is a Short Range SAM, radar guided.
---   * Threat level  9: Unit is a Medium Range SAM, radar guided.
---   * Threat level 10: Unit is a Long Range SAM, radar guided.
--- 
--- **Cold**:
--- 
---   * Threat level  0: Unit is unarmed.
---   * Threat level  1: Unit is infantry.
---   * Threat level  2: Unit is an infantry vehicle.
---   * Threat level  3: Unit is ground artillery.
---   * Threat level  4: Unit is a tank.
---   * Threat level  5: Unit is a modern tank or ifv with ATGM.
---   * Threat level  6: Unit is a AAA.
---   * Threat level  7: Unit is a SAM or manpad, IR guided.
---   * Threat level  8: Unit is a Short Range SAM, radar guided.
---   * Threat level  10: Unit is a Medium Range SAM, radar guided.
---  
--- **Korea**:
--- 
---   * Threat level  0: Unit is unarmed.
---   * Threat level  1: Unit is infantry.
---   * Threat level  2: Unit is an infantry vehicle.
---   * Threat level  3: Unit is ground artillery.
---   * Threat level  5: Unit is a tank.
---   * Threat level  6: Unit is a AAA.
---   * Threat level  7: Unit is a SAM or manpad, IR guided.
---   * Threat level  10: Unit is a Short Range SAM, radar guided.
---  
--- **WWII**:
--- 
---   * Threat level  0: Unit is unarmed.
---   * Threat level  1: Unit is infantry.
---   * Threat level  2: Unit is an infantry vehicle.
---   * Threat level  3: Unit is ground artillery.
---   * Threat level  5: Unit is a tank.
---   * Threat level  7: Unit is FLAK.
---   * Threat level  10: Unit is AAA.
---  
--- 
+--- Returns the Unit's threat level on a scale from 0 to 10 and a short description text.
+-- The threat level is derived from the DCS unit attributes. The scale depends on the unit category:
+--
+-- **Ground units**:
+--
+--   * Threat level  0: Unarmed.
+--   * Threat level  1: Infantry or EWR.
+--   * Threat level  2: Old tanks, APCs or artillery.
+--   * Threat level  3: Tanks or IFVs without ATGM.
+--   * Threat level  4: Tanks or IFVs with ATGM.
+--   * Threat level  5: Modern tanks.
+--   * Threat level  6: AAA.
+--   * Threat level  7: IR guided SAMs or MANPADS.
+--   * Threat level  8: Short range SAMs, radar guided.
+--   * Threat level  9: Medium range SAMs.
+--   * Threat level 10: Long range SAMs.
+--
+-- **Air units**:
+--
+--   * Threat level  0: Unarmed.
+--   * Threat level  1: Tanker.
+--   * Threat level  2: AWACS.
+--   * Threat level  3: Transport helicopter.
+--   * Threat level  4: UAV.
+--   * Threat level  5: Bomber.
+--   * Threat level  6: Strategic bomber.
+--   * Threat level  7: Attack helicopter.
+--   * Threat level  8: Battleplane.
+--   * Threat level  9: Multirole fighter or interceptor.
+--   * Threat level 10: Fighter.
+--
+-- **Ships**:
+--
+--   * Threat level  0: Unarmed ship.
+--   * Threat level  1: Light armed ship.
+--   * Threat level  2: Corvette.
+--   * Threat level  4: Frigate.
+--   * Threat level  6: Cruiser.
+--   * Threat level  8: Destroyer.
+--   * Threat level 10: Aircraft carrier.
+--
 -- @param #UNIT self
 -- @return #number Number between 0 (low threat level) and 10 (high threat level).
--- @return #string Some text.
+-- @return #string Short description of the threat category, e.g. "MR SAMs". Empty string if the unit does not exist.
 function UNIT:GetThreatLevel()
 
 
@@ -64317,17 +64499,22 @@ end
 --- Returns true if there is an **other** DCS Unit within a radius of the current 2D point of the DCS Unit.
 -- @param #UNIT self
 -- @param #UNIT AwaitUnit The other UNIT wrapper object.
--- @param Radius The radius in meters with the DCS Unit in the centre.
--- @return true If the other DCS Unit is within the radius of the 2D point of the DCS Unit. 
--- @return #nil The DCS Unit is not existing or alive.  
+-- @param #number Radius The radius in meters with the DCS Unit in the centre.
+-- @return #boolean `true` if the other DCS Unit is within the radius of the 2D point of the DCS Unit, `false` otherwise.
+-- @return #nil This or the other DCS Unit is not existing or alive.
 function UNIT:OtherUnitInRadius(AwaitUnit, Radius)
     --self:F2( { self.UnitName, AwaitUnit.UnitName, Radius } )
 
     local DCSUnit = self:GetDCSObject()
 
-    if DCSUnit then
+    if DCSUnit and AwaitUnit then
         local UnitVec3 = self:GetVec3()
         local AwaitUnitVec3 = AwaitUnit:GetVec3()
+
+        -- Fix: The other unit (or its position) could be nil (e.g. dead), which crashed the distance calculation. Now nil is returned.
+        if not (UnitVec3 and AwaitUnitVec3) then
+            return nil
+        end
 
         if (((UnitVec3.x - AwaitUnitVec3.x) ^ 2 + (UnitVec3.z - AwaitUnitVec3.z) ^ 2) ^ 0.5 <= Radius) then
             --self:T3( "true" )
@@ -64347,9 +64534,10 @@ end
 
 
 
---- Returns if the unit is a friendly unit.
+--- Returns if the unit is a friendly unit, i.e. belongs to the given coalition.
 -- @param #UNIT self
--- @return #boolean IsFriendly evaluation result.
+-- @param #number FriendlyCoalition The coalition to compare with, e.g. `coalition.side.BLUE`.
+-- @return #boolean IsFriendly evaluation result or #nil if the unit does not exist.
 function UNIT:IsFriendly(FriendlyCoalition)
     --self:F2()
 
@@ -64475,24 +64663,37 @@ do
 
     --- Returns if a unit is detecting the TargetUnit.
     -- @param #UNIT self
-    -- @param #UNIT TargetUnit
-    -- @return #boolean true If the TargetUnit is detected by the unit, otherwise false.
+    -- @param #UNIT TargetUnit The target unit.
+    -- @return #boolean true If the TargetUnit is detected by the unit, otherwise false (also if the target does not exist).
     function UNIT:IsDetected(TargetUnit)
-        --R2.1
 
-        local TargetIsDetected, TargetIsVisible, TargetLastTime, TargetKnowType, TargetKnowDistance, TargetLastPos, TargetLastVelocity = self:IsTargetDetected(TargetUnit:GetDCSObject())
+        -- Fix: If the target is nil or dead, nil was passed to IsTargetDetected(). Now false is returned directly.
+        local DCSTarget = TargetUnit and TargetUnit:GetDCSObject()
+
+        if not DCSTarget then
+            return false
+        end
+
+        local TargetIsDetected = self:IsTargetDetected(DCSTarget)
 
         return TargetIsDetected
     end
 
     --- Returns if a unit has Line of Sight (LOS) with the TargetUnit.
     -- @param #UNIT self
-    -- @param #UNIT TargetUnit
-    -- @return #boolean true If the TargetUnit has LOS with the unit, otherwise false.
+    -- @param #UNIT TargetUnit The target unit.
+    -- @return #boolean true If the TargetUnit has LOS with the unit, otherwise false (also if one of the units does not exist).
     function UNIT:IsLOS(TargetUnit)
-        --R2.1
 
-        local IsLOS = self:GetPointVec3():IsLOS(TargetUnit:GetPointVec3())
+        -- Fix: GetPointVec3() of this or the target unit could be nil (dead), which crashed. Now false is returned in that case.
+        local Coordinate = self:GetCoordinate()
+        local TargetCoordinate = TargetUnit and TargetUnit:GetCoordinate()
+
+        if not (Coordinate and TargetCoordinate) then
+            return false
+        end
+
+        local IsLOS = Coordinate:IsLOS(TargetCoordinate)
 
         return IsLOS
     end
@@ -64503,6 +64704,7 @@ do
     -- @param #UNIT TargetUnit The unit to be known.
     -- @param #boolean TypeKnown The target type is known. If *false*, the type is not known.
     -- @param #boolean DistanceKnown The distance to the target is known. If *false*, distance is unknown.
+    -- @return #UNIT self
     function UNIT:KnowUnit(TargetUnit, TypeKnown, DistanceKnown)
 
         -- Defaults.
@@ -64525,7 +64727,8 @@ do
 
                 if object then
 
-                    self:I(string.format("Unit %s now knows target unit %s. Type known=%s, distance known=%s", self:GetName(), TargetUnit:GetName(), tostring(TypeKnown), tostring(DistanceKnown)))
+                    -- Fix: Was logged with self:I (always in log). Now trace level only. The method now also returns self.
+                    self:T(string.format("Unit %s now knows target unit %s. Type known=%s, distance known=%s", self:GetName(), TargetUnit:GetName(), tostring(TypeKnown), tostring(DistanceKnown)))
 
                     Controller:knowTarget(object, TypeKnown, DistanceKnown)
 
@@ -64535,6 +64738,7 @@ do
 
         end
 
+        return self
     end
 
 end
@@ -64748,7 +64952,8 @@ function UNIT:IsEWR()
     return false
 end
 
---- [GROUND] Determine if a UNIT is a AAA unit, i.e. has no radar or optical tracker but the AAA = true or the "Mobile AAA" = true attribute.
+--- [GROUND] Determine if a UNIT is a AAA unit, i.e. has no radar or optical tracker (see @{#UNIT.HasSEAD}) but the "AAA" or the "SAM related" attribute.
+-- **Note:** Due to the "SAM related" attribute, SAM components without own radar/optical tracker (e.g. some launchers) are also counted as AAA.
 -- @param #UNIT self
 -- @return #boolean IsAAA True if AAA, else false
 function UNIT:IsAAA()
@@ -64764,18 +64969,27 @@ function UNIT:IsAAA()
     return false
 end
 
---- Set the relative life points of a UNIT object
+--- Set the relative life points of a UNIT object.
+-- **Note:** Uses `net.dostring_in` into the mission environment, which requires that this is allowed by the server (i.e. not sanitized).
 -- @param #UNIT self
 -- @param #number Percent Percent to set, can be 0..100.
+-- @return #UNIT self
 function UNIT:SetLife(Percent)
-    net.dostring_in("mission",string.format("a_unit_set_life_percentage(%d, %f)", self:GetID(), Percent))
+    -- Fix: string.format("%d") with a nil ID (unit dead) or nil Percent raised an error. Now checked. Returns self.
+    local ID = self:GetID()
+    if ID and Percent then
+        net.dostring_in("mission",string.format("a_unit_set_life_percentage(%d, %f)", ID, Percent))
+    end
+    return self
 end
 
 --- Set the carrier illumination mode. -2: OFF, -1: AUTO, 0: NAVIGATION, 1: AC LAUNCH, 2: AC RECOVERY
 -- @param #UNIT self
 -- @param #number Mode Illumination mode, can be -2: OFF, -1: AUTO, 0: NAVIGATION, 1: AC LAUNCH, 2: AC RECOVERY
+-- @return #UNIT self
 function UNIT:SetCarrierIlluminationMode(Mode)
     UTILS.SetCarrierIlluminationMode(self:GetID(), Mode)
+    return self
 end
 
 --- This function uses Disposition and other fallback logic to find better ground positions for ground units.
@@ -64785,14 +64999,18 @@ end
 --- Uses UTILS.ValidateAndRepositionGroundUnits.
 -- @param #UNIT self
 -- @param #boolean Enabled Enable/disable the feature.
+-- @return #UNIT self
 function UNIT:SetValidateAndRepositionGroundUnits(Enabled)
     self.ValidateAndRepositionGroundUnits = Enabled
+    return self
 end
 
---- Get the max kgs of fuel this unit can hold in its *internal* tank(s) and overall (with external tanks) in kgs.
+--- Get the fuel mass of this unit in its *internal* tank(s) and the max internal fuel capacity, both in kgs.
+-- The first value is the current internal fuel, i.e. capacity times relative fuel, capped at 100% (external tanks are not counted).
+-- If the relative fuel cannot be determined (e.g. late activated unit), a full internal tank is assumed.
 -- @param #UNIT self
--- @return #number InternalFuel Max internal fuel in kgs. Zero if it cannot be determined.
--- @return #number Overall Fuel Overall max in case there are external tanks in kgs. Zero if it cannot be determined.
+-- @return #number InternalFuel Current internal fuel in kgs. Zero if it cannot be determined.
+-- @return #number InternalFuelMax Max internal fuel capacity (`fuelMassMax` of the unit descriptor) in kgs. Zero if it cannot be determined.
 function UNIT:GetFuelMassMax()
   local Desc = self:GetDesc() or {}
   local massFuelMax=Desc.fuelMassMax or 0
@@ -64802,13 +65020,15 @@ function UNIT:GetFuelMassMax()
 end
 
 --- Get the current kgs of fuel this unit holds in all of its tanks.
+-- This is estimated as internal fuel capacity times the relative fuel. Since the relative fuel can be greater than 1 with external tanks, the result can exceed the internal capacity.
 -- @param #UNIT self
--- @param #number Filling Fuel in kgs.
+-- @return #number Filling Fuel in kgs. Zero if it cannot be determined.
 function UNIT:GetCurrentFuelKgs()
-  local fuel, maxfuel = self:GetFuelMassMax()
-  local relfuel = self:GetFuel()
-  local maxfilling = math.max(fuel,maxfuel)
-  local mass = maxfilling*relfuel
+  -- Fix: GetFuel() is nil if the unit does not exist, which crashed the multiplication. Now 0 is used.
+  -- (The former math.max(fuel, maxfuel) always equals maxfuel, since fuel <= maxfuel.)
+  local _, maxfuel = self:GetFuelMassMax()
+  local relfuel = self:GetFuel() or 0
+  local mass = maxfuel*relfuel
   return mass
 end
 --- **Wrapper** - CLIENT wraps DCS Unit objects acting as a __Client__ or __Player__ within a mission.
@@ -64890,8 +65110,8 @@ CLIENT = {
 --- Finds a CLIENT from the _DATABASE using the relevant DCS Unit.
 -- @param #CLIENT self
 -- @param DCS#Unit DCSUnit The DCS unit of the client.
--- @param #boolean Error Throw an error message.
--- @return #CLIENT The CLIENT found in the _DATABASE.
+-- @param #boolean Error (Optional) **Note the inverted logic:** By default (`nil`/`false`) a Lua error is raised if the CLIENT cannot be found. Pass `true` (or any non-false value) to suppress the error and return `nil` instead.
+-- @return #CLIENT The CLIENT found in the _DATABASE or `nil`.
 function CLIENT:Find(DCSUnit, Error)
 
   local ClientName = DCSUnit:getName()
@@ -64929,9 +65149,9 @@ end
 -- As an optional parameter, a briefing text can be given also.
 -- @param #CLIENT self
 -- @param #string ClientName Name of the DCS **Unit** as defined within the Mission Editor.
--- @param #string ClientBriefing Text that describes the briefing of the mission when a Player logs into the Client.
--- @param #boolean Error (Optional) A flag that indicates whether an error should be raised if the CLIENT cannot be found. By default an error will be raised.
--- @return #CLIENT
+-- @param #string ClientBriefing (Optional) Text that describes the briefing of the mission when a Player logs into the Client. If `nil` or empty, an existing briefing is kept.
+-- @param #boolean Error (Optional) **Note the inverted logic:** By default (`nil`/`false`) a Lua error is raised if the CLIENT cannot be found. Pass `true` to suppress the error and return `nil` instead.
+-- @return #CLIENT The CLIENT or `nil`.
 -- @usage
 -- -- Create new Clients.
 --  local Mission = MISSIONSCHEDULER.AddMission( 'Russia Transport Troops SA-6', 'Operational', 'Transport troops from the control center to one of the SA-6 SAM sites to activate their operation.', 'Russia' )
@@ -64949,8 +65169,11 @@ function CLIENT:FindByName( ClientName, ClientBriefing, Error )
   if ClientFound then
     ClientFound:F( { ClientName, ClientBriefing } )
     
-    ClientFound:AddBriefing(ClientBriefing)
-    
+    -- Fix: AddBriefing() was called unconditionally. EVENT calls FindByName(name, '', true) for every player event, which wiped a briefing set by the mission designer and reset the "shown" flag. Now only a non-empty briefing replaces the existing one.
+    if ClientBriefing and ClientBriefing ~= "" then
+      ClientFound:AddBriefing(ClientBriefing)
+    end
+
     ClientFound.MessageSwitch = true
 
     return ClientFound
@@ -65117,7 +65340,8 @@ function CLIENT:IsMultiSeated()
   }
   
   if self:IsAlive() then
-    local ClientTypeName = self:GetClientGroupUnit():GetTypeName()
+    -- Fix: Was self:GetClientGroupUnit():GetTypeName(), which crashed if the unit was not in the database (e.g. dynamic slots). CLIENT is a UNIT, so the type is taken directly.
+    local ClientTypeName = self:GetTypeName()
     if ClientMultiSeatedTypes[ClientTypeName] then
       return true
     end
@@ -65135,7 +65359,13 @@ function CLIENT:Alive( CallBackFunction, ... )
   self:F()
   
   self.ClientCallBack = CallBackFunction
-  self.ClientParameters = arg
+  -- Fix: Used the implicit Lua 5.0 "arg" table, which is nil if vararg compatibility is off, so unpack() in the scheduler crashed. Now the varargs are packed explicitly.
+  self.ClientParameters = { ... }
+
+  -- Fix: Calling Alive() again started a second scheduler, so the callback fired twice. The previous scheduler is stopped first.
+  if self.AliveCheckScheduler then
+    self.AliveCheckScheduler:Stop()
+  end
 
   self.AliveCheckScheduler = SCHEDULER:New( self, self._AliveCheckScheduler, { "Client Alive " .. self.ClientName }, 0.1, 5, 0.5 )
   self.AliveCheckScheduler:NoTrace()
@@ -65192,7 +65422,8 @@ function CLIENT:GetDCSGroup()
   
   local ClientUnit = Unit.getByName( self.ClientName )
 
-  local CoalitionsData = { AlivePlayersRed = coalition.getPlayers( coalition.side.RED ), AlivePlayersBlue = coalition.getPlayers( coalition.side.BLUE ) }
+  -- Fix: Only RED and BLUE players were checked, so players in NEUTRAL slots never got ClientGroupID/ClientGroupName set. NEUTRAL is included now.
+  local CoalitionsData = { AlivePlayersRed = coalition.getPlayers( coalition.side.RED ), AlivePlayersBlue = coalition.getPlayers( coalition.side.BLUE ), AlivePlayersNeutral = coalition.getPlayers( coalition.side.NEUTRAL ) }
   
   for CoalitionId, CoalitionData in pairs( CoalitionsData ) do
     self:T3( { "CoalitionData:", CoalitionData } )
@@ -65208,9 +65439,12 @@ function CLIENT:GetDCSGroup()
           if ClientGroup then
             self:T3( "ClientGroup = " .. self.ClientName )
             
-            if ClientGroup:isExist() and UnitData:getGroup():isExist() then
-             
-              if ClientGroup:getID() == UnitData:getGroup():getID() then
+            -- Fix: UnitData:getGroup() was called without nil check and could crash. Now checked once.
+            local PlayerGroup = UnitData:getGroup()
+
+            if ClientGroup:isExist() and PlayerGroup and PlayerGroup:isExist() then
+
+              if ClientGroup:getID() == PlayerGroup:getID() then
                 self:T3( "Normal logic" )
                 self:T3( self.ClientName .. " : group found!" )
                 self.ClientGroupID = ClientGroup:getID()
@@ -65224,11 +65458,13 @@ function CLIENT:GetDCSGroup()
               -- Consult the database for the units of the Client Group. (ClientGroup:getUnits() returns nil)
               self:T3( "Bug 1.5 logic" )
               
-              local ClientGroupTemplate = _DATABASE.Templates.Units[self.ClientName].GroupTemplate
-              
-              self.ClientGroupID = ClientGroupTemplate.groupId
-              
-              self.ClientGroupName = _DATABASE.Templates.Units[self.ClientName].GroupName
+              -- Fix: The template lookup crashed for units without a mission editor template (e.g. dynamic slots). Now guarded.
+              local UnitTemplate = _DATABASE.Templates.Units[self.ClientName]
+
+              if UnitTemplate then
+                self.ClientGroupID = UnitTemplate.GroupTemplate and UnitTemplate.GroupTemplate.groupId
+                self.ClientGroupName = UnitTemplate.GroupName
+              end
               
               self:T3( self.ClientName .. " : group found in bug 1.5 resolvement logic!" )
               return ClientGroup
@@ -65249,9 +65485,12 @@ function CLIENT:GetDCSGroup()
     local ClientGroup = ClientUnit:getGroup()
     if ClientGroup then
       self:T3( "ClientGroup = " .. self.ClientName )
-      if ClientGroup:isExist() then 
+      if ClientGroup:isExist() then
         self:T3( "Normal logic" )
         self:T3( self.ClientName .. " : group found!" )
+        -- Fix: ClientGroupID/ClientGroupName were not updated here, so GetClientGroupID()/GetClientGroupName() returned stale values or nil. Now set as in the player branch.
+        self.ClientGroupID = ClientGroup:getID()
+        self.ClientGroupName = ClientGroup:getName()
         return ClientGroup
       end
     end
@@ -65296,7 +65535,7 @@ function CLIENT:GetClientGroupUnit()
   
   local ClientDCSUnit = Unit.getByName( self.ClientName )
 
-  self:T( self.ClientDCSUnit )
+  self:T( ClientDCSUnit ) -- Fix: Traced the non-existing field self.ClientDCSUnit (always nil) instead of the local.
   
   if ClientDCSUnit and ClientDCSUnit:isExist() then
     local ClientUnit=_DATABASE:FindUnit( self.ClientName )
@@ -65340,7 +65579,7 @@ function CLIENT:Message( Message, MessageDuration, MessageCategory, MessageInter
         self.Messages[MessageID] = {}
         self.Messages[MessageID].MessageId = MessageID
         self.Messages[MessageID].MessageTime = timer.getTime()
-        self.Messages[MessageID].MessageDuration = MessageDuration
+        self.Messages[MessageID].MessageDuration = MessageDuration or 0 -- Fix: A nil duration crashed the "MessageDuration + 10" arithmetic on the next call.
         if MessageInterval == nil then
           self.Messages[MessageID].MessageInterval = 600
         else
@@ -65368,10 +65607,14 @@ end
 
 --- [Multi-Player Server] Get UCID from a CLIENT.
 -- @param #CLIENT self
--- @return #string UCID
+-- @return #string UCID or `nil` if no player is in this slot.
 function CLIENT:GetUCID()
   local PID = NET.GetPlayerIDByName(nil,self:GetPlayerName())
-  return net.get_player_info(tonumber(PID), 'ucid')
+  -- Fix: net.get_player_info() was called with nil if no player was found. Now nil is returned, like in GetPlayerInfo().
+  if PID then
+    return net.get_player_info(tonumber(PID), 'ucid')
+  end
+  return nil
 end
 
 --- [Multi-Player Server] Return a table of attributes from CLIENT. If optional attribute is present, only that value is returned. 
@@ -65534,9 +65777,8 @@ function STATIC:FindByName( StaticName, RaiseError )
   -- Find static in DB.
   local StaticFound = _DATABASE:FindStatic( StaticName )
 
-  -- Set static name.
-  self.StaticName = StaticName
-  
+  -- Fix: "self.StaticName = StaticName" was set here. Called as STATIC:FindByName() this wrote into the global STATIC class table; called on an instance it renamed that instance. Removed, the name belongs to the found object only.
+
   if StaticFound then
     return StaticFound
   end
@@ -65550,8 +65792,8 @@ end
 
 --- Destroys the STATIC.
 -- @param #STATIC self
--- @param #boolean GenerateEvent (Optional) true if you want to generate a crash or dead event for the static.
--- @return #nil The DCS StaticObject is not existing or alive.  
+-- @param #boolean GenerateEvent (Optional) `true`: generate a crash (air) or dead event. `false`: no event at all. `nil` (default): a "remove unit" event is generated.
+-- @return #boolean `true` if destroyed or `nil` if the DCS StaticObject is not existing or alive.
 -- @usage
 -- -- Air static example: destroy the static Helicopter and generate a S_EVENT_CRASH.
 -- Helicopter = STATIC:FindByName( "Helicopter" )
@@ -65646,7 +65888,8 @@ end
 -- @param #STATIC self
 -- @param Core.Point#COORDINATE Coordinate The coordinate where to spawn the new Static.
 -- @param #number Heading (Optional) The heading of the static respawn in degrees. Default is 0 deg.
--- @param #number Delay Delay in seconds before the static is spawned.
+-- @param #number Delay (Optional) Delay in seconds before the static is spawned.
+-- @return #STATIC self
 function STATIC:SpawnAt(Coordinate, Heading, Delay)
 
   Heading=Heading or 0
@@ -65670,8 +65913,9 @@ end
 --- Respawn the @{Wrapper.Static} at the same location with the same properties.
 -- This is useful to respawn a cargo after it has been destroyed.
 -- @param #STATIC self
--- @param DCS#country.id CountryID (Optional) The country ID used for spawning the new static. Default is same as currently.
+-- @param DCS#country.id CountryID (Optional) The country ID used for spawning the new static. Default is same as currently, or the template country if the static does not exist any more.
 -- @param #number Delay (Optional) Delay in seconds before static is respawned. Default now.
+-- @return #STATIC self
 function STATIC:ReSpawn(CountryID, Delay)
 
   if Delay and Delay>0 then
@@ -65692,11 +65936,12 @@ function STATIC:ReSpawn(CountryID, Delay)
 end
 
 
---- Respawn the @{Wrapper.Unit} at a defined Coordinate with an optional heading.
+--- Respawn the @{Wrapper.Static} at a defined Coordinate with an optional heading.
 -- @param #STATIC self
 -- @param Core.Point#COORDINATE Coordinate The coordinate where to spawn the new Static.
--- @param #number Heading (Optional) The heading of the static respawn in degrees. Default the current heading.
+-- @param #number Heading (Optional) The heading of the static respawn in degrees. Default is the heading of the mission editor template.
 -- @param #number Delay (Optional) Delay in seconds before static is respawned. Default now.
+-- @return #STATIC self
 function STATIC:ReSpawnAt(Coordinate, Heading, Delay)
 
   --Heading=Heading or 0
@@ -67861,13 +68106,17 @@ end
 
 
 --- Get the true airbase center as seen in the ME. The position returned by the dcs object is is wrong and often at the start of the runway.
--- @return DCS#Vec2 The center of the true center of the airbase if it contains runways, otherwise the default DCS object position.
+-- **Note:** Only GetVec2() is overridden. GetVec3() and GetCoordinate() still return the DCS object position.
+-- @param #AIRBASE self
+-- @return DCS#Vec2 The center of the true center of the airbase if it contains runways, otherwise the default DCS object position or `nil`.
 function AIRBASE:GetVec2()
     local runways = self:GetRunways()
     if runways and #runways > 0 then
         return runways[1].center:GetVec2()
     end
-    return self:GetCoordinate():GetVec2()
+    -- Fix: GetCoordinate() is nil if the DCS object does not exist (e.g. a sunk carrier), which crashed here. Now nil is returned.
+    local coord = self:GetCoordinate()
+    return coord and coord:GetVec2() or nil
 end
 
 --- Get the category of this airbase. This is only a debug function because DCS 2.9 incorrectly returns heliports as airdromes.
@@ -68097,8 +68346,9 @@ function AIRBASE.GetAllAirbaseNames(coalition, category)
 end
 
 --- Get ID of the airbase.
+-- **Note:** The ID is cached at registration, before the category is known. Therefore ships and helipads currently get a **positive** ID, also with `unique=true`.
 -- @param #AIRBASE self
--- @param #boolean unique (Optional) If true, ships will get a negative sign as the unit ID might be the same as an airbase ID. Default off!
+-- @param #boolean unique (Optional) If true, ships should get a negative sign as the unit ID might be the same as an airbase ID (see note). Default off!
 -- @return #number The airbase ID.
 function AIRBASE:GetID(unique)
 
@@ -68367,7 +68617,8 @@ end
 function AIRBASE:GetParkingSpotsCoordinates(termtype)
 
   -- Get all parking spots data.
-  local parkingdata=self:GetParkingData(false)
+  -- Fix: ipairs(nil) crashed if the DCS object does not exist (getParking() not available). Now an empty table is used, like in the other parking functions.
+  local parkingdata=self:GetParkingData(false) or {}
 
   -- Put coordinates of free spots into table.
   local spots={}
@@ -68395,7 +68646,8 @@ end
 function AIRBASE:GetParkingSpotsVec2s(termtype)
 
   -- Get all parking spots data.
-  local parkingdata=self:GetParkingData(false)
+  -- Fix: ipairs(nil) crashed if the DCS object does not exist. Now an empty table is used.
+  local parkingdata=self:GetParkingData(false) or {}
 
   -- Put coordinates of free spots into table.
   local spots={}
@@ -68581,11 +68833,16 @@ function AIRBASE:GetFreeParkingSpotsTable(termtype, allowTOAC)
 
         local spot=self:_GetParkingSpotByID(_spot.Term_Index)
 
-        spot.Free=true -- updated
-        spot.TOAC=_spot.TO_AC    -- updated
-        spot.AirbaseName=self.AirbaseName
+        -- Fix: spot is nil if DCS reports a terminal that was not known at registration, which crashed here. Now skipped with an error message, as in GetParkingSpotsTable().
+        if spot then
+          spot.Free=true -- updated
+          spot.TOAC=_spot.TO_AC    -- updated
+          spot.AirbaseName=self.AirbaseName
 
-        table.insert(freespots, spot)
+          table.insert(freespots, spot)
+        else
+          self:E(string.format("ERROR: Parking spot %s is nil!", tostring(_spot.Term_Index)))
+        end
 
       end
     end
@@ -68681,12 +68938,43 @@ function AIRBASE:FindFreeParkingSpotForAircraft(group, terminaltype, scanradius,
     verysafe=false
   end
 
+  -- Get the aircraft size, i.e. it's longest side of x,z.
+  -- Fix: This block was further below. It is needed here so that _overlap() can use the aircraft size as fallback.
+  local aircraft = nil -- fix local problem below
+  -- SU27 dimensions as default
+  local _aircraftsize = 23
+  local ax = 23 -- l
+  local ay = 7 -- h
+  local az = 17 -- w
+  if group and group.ClassName == "GROUP" then
+    aircraft=group:GetUnit(1)
+    if aircraft then
+      _aircraftsize, ax,ay,az=aircraft:GetObjectSize()
+    end
+  end
+
+  --- Get bounding radius of a wrapper object or, if not available, from the DCS descriptor box.
+  local function _radius(object, dcsobject)
+    local r=object and object:GetBoundingRadius() or nil
+    if r==nil and dcsobject and dcsobject.getDesc then
+      local desc=dcsobject:getDesc()
+      if desc and desc.box then
+        r=math.max(desc.box.max.x-desc.box.min.x, desc.box.max.z-desc.box.min.z)/2
+      end
+    end
+    return r
+  end
+
   -- Function calculating the overlap of two (square) objects.
-  local function _overlap(object1, object2, dist)
-    local pos1=object1 --Wrapper.Positionable#POSITIONABLE
-    local pos2=object2 --Wrapper.Positionable#POSITIONABLE
-    local r1=pos1:GetBoundingRadius()
-    local r2=pos2:GetBoundingRadius()
+  -- Fix: Crashed with "attempt to index nil" if the group had no alive unit #1 (aircraft == nil), or if a scanned static was not in the MOOSE database (STATIC:Find() == nil).
+  -- Now the aircraft falls back to the default/template size and the obstacle to its DCS descriptor box.
+  local function _overlap(object1, object2, dist, dcsobject2)
+    local r1=_radius(object1) or math.max(ax, az)/2
+    local r2=_radius(object2, dcsobject2)
+    if r2==nil and object2==object1 then
+      -- Check against already assigned spots of the same aircraft type.
+      r2=r1
+    end
     if r1 and r2 then
       local safedist=(r1+r2)*1.1
       local safe = (dist > safedist)
@@ -68707,23 +68995,9 @@ function AIRBASE:FindFreeParkingSpotForAircraft(group, terminaltype, scanradius,
   -- 3. The routine return a free spot, if there a static objects placed on the spot.
   parkingdata=parkingdata or self:GetParkingSpotsTable(terminaltype)
 
-  -- Get the aircraft size, i.e. it's longest side of x,z.
-  local aircraft = nil -- fix local problem below
-  -- SU27 dimensions as default
-  local _aircraftsize = 23
-  local ax = 23 -- l
-  local ay = 7 -- h
-  local az = 17 -- w
-  if group and group.ClassName == "GROUP" then
-    aircraft=group:GetUnit(1)
-    if aircraft then
-      _aircraftsize, ax,ay,az=aircraft:GetObjectSize()
-    end
-  end
-
-
   -- Number of spots we are looking for. Note that, e.g. grouping can require a number different from the group size!
-  local _nspots=nspots or group:GetSize()
+  -- Fix: group:GetSize() crashed without group (the size check above already allows group == nil). Now defaults to 1.
+  local _nspots=nspots or (group and group:GetSize()) or 1
 
   -- Debug info.
   self:T(string.format("%s: Looking for %d parking spot(s) for aircraft of size %.1f m (x=%.1f,y=%.1f,z=%.1f) at terminal type %s.", airport, _nspots, _aircraftsize, ax, ay, az, tostring(terminaltype)))
@@ -68787,9 +69061,9 @@ function AIRBASE:FindFreeParkingSpotForAircraft(group, terminaltype, scanradius,
           local _vec3=static:getPoint()
           local _coord=COORDINATE:NewFromVec3(_vec3)
           local _dist=_coord:Get2DDistance(_spot)
-          local _safe=_overlap(aircraft,_static,_dist)
+          local _safe=_overlap(aircraft,_static,_dist,static)
 
-          if markobstacles then
+          if markobstacles and _static then
             local l,x,y,z=_static:GetObjectSize()
             _coord:MarkToAll(string.format("Static %s\nx=%.1f y=%.1f z=%.1f\nl=%.1f d=%.1f\nspot %d safe=%s", static:getName(),x,y,z,l,_dist, _termid, tostring(_safe)))
           end
@@ -68805,10 +69079,10 @@ function AIRBASE:FindFreeParkingSpotForAircraft(group, terminaltype, scanradius,
           local _vec3=scenery:getPoint()
           local _coord=COORDINATE:NewFromVec3(_vec3)
           local _dist=_coord:Get2DDistance(_spot)
-          local _safe=_overlap(aircraft,_scenery,_dist)
+          local _safe=_overlap(aircraft,_scenery,_dist,scenery)
 
           if markobstacles then
-            local l,x,y,z=scenery:GetObjectSize(scenery)
+            local l,x,y,z=_scenery:GetObjectSize() -- Fix: Was called on the DCS object (no such method). Now on the SCENERY wrapper.
             _coord:MarkToAll(string.format("Scenery %s\nx=%.1f y=%.1f z=%.1f\nl=%.1f d=%.1f\nspot %d safe=%s", scenery:getTypeName(),x,y,z,l,_dist, _termid, tostring(_safe)))
           end
 
@@ -68957,13 +69231,14 @@ function AIRBASE:GetRunwayByName(Name)
   end
 
   if Name then
-    for _,_runway in pairs(self.runways) do
+    -- Fix: pairs(self.runways) crashed for airbases without runway table, and Name:upper() crashed for numbers (e.g. 31). Now GetRunways() and tostring() are used.
+    for _,_runway in pairs(self:GetRunways()) do
       local runway=_runway --#AIRBASE.Runway
 
       -- Name including L or R, e.g. "31L".
       local name=self:GetRunwayName(runway)
       self:T("Check Runway Name: "..name)
-      if name==Name:upper() then
+      if name==tostring(Name):upper() then
         return runway
       end
     end
@@ -69026,7 +69301,10 @@ function AIRBASE:_InitRunways(IncludeInverse)
     -- For example at Nellis, DCS reports two runways, i.e. 03 and 21, BUT the "course" of both is -0.700 rad = 40 deg!
     -- As a workaround, I check the difference between the "magnetic" heading derived from the name and the true heading.
     -- If this is too large then very likely the "inverse" heading is the one we are looking for.
-    if math.abs(runway.heading-runway.magheading)>60 then
+    -- Fix: The plain difference did not wrap around north, e.g. runway 36 with true heading 6 deg gave |6-360|=354 and was wrongly flipped to 186 deg.
+    -- Now the smallest angle between both headings (0..180) is used.
+    local hdgdiff=math.abs((runway.heading-runway.magheading+180)%360-180)
+    if hdgdiff>60 then
       self:T(string.format("WARNING: Runway %s: heading=%.1f magheading=%.1f", runway.name, runway.heading, runway.magheading))
       runway.heading=runway.heading-180
     end
@@ -69092,9 +69370,10 @@ function AIRBASE:_InitRunways(IncludeInverse)
         if IncludeInverse then
 
           -- Create "inverse".
+          -- Fix: Was "idx<18", so the inverse of runway 18 was named "00" instead of "36". Now 1..18 map to 19..36 and 19..36 to 1..18.
           local idx=tonumber(runway.name)
           local name2=tostring(idx-18)
-          if idx<18 then
+          if idx<=18 then
             name2=tostring(idx+18)
           end
 
@@ -69323,6 +69602,8 @@ function AIRBASE:GetRunwayData(magvar, mark)
     local runway={} --#AIRBASE.Runway
     runway.heading=hdg
     runway.idx=idx
+    -- Fix: name was never set, so the parallel runway check below compared nil==nil, matched every pair and set isLeft arbitrarily. Now name=idx.
+    runway.name=idx
     runway.magheading=idx
     runway.length=c1:Get2DDistance(c2)
     runway.position=c1
@@ -69399,6 +69680,7 @@ end
 -- @param #AIRBASE self
 -- @param #string Name Name of the runway, e.g. "31" or "02L" or "90R". If not given, the runway is determined from the wind direction.
 -- @param #boolean PreferLeft (Optional) If `true`, perfer the left runway. If `false`, prefer the right runway. If `nil` (default), do not care about left or right.
+-- If no parallel runways exist, the preference is ignored.
 function AIRBASE:SetActiveRunway(Name, PreferLeft)
 
   self:SetActiveRunwayTakeoff(Name, PreferLeft)
@@ -69530,6 +69812,12 @@ function AIRBASE:GetRunwayIntoWind(PreferLeft)
       end
 
     end
+
+    -- Fix: With PreferLeft set at an airbase without parallel runways (isLeft==nil everywhere) no runway matched and runway #1 was returned regardless of the wind.
+    -- Now the wind check is repeated without left/right preference in that case.
+    if dotmin==nil and PreferLeft~=nil then
+      return self:GetRunwayIntoWind(nil)
+    end
   else
     self:E("WARNING: Norm of wind is zero! Cannot determine runway based on wind direction")
   end
@@ -69571,7 +69859,7 @@ end
 -- @param #AIRBASE self
 -- @param Wrapper.Group#GROUP group Group to be checked.
 -- @param #number radius (Optional) Radius around the spawn point to be checked. Default is 50 m.
--- @param #boolean despawn If true, the group is destroyed.
+-- @param #boolean despawn (Optional) If true, the group is destroyed (with a crash/dead event).
 -- @return #boolean True if group is within radius around spawn points on runway.
 function AIRBASE:CheckOnRunWay(group, radius, despawn)
 
@@ -69627,11 +69915,13 @@ function AIRBASE:CheckOnRunWay(group, radius, despawn)
 
         end
       else
-        self:T(string.format("%s, checking if unit %s of group %s is on runway. Unit is NOT alive.",self:GetName(), unit:GetName(), group:GetName()))
+        -- Fix: unit:GetName() crashed for a nil unit, which is exactly the case this branch handles. Now guarded.
+        self:T(string.format("%s, checking if unit %s of group %s is on runway. Unit is NOT alive.",self:GetName(), unit and unit:GetName() or "nil", group:GetName()))
       end
     end
   else
-    self:T(string.format("%s, checking if group %s is on runway. Group is NOT alive.",self:GetName(), group:GetName()))
+    -- Fix: group:GetName() crashed for a nil group. Now guarded.
+    self:T(string.format("%s, checking if group %s is on runway. Group is NOT alive.",self:GetName(), group and group:GetName() or "nil"))
   end
 
   return false
@@ -70438,7 +70728,7 @@ function MARKER:ReadOnly()
   return self
 end
 
---- Marker is read and write. Text cannot be changed and marker cannot be removed. The will not update the marker in the game, Call MARKER:Refresh to update state.
+--- Marker is read and write. Text can be changed and marker can be removed by players. This will not update the marker in the game, Call MARKER:Refresh to update state.
 -- @param #MARKER self
 -- @return #MARKER self
 function MARKER:ReadWrite()
@@ -70477,7 +70767,8 @@ function MARKER:ToAll( Delay )
     self.groupid = nil
 
     -- First remove an existing mark.
-    if self.shown then
+    -- Fix: Was "if self.shown", which is only set by the asynchronous MarkAdded event. A quick refresh/update could leave the old mark on the map. Now removed whenever a mark ID exists (see Remove()).
+    if self.mid then
       self:Remove()
     end
 
@@ -70511,7 +70802,8 @@ function MARKER:ToCoalition( Coalition, Delay )
     self.groupid = nil
 
     -- First remove an existing mark.
-    if self.shown then
+    -- Fix: Was "if self.shown" (set asynchronously by the event). Now removed whenever a mark ID exists.
+    if self.mid then
       self:Remove()
     end
 
@@ -70534,7 +70826,7 @@ function MARKER:ToBlue( Delay )
   return self
 end
 
---- Place marker visible for the blue coalition only.
+--- Place marker visible for the red coalition only.
 -- @param #MARKER self
 -- @param #number Delay (Optional) Delay in seconds, before the marker is created.
 -- @return #MARKER self
@@ -70578,7 +70870,8 @@ function MARKER:ToGroup( Group, Delay )
         self.toall = nil
 
         -- First remove an existing mark.
-        if self.shown then
+        -- Fix: Was "if self.shown" (set asynchronously by the event). Now removed whenever a mark ID exists.
+        if self.mid then
           self:Remove()
         end
 
@@ -70685,7 +70978,9 @@ function MARKER:Remove( Delay )
     self:ScheduleOnce( Delay, MARKER.Remove, self )
   else
 
-    if self.shown then
+    -- Fix: Only removed if self.shown was already set by the MarkAdded event, so Remove() directly after ToAll() etc. did nothing. Now the mark is removed whenever an ID exists.
+    -- Removing an already removed mark ID is harmless in DCS.
+    if self.mid then
 
       -- Call DCS function.
       trigger.action.removeMark( self.mid )
@@ -70729,7 +71024,7 @@ end
 
 --- Check if marker is currently invisible on the F10 map.
 -- @param #MARKER self
--- @return
+-- @return #boolean True if the marker is currently not visible.
 function MARKER:IsInvisible()
   return self:Is( "Invisible" )
 end
@@ -70768,9 +71063,7 @@ function MARKER:OnEventMarkRemoved( EventData )
 
   if EventData and EventData.MarkID then
 
-    local MarkID = EventData.MarkID
-
-    local MarkID=EventData.MarkID
+    local MarkID = EventData.MarkID -- Fix: A second, identical "local MarkID" line was removed.
 
     self:T3(self.lid..string.format("Captured event MarkRemoved for Mark ID=%s", tostring(MarkID)))
 
@@ -70797,13 +71090,8 @@ function MARKER:OnEventMarkChange( EventData )
 
     self:T3( self.lid .. string.format( "Captured event MarkChange for Mark ID=%s", tostring( MarkID ) ) )
 
+    -- Fix: The ID check and trace were duplicated in a nested block (merge leftover, closed by a stray "end" after the function). Functionally the same, now a single block.
     if MarkID == self.mid then
-
-    local MarkID=EventData.MarkID
-
-    self:T3(self.lid..string.format("Captured event MarkChange for Mark ID=%s", tostring(MarkID)))
-
-    if MarkID==self.mid then
 
       self.text=tostring(EventData.MarkText)
 
@@ -70814,7 +71102,7 @@ function MARKER:OnEventMarkChange( EventData )
   end
 
 end
-end
+
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- FSM Event Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -71129,7 +71417,9 @@ function WEAPON:New(WeaponObject)
   end
 
   -- Init the coordinate of the weapon from that of the launcher.
-  self.coordinate=COORDINATE:NewFromVec3(self.launcher:getPoint())
+  -- Fix: Crashed if the weapon had no launcher (getLauncher() == nil, e.g. launcher already dead). Now the weapon position is used as fallback.
+  local initVec3=(self.launcher and self.launcher:isExist() and self.launcher:getPoint()) or WeaponObject:getPoint()
+  self.coordinate=COORDINATE:NewFromVec3(initVec3)
 
   -- Set log ID.
   self.lid=string.format("[%s] %s | ", self.typeName, self.name)
@@ -71234,7 +71524,8 @@ end
 -- @return #WEAPON self
 function WEAPON:SetFuncTrack(FuncTrack, ...)
   self.trackFunc=FuncTrack
-  self.trackArg=arg or {}
+  -- Fix: Used the implicit Lua 5.0 "arg" table (nil without vararg compatibility, so the arguments were lost). Now packed explicitly, including the count for nil arguments.
+  self.trackArg={n=select("#", ...), ...}
   return self
 end
 
@@ -71258,7 +71549,8 @@ end
 --
 function WEAPON:SetFuncImpact(FuncImpact, ...)
   self.impactFunc=FuncImpact
-  self.impactArg=arg or {}
+  -- Fix: Used the implicit Lua 5.0 "arg" table. Now packed explicitly, including the count for nil arguments.
+  self.impactArg={n=select("#", ...), ...}
   return self
 end
 
@@ -71277,7 +71569,8 @@ function WEAPON:GetTarget()
 
   local target=nil --Wrapper.Object#OBJECT
 
-  if self.weapon then
+  -- Fix: Calling DCS methods on a weapon that no longer exists raises a Lua error (e.g. in the impact callback). Now isExist() is checked first.
+  if self.weapon and self.weapon:isExist() then
 
     -- Get the DCS target object, which can be a Unit, Weapon, Static, Scenery, Airbase.
     local object=self.weapon:getTarget()
@@ -71369,7 +71662,7 @@ end
 -- @return DCS#Vec3 Velocity vector with x, y and z components in meters/second.
 function WEAPON:GetVelocityVec3()
   local Vvec3=nil
-  if self.weapon then
+  if self.weapon and self.weapon:isExist() then -- Fix: isExist() check, see GetTarget().
     Vvec3=self.weapon:getVelocity()
   end
   return Vvec3
@@ -71387,9 +71680,10 @@ function WEAPON:GetSpeed(ConversionFunction)
 
     local v=self:GetVelocityVec3()
 
-    speed=UTILS.VecNorm(v)
+    -- Fix: VecNorm(nil) crashed if the weapon no longer exists. Now returns nil.
+    speed=v and UTILS.VecNorm(v) or nil
 
-    if ConversionFunction then
+    if speed and ConversionFunction then
       speed=ConversionFunction(speed)
     end
 
@@ -71404,7 +71698,7 @@ end
 function WEAPON:GetVec3()
 
   local vec3=nil
-  if self.weapon then
+  if self.weapon and self.weapon:isExist() then -- Fix: isExist() check, see GetTarget().
     vec3=self.weapon:getPoint()
   end
 
@@ -71475,9 +71769,11 @@ end
 --- Get the heading on which the weapon was released
 -- @param #WEAPON self
 -- @param #bool AccountForMagneticInclination (Optional) If true will account for the magnetic declination of the current map. Default is true
--- @return #number Heading
+-- @return #number Heading or `nil` if unknown (no launcher unit).
 function WEAPON:GetReleaseHeading(AccountForMagneticInclination)
-    AccountForMagneticInclination = AccountForMagneticInclination or true
+    -- Fix: Was "AccountForMagneticInclination or true", which is always true, so false could not be passed. Also crashed if no release heading was known.
+    if AccountForMagneticInclination==nil then AccountForMagneticInclination=true end
+    if self.releaseHeading==nil then return nil end
     if AccountForMagneticInclination then return UTILS.ClampAngle(self.releaseHeading - UTILS.GetMagneticDeclination()) else return UTILS.ClampAngle(self.releaseHeading) end
 end
 
@@ -71512,18 +71808,20 @@ end
 --- Get the heading of the weapon when it impacted. Note that this might not exist if the weapon has not impacted yet!
 -- @param #WEAPON self
 -- @param #bool AccountForMagneticInclination (Optional) If true will account for the magnetic declination of the current map. Default is true
--- @return #number Heading
+-- @return #number Heading or `nil` if not impacted yet.
 function WEAPON:GetImpactHeading(AccountForMagneticInclination)
-    AccountForMagneticInclination = AccountForMagneticInclination or true
+    -- Fix: Was "AccountForMagneticInclination or true", which is always true. Also crashed before impact (impactHeading nil).
+    if AccountForMagneticInclination==nil then AccountForMagneticInclination=true end
+    if self.impactHeading==nil then return nil end
     if AccountForMagneticInclination then return UTILS.ClampAngle(self.impactHeading - UTILS.GetMagneticDeclination()) else return self.impactHeading end
 end
 
 --- Check if weapon is in the air. Obviously not really useful for torpedos. Well, then again, this is DCS...
 -- @param #WEAPON self
--- @return #boolean If `true`, weapon is in the air and `false` if not. Returns `nil` if weapon object itself is `nil`.
+-- @return #boolean If `true`, weapon is in the air and `false` if not. Returns `nil` if weapon object itself is `nil` or does not exist any more.
 function WEAPON:InAir()
   local inAir=nil
-  if self.weapon then
+  if self.weapon and self.weapon:isExist() then -- Fix: isExist() check, see GetTarget().
     inAir=self.weapon:inAir()
   end
   return inAir
@@ -71607,7 +71905,8 @@ function WEAPON:Destroy(Delay)
   if Delay and Delay>0 then
     self:ScheduleOnce(Delay, WEAPON.Destroy, self, 0)
   else
-    if self.weapon then
+    -- Fix: destroy() on a weapon that no longer exists raises a Lua error. Now isExist() is checked.
+    if self.weapon and self.weapon:isExist() then
       self:T(self.lid.."Destroying Weapon NOW!")
       self:StopTrack()
       self.weapon:destroy()
@@ -71640,6 +71939,8 @@ end
 
 
 --- Stop tracking the weapon by removing the scheduler function.
+-- **Note:** When called from inside a track callback (also via @{#WEAPON.Destroy}), the running tracking call still returns its next time, so tracking continues
+-- and the impact callback is called once the weapon is gone (FOX relies on this). To stop immediately from a callback, additionally set `weapon.tracking=false` (as ARTY does).
 -- @param #WEAPON self
 -- @param #number Delay (Optional) Delay in seconds before the tracking is stopped.
 -- @return #WEAPON self
@@ -71707,7 +72008,8 @@ function WEAPON:_TrackWeapon(time)
 
     -- Callback function.
     if self.trackFunc then
-      self.trackFunc(self, unpack(self.trackArg))
+      -- Fix: unpack() stopped at the first nil argument. Now unpacks up to the stored count.
+      self.trackFunc(self, unpack(self.trackArg or {}, 1, (self.trackArg and self.trackArg.n) or 0))
     end
 
     -- Verbose output.
@@ -71765,14 +72067,19 @@ function WEAPON:_TrackWeapon(time)
 
     end
 
+    -- Fix: If the weapon was never tracked successfully (gone before the first tick), self.vec3 was nil and the lines below crashed. Now the initial (launcher) position is used.
+    self.vec3 = self.vec3 or self.coordinate:GetVec3()
+
     -- Safe impact vec3.
     self.impactVec3=ip or self.vec3
 
     -- Safe impact coordinate.
-    self.impactCoord=COORDINATE:NewFromVec3(self.vec3)
+    -- Fix: Was created from self.vec3, i.e. the intercept point estimate was used for impactVec3 but ignored for impactCoord (and thus for mark, smoke, RANGE, ARTY). Now both use the same point.
+    self.impactCoord=COORDINATE:NewFromVec3(self.impactVec3)
 
     -- Safe impact heading, using last_velocity because self:GetVelocityVec3() is no longer possible
-    self.impactHeading =  UTILS.VecHdg(self.last_velocity)
+    -- Fix: VecHdg(nil) crashed without any tracked velocity. Now nil.
+    self.impactHeading = self.last_velocity and UTILS.VecHdg(self.last_velocity) or nil
 
     -- Mark impact point on F10 map.
     if self.impactMark then
@@ -71786,7 +72093,8 @@ function WEAPON:_TrackWeapon(time)
 
     -- Call callback function.
     if self.impactFunc then
-      self.impactFunc(self, unpack(self.impactArg or {}))
+      -- Fix: unpack() stopped at the first nil argument. Now unpacks up to the stored count.
+      self.impactFunc(self, unpack(self.impactArg or {}, 1, (self.impactArg and self.impactArg.n) or 0))
     end
 
     -- Stop tracking by returning nil below.
@@ -72002,8 +72310,9 @@ function NET:IsAnyBlocked(UCID,Name,PlayerID,PlayerSide,PlayerSlot)
     blocked =  true
   end
   -- ID/Name
-  if PlayerID and not Name then
-    Name = self:GetPlayerIDByName(Name)
+  -- Fix: Called GetPlayerIDByName(Name) with Name == nil, which always returned nil. Now the name is looked up from the player ID.
+  if tonumber(PlayerID) and not Name then
+    Name = net.get_name(tonumber(PlayerID))
   end
   -- Name
   if Name and self.BlockedPilots[Name] and TNow < self.BlockedPilots[Name] then
@@ -72048,7 +72357,8 @@ function NET:_EventHandler(EventData)
       self:T(self.lid.."Pilot Joining: "..name.." | UCID: "..ucid.." | Event ID: "..data.id)
       -- Check for blockages
       local blocked = self:IsAnyBlocked(ucid,name,PlayerID,PlayerSide,PlayerSlot)  
-      if blocked and PlayerID then -- and tonumber(PlayerID) ~= 1 then
+      -- Fix: PlayerID defaults to the string "none", which is truthy, so net.force_player_slot() got tonumber("none") == nil. Now a numeric ID is required.
+      if blocked and tonumber(PlayerID) then -- and tonumber(PlayerID) ~= 1 then
         self:T("Player blocked")
         -- block pilot
         local outcome = net.force_player_slot(tonumber(PlayerID), PlayerSide, data.IniUnit:GetID() )
@@ -72116,23 +72426,23 @@ function NET:BlockPlayer(Client,PlayerName,Seconds,Message)
   local name = PlayerName
   if Client and (not PlayerName) then
     name = Client:GetPlayerName()
-  elseif PlayerName then
-    name = PlayerName
-  else
+  end
+  -- Fix: If the client had no player, name was nil and "self.BlockedPilots[nil] = ..." raised "table index is nil". Now checked.
+  if not name then
     self:F(self.lid.."Block: No Client or PlayerName given or nothing found!")
     return self
   end
   local ucid = self:GetPlayerUCID(Client,name)
   local addon = Seconds or self.BlockTime
   self.BlockedPilots[name] = timer.getTime()+addon
-  self.BlockedUCIDs[ucid] = timer.getTime()+addon
-  local message = Message or self.BlockMessage
-  if name then
-    self:SendChatToPlayer(message,name)
-  else
-    self:SendChat(name..": "..message)
+  -- Fix: The UCID is nil if the player is not connected (or in single player), which crashed with "table index is nil". Now only stored if known.
+  if ucid then
+    self.BlockedUCIDs[ucid] = timer.getTime()+addon
   end
-  self:__PlayerBlocked(1,Client,name,Seconds)
+  local message = Message or self.BlockMessage
+  -- Fix: The else branch concatenated the nil name and would have crashed. Removed, name is always set here.
+  self:SendChatToPlayer(message,name)
+  self:__PlayerBlocked(1,Client,name,addon) -- Fix: Passed Seconds, which is nil when the default block time is used. Now the effective time.
   local PlayerID = self:GetPlayerIDByName(name)
   if PlayerID and tonumber(PlayerID) ~= 1 then
     local outcome = net.force_player_slot(tonumber(PlayerID), 0, '' )
@@ -72208,8 +72518,9 @@ function NET:BlockSide(Side,Seconds)
 end
 
 --- Unblock a specific coalition side. Does NOT unblock specifically blocked playernames or UCIDs.
--- @param #number side The side to block - 1 : Red, 2 : Blue
--- @param #number Seconds Seconds (optional) Number of seconds the player has to wait before rejoining.
+-- @param #NET self
+-- @param #number Side The side to unblock - 1 : Red, 2 : Blue
+-- @param #number Seconds Not used.
 -- @return #NET self
 function NET:UnblockSide(Side,Seconds)
   local addon = Seconds or self.BlockTime
@@ -72232,7 +72543,8 @@ function NET:BlockSlot(Slot,Seconds)
 end
 
 --- Unblock a specific slot.
--- @param #string slot The slot to block
+-- @param #NET self
+-- @param #string Slot The slot to unblock
 -- @return #NET self
 function NET:UnblockSlot(Slot)
   self:T({Slot})
@@ -72247,24 +72559,26 @@ end
 -- @param #string Message (optional) Message to be sent via chat.
 -- @return #NET self
 function NET:UnblockPlayer(Client,PlayerName,Message)
+  -- Fix: A given Client always overrode PlayerName. A blocked player is usually not in the slot, so Client:GetPlayerName() was nil and
+  -- "self.BlockedPilots[nil] = nil" crashed. Now PlayerName is preferred (as in BlockPlayer) and nil is checked.
   local name = PlayerName
-  if Client then
+  if Client and (not PlayerName) then
     name = Client:GetPlayerName()
-  elseif PlayerName then
-    name = PlayerName
-  else
+  end
+  if not name then
     self:F(self.lid.."Unblock: No PlayerName given or not found!")
     return self
   end
   local ucid = self:GetPlayerUCID(Client,name)
   self.BlockedPilots[name] = nil
-  self.BlockedUCIDs[ucid] = nil
-  local message = Message or self.UnblockMessage
-  if name then
-    self:SendChatToPlayer(message,name)
-  else
-    self:SendChat(name..": "..message)
+  -- Fix: A nil UCID (player not connected) crashed with "table index is nil". Now only cleared if known.
+  -- Note: if the player is disconnected, the UCID cannot be resolved and its block runs until it expires.
+  if ucid then
+    self.BlockedUCIDs[ucid] = nil
   end
+  local message = Message or self.UnblockMessage
+  -- Fix: The else branch concatenated the nil name and would have crashed. Removed, name is always set here.
+  self:SendChatToPlayer(message,name)
   self:__PlayerUnblocked(1,Client,name)
   return self
 end
@@ -72453,15 +72767,22 @@ end
 -- @param #NET self
 -- @param Wrapper.Client#CLIENT Client The client object to be used.
 -- @param #string Name Player name to be used.
--- @return #boolean success
+-- @return #string UCID or `nil` if the player cannot be found.
 function NET:GetPlayerUCID(Client,Name)
   local PlayerID = nil
   if Client then
     PlayerID = self:GetPlayerIDFromClient(Client)
-  elseif Name then
+  end
+  -- Fix: If a Client was given but had no player (e.g. already left the slot), Name was ignored. Now Name is used as fallback.
+  if (not PlayerID) and Name then
     PlayerID = self:GetPlayerIDByName(Name)
-  else
+  end
+  if not (Client or Name) then
     self:E(self.lid.."Neither client nor name provided!")
+  end
+  -- Fix: net.get_player_info() was called with nil if no player ID was found. Now nil is returned.
+  if not tonumber(PlayerID) then
+    return nil
   end
   local ucid = net.get_player_info(tonumber(PlayerID), 'ucid')
   return ucid
@@ -72549,7 +72870,8 @@ end
 -- @return #boolean Success
 function NET:ForceSlot(Client,SideID,SlotID)
   local PlayerID = self:GetPlayerIDFromClient(Client)
-  local SlotID = SlotID or Client:GetID()
+  -- Fix: Client:GetID() crashed if Client was nil. Now guarded (PlayerID is nil in that case anyway).
+  local SlotID = SlotID or (Client and Client:GetID())
   if PlayerID then -- and tonumber(PlayerID) ~= 1 then
     return net.force_player_slot(tonumber(PlayerID), SideID, SlotID )
   else
@@ -72564,8 +72886,11 @@ end
 function NET:ReturnToSpectators(Client)
   local outcome = self:ForceSlot(Client,0)
   -- workaround
-  local sched = TIMER:New(Client.Destroy,Client,1):Start(1)
-  return outcome 
+  -- Fix: Client.Destroy crashed if Client was nil. Now guarded.
+  if Client then
+    local sched = TIMER:New(Client.Destroy,Client,1):Start(1)
+  end
+  return outcome
 end
 
 --- Converts a lua value to a JSON string.
@@ -72631,10 +72956,12 @@ end
 function NET:onafterStatus(From,Event,To)
   self:T({From,Event,To})
   
+  -- Fix: Assigned false to the loop variable only (no effect on the table), and the condition was inverted (active blocks, not expired ones).
+  -- Now expired entries are removed from the table. IsAnyBlocked() treats missing entries as not blocked.
   local function HouseHold(tavolo)
     local TNow = timer.getTime()
-    for _,entry in pairs (tavolo) do
-      if type(entry) == "number" and entry >= TNow then entry =  false end
+    for key,entry in pairs (tavolo) do
+      if type(entry) == "number" and entry < TNow then tavolo[key] = nil end
     end
   end
   
@@ -72938,7 +73265,8 @@ function STORAGE:NewFromStaticCargo(StaticCargoName)
 
   self.airbase=StaticObject.getByName(StaticCargoName)
 
-  if Airbase.getWarehouse then
+  -- Fix: Warehouse.getCargoAsWarehouse() was called with nil if the static does not exist. Now checked.
+  if Airbase.getWarehouse and self.airbase then
     self.warehouse=Warehouse.getCargoAsWarehouse(self.airbase)
   end
 
@@ -72958,7 +73286,8 @@ function STORAGE:NewFromDynamicCargo(DynamicCargoName)
 
   self.airbase=Unit.getByName(DynamicCargoName) or StaticObject.getByName(DynamicCargoName)
 
-  if Airbase.getWarehouse then
+  -- Fix: Warehouse.getCargoAsWarehouse() was called with nil if the cargo does not exist. Now checked.
+  if Airbase.getWarehouse and self.airbase then
     self.warehouse=Warehouse.getCargoAsWarehouse(self.airbase)
   end
 
@@ -73029,6 +73358,9 @@ end
 -- @param #string Name Name of the item.
 -- @return #number Amount of items.
 function STORAGE:GetItemAmount(Name)
+
+  -- Fix: Crashed if no DCS warehouse is available (object not found or DCS version without warehouses). Now returns 0.
+  if not self.warehouse then return 0 end
 
   local N=self.warehouse:getItemCount(Name)
 
@@ -73102,6 +73434,9 @@ end
 -- @param #number Type Type of liquid.
 -- @return #number Amount of liquid in kg.
 function STORAGE:GetLiquidAmount(Type)
+
+  -- Fix: Crashed if no DCS warehouse is available. Now returns 0.
+  if not self.warehouse then return 0 end
 
   local N=self.warehouse:getLiquidAmount(Type)
 
@@ -73315,9 +73650,10 @@ end
 -- @return #table Table of weapons and other equipment. Table is emtpy `{}` if number of liquids is set to be unlimited.
 function STORAGE:GetInventory(Item)
 
-  local inventory=self.warehouse:getInventory(Item)
+  -- Fix: Crashed if no DCS warehouse is available or getInventory() returned nil. Now empty tables are returned.
+  local inventory=self.warehouse and self.warehouse:getInventory(Item) or {}
 
-  return inventory.aircraft, inventory.liquids, inventory.weapon
+  return inventory.aircraft or {}, inventory.liquids or {}, inventory.weapon or {}
 end
 
 --- Save the contents of a STORAGE to files in CSV format. Filenames created are the Filename given amended by "_Liquids", "_Aircraft" and "_Weapons" followed by a ".csv". Requires io and lfs to be desanitized to be working.
@@ -73342,7 +73678,8 @@ function STORAGE:SaveToFile(Path,Filename)
     local DataLiquids = ""
     local DataWeapons = ""
     
-    if #lq > 0 then
+    -- Fix: Was "#lq > 0". The liquids table is keyed by liquid type starting at 0 (jet fuel), so with only jet fuel #lq was 0 and nothing was saved. Now the entries are counted.
+    if UTILS.TableLength(lq) > 0 then
       DataLiquids = DataLiquids .."Liquids in Storage:\n"
       for key,amount in pairs(lq) do
         DataLiquids = DataLiquids..tostring(key).."="..tostring(amount).."\n"
@@ -73377,31 +73714,8 @@ function STORAGE:SaveToFile(Path,Filename)
         end
       end
 
-      -- Gazelle table keys
-      for key,amount in pairs(ENUMS.Storage.weapons.Gazelle) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.Gazelle[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.Gazelle."..tostring(key).."="..tostring(amount).."\n"
-      end
-      -- CH47
-      for key,amount in pairs(ENUMS.Storage.weapons.CH47) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.CH47[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.CH47."..tostring(key).."="..tostring(amount).."\n"
-      end
-      -- UH1H
-      for key,amount in pairs(ENUMS.Storage.weapons.UH1H) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.UH1H[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.UH1H."..tostring(key).."="..tostring(amount).."\n"
-      end
-      -- OH58D
-      for key,amount in pairs(ENUMS.Storage.weapons.OH58) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.OH58[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.OH58."..tostring(key).."="..tostring(amount).."\n"
-      end
-      -- AH64D
-      for key,amount in pairs(ENUMS.Storage.weapons.AH64D) do
-        amount = self:GetItemAmount(ENUMS.Storage.weapons.AH64D[key])
-        DataWeapons = DataWeapons.."ENUMS.Storage.weapons.AH64D."..tostring(key).."="..tostring(amount).."\n"
-      end
+      -- Fix: Extra loops for the Gazelle/CH47/UH1H/OH58/AH64D tables were removed. These tables are categories of ENUMS.Storage.weapons and already saved by the loop above.
+      -- The extra lines were written as "ENUMS.Storage.weapons.X.key=n", which LoadFromFile() would have set as a (non-existing) item name.
        UTILS.SaveToFile(Path,Filename.."_Weapons.csv",DataWeapons)
        if self.verbose and self.verbose > 0 then
          self:I(self.lid.."Saving Weapons to "..tostring(Path).."\\"..tostring(Filename).."_Weapons.csv")
@@ -73440,7 +73754,10 @@ function STORAGE:LoadFromFile(Path,Filename)
             local tbl=UTILS.Split(_line,"=")
             local lqno = tonumber(tbl[1])
             local lqam = tonumber(tbl[2])
-            self:SetLiquid(lqno,lqam)
+            -- Fix: Empty or malformed lines (e.g. trailing newline) gave nil values and crashed in SetLiquid(). Now skipped.
+            if lqno and lqam then
+              self:SetLiquid(lqno,lqam)
+            end
         end
       end
     else
@@ -73460,7 +73777,10 @@ function STORAGE:LoadFromFile(Path,Filename)
             local tbl=UTILS.Split(_line,"=")
             local acname = tbl[1]
             local acnumber = tonumber(tbl[2])
-            self:SetAmount(acname,acnumber)
+            -- Fix: Empty or malformed lines crashed in SetAmount(). Now skipped.
+            if acname and acnumber then
+              self:SetAmount(acname,acnumber)
+            end
         end
       end
     else
@@ -73480,16 +73800,20 @@ function STORAGE:LoadFromFile(Path,Filename)
             local tbl=UTILS.Split(_line,"=")
             local wpname = tbl[1]
             local wpnumber = tonumber(tbl[2])
-            if string.find(wpname,"{") == 1 then
+            -- Fix: Empty or malformed lines crashed in string.find(nil). Now skipped.
+            if wpname==nil or wpnumber==nil then
+             -- skip
+            elseif string.find(wpname,"{") == 1 then
              --self:I("Found a table: "..wpname)
              wpname = string.gsub(wpname,"{","")
              wpname = string.gsub(wpname,"}","")
              local tbl = UTILS.Split(wpname,",")
              local wptbl = {}
              for _id,_key in ipairs(tbl) do
-                table.insert(wptbl,_id,_key)
+                -- Fix: The wsType entries were inserted as strings ("4" instead of 4), so DCS did not recognise the item. Now converted to numbers.
+                table.insert(wptbl,_id,tonumber(_key) or _key)
              end
-             self:SetAmount(wptbl,wpnumber)  
+             self:SetAmount(wptbl,wpnumber)
             else
              self:SetAmount(wpname,wpnumber)
             end
@@ -73515,6 +73839,8 @@ function STORAGE:StartAutoSave(Path,Filename,Interval,LoadOnce)
     self:LoadFromFile(Path,Filename)
   end
   local interval = Interval or 300
+  -- Fix: A second call started a second timer, the first one could not be stopped any more. Now a running autosave is stopped first.
+  self:StopAutoSave()
   self.SaverTimer = TIMER:New(STORAGE.SaveToFile,self,Path,Filename)
   self.SaverTimer:Start(interval,interval)
   return self
@@ -74459,7 +74785,7 @@ function DYNAMICCARGO:_HeloHovering(Unit,ropelength)
         end
         return hovering, Height
     end
-    return false
+    return false, 0 -- Fix: Returned no height, so the testing trace "%d" with nil crashed. Now 0.
 end
 
 --- [Internal] _Get Possible Player Helo Nearby
@@ -74474,6 +74800,13 @@ function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
   local success = false
   local Helo = nil
   local Playername = nil
+  -- Fix: When unloading, every alive helo was checked, so any landed helo anywhere on the map (farther away than its own width)
+  -- flagged the cargo as UNLOADED and became the new Owner. Now, if the known carrier is still alive, only that helo is checked.
+  -- Without a known/alive carrier the old behaviour (check all helos) applies.
+  local carrierName = nil
+  if loading ~= true and self._carrierUnitName and self:_FindClientByUnitName(self._carrierUnitName) then
+    carrierName = self._carrierUnitName
+  end
   for _,_helo in pairs (set or {}) do
     local helo = _helo -- Wrapper.Client#CLIENT
     local name = helo:GetPlayerName() or _DATABASE:_FindPlayerNameByUnitName(helo:GetName()) or "None"
@@ -74481,7 +74814,7 @@ function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
     local hpos = helo:GetCoordinate()
     -- TODO Check unloading via sling load?
     local typename = helo:GetTypeName()
-    if not self:_IsC130Type(typename) then
+    if not self:_IsC130Type(typename) and (carrierName == nil or helo:GetName() == carrierName) then
       local dimensions = DYNAMICCARGO.AircraftDimensions[typename]
       if hpos and typename and dimensions then
         local hovering, height = self:_HeloHovering(helo,dimensions.ropelength)
@@ -74507,7 +74840,8 @@ function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
           Playername = name
         end
         -- loading
-        if loading == true and ((delta2D < dimensions.length and delta2D < dimensions.width and helolanded) or (delta3D == dimensions.ropelength and helo:InAir())) then -- Loaded via ground or sling                  
+        -- Fix: Sling check was "delta3D == ropelength", an exact float comparison that is practically never true, so sling loading was never detected. Now "<=".
+        if loading == true and ((delta2D < dimensions.length and delta2D < dimensions.width and helolanded) or (delta3D <= dimensions.ropelength and helo:InAir())) then -- Loaded via ground or sling
           success = true
           Helo = helo
           Playername = name
@@ -74525,6 +74859,11 @@ function DYNAMICCARGO:_UpdatePosition()
   self:T(self.lid.." _UpdatePositionAndState")
   if self:IsAlive() then
     local pos = self:GetCoordinate()
+    -- Fix: LastPosition is nil if the object had no position at Register() time, so VecDist3D() below crashed. Now initialised on the first tick.
+    if not self.LastPosition then
+      self.LastPosition = pos
+      self._spawnVec3 = self._spawnVec3 or (pos and pos:GetVec3())
+    end
     if self.testing then
       self:T(string.format("Cargo position: x=%d, y=%d, z=%d",pos.x,pos.y,pos.z))
       self:T(string.format("Last position: x=%d, y=%d, z=%d",self.LastPosition.x,self.LastPosition.y,self.LastPosition.z))

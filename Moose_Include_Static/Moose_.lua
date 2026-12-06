@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T10:00:51+01:00-099405eb48fe284255c1a9856a34d8fca6db0a9d ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T14:13:27+01:00-d9732cb02b8490dee3a2c1dc8a33524edfeddbe6 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -25290,7 +25290,7 @@ end
 function OBJECT:Destroy()
 local DCSObject=self:GetDCSObject()
 if DCSObject then
-DCSObject:destroy(false)
+DCSObject:destroy()
 return true
 end
 self:E({"Cannot Destroy",Name=self.ObjectName,Class=self:GetClassName()})
@@ -25303,7 +25303,7 @@ IdentifiableName="",
 local _CategoryName={
 [Unit.Category.AIRPLANE]="Airplane",
 [Unit.Category.HELICOPTER]="Helicopter",
-[Unit.Category.GROUND_UNIT]="Ground Identifiable",
+[Unit.Category.GROUND_UNIT]="Ground Unit",
 [Unit.Category.SHIP]="Ship",
 [Unit.Category.STRUCTURE]="Structure",
 }
@@ -25350,7 +25350,8 @@ end
 function IDENTIFIABLE:GetCategoryName()
 local DCSIdentifiable=self:GetDCSObject()
 if DCSIdentifiable then
-local IdentifiableCategoryName=_CategoryName[self:GetDesc().category]
+local Desc=self:GetDesc()
+local IdentifiableCategoryName=Desc and _CategoryName[Desc.category]or nil
 return IdentifiableCategoryName
 end
 self:F(self.ClassName.." "..self.IdentifiableName.." not found!")
@@ -25401,11 +25402,15 @@ end
 function IDENTIFIABLE:GetCountryName()
 self:F2(self.IdentifiableName)
 local countryid=self:GetCountry()
+if countryid==nil then
+return nil
+end
 for name,id in pairs(country.id)do
 if countryid==id then
 return name
 end
 end
+return nil
 end
 function IDENTIFIABLE:GetDesc()
 self:F2(self.IdentifiableName)
@@ -25452,8 +25457,8 @@ function POSITIONABLE:Destroy(GenerateEvent)
 self:F2(self.ObjectName)
 local DCSObject=self:GetDCSObject()
 if DCSObject then
-local UnitGroup=self:GetGroup()
-local UnitGroupName=UnitGroup:GetName()
+local UnitGroup=self.GetGroup and self:GetGroup()or nil
+local UnitGroupName=UnitGroup and UnitGroup:GetName()or nil
 self:F({UnitGroupName=UnitGroupName})
 if GenerateEvent and GenerateEvent==true then
 if self:IsAir()then
@@ -25465,7 +25470,9 @@ elseif GenerateEvent==false then
 else
 self:CreateEventRemoveUnit(timer.getTime(),DCSObject)
 end
+if UnitGroupName then
 USERFLAG:New(UnitGroupName):Set(100)
+end
 DCSObject:destroy()
 end
 return nil
@@ -25477,7 +25484,8 @@ function POSITIONABLE:GetPosition()
 self:F2(self.PositionableName)
 local DCSPositionable=self:GetDCSObject()
 if self:IsInstanceOf("GROUP")then
-DCSPositionable=self:GetFirstUnitAlive():GetDCSObject()
+local FirstUnit=self:GetFirstUnitAlive()
+DCSPositionable=FirstUnit and FirstUnit:GetDCSObject()or nil
 end
 if DCSPositionable then
 local PositionablePosition=DCSPositionable:getPosition()
@@ -25566,8 +25574,10 @@ end
 function POSITIONABLE:GetVec2()
 local DCSPositionable=self:GetDCSObject()
 if DCSPositionable then
-local Vec3=DCSPositionable:getPoint()
+local Vec3=self:GetVec3()
+if Vec3 then
 return{x=Vec3.x,y=Vec3.z}
+end
 end
 self:E({"Cannot GetVec2",Positionable=self,Alive=self:IsAlive()})
 return nil
@@ -25575,11 +25585,13 @@ end
 function POSITIONABLE:GetVector()
 local DCSPositionable=self:GetDCSObject()
 if DCSPositionable then
-local Vec3=DCSPositionable:getPoint()
+local Vec3=self:GetVec3()
+if Vec3 then
 local vector=VECTOR:NewFromVec(Vec3)
 return vector
 end
-self:E({"Cannot GetVec2",Positionable=self,Alive=self:IsAlive()})
+end
+self:E({"Cannot GetVector",Positionable=self,Alive=self:IsAlive()})
 return nil
 end
 function POSITIONABLE:GetPointVec2()
@@ -25590,21 +25602,17 @@ local PositionableVec3=DCSPositionable:getPosition().p
 local PositionablePointVec2=COORDINATE:NewFromVec3(PositionableVec3)
 return PositionablePointVec2
 end
-self:E({"Cannot Coordinate",Positionable=self,Alive=self:IsAlive()})
+self:E({"Cannot GetPointVec2",Positionable=self,Alive=self:IsAlive()})
 return nil
 end
 function POSITIONABLE:GetPointVec3()
 local DCSPositionable=self:GetDCSObject()
 if DCSPositionable then
 local PositionableVec3=self:GetPositionVec3()
-if false and self.pointvec3 then
-self.pointvec3.x=PositionableVec3.x
-self.pointvec3.y=PositionableVec3.y
-self.pointvec3.z=PositionableVec3.z
-else
+if PositionableVec3 then
 self.pointvec3=COORDINATE:NewFromVec3(PositionableVec3)
-end
 return self.pointvec3
+end
 end
 BASE:E({"Cannot GetPointVec3",Positionable=self,Alive=self:IsAlive()})
 return nil
@@ -25655,15 +25663,16 @@ function POSITIONABLE:GetOffsetCoordinate(x,y,z)
 x=x or 0
 y=y or 0
 z=z or 0
-local X=self:GetOrientationX()
-local Y=self:GetOrientationY()
-local Z=self:GetOrientationZ()
+local X,Y,Z=self:GetOrientation()
+local u=self:GetVec3()
+if not(X and Y and Z and u)then
+return nil
+end
 local A={x=x,y=y,z=z}
 local x={x=X.x*A.x,y=X.y*A.x,z=X.z*A.x}
 local y={x=Y.x*A.y,y=Y.y*A.y,z=Y.z*A.y}
 local z={x=Z.x*A.z,y=Z.y*A.z,z=Z.z*A.z}
 local a={x=x.x+y.x+z.x,y=x.y+y.y+z.y,z=x.z+y.z+z.z}
-local u=self:GetVec3()
 local v={x=a.x+u.x,y=a.y+u.y,z=a.z+u.z}
 local coord=COORDINATE:NewFromVec3(v)
 return coord
@@ -25673,9 +25682,10 @@ x=x or 0
 y=y or 0
 z=z or 0
 local selfPos=self:GetVec3()
-local X=self:GetOrientationX()
-local Y=self:GetOrientationY()
-local Z=self:GetOrientationZ()
+local X,Y,Z=self:GetOrientation()
+if not(X and Y and Z and selfPos)then
+return nil
+end
 local off={
 x=x-selfPos.x,
 y=y-selfPos.y,
@@ -25790,8 +25800,8 @@ local altitude=0
 local point=DCSPositionable:getPoint()
 altitude=point.y
 if FromGround then
-local land=land.getHeight({x=point.x,y=point.z})or 0
-altitude=altitude-land
+local landheight=land.getHeight({x=point.x,y=point.z})or 0
+altitude=altitude-landheight
 end
 return altitude
 end
@@ -25926,9 +25936,12 @@ end
 function POSITIONABLE:GetRelativeVelocity(Positionable)
 self:F2(self.PositionableName)
 local v1=self:GetVelocityVec3()
-local v2=Positionable:GetVelocityVec3()
-local vtot=UTILS.VecAdd(v1,v2)
-return UTILS.VecNorm(vtot)
+local v2=Positionable and Positionable:GetVelocityVec3()
+if not(v1 and v2)then
+return nil
+end
+local vrel=UTILS.VecSubstract(v1,v2)
+return UTILS.VecNorm(vrel)
 end
 function POSITIONABLE:GetHeight()
 self:F2(self.PositionableName)
@@ -25977,14 +25990,19 @@ if coord then
 local alt=coord.y
 local wvec3=coord:GetWindVec3(alt,false)
 local vvec3=self:GetVelocityVec3()
+if vvec3 and wvec3 then
 local tasvec3=UTILS.VecSubstract(vvec3,wvec3)
 tas=UTILS.VecNorm(tasvec3)
+end
 end
 return tas
 end
 function POSITIONABLE:GetAirspeedIndicated(oatcorr)
 local tas=self:GetAirspeedTrue()
 local altitude=self:GetAltitude()
+if not altitude then
+return 0
+end
 local ias=UTILS.TasToIas(tas,altitude,oatcorr)
 return ias
 end
@@ -25993,7 +26011,7 @@ local gs=0
 local vel=self:GetVelocityVec3()
 if vel then
 local vec2={x=vel.x,y=vel.z}
-gs=UTILS.Vec2Norm(vel)
+gs=UTILS.Vec2Norm(vec2)
 end
 return gs
 end
@@ -26010,7 +26028,11 @@ local AxialVel={}
 AxialVel.x=UTILS.VecDot(unitpos.x,unitvel)
 AxialVel.y=UTILS.VecDot(unitpos.y,unitvel)
 AxialVel.z=UTILS.VecDot(unitpos.z,unitvel)
-local AoA=math.acos(UTILS.VecDot({x=1,y=0,z=0},{x=AxialVel.x,y=AxialVel.y,z=0})/UTILS.VecNorm({x=AxialVel.x,y=AxialVel.y,z=0}))
+local norm=UTILS.VecNorm({x=AxialVel.x,y=AxialVel.y,z=0})
+if norm==0 then
+return 0
+end
+local AoA=math.acos(math.max(-1,math.min(1,AxialVel.x/norm)))
 if AxialVel.y>0 then
 AoA=-AoA
 end
@@ -26044,7 +26066,11 @@ local unitpos=self:GetPosition()
 if unitpos then
 local cp=UTILS.VecCross(unitpos.x,{x=0,y=1,z=0})
 local dp=UTILS.VecDot(cp,unitpos.z)
-local Roll=math.acos(dp/(UTILS.VecNorm(cp)*UTILS.VecNorm(unitpos.z)))
+local norm=UTILS.VecNorm(cp)*UTILS.VecNorm(unitpos.z)
+if norm==0 then
+return 0
+end
+local Roll=math.acos(math.max(-1,math.min(1,dp/norm)))
 if unitpos.z.y>0 then
 Roll=-Roll
 end
@@ -26061,11 +26087,15 @@ local AxialVel={}
 AxialVel.x=UTILS.VecDot(unitpos.x,unitvel)
 AxialVel.y=UTILS.VecDot(unitpos.y,unitvel)
 AxialVel.z=UTILS.VecDot(unitpos.z,unitvel)
-local Yaw=math.acos(UTILS.VecDot({x=1,y=0,z=0},{x=AxialVel.x,y=0,z=AxialVel.z})/UTILS.VecNorm({x=AxialVel.x,y=0,z=AxialVel.z}))
+local norm=UTILS.VecNorm({x=AxialVel.x,y=0,z=AxialVel.z})
+if norm==0 then
+return 0
+end
+local Yaw=math.acos(math.max(-1,math.min(1,AxialVel.x/norm)))
 if AxialVel.z>0 then
 Yaw=-Yaw
 end
-return Yaw
+return math.deg(Yaw)
 end
 end
 return nil
@@ -26181,22 +26211,6 @@ end
 end
 return nil
 end
-function POSITIONABLE:MessageToUnit(Message,Duration,MessageUnit,Name)
-self:F2({Message,Duration})
-local DCSObject=self:GetDCSObject()
-if DCSObject then
-if DCSObject:isExist()then
-if MessageUnit:IsAlive()then
-self:GetMessage(Message,Duration,Name):ToUnit(MessageUnit)
-else
-BASE:E({"Message not sent to Unit; Unit is not alive...",Message=Message,MessageUnit=MessageUnit})
-end
-else
-BASE:E({"Message not sent to Unit; Positionable is not alive ...",Message=Message,Positionable=self,MessageUnit=MessageUnit})
-end
-end
-return nil
-end
 function POSITIONABLE:MessageTypeToGroup(Message,MessageType,MessageGroup,Name)
 self:F2({Message,MessageType})
 local DCSObject=self:GetDCSObject()
@@ -26215,20 +26229,6 @@ if DCSObject:isExist()then
 MessageSetGroup:ForEachGroupAlive(function(MessageGroup)
 self:GetMessage(Message,Duration,Name):ToGroup(MessageGroup)
 end)
-end
-end
-return nil
-end
-function POSITIONABLE:MessageToSetUnit(Message,Duration,MessageSetUnit,Name)
-self:F2({Message,Duration})
-local DCSObject=self:GetDCSObject()
-if DCSObject then
-if DCSObject:isExist()then
-MessageSetUnit:ForEachUnit(
-function(MessageGroup)
-self:GetMessage(Message,Duration,Name):ToUnit(MessageGroup)
-end
-)
 end
 end
 return nil
@@ -26349,8 +26349,11 @@ return ItemCount
 end
 function POSITIONABLE:GetTroopCapacity()
 local DCSunit=self:GetDCSObject()
+if DCSunit and DCSunit.getDescentCapacity then
 local capacity=DCSunit:getDescentCapacity()
 return capacity
+end
+return nil
 end
 function POSITIONABLE:GetCargoBayFreeWeight()
 if not self.__.CargoBayWeightLimit then
@@ -26360,7 +26363,7 @@ local CargoWeight=0
 for CargoName,Cargo in pairs(self.__.Cargo)do
 CargoWeight=CargoWeight+Cargo:GetWeight()
 end
-return self.__.CargoBayWeightLimit-CargoWeight
+return(self.__.CargoBayWeightLimit or 0)-CargoWeight
 end
 POSITIONABLE.DefaultInfantryWeight=95
 POSITIONABLE.CargoBayCapacityValues={
@@ -26438,6 +26441,10 @@ elseif self.__.CargoBayWeightLimit~=nil then
 else
 local Desc=self:GetDesc()
 self:F({Desc=Desc})
+if not Desc then
+self:E(string.format("ERROR: Cannot set cargo bay weight limit for %s - no descriptor (object not alive?)",tostring(self:GetName())))
+return
+end
 local TypeName=Desc.typeName or"Unknown Type"
 TypeName=string.gsub(TypeName,"[%p%s]","_")
 if self:IsAir()then
@@ -26474,58 +26481,50 @@ end
 end
 function POSITIONABLE:Flare(FlareColor)
 self:F2()
-trigger.action.signalFlare(self:GetVec3(),FlareColor,0)
-end
-function POSITIONABLE:FlareWhite()
-self:F2()
-trigger.action.signalFlare(self:GetVec3(),trigger.flareColor.White,0)
-end
-function POSITIONABLE:FlareYellow()
-self:F2()
-trigger.action.signalFlare(self:GetVec3(),trigger.flareColor.Yellow,0)
-end
-function POSITIONABLE:FlareGreen()
-self:F2()
-trigger.action.signalFlare(self:GetVec3(),trigger.flareColor.Green,0)
-end
-function POSITIONABLE:FlareRed()
-self:F2()
 local Vec3=self:GetVec3()
 if Vec3 then
-trigger.action.signalFlare(Vec3,trigger.flareColor.Red,0)
+trigger.action.signalFlare(Vec3,FlareColor,0)
 end
+end
+function POSITIONABLE:FlareWhite()
+self:Flare(trigger.flareColor.White)
+end
+function POSITIONABLE:FlareYellow()
+self:Flare(trigger.flareColor.Yellow)
+end
+function POSITIONABLE:FlareGreen()
+self:Flare(trigger.flareColor.Green)
+end
+function POSITIONABLE:FlareRed()
+self:Flare(trigger.flareColor.Red)
 end
 function POSITIONABLE:Smoke(SmokeColor,Range,AddHeight)
 self:F2()
+local Vec3=nil
 if Range then
-local Vec3=self:GetRandomVec3(Range)
-Vec3.y=Vec3.y+AddHeight or 0
-trigger.action.smoke(Vec3,SmokeColor)
+Vec3=self:GetRandomVec3(Range)
 else
-local Vec3=self:GetVec3()
-Vec3.y=Vec3.y+AddHeight or 0
-trigger.action.smoke(self:GetVec3(),SmokeColor)
+Vec3=self:GetVec3()
+end
+if Vec3 then
+local SmokeVec3={x=Vec3.x,y=Vec3.y+(AddHeight or 0),z=Vec3.z}
+trigger.action.smoke(SmokeVec3,SmokeColor)
 end
 end
 function POSITIONABLE:SmokeGreen()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.Green)
+self:Smoke(trigger.smokeColor.Green)
 end
 function POSITIONABLE:SmokeRed()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.Red)
+self:Smoke(trigger.smokeColor.Red)
 end
 function POSITIONABLE:SmokeWhite()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.White)
+self:Smoke(trigger.smokeColor.White)
 end
 function POSITIONABLE:SmokeOrange()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.Orange)
+self:Smoke(trigger.smokeColor.Orange)
 end
 function POSITIONABLE:SmokeBlue()
-self:F2()
-trigger.action.smoke(self:GetVec3(),trigger.smokeColor.Blue)
+self:Smoke(trigger.smokeColor.Blue)
 end
 function POSITIONABLE:IsInZone(Zone)
 self:F2({self.PositionableName,Zone})
@@ -30132,6 +30131,7 @@ self:SetEventPriority(4)
 return self
 end
 function GROUP:Find(DCSGroup)
+if not DCSGroup then return nil end
 local GroupName=DCSGroup:getName()
 local GroupFound=_DATABASE:FindGroup(GroupName)
 return GroupFound
@@ -30267,8 +30267,10 @@ end
 function GROUP:GetCountry()
 local DCSGroup=self:GetDCSObject()
 if DCSGroup then
-local GroupCountry=DCSGroup:getUnit(1):getCountry()
-return GroupCountry
+local DCSUnit=DCSGroup:getUnit(1)
+if DCSUnit then
+return DCSUnit:getCountry()
+end
 end
 return nil
 end
@@ -30356,9 +30358,9 @@ local DCSGroup=self:GetDCSObject()
 if DCSGroup then
 local DCSUnits=DCSGroup:getUnits()
 local Units={}
-for Index,UnitData in pairs(DCSUnits)do
+for Index,UnitData in pairs(DCSUnits or{})do
 local PlayerUnit=UNIT:Find(UnitData)
-if PlayerUnit:GetPlayerName()then
+if PlayerUnit and PlayerUnit:GetPlayerName()then
 Units[#Units+1]=PlayerUnit
 end
 end
@@ -30376,7 +30378,6 @@ end
 function GROUP:GetUnit(UnitNumber,DCSGroup,DCSUnits)
 DCSGroup=DCSGroup or self:GetDCSObject()
 if DCSGroup then
-local UnitFound=nil
 local units=DCSUnits or DCSGroup:getUnits()or{}
 if units[UnitNumber]then
 local UnitFound=UNIT:Find(units[UnitNumber])
@@ -30464,7 +30465,7 @@ if DCSGroup and DCSGroup:isExist()then
 local GroupUnits=DCSGroup:getUnits()
 local GroupCount=0
 local VelocityVec3={x=0,y=0,z=0}
-for _,DCSUnit in pairs(GroupUnits)do
+for _,DCSUnit in pairs(GroupUnits or{})do
 if DCSUnit:isExist()and DCSUnit:isActive()then
 local UnitVelocityVec3=DCSUnit:getVelocity()
 VelocityVec3.x=VelocityVec3.x+UnitVelocityVec3.x
@@ -30472,6 +30473,9 @@ VelocityVec3.y=VelocityVec3.y+UnitVelocityVec3.y
 VelocityVec3.z=VelocityVec3.z+UnitVelocityVec3.z
 GroupCount=GroupCount+1
 end
+end
+if GroupCount==0 then
+return VelocityVec3
 end
 VelocityVec3.x=VelocityVec3.x/GroupCount
 VelocityVec3.y=VelocityVec3.y/GroupCount
@@ -30487,19 +30491,24 @@ end
 function GROUP:GetHeight(FromGround)
 local DCSGroup=self:GetDCSObject()
 if DCSGroup then
-local GroupUnits=DCSGroup:getUnits()
-local GroupCount=#GroupUnits
+local GroupUnits=DCSGroup:getUnits()or{}
+local GroupCount=0
 local GroupHeight=0
 for _,DCSUnit in pairs(GroupUnits)do
 local GroupPosition=DCSUnit:getPosition()
+if GroupPosition and GroupPosition.p then
 if FromGround==true then
 local LandHeight=land.getHeight({x=GroupPosition.p.x,y=GroupPosition.p.z})
 GroupHeight=GroupHeight+(GroupPosition.p.y-LandHeight)
 else
 GroupHeight=GroupHeight+GroupPosition.p.y
 end
+GroupCount=GroupCount+1
 end
+end
+if GroupCount>0 then
 return GroupHeight/GroupCount
+end
 end
 return nil
 end
@@ -30523,7 +30532,12 @@ function GROUP:Activate(delay)
 if delay and delay>0 then
 self:ScheduleOnce(delay,GROUP.Activate,self)
 else
-trigger.action.activateGroup(self:GetDCSObject())
+local DCSGroup=self:GetDCSObject()
+if DCSGroup then
+trigger.action.activateGroup(DCSGroup)
+else
+self:E(string.format("ERROR: Cannot activate group %s - DCS group does not exist!",tostring(self.GroupName)))
+end
 end
 return self
 end
@@ -30531,7 +30545,10 @@ function GROUP:Deactivate(delay)
 if delay and delay>0 then
 self:ScheduleOnce(delay,GROUP.Deactivate,self)
 else
-trigger.action.deactivateGroup(self:GetDCSObject())
+local DCSGroup=self:GetDCSObject()
+if DCSGroup then
+trigger.action.deactivateGroup(DCSGroup)
+end
 end
 return self
 end
@@ -30679,7 +30696,7 @@ local DCSUnits=DCSGroup:getUnits()or{}
 for _,_unit in pairs(DCSUnits)do
 if Object.isExist(_unit)then
 local position=_unit:getPosition()
-local point=position.p~=nil and position.p or _unit:GetPoint()
+local point=(position and position.p)or _unit:getPoint()
 if point then
 local coord=COORDINATE:NewFromVec3(point)
 coord.Heading=0
@@ -30693,6 +30710,7 @@ end
 end
 end
 BASE:E({"Cannot GetCoordinate",Group=self,Alive=self:IsAlive()})
+return nil
 end
 function GROUP:GetRandomVec3(Radius)
 local FirstUnit=self:GetUnit(1)
@@ -30705,17 +30723,28 @@ return nil
 end
 function GROUP:GetHeading(DCSGroup,Units)
 local GroupSize=self:GetSize(DCSGroup)
-local HeadingAccumulator=0
+local SumSin=0
+local SumCos=0
 local n=0
 local Units=Units or self:GetUnits(DCSGroup)
-if GroupSize then
+if GroupSize and Units then
 for _,unit in pairs(Units)do
 if unit and unit:IsAlive()then
-HeadingAccumulator=HeadingAccumulator+unit:GetHeading()
+local heading=unit:GetHeading()
+if heading then
+SumSin=SumSin+math.sin(math.rad(heading))
+SumCos=SumCos+math.cos(math.rad(heading))
 n=n+1
 end
 end
-return math.floor(HeadingAccumulator/n)
+end
+if n>0 then
+local mean=math.deg(math.atan2(SumSin,SumCos))
+if mean<0 then
+mean=mean+360
+end
+return math.floor(mean)%360
+end
 end
 BASE:E({"Cannot GetHeading",Group=self,Alive=self:IsAlive()})
 return nil
@@ -30725,31 +30754,34 @@ if not self:GetDCSObject()then
 BASE:E({"Cannot GetFuel",Group=self,Alive=self:IsAlive()})
 return 0
 end
-local min=65535
+local min=nil
 local unit=nil
-local tmp=nil
-for UnitID,UnitData in pairs(self:GetUnits())do
+for UnitID,UnitData in pairs(self:GetUnits()or{})do
 if UnitData and UnitData:IsAlive()then
-tmp=UnitData:GetFuel()
-if tmp<min then
+local tmp=UnitData:GetFuel()
+if tmp and(min==nil or tmp<min)then
 min=tmp
 unit=UnitData
 end
 end
 end
-return min,unit
+return min or 0,unit
 end
 function GROUP:GetFuelAvg()
 local DCSControllable=self:GetDCSObject()
 if DCSControllable then
-local GroupSize=self:GetSize()
 local TotalFuel=0
-for UnitID,UnitData in pairs(self:GetUnits())do
+local n=0
+for UnitID,UnitData in pairs(self:GetUnits()or{})do
 local Unit=UnitData
 local UnitFuel=Unit:GetFuel()or 0
 TotalFuel=TotalFuel+UnitFuel
+n=n+1
 end
-local GroupFuel=TotalFuel/GroupSize
+if n==0 then
+return 0
+end
+local GroupFuel=TotalFuel/n
 return GroupFuel
 end
 BASE:E({"Cannot GetFuel",Group=self,Alive=self:IsAlive()})
@@ -30799,10 +30831,10 @@ return nil
 end
 function GROUP:IsCompletelyInZone(Zone)
 if not self:IsAlive()then return false end
-for UnitID,UnitData in pairs(self:GetUnits())do
+for UnitID,UnitData in pairs(self:GetUnits()or{})do
 local Unit=UnitData
-if Zone:IsVec3InZone(Unit:GetVec3())then
-else
+local vec3=Unit:GetVec3()
+if vec3 and not Zone:IsVec3InZone(vec3)then
 return false
 end
 end
@@ -30812,12 +30844,15 @@ function GROUP:IsPartlyInZone(Zone)
 local IsOneUnitInZone=false
 local IsOneUnitOutsideZone=false
 if not self:IsAlive()then return false end
-for UnitID,UnitData in pairs(self:GetUnits())do
+for UnitID,UnitData in pairs(self:GetUnits()or{})do
 local Unit=UnitData
-if Zone:IsVec3InZone(Unit:GetVec3())then
+local vec3=Unit:GetVec3()
+if vec3 then
+if Zone:IsVec3InZone(vec3)then
 IsOneUnitInZone=true
 else
 IsOneUnitOutsideZone=true
+end
 end
 end
 if IsOneUnitInZone and IsOneUnitOutsideZone then
@@ -30831,9 +30866,10 @@ return self:IsPartlyInZone(Zone)or self:IsCompletelyInZone(Zone)
 end
 function GROUP:IsNotInZone(Zone)
 if not self:IsAlive()then return true end
-for UnitID,UnitData in pairs(self:GetUnits())do
+for UnitID,UnitData in pairs(self:GetUnits()or{})do
 local Unit=UnitData
-if Zone:IsVec3InZone(Unit:GetVec3())then
+local vec3=Unit:GetVec3()
+if vec3 and Zone:IsVec3InZone(vec3)then
 return false
 end
 end
@@ -30841,9 +30877,10 @@ return true
 end
 function GROUP:IsAnyInZone(Zone)
 if not self:IsAlive()then return false end
-for UnitID,UnitData in pairs(self:GetUnits())do
+for UnitID,UnitData in pairs(self:GetUnits()or{})do
 local Unit=UnitData
-if Zone:IsVec3InZone(Unit:GetVec3())then
+local vec3=Unit:GetVec3()
+if vec3 and Zone:IsVec3InZone(vec3)then
 return true
 end
 end
@@ -30852,9 +30889,10 @@ end
 function GROUP:CountInZone(Zone)
 local Count=0
 if not self:IsAlive()then return Count end
-for UnitID,UnitData in pairs(self:GetUnits())do
+for UnitID,UnitData in pairs(self:GetUnits()or{})do
 local Unit=UnitData
-if Zone:IsVec3InZone(Unit:GetVec3())then
+local vec3=Unit:GetVec3()
+if vec3 and Zone:IsVec3InZone(vec3)then
 Count=Count+1
 end
 end
@@ -30937,10 +30975,10 @@ function GROUP:GetMaxVelocity()
 local DCSGroup=self:GetDCSObject()
 if DCSGroup then
 local GroupVelocityMax=0
-for Index,UnitData in pairs(DCSGroup:getUnits())do
+for Index,UnitData in pairs(DCSGroup:getUnits()or{})do
 if UnitData:isExist()and UnitData:isActive()then
 local UnitVelocityVec3=UnitData:getVelocity()
-local UnitVelocity=math.abs(UnitVelocityVec3.x)+math.abs(UnitVelocityVec3.y)+math.abs(UnitVelocityVec3.z)
+local UnitVelocity=UTILS.VecNorm(UnitVelocityVec3)
 if UnitVelocity>GroupVelocityMax then
 GroupVelocityMax=UnitVelocity
 end
@@ -30953,12 +30991,12 @@ end
 function GROUP:GetMinHeight()
 local DCSGroup=self:GetDCSObject()
 if DCSGroup then
-local GroupHeightMin=999999999
-for Index,UnitData in pairs(DCSGroup:getUnits())do
+local GroupHeightMin=nil
+for Index,UnitData in pairs(DCSGroup:getUnits()or{})do
 local UnitData=UnitData
-local UnitHeight=UnitData:getPoint()
-if UnitHeight<GroupHeightMin then
-GroupHeightMin=UnitHeight
+local UnitPoint=UnitData:getPoint()
+if UnitPoint and(GroupHeightMin==nil or UnitPoint.y<GroupHeightMin)then
+GroupHeightMin=UnitPoint.y
 end
 end
 return GroupHeightMin
@@ -30968,12 +31006,12 @@ end
 function GROUP:GetMaxHeight()
 local DCSGroup=self:GetDCSObject()
 if DCSGroup then
-local GroupHeightMax=-999999999
-for Index,UnitData in pairs(DCSGroup:getUnits())do
+local GroupHeightMax=nil
+for Index,UnitData in pairs(DCSGroup:getUnits()or{})do
 local UnitData=UnitData
-local UnitHeight=UnitData:getPoint().p.y
-if UnitHeight>GroupHeightMax then
-GroupHeightMax=UnitHeight
+local UnitPoint=UnitData:getPoint()
+if UnitPoint and(GroupHeightMax==nil or UnitPoint.y>GroupHeightMax)then
+GroupHeightMax=UnitPoint.y
 end
 end
 return GroupHeightMax
@@ -31063,6 +31101,10 @@ return self
 end
 function GROUP:Respawn(Template,Reset)
 Template=Template or self:GetTemplate()
+if not Template then
+self:E(string.format("ERROR: Cannot respawn group %s - no template found!",tostring(self.GroupName)))
+return self
+end
 local function _Heading(course)
 local h
 if course<=180 then
@@ -31084,22 +31126,32 @@ end
 if self:IsAlive()then
 local OldPos=self:GetVec2()
 local Zone=self.InitRespawnZone
-local Vec3=Zone and Zone:GetVec3()or self:GetVec3()
+local Vec3=(self.InitCoord and self.InitCoord:GetVec3())or(Zone and Zone:GetVec3())or self:GetVec3()
+local function _RandomInBand()
+return COORDINATE:NewFromVec3(Vec3):GetRandomVec3InRadius(self.InitRespawnRandomizePositionOuter,self.InitRespawnRandomizePositionInner)
+end
 local From={x=Template.x,y=Template.y}
 Template.x=Vec3.x
 Template.y=Vec3.z
 local NewPos={x=Vec3.x,y=Vec3.z}
 if Reset==true then
-for UnitID,UnitData in pairs(self:GetUnits())do
-local GroupUnit=UnitData
-if GroupUnit:IsAlive()then
+local AliveUnits={}
+for _,_unit in pairs(self:GetUnits()or{})do
+local unit=_unit
+if unit and unit:IsAlive()then
+AliveUnits[unit:GetName()]=unit
+end
+end
+for UnitID,TemplateUnitData in pairs(Template.units)do
+local GroupUnit=AliveUnits[TemplateUnitData.name]
+if GroupUnit then
 local GroupUnitVec3=GroupUnit:GetVec3()
 if Zone then
 if self.InitRespawnRandomizePositionZone then
 GroupUnitVec3=Zone:GetRandomVec3()
 else
 if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-GroupUnitVec3=COORDINATE:NewFromVec3(From):GetRandomVec3InRadius(self.InitRespawnRandomizePositionsOuter,self.InitRespawnRandomizePositionsInner)
+GroupUnitVec3=_RandomInBand()
 else
 GroupUnitVec3=Zone:GetVec3()
 end
@@ -31108,28 +31160,33 @@ end
 if self.InitCoord then
 GroupUnitVec3=self.InitCoord:GetVec3()
 end
-Template.units[UnitID].alt=self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
-if Zone then
-Template.units[UnitID].x=(Template.units[UnitID].x-From.x)+GroupUnitVec3.x
-Template.units[UnitID].y=(Template.units[UnitID].y-From.y)+GroupUnitVec3.z
+if GroupUnitVec3 then
+TemplateUnitData.alt=self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
+if Zone or self.InitCoord then
+TemplateUnitData.x=(TemplateUnitData.x-From.x)+GroupUnitVec3.x
+TemplateUnitData.y=(TemplateUnitData.y-From.y)+GroupUnitVec3.z
 else
-Template.units[UnitID].x=GroupUnitVec3.x
-Template.units[UnitID].y=GroupUnitVec3.z
+TemplateUnitData.x=GroupUnitVec3.x
+TemplateUnitData.y=GroupUnitVec3.z
 end
-Template.units[UnitID].heading=_Heading(self.InitRespawnHeading and self.InitRespawnHeading or GroupUnit:GetHeading())
-Template.units[UnitID].psi=-Template.units[UnitID].heading
+local heading=self.InitRespawnHeading or GroupUnit:GetHeading()
+if heading then
+TemplateUnitData.heading=_Heading(heading)
+TemplateUnitData.psi=-TemplateUnitData.heading
+end
+end
 end
 end
 Template=TransFormRoute(Template,OldPos,NewPos)
 elseif Reset==false then
 for UnitID,TemplateUnitData in pairs(Template.units)do
-local GroupUnitVec3={x=TemplateUnitData.x,y=TemplateUnitData.alt,z=TemplateUnitData.y}
+local GroupUnitVec3={x=Vec3.x,y=TemplateUnitData.alt,z=Vec3.z}
 if Zone then
 if self.InitRespawnRandomizePositionZone then
 GroupUnitVec3=Zone:GetRandomVec3()
 else
 if self.InitRespawnRandomizePositionInner and self.InitRespawnRandomizePositionOuter then
-GroupUnitVec3=COORDINATE:NewFromVec2(From):GetRandomPointVec3InRadius(self.InitRespawnRandomizePositionsOuter,self.InitRespawnRandomizePositionsInner)
+GroupUnitVec3=_RandomInBand()
 else
 GroupUnitVec3=Zone:GetVec3()
 end
@@ -31138,25 +31195,32 @@ end
 if self.InitCoord then
 GroupUnitVec3=self.InitCoord:GetVec3()
 end
-Template.units[UnitID].alt=self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
-Template.units[UnitID].x=(Template.units[UnitID].x-From.x)+GroupUnitVec3.x
-Template.units[UnitID].y=(Template.units[UnitID].y-From.y)+GroupUnitVec3.z
-Template.units[UnitID].heading=self.InitRespawnHeading and self.InitRespawnHeading or TemplateUnitData.heading
+TemplateUnitData.alt=self.InitRespawnHeight and self.InitRespawnHeight or GroupUnitVec3.y
+TemplateUnitData.x=(TemplateUnitData.x-From.x)+GroupUnitVec3.x
+TemplateUnitData.y=(TemplateUnitData.y-From.y)+GroupUnitVec3.z
+if self.InitRespawnHeading then
+TemplateUnitData.heading=_Heading(self.InitRespawnHeading)
+TemplateUnitData.psi=-TemplateUnitData.heading
+end
 end
 Template=TransFormRoute(Template,OldPos,NewPos)
 else
-local units=self:GetUnits()
+local units=self:GetUnits()or{}
 for UnitID,Unit in pairs(Template.units)do
 for _,_unit in pairs(units)do
 local unit=_unit
 if unit:GetName()==Unit.name then
 local coord=unit:GetCoordinate()
 local heading=unit:GetHeading()
+if coord then
 Unit.x=coord.x
 Unit.y=coord.z
 Unit.alt=coord.y
+end
+if heading then
 Unit.heading=math.rad(heading)
 Unit.psi=-Unit.heading
+end
 end
 end
 end
@@ -31167,7 +31231,7 @@ for UnitID=1,#Template.units do
 Template.units[UnitID].onboard_num=string.format("%03d",self.InitRespawnModex+(UnitID-1))
 end
 end
-if self.InitRespawnRadio then
+if self.InitRespawnRadio~=nil then
 Template.communication=self.InitRespawnRadio
 end
 if self.InitRespawnFreq then
@@ -31236,7 +31300,7 @@ SpawnPoint.alt=SpawnTemplate.units[1].alt
 SpawnTemplate.x=SpawnTemplate.units[1].x
 SpawnTemplate.y=SpawnTemplate.units[1].y
 SpawnTemplate.uncontrolled=Uncontrolled
-if self.InitRespawnRadio then
+if self.InitRespawnRadio~=nil then
 SpawnTemplate.communication=self.InitRespawnRadio
 end
 if self.InitRespawnFreq then
@@ -31256,7 +31320,11 @@ end
 return nil
 end
 function GROUP:GetTaskMission()
-return UTILS.DeepCopy(_DATABASE.Templates.Groups[self.GroupName].Template)
+local entry=_DATABASE.Templates.Groups[self.GroupName]
+if entry and entry.Template then
+return UTILS.DeepCopy(entry.Template)
+end
+return nil
 end
 function GROUP:GetTaskRoute()
 if _DATABASE.Templates.Groups[self.GroupName]and _DATABASE.Templates.Groups[self.GroupName].Template and _DATABASE.Templates.Groups[self.GroupName].Template.route and _DATABASE.Templates.Groups[self.GroupName].Template.route.points then
@@ -31274,7 +31342,7 @@ else
 GroupName=self:GetName()
 end
 local Template=_DATABASE.Templates.Groups[GroupName]and _DATABASE.Templates.Groups[GroupName].Template or nil
-if Template then
+if Template and Template.route and Template.route.points then
 if not Begin then
 Begin=0
 end
@@ -31301,7 +31369,7 @@ return nil
 end
 function GROUP:CalculateThreatLevelA2G()
 local MaxThreatLevelA2G=0
-for UnitName,UnitData in pairs(self:GetUnits())do
+for UnitName,UnitData in pairs(self:GetUnits()or{})do
 local ThreatUnit=UnitData
 local ThreatLevelA2G=ThreatUnit:GetThreatLevel()
 if ThreatLevelA2G>MaxThreatLevelA2G then
@@ -31312,7 +31380,7 @@ return MaxThreatLevelA2G
 end
 function GROUP:GetThreatLevel()
 local threatlevelMax=0
-for UnitName,UnitData in pairs(self:GetUnits())do
+for UnitName,UnitData in pairs(self:GetUnits()or{})do
 local ThreatUnit=UnitData
 local threatlevel=ThreatUnit:GetThreatLevel()
 if threatlevel>threatlevelMax then
@@ -31355,8 +31423,8 @@ if inair then
 return true
 end
 end
-return false
 end
+return false
 end
 end
 return nil
@@ -31468,6 +31536,11 @@ local PointFrom=coord:WaypointAirTurningPoint(nil,Speed)
 local PointLanding=RTBAirbase:GetCoordinate():WaypointAirLanding(Speed,RTBAirbase)
 local Points={PointFrom,PointLanding}
 local Template=self:GetTemplate()
+if not Template then
+self:E(string.format("ERROR: RouteRTB - no template for group %s!",tostring(self.GroupName)))
+return self
+end
+Template.route=Template.route or{}
 Template.route.points=Points
 self:Respawn(Template,true)
 self:Route(Points)
@@ -31480,6 +31553,7 @@ end
 end
 function GROUP:OnReSpawn(ReSpawnFunction)
 self.ReSpawnFunction=ReSpawnFunction
+return self
 end
 do
 function GROUP:HandleEvent(Event,EventFunction,...)
@@ -31566,9 +31640,10 @@ return self
 end
 function GROUP:GetSkill()
 local unit=self:GetUnit(1)
-local name=unit:GetName()
-local skill=_DATABASE.Templates.Units[name].Template.skill or"Random"
-return skill
+if unit then
+return unit:GetSkill()
+end
+return"Random"
 end
 function GROUP:GetHighestThreat()
 local units=self:GetUnits()
@@ -31597,15 +31672,15 @@ local shortcallsign=self:GetCallsign()or"unknown91"
 local callsignroot=string.match(shortcallsign,'(%a+)')or"Ghost"
 local groupname=self:GetName()
 local callnumber=string.match(shortcallsign,"(%d+)$")or"91"
-local callnumbermajor=string.char(string.byte(callnumber,1))
-local callnumberminor=string.char(string.byte(callnumber,2))
+local callnumbermajor=string.sub(callnumber,1,1)
+local callnumberminor=string.sub(callnumber,2,2)
+if callnumberminor==""then callnumberminor="1"end
 local personalized=false
 local playername=shortcallsign
-if IsPlayer then playername=self:GetPlayerName()end
+if IsPlayer then playername=self:GetPlayerName()or shortcallsign end
 self:T2("GetCustomCallSign outcome = "..playername)
 if CustomFunction and IsPlayer then
-local arguments=arg or{}
-local callsign=CustomFunction(groupname,playername,unpack(arguments))
+local callsign=CustomFunction(groupname,playername,...)
 return callsign
 end
 if CallsignTranslations and CallsignTranslations[callsignroot]then
@@ -31618,7 +31693,7 @@ shortcallsign=string.match(groupname,"#%s*([%a]+)")or"Ghost"
 end
 personalized=true
 elseif IsPlayer and string.find(playername,"|")then
-shortcallsign=string.match(playername,"|%s*([%a]+)")or string.match(self:GetPlayerName(),"|%s*([%d]+)")or"Ghost"
+shortcallsign=string.match(playername,"|%s*([%a]+)")or string.match(playername,"|%s*([%d]+)")or"Ghost"
 personalized=true
 end
 if personalized then
@@ -31661,7 +31736,7 @@ local report=REPORT:New()
 report:Add("Link16 S/TN Report")
 report:Add("Group: "..gname)
 report:Add("==================")
-for _,_unit in pairs(units)do
+for _,_unit in pairs(units or{})do
 local unit=_unit
 if unit and unit:IsAlive()then
 local STN,VCL,VCN,Lead=unit:GetSTN()
@@ -31706,6 +31781,7 @@ return isAAA
 end
 function GROUP:SetValidateAndRepositionGroundUnits(Enabled)
 self.ValidateAndRepositionGroundUnits=Enabled
+return self
 end
 function GROUP:GetBoundingBox()
 local bbox={min={x=math.huge,y=math.huge,z=math.huge},
@@ -31715,10 +31791,12 @@ local Units=self:GetUnits()or{}
 if#Units==0 then
 return nil
 end
+local found=false
 for _,unit in pairs(Units)do
 if unit and unit:IsAlive()then
 local ubox=unit:GetBoundingBox()
 if ubox then
+found=true
 if ubox.min.x<bbox.min.x then
 bbox.min.x=ubox.min.x
 end
@@ -31739,6 +31817,9 @@ bbox.max.z=ubox.max.z
 end
 end
 end
+end
+if not found then
+return nil
 end
 return bbox
 end
@@ -31776,23 +31857,23 @@ local UnitFound=_DATABASE:FindUnit(UnitName)
 return UnitFound
 end
 function UNIT:FindByMatching(Pattern)
-local GroupFound=nil
-for name,group in pairs(_DATABASE.UNITS)do
+local UnitFound=nil
+for name,unit in pairs(_DATABASE.UNITS)do
 if string.match(name,Pattern)then
-GroupFound=group
+UnitFound=unit
 break
 end
 end
-return GroupFound
+return UnitFound
 end
 function UNIT:FindAllByMatching(Pattern)
-local GroupsFound={}
-for name,group in pairs(_DATABASE.UNITS)do
+local UnitsFound={}
+for name,unit in pairs(_DATABASE.UNITS)do
 if string.match(name,Pattern)then
-GroupsFound[#GroupsFound+1]=group
+UnitsFound[#UnitsFound+1]=unit
 end
 end
-return GroupsFound
+return UnitsFound
 end
 function UNIT:Name()
 return self.UnitName
@@ -31820,52 +31901,47 @@ local altitude=0
 local point=DCSUnit:getPoint()
 altitude=point.y
 if FromGround then
-local land=land.getHeight({x=point.x,y=point.z})or 0
-altitude=altitude-land
+local landheight=land.getHeight({x=point.x,y=point.z})or 0
+altitude=altitude-landheight
 end
 return altitude
 end
 return nil
 end
 function UNIT:ReSpawnAt(Coordinate,Heading)
-local SpawnGroupTemplate=UTILS.DeepCopy(_DATABASE:GetGroupTemplateFromUnitName(self:Name()))
-local SpawnGroup=self:GetGroup()
-if SpawnGroup then
-local Vec3=SpawnGroup:GetVec3()
+local Template=_DATABASE:GetGroupTemplateFromUnitName(self:Name())
+if not Template then
+self:E(string.format("ERROR: UNIT:ReSpawnAt - no group template found for unit %s!",tostring(self:Name())))
+return nil
+end
+local SpawnGroupTemplate=UTILS.DeepCopy(Template)
 SpawnGroupTemplate.x=Coordinate.x
 SpawnGroupTemplate.y=Coordinate.z
-for UnitID,UnitData in pairs(SpawnGroup:GetUnits()or{})do
-local GroupUnit=UnitData
-if GroupUnit:IsAlive()then
-local GroupUnitVec3=GroupUnit:GetVec3()
-local GroupUnitHeading=GroupUnit:GetHeading()
-SpawnGroupTemplate.units[UnitID].alt=GroupUnitVec3.y
-SpawnGroupTemplate.units[UnitID].x=GroupUnitVec3.x
-SpawnGroupTemplate.units[UnitID].y=GroupUnitVec3.z
-SpawnGroupTemplate.units[UnitID].heading=GroupUnitHeading
-end
-end
+if Heading==nil and self:IsAlive()then
+Heading=self:GetHeading()
 end
 for UnitTemplateID,UnitTemplateData in pairs(SpawnGroupTemplate.units)do
-SpawnGroupTemplate.units[UnitTemplateID].unitId=nil
+UnitTemplateData.unitId=nil
 if UnitTemplateData.name==self:Name()then
-SpawnGroupTemplate.units[UnitTemplateID].alt=Coordinate.y
-SpawnGroupTemplate.units[UnitTemplateID].x=Coordinate.x
-SpawnGroupTemplate.units[UnitTemplateID].y=Coordinate.z
-SpawnGroupTemplate.units[UnitTemplateID].heading=Heading
+UnitTemplateData.alt=Coordinate.y
+UnitTemplateData.x=Coordinate.x
+UnitTemplateData.y=Coordinate.z
+if Heading then
+UnitTemplateData.heading=math.rad(Heading)
+end
 else
-local GroupUnit=UNIT:FindByName(SpawnGroupTemplate.units[UnitTemplateID].name)
+local GroupUnit=UNIT:FindByName(UnitTemplateData.name)
 if GroupUnit and GroupUnit:IsAlive()then
 local GroupUnitVec3=GroupUnit:GetVec3()
 local GroupUnitHeading=GroupUnit:GetHeading()
 UnitTemplateData.alt=GroupUnitVec3.y
 UnitTemplateData.x=GroupUnitVec3.x
 UnitTemplateData.y=GroupUnitVec3.z
-UnitTemplateData.heading=GroupUnitHeading
-else
-if SpawnGroupTemplate.units[UnitTemplateID].name~=self:Name()then
-SpawnGroupTemplate.units[UnitTemplateID].delete=true
+if GroupUnitHeading then
+UnitTemplateData.heading=math.rad(GroupUnitHeading)
 end
+else
+UnitTemplateData.delete=true
 end
 end
 end
@@ -31882,7 +31958,7 @@ SpawnGroupTemplate.groupId=nil
 if self.ValidateAndRepositionGroundUnits then
 UTILS.ValidateAndRepositionGroundUnits(SpawnGroupTemplate.units)
 end
-_DATABASE:Spawn(SpawnGroupTemplate)
+return _DATABASE:Spawn(SpawnGroupTemplate)
 end
 function UNIT:IsActive()
 local DCSUnit=self:GetDCSObject()
@@ -32081,7 +32157,12 @@ end
 function UNIT:GetPrefix()
 local DCSUnit=self:GetDCSObject()
 if DCSUnit then
-local UnitPrefix=string.match(self.UnitName,".*#"):sub(1,-2)
+local UnitPrefix=string.match(self.UnitName,".*#")
+if UnitPrefix then
+UnitPrefix=UnitPrefix:sub(1,-2)
+else
+UnitPrefix=self.UnitName
+end
 return UnitPrefix
 end
 return nil
@@ -32204,7 +32285,7 @@ end
 function UNIT:HasSensors(...)
 local DCSUnit=self:GetDCSObject()
 if DCSUnit then
-local HasSensors=DCSUnit:hasSensors(unpack(arg))
+local HasSensors=DCSUnit:hasSensors(...)
 return HasSensors
 end
 return nil
@@ -32269,7 +32350,9 @@ function UNIT:GetLifeRelative()
 if self and self:IsAlive()then
 local life0=self:GetLife0()
 local lifeN=self:GetLife()
+if life0 and life0>0 then
 return lifeN/life0
+end
 end
 return-1
 end
@@ -32442,9 +32525,12 @@ return nil
 end
 function UNIT:OtherUnitInRadius(AwaitUnit,Radius)
 local DCSUnit=self:GetDCSObject()
-if DCSUnit then
+if DCSUnit and AwaitUnit then
 local UnitVec3=self:GetVec3()
 local AwaitUnitVec3=AwaitUnit:GetVec3()
+if not(UnitVec3 and AwaitUnitVec3)then
+return nil
+end
 if(((UnitVec3.x-AwaitUnitVec3.x)^2+(UnitVec3.z-AwaitUnitVec3.z)^2)^0.5<=Radius)then
 return true
 else
@@ -32506,11 +32592,20 @@ end
 end
 do
 function UNIT:IsDetected(TargetUnit)
-local TargetIsDetected,TargetIsVisible,TargetLastTime,TargetKnowType,TargetKnowDistance,TargetLastPos,TargetLastVelocity=self:IsTargetDetected(TargetUnit:GetDCSObject())
+local DCSTarget=TargetUnit and TargetUnit:GetDCSObject()
+if not DCSTarget then
+return false
+end
+local TargetIsDetected=self:IsTargetDetected(DCSTarget)
 return TargetIsDetected
 end
 function UNIT:IsLOS(TargetUnit)
-local IsLOS=self:GetPointVec3():IsLOS(TargetUnit:GetPointVec3())
+local Coordinate=self:GetCoordinate()
+local TargetCoordinate=TargetUnit and TargetUnit:GetCoordinate()
+if not(Coordinate and TargetCoordinate)then
+return false
+end
+local IsLOS=Coordinate:IsLOS(TargetCoordinate)
 return IsLOS
 end
 function UNIT:KnowUnit(TargetUnit,TypeKnown,DistanceKnown)
@@ -32526,11 +32621,12 @@ local Controller=DCSControllable:getController()
 if Controller then
 local object=TargetUnit:GetDCSObject()
 if object then
-self:I(string.format("Unit %s now knows target unit %s. Type known=%s, distance known=%s",self:GetName(),TargetUnit:GetName(),tostring(TypeKnown),tostring(DistanceKnown)))
+self:T(string.format("Unit %s now knows target unit %s. Type known=%s, distance known=%s",self:GetName(),TargetUnit:GetName(),tostring(TypeKnown),tostring(DistanceKnown)))
 Controller:knowTarget(object,TypeKnown,DistanceKnown)
 end
 end
 end
+return self
 end
 end
 function UNIT:GetTemplate()
@@ -32658,13 +32754,19 @@ end
 return false
 end
 function UNIT:SetLife(Percent)
-net.dostring_in("mission",string.format("a_unit_set_life_percentage(%d, %f)",self:GetID(),Percent))
+local ID=self:GetID()
+if ID and Percent then
+net.dostring_in("mission",string.format("a_unit_set_life_percentage(%d, %f)",ID,Percent))
+end
+return self
 end
 function UNIT:SetCarrierIlluminationMode(Mode)
 UTILS.SetCarrierIlluminationMode(self:GetID(),Mode)
+return self
 end
 function UNIT:SetValidateAndRepositionGroundUnits(Enabled)
 self.ValidateAndRepositionGroundUnits=Enabled
+return self
 end
 function UNIT:GetFuelMassMax()
 local Desc=self:GetDesc()or{}
@@ -32674,10 +32776,9 @@ local massFuel=massFuelMax*relFuel
 return massFuel,massFuelMax
 end
 function UNIT:GetCurrentFuelKgs()
-local fuel,maxfuel=self:GetFuelMassMax()
-local relfuel=self:GetFuel()
-local maxfilling=math.max(fuel,maxfuel)
-local mass=maxfilling*relfuel
+local _,maxfuel=self:GetFuelMassMax()
+local relfuel=self:GetFuel()or 0
+local mass=maxfuel*relfuel
 return mass
 end
 CLIENT={
@@ -32717,7 +32818,9 @@ function CLIENT:FindByName(ClientName,ClientBriefing,Error)
 local ClientFound=_DATABASE:FindClient(ClientName)
 if ClientFound then
 ClientFound:F({ClientName,ClientBriefing})
+if ClientBriefing and ClientBriefing~=""then
 ClientFound:AddBriefing(ClientBriefing)
+end
 ClientFound.MessageSwitch=true
 return ClientFound
 end
@@ -32800,7 +32903,7 @@ local ClientMultiSeatedTypes={
 ["P-51B"]="P-51B"
 }
 if self:IsAlive()then
-local ClientTypeName=self:GetClientGroupUnit():GetTypeName()
+local ClientTypeName=self:GetTypeName()
 if ClientMultiSeatedTypes[ClientTypeName]then
 return true
 end
@@ -32810,7 +32913,10 @@ end
 function CLIENT:Alive(CallBackFunction,...)
 self:F()
 self.ClientCallBack=CallBackFunction
-self.ClientParameters=arg
+self.ClientParameters={...}
+if self.AliveCheckScheduler then
+self.AliveCheckScheduler:Stop()
+end
 self.AliveCheckScheduler=SCHEDULER:New(self,self._AliveCheckScheduler,{"Client Alive "..self.ClientName},0.1,5,0.5)
 self.AliveCheckScheduler:NoTrace()
 return self
@@ -32836,7 +32942,7 @@ end
 function CLIENT:GetDCSGroup()
 self:F3()
 local ClientUnit=Unit.getByName(self.ClientName)
-local CoalitionsData={AlivePlayersRed=coalition.getPlayers(coalition.side.RED),AlivePlayersBlue=coalition.getPlayers(coalition.side.BLUE)}
+local CoalitionsData={AlivePlayersRed=coalition.getPlayers(coalition.side.RED),AlivePlayersBlue=coalition.getPlayers(coalition.side.BLUE),AlivePlayersNeutral=coalition.getPlayers(coalition.side.NEUTRAL)}
 for CoalitionId,CoalitionData in pairs(CoalitionsData)do
 self:T3({"CoalitionData:",CoalitionData})
 for UnitId,UnitData in pairs(CoalitionData)do
@@ -32846,8 +32952,9 @@ if ClientUnit then
 local ClientGroup=ClientUnit:getGroup()
 if ClientGroup then
 self:T3("ClientGroup = "..self.ClientName)
-if ClientGroup:isExist()and UnitData:getGroup():isExist()then
-if ClientGroup:getID()==UnitData:getGroup():getID()then
+local PlayerGroup=UnitData:getGroup()
+if ClientGroup:isExist()and PlayerGroup and PlayerGroup:isExist()then
+if ClientGroup:getID()==PlayerGroup:getID()then
 self:T3("Normal logic")
 self:T3(self.ClientName.." : group found!")
 self.ClientGroupID=ClientGroup:getID()
@@ -32856,9 +32963,11 @@ return ClientGroup
 end
 else
 self:T3("Bug 1.5 logic")
-local ClientGroupTemplate=_DATABASE.Templates.Units[self.ClientName].GroupTemplate
-self.ClientGroupID=ClientGroupTemplate.groupId
-self.ClientGroupName=_DATABASE.Templates.Units[self.ClientName].GroupName
+local UnitTemplate=_DATABASE.Templates.Units[self.ClientName]
+if UnitTemplate then
+self.ClientGroupID=UnitTemplate.GroupTemplate and UnitTemplate.GroupTemplate.groupId
+self.ClientGroupName=UnitTemplate.GroupName
+end
 self:T3(self.ClientName.." : group found in bug 1.5 resolvement logic!")
 return ClientGroup
 end
@@ -32875,6 +32984,8 @@ self:T3("ClientGroup = "..self.ClientName)
 if ClientGroup:isExist()then
 self:T3("Normal logic")
 self:T3(self.ClientName.." : group found!")
+self.ClientGroupID=ClientGroup:getID()
+self.ClientGroupName=ClientGroup:getName()
 return ClientGroup
 end
 end
@@ -32894,7 +33005,7 @@ end
 function CLIENT:GetClientGroupUnit()
 self:F2()
 local ClientDCSUnit=Unit.getByName(self.ClientName)
-self:T(self.ClientDCSUnit)
+self:T(ClientDCSUnit)
 if ClientDCSUnit and ClientDCSUnit:isExist()then
 local ClientUnit=_DATABASE:FindUnit(self.ClientName)
 return ClientUnit
@@ -32920,7 +33031,7 @@ if self.Messages[MessageID]==nil then
 self.Messages[MessageID]={}
 self.Messages[MessageID].MessageId=MessageID
 self.Messages[MessageID].MessageTime=timer.getTime()
-self.Messages[MessageID].MessageDuration=MessageDuration
+self.Messages[MessageID].MessageDuration=MessageDuration or 0
 if MessageInterval==nil then
 self.Messages[MessageID].MessageInterval=600
 else
@@ -32947,7 +33058,10 @@ end
 end
 function CLIENT:GetUCID()
 local PID=NET.GetPlayerIDByName(nil,self:GetPlayerName())
+if PID then
 return net.get_player_info(tonumber(PID),'ucid')
+end
+return nil
 end
 function CLIENT:GetPlayerInfo(Attribute)
 local PID=NET.GetPlayerIDByName(nil,self:GetPlayerName())
@@ -33004,7 +33118,6 @@ return StaticFound
 end
 function STATIC:FindByName(StaticName,RaiseError)
 local StaticFound=_DATABASE:FindStatic(StaticName)
-self.StaticName=StaticName
 if StaticFound then
 return StaticFound
 end
@@ -34122,7 +34235,8 @@ local runways=self:GetRunways()
 if runways and#runways>0 then
 return runways[1].center:GetVec2()
 end
-return self:GetCoordinate():GetVec2()
+local coord=self:GetCoordinate()
+return coord and coord:GetVec2()or nil
 end
 function AIRBASE:_GetCategory()
 local name=self.AirbaseName
@@ -34363,7 +34477,7 @@ end
 return spots
 end
 function AIRBASE:GetParkingSpotsCoordinates(termtype)
-local parkingdata=self:GetParkingData(false)
+local parkingdata=self:GetParkingData(false)or{}
 local spots={}
 for _,parkingspot in ipairs(parkingdata)do
 if AIRBASE._CheckTerminalType(parkingspot.Term_Type,termtype)then
@@ -34374,7 +34488,7 @@ end
 return spots
 end
 function AIRBASE:GetParkingSpotsVec2s(termtype)
-local parkingdata=self:GetParkingData(false)
+local parkingdata=self:GetParkingData(false)or{}
 local spots={}
 for _,parkingspot in ipairs(parkingdata)do
 if AIRBASE._CheckTerminalType(parkingspot.Term_Type,termtype)then
@@ -34483,10 +34597,14 @@ for _,_spot in pairs(parkingfree)do
 if AIRBASE._CheckTerminalType(_spot.Term_Type,termtype)then
 if(allowTOAC and allowTOAC==true)or _spot.TO_AC==false then
 local spot=self:_GetParkingSpotByID(_spot.Term_Index)
+if spot then
 spot.Free=true
 spot.TOAC=_spot.TO_AC
 spot.AirbaseName=self.AirbaseName
 table.insert(freespots,spot)
+else
+self:E(string.format("ERROR: Parking spot %s is nil!",tostring(_spot.Term_Index)))
+end
 end
 end
 end
@@ -34536,22 +34654,6 @@ end
 if verysafe==nil then
 verysafe=false
 end
-local function _overlap(object1,object2,dist)
-local pos1=object1
-local pos2=object2
-local r1=pos1:GetBoundingRadius()
-local r2=pos2:GetBoundingRadius()
-if r1 and r2 then
-local safedist=(r1+r2)*1.1
-local safe=(dist>safedist)
-self:T2(string.format("r1=%.1f r2=%.1f s=%.1f d=%.1f ==> safe=%s",r1,r2,safedist,dist,tostring(safe)))
-return safe
-else
-return true
-end
-end
-local airport=self:GetName()
-parkingdata=parkingdata or self:GetParkingSpotsTable(terminaltype)
 local aircraft=nil
 local _aircraftsize=23
 local ax=23
@@ -34563,7 +34665,34 @@ if aircraft then
 _aircraftsize,ax,ay,az=aircraft:GetObjectSize()
 end
 end
-local _nspots=nspots or group:GetSize()
+local function _radius(object,dcsobject)
+local r=object and object:GetBoundingRadius()or nil
+if r==nil and dcsobject and dcsobject.getDesc then
+local desc=dcsobject:getDesc()
+if desc and desc.box then
+r=math.max(desc.box.max.x-desc.box.min.x,desc.box.max.z-desc.box.min.z)/2
+end
+end
+return r
+end
+local function _overlap(object1,object2,dist,dcsobject2)
+local r1=_radius(object1)or math.max(ax,az)/2
+local r2=_radius(object2,dcsobject2)
+if r2==nil and object2==object1 then
+r2=r1
+end
+if r1 and r2 then
+local safedist=(r1+r2)*1.1
+local safe=(dist>safedist)
+self:T2(string.format("r1=%.1f r2=%.1f s=%.1f d=%.1f ==> safe=%s",r1,r2,safedist,dist,tostring(safe)))
+return safe
+else
+return true
+end
+end
+local airport=self:GetName()
+parkingdata=parkingdata or self:GetParkingSpotsTable(terminaltype)
+local _nspots=nspots or(group and group:GetSize())or 1
 self:T(string.format("%s: Looking for %d parking spot(s) for aircraft of size %.1f m (x=%.1f,y=%.1f,z=%.1f) at terminal type %s.",airport,_nspots,_aircraftsize,ax,ay,az,tostring(terminaltype)))
 local validspots={}
 local nvalid=0
@@ -34598,8 +34727,8 @@ local _static=STATIC:Find(static)
 local _vec3=static:getPoint()
 local _coord=COORDINATE:NewFromVec3(_vec3)
 local _dist=_coord:Get2DDistance(_spot)
-local _safe=_overlap(aircraft,_static,_dist)
-if markobstacles then
+local _safe=_overlap(aircraft,_static,_dist,static)
+if markobstacles and _static then
 local l,x,y,z=_static:GetObjectSize()
 _coord:MarkToAll(string.format("Static %s\nx=%.1f y=%.1f z=%.1f\nl=%.1f d=%.1f\nspot %d safe=%s",static:getName(),x,y,z,l,_dist,_termid,tostring(_safe)))
 end
@@ -34612,9 +34741,9 @@ local _scenery=SCENERY:Register(scenery:getTypeName(),scenery)
 local _vec3=scenery:getPoint()
 local _coord=COORDINATE:NewFromVec3(_vec3)
 local _dist=_coord:Get2DDistance(_spot)
-local _safe=_overlap(aircraft,_scenery,_dist)
+local _safe=_overlap(aircraft,_scenery,_dist,scenery)
 if markobstacles then
-local l,x,y,z=scenery:GetObjectSize(scenery)
+local l,x,y,z=_scenery:GetObjectSize()
 _coord:MarkToAll(string.format("Scenery %s\nx=%.1f y=%.1f z=%.1f\nl=%.1f d=%.1f\nspot %d safe=%s",scenery:getTypeName(),x,y,z,l,_dist,_termid,tostring(_safe)))
 end
 if scanscenery and not _safe then
@@ -34706,11 +34835,11 @@ if Name==nil then
 return
 end
 if Name then
-for _,_runway in pairs(self.runways)do
+for _,_runway in pairs(self:GetRunways())do
 local runway=_runway
 local name=self:GetRunwayName(runway)
 self:T("Check Runway Name: "..name)
-if name==Name:upper()then
+if name==tostring(Name):upper()then
 return runway
 end
 end
@@ -34745,7 +34874,8 @@ runway.heading=runway.heading-360
 elseif runway.heading<0 then
 runway.heading=runway.heading+360
 end
-if math.abs(runway.heading-runway.magheading)>60 then
+local hdgdiff=math.abs((runway.heading-runway.magheading+180)%360-180)
+if hdgdiff>60 then
 self:T(string.format("WARNING: Runway %s: heading=%.1f magheading=%.1f",runway.name,runway.heading,runway.magheading))
 runway.heading=runway.heading-180
 end
@@ -34781,7 +34911,7 @@ table.insert(Runways,runway)
 if IncludeInverse then
 local idx=tonumber(runway.name)
 local name2=tostring(idx-18)
-if idx<18 then
+if idx<=18 then
 name2=tostring(idx+18)
 end
 local runway=_createRunway(name2,rwy.course-math.pi,rwy.width,rwy.length,rwy.position)
@@ -34918,6 +35048,7 @@ local idx=string.format("%02d",UTILS.Round((hdg-magvar)/10,0))
 local runway={}
 runway.heading=hdg
 runway.idx=idx
+runway.name=idx
 runway.magheading=idx
 runway.length=c1:Get2DDistance(c2)
 runway.position=c1
@@ -35022,6 +35153,9 @@ iact=i
 end
 end
 end
+if dotmin==nil and PreferLeft~=nil then
+return self:GetRunwayIntoWind(nil)
+end
 else
 self:E("WARNING: Norm of wind is zero! Cannot determine runway based on wind direction")
 end
@@ -35074,11 +35208,11 @@ self:T(string.format("%s, unit %s of group %s was NOT spawned on runway #%d. Dis
 end
 end
 else
-self:T(string.format("%s, checking if unit %s of group %s is on runway. Unit is NOT alive.",self:GetName(),unit:GetName(),group:GetName()))
+self:T(string.format("%s, checking if unit %s of group %s is on runway. Unit is NOT alive.",self:GetName(),unit and unit:GetName()or"nil",group:GetName()))
 end
 end
 else
-self:T(string.format("%s, checking if group %s is on runway. Group is NOT alive.",self:GetName(),group:GetName()))
+self:T(string.format("%s, checking if group %s is on runway. Group is NOT alive.",self:GetName(),group and group:GetName()or"nil"))
 end
 return false
 end
@@ -35394,7 +35528,7 @@ self.coalition=nil
 self.togroup=nil
 self.groupname=nil
 self.groupid=nil
-if self.shown then
+if self.mid then
 self:Remove()
 end
 self.mid=UTILS.GetMarkID()
@@ -35412,7 +35546,7 @@ self.toall=false
 self.togroup=false
 self.groupname=nil
 self.groupid=nil
-if self.shown then
+if self.mid then
 self:Remove()
 end
 self.mid=UTILS.GetMarkID()
@@ -35444,7 +35578,7 @@ self.togroup=true
 self.tocoalition=nil
 self.coalition=nil
 self.toall=nil
-if self.shown then
+if self.mid then
 self:Remove()
 end
 self.mid=UTILS.GetMarkID()
@@ -35496,7 +35630,7 @@ function MARKER:Remove(Delay)
 if Delay and Delay>0 then
 self:ScheduleOnce(Delay,MARKER.Remove,self)
 else
-if self.shown then
+if self.mid then
 trigger.action.removeMark(self.mid)
 end
 end
@@ -35531,7 +35665,6 @@ end
 function MARKER:OnEventMarkRemoved(EventData)
 if EventData and EventData.MarkID then
 local MarkID=EventData.MarkID
-local MarkID=EventData.MarkID
 self:T3(self.lid..string.format("Captured event MarkRemoved for Mark ID=%s",tostring(MarkID)))
 if MarkID==self.mid then
 self.shown=false
@@ -35544,12 +35677,8 @@ if EventData and EventData.MarkID then
 local MarkID=EventData.MarkID
 self:T3(self.lid..string.format("Captured event MarkChange for Mark ID=%s",tostring(MarkID)))
 if MarkID==self.mid then
-local MarkID=EventData.MarkID
-self:T3(self.lid..string.format("Captured event MarkChange for Mark ID=%s",tostring(MarkID)))
-if MarkID==self.mid then
 self.text=tostring(EventData.MarkText)
 self:Changed(EventData)
-end
 end
 end
 end
@@ -35619,7 +35748,8 @@ if self.launcher then
 self.launcherName=self.launcher:getName()
 self.launcherUnit=UNIT:Find(self.launcher)
 end
-self.coordinate=COORDINATE:NewFromVec3(self.launcher:getPoint())
+local initVec3=(self.launcher and self.launcher:isExist()and self.launcher:getPoint())or WeaponObject:getPoint()
+self.coordinate=COORDINATE:NewFromVec3(initVec3)
 self.lid=string.format("[%s] %s | ",self.typeName,self.name)
 if self.launcherUnit then
 self.releaseHeading=self.launcherUnit:GetHeading()
@@ -35667,12 +35797,12 @@ return self
 end
 function WEAPON:SetFuncTrack(FuncTrack,...)
 self.trackFunc=FuncTrack
-self.trackArg=arg or{}
+self.trackArg={n=select("#",...),...}
 return self
 end
 function WEAPON:SetFuncImpact(FuncImpact,...)
 self.impactFunc=FuncImpact
-self.impactArg=arg or{}
+self.impactArg={n=select("#",...),...}
 return self
 end
 function WEAPON:GetLauncher()
@@ -35680,7 +35810,7 @@ return self.launcherUnit
 end
 function WEAPON:GetTarget()
 local target=nil
-if self.weapon then
+if self.weapon and self.weapon:isExist()then
 local object=self.weapon:getTarget()
 if object then
 local category=Object.getCategory(object)
@@ -35726,7 +35856,7 @@ return name
 end
 function WEAPON:GetVelocityVec3()
 local Vvec3=nil
-if self.weapon then
+if self.weapon and self.weapon:isExist()then
 Vvec3=self.weapon:getVelocity()
 end
 return Vvec3
@@ -35735,8 +35865,8 @@ function WEAPON:GetSpeed(ConversionFunction)
 local speed=nil
 if self.weapon then
 local v=self:GetVelocityVec3()
-speed=UTILS.VecNorm(v)
-if ConversionFunction then
+speed=v and UTILS.VecNorm(v)or nil
+if speed and ConversionFunction then
 speed=ConversionFunction(speed)
 end
 end
@@ -35744,7 +35874,7 @@ return speed
 end
 function WEAPON:GetVec3()
 local vec3=nil
-if self.weapon then
+if self.weapon and self.weapon:isExist()then
 vec3=self.weapon:getPoint()
 end
 return vec3
@@ -35776,7 +35906,8 @@ function WEAPON:GetImpactCoordinate()
 return self.impactCoord
 end
 function WEAPON:GetReleaseHeading(AccountForMagneticInclination)
-AccountForMagneticInclination=AccountForMagneticInclination or true
+if AccountForMagneticInclination==nil then AccountForMagneticInclination=true end
+if self.releaseHeading==nil then return nil end
 if AccountForMagneticInclination then return UTILS.ClampAngle(self.releaseHeading-UTILS.GetMagneticDeclination())else return UTILS.ClampAngle(self.releaseHeading)end
 end
 function WEAPON:GetReleaseAltitudeASL()
@@ -35792,12 +35923,13 @@ function WEAPON:GetReleasePitch()
 return self.releasePitch
 end
 function WEAPON:GetImpactHeading(AccountForMagneticInclination)
-AccountForMagneticInclination=AccountForMagneticInclination or true
+if AccountForMagneticInclination==nil then AccountForMagneticInclination=true end
+if self.impactHeading==nil then return nil end
 if AccountForMagneticInclination then return UTILS.ClampAngle(self.impactHeading-UTILS.GetMagneticDeclination())else return self.impactHeading end
 end
 function WEAPON:InAir()
 local inAir=nil
-if self.weapon then
+if self.weapon and self.weapon:isExist()then
 inAir=self.weapon:inAir()
 end
 return inAir
@@ -35837,7 +35969,7 @@ function WEAPON:Destroy(Delay)
 if Delay and Delay>0 then
 self:ScheduleOnce(Delay,WEAPON.Destroy,self,0)
 else
-if self.weapon then
+if self.weapon and self.weapon:isExist()then
 self:T(self.lid.."Destroying Weapon NOW!")
 self:StopTrack()
 self.weapon:destroy()
@@ -35878,7 +36010,7 @@ self.coordinate:UpdateFromVec3(self.vec3)
 self.last_velocity=self.weapon:getVelocity()
 self.tracking=true
 if self.trackFunc then
-self.trackFunc(self,unpack(self.trackArg))
+self.trackFunc(self,unpack(self.trackArg or{},1,(self.trackArg and self.trackArg.n)or 0))
 end
 if self.verbose>=5 then
 local vec2={x=self.vec3.x,y=self.vec3.z}
@@ -35901,9 +36033,10 @@ coord:SmokeBlue()
 local d=UTILS.VecDist3D(ip,self.vec3)
 self:I(self.lid..string.format("FF d(ip, vec3)=%.3f meters",d))
 end
+self.vec3=self.vec3 or self.coordinate:GetVec3()
 self.impactVec3=ip or self.vec3
-self.impactCoord=COORDINATE:NewFromVec3(self.vec3)
-self.impactHeading=UTILS.VecHdg(self.last_velocity)
+self.impactCoord=COORDINATE:NewFromVec3(self.impactVec3)
+self.impactHeading=self.last_velocity and UTILS.VecHdg(self.last_velocity)or nil
 if self.impactMark then
 self.impactCoord:MarkToAll(string.format("Impact point of weapon %s\ntype=%s\nlauncher=%s",self.name,self.typeName,self.launcherName))
 end
@@ -35911,7 +36044,7 @@ if self.impactSmoke then
 self.impactCoord:Smoke(self.impactSmokeColor)
 end
 if self.impactFunc then
-self.impactFunc(self,unpack(self.impactArg or{}))
+self.impactFunc(self,unpack(self.impactArg or{},1,(self.impactArg and self.impactArg.n)or 0))
 end
 self.tracking=false
 end
@@ -35977,8 +36110,8 @@ local TNow=timer.getTime()
 if UCID and self.BlockedUCIDs[UCID]and TNow<self.BlockedUCIDs[UCID]then
 blocked=true
 end
-if PlayerID and not Name then
-Name=self:GetPlayerIDByName(Name)
+if tonumber(PlayerID)and not Name then
+Name=net.get_name(tonumber(PlayerID))
 end
 if Name and self.BlockedPilots[Name]and TNow<self.BlockedPilots[Name]then
 blocked=true
@@ -36008,7 +36141,7 @@ local TNow=timer.getTime()
 if data.id==EVENTS.PlayerEnterUnit or data.id==EVENTS.PlayerEnterAircraft then
 self:T(self.lid.."Pilot Joining: "..name.." | UCID: "..ucid.." | Event ID: "..data.id)
 local blocked=self:IsAnyBlocked(ucid,name,PlayerID,PlayerSide,PlayerSlot)
-if blocked and PlayerID then
+if blocked and tonumber(PlayerID)then
 self:T("Player blocked")
 local outcome=net.force_player_slot(tonumber(PlayerID),PlayerSide,data.IniUnit:GetID())
 self:T({Blocked_worked=outcome})
@@ -36059,23 +36192,20 @@ self:T({PlayerName,Seconds,Message})
 local name=PlayerName
 if Client and(not PlayerName)then
 name=Client:GetPlayerName()
-elseif PlayerName then
-name=PlayerName
-else
+end
+if not name then
 self:F(self.lid.."Block: No Client or PlayerName given or nothing found!")
 return self
 end
 local ucid=self:GetPlayerUCID(Client,name)
 local addon=Seconds or self.BlockTime
 self.BlockedPilots[name]=timer.getTime()+addon
+if ucid then
 self.BlockedUCIDs[ucid]=timer.getTime()+addon
-local message=Message or self.BlockMessage
-if name then
-self:SendChatToPlayer(message,name)
-else
-self:SendChat(name..": "..message)
 end
-self:__PlayerBlocked(1,Client,name,Seconds)
+local message=Message or self.BlockMessage
+self:SendChatToPlayer(message,name)
+self:__PlayerBlocked(1,Client,name,addon)
 local PlayerID=self:GetPlayerIDByName(name)
 if PlayerID and tonumber(PlayerID)~=1 then
 local outcome=net.force_player_slot(tonumber(PlayerID),0,'')
@@ -36139,23 +36269,20 @@ return self
 end
 function NET:UnblockPlayer(Client,PlayerName,Message)
 local name=PlayerName
-if Client then
+if Client and(not PlayerName)then
 name=Client:GetPlayerName()
-elseif PlayerName then
-name=PlayerName
-else
+end
+if not name then
 self:F(self.lid.."Unblock: No PlayerName given or not found!")
 return self
 end
 local ucid=self:GetPlayerUCID(Client,name)
 self.BlockedPilots[name]=nil
+if ucid then
 self.BlockedUCIDs[ucid]=nil
-local message=Message or self.UnblockMessage
-if name then
-self:SendChatToPlayer(message,name)
-else
-self:SendChat(name..": "..message)
 end
+local message=Message or self.UnblockMessage
+self:SendChatToPlayer(message,name)
 self:__PlayerUnblocked(1,Client,name)
 return self
 end
@@ -36243,10 +36370,15 @@ function NET:GetPlayerUCID(Client,Name)
 local PlayerID=nil
 if Client then
 PlayerID=self:GetPlayerIDFromClient(Client)
-elseif Name then
+end
+if(not PlayerID)and Name then
 PlayerID=self:GetPlayerIDByName(Name)
-else
+end
+if not(Client or Name)then
 self:E(self.lid.."Neither client nor name provided!")
+end
+if not tonumber(PlayerID)then
+return nil
 end
 local ucid=net.get_player_info(tonumber(PlayerID),'ucid')
 return ucid
@@ -36291,7 +36423,7 @@ end
 end
 function NET:ForceSlot(Client,SideID,SlotID)
 local PlayerID=self:GetPlayerIDFromClient(Client)
-local SlotID=SlotID or Client:GetID()
+local SlotID=SlotID or(Client and Client:GetID())
 if PlayerID then
 return net.force_player_slot(tonumber(PlayerID),SideID,SlotID)
 else
@@ -36300,7 +36432,9 @@ end
 end
 function NET:ReturnToSpectators(Client)
 local outcome=self:ForceSlot(Client,0)
+if Client then
 local sched=TIMER:New(Client.Destroy,Client,1):Start(1)
+end
 return outcome
 end
 function NET.Lua2Json(Lua)
@@ -36331,8 +36465,8 @@ function NET:onafterStatus(From,Event,To)
 self:T({From,Event,To})
 local function HouseHold(tavolo)
 local TNow=timer.getTime()
-for _,entry in pairs(tavolo)do
-if type(entry)=="number"and entry>=TNow then entry=false end
+for key,entry in pairs(tavolo)do
+if type(entry)=="number"and entry<TNow then tavolo[key]=nil end
 end
 end
 HouseHold(self.BlockedPilots)
@@ -36401,7 +36535,7 @@ end
 function STORAGE:NewFromStaticCargo(StaticCargoName)
 local self=BASE:Inherit(self,BASE:New())
 self.airbase=StaticObject.getByName(StaticCargoName)
-if Airbase.getWarehouse then
+if Airbase.getWarehouse and self.airbase then
 self.warehouse=Warehouse.getCargoAsWarehouse(self.airbase)
 end
 self.lid=string.format("STORAGE %s | ",StaticCargoName)
@@ -36410,7 +36544,7 @@ end
 function STORAGE:NewFromDynamicCargo(DynamicCargoName)
 local self=BASE:Inherit(self,BASE:New())
 self.airbase=Unit.getByName(DynamicCargoName)or StaticObject.getByName(DynamicCargoName)
-if Airbase.getWarehouse then
+if Airbase.getWarehouse and self.airbase then
 self.warehouse=Warehouse.getCargoAsWarehouse(self.airbase)
 end
 self.lid=string.format("STORAGE %s | ",DynamicCargoName)
@@ -36439,6 +36573,7 @@ self.warehouse:setItem(Name,Amount)
 return self
 end
 function STORAGE:GetItemAmount(Name)
+if not self.warehouse then return 0 end
 local N=self.warehouse:getItemCount(Name)
 return N
 end
@@ -36463,6 +36598,7 @@ self.warehouse:removeLiquid(Type,Amount)
 return self
 end
 function STORAGE:GetLiquidAmount(Type)
+if not self.warehouse then return 0 end
 local N=self.warehouse:getLiquidAmount(Type)
 return N
 end
@@ -36557,8 +36693,8 @@ local limited=self:IsLimited(ENUMS.Storage.weapons.bombs.Mk_82)
 return limited
 end
 function STORAGE:GetInventory(Item)
-local inventory=self.warehouse:getInventory(Item)
-return inventory.aircraft,inventory.liquids,inventory.weapon
+local inventory=self.warehouse and self.warehouse:getInventory(Item)or{}
+return inventory.aircraft or{},inventory.liquids or{},inventory.weapon or{}
 end
 function STORAGE:SaveToFile(Path,Filename)
 if not io then
@@ -36572,7 +36708,7 @@ local ac,lq,wp=self:GetInventory()
 local DataAircraft=""
 local DataLiquids=""
 local DataWeapons=""
-if#lq>0 then
+if UTILS.TableLength(lq)>0 then
 DataLiquids=DataLiquids.."Liquids in Storage:\n"
 for key,amount in pairs(lq)do
 DataLiquids=DataLiquids..tostring(key).."="..tostring(amount).."\n"
@@ -36603,26 +36739,6 @@ end
 DataWeapons=DataWeapons..tostring(_key).."="..tostring(amount).."\n"
 end
 end
-for key,amount in pairs(ENUMS.Storage.weapons.Gazelle)do
-amount=self:GetItemAmount(ENUMS.Storage.weapons.Gazelle[key])
-DataWeapons=DataWeapons.."ENUMS.Storage.weapons.Gazelle."..tostring(key).."="..tostring(amount).."\n"
-end
-for key,amount in pairs(ENUMS.Storage.weapons.CH47)do
-amount=self:GetItemAmount(ENUMS.Storage.weapons.CH47[key])
-DataWeapons=DataWeapons.."ENUMS.Storage.weapons.CH47."..tostring(key).."="..tostring(amount).."\n"
-end
-for key,amount in pairs(ENUMS.Storage.weapons.UH1H)do
-amount=self:GetItemAmount(ENUMS.Storage.weapons.UH1H[key])
-DataWeapons=DataWeapons.."ENUMS.Storage.weapons.UH1H."..tostring(key).."="..tostring(amount).."\n"
-end
-for key,amount in pairs(ENUMS.Storage.weapons.OH58)do
-amount=self:GetItemAmount(ENUMS.Storage.weapons.OH58[key])
-DataWeapons=DataWeapons.."ENUMS.Storage.weapons.OH58."..tostring(key).."="..tostring(amount).."\n"
-end
-for key,amount in pairs(ENUMS.Storage.weapons.AH64D)do
-amount=self:GetItemAmount(ENUMS.Storage.weapons.AH64D[key])
-DataWeapons=DataWeapons.."ENUMS.Storage.weapons.AH64D."..tostring(key).."="..tostring(amount).."\n"
-end
 UTILS.SaveToFile(Path,Filename.."_Weapons.csv",DataWeapons)
 if self.verbose and self.verbose>0 then
 self:I(self.lid.."Saving Weapons to "..tostring(Path).."\\"..tostring(Filename).."_Weapons.csv")
@@ -36649,7 +36765,9 @@ if string.find(_line,"Storage")==nil then
 local tbl=UTILS.Split(_line,"=")
 local lqno=tonumber(tbl[1])
 local lqam=tonumber(tbl[2])
+if lqno and lqam then
 self:SetLiquid(lqno,lqam)
+end
 end
 end
 else
@@ -36667,7 +36785,9 @@ if string.find(_line,"Storage")==nil then
 local tbl=UTILS.Split(_line,"=")
 local acname=tbl[1]
 local acnumber=tonumber(tbl[2])
+if acname and acnumber then
 self:SetAmount(acname,acnumber)
+end
 end
 end
 else
@@ -36685,13 +36805,14 @@ if string.find(_line,"Storage")==nil then
 local tbl=UTILS.Split(_line,"=")
 local wpname=tbl[1]
 local wpnumber=tonumber(tbl[2])
-if string.find(wpname,"{")==1 then
+if wpname==nil or wpnumber==nil then
+elseif string.find(wpname,"{")==1 then
 wpname=string.gsub(wpname,"{","")
 wpname=string.gsub(wpname,"}","")
 local tbl=UTILS.Split(wpname,",")
 local wptbl={}
 for _id,_key in ipairs(tbl)do
-table.insert(wptbl,_id,_key)
+table.insert(wptbl,_id,tonumber(_key)or _key)
 end
 self:SetAmount(wptbl,wpnumber)
 else
@@ -36710,6 +36831,7 @@ if LoadOnce~=false then
 self:LoadFromFile(Path,Filename)
 end
 local interval=Interval or 300
+self:StopAutoSave()
 self.SaverTimer=TIMER:New(STORAGE.SaveToFile,self,Path,Filename)
 self.SaverTimer:Start(interval,interval)
 return self
@@ -37297,20 +37419,24 @@ end
 end
 return hovering,Height
 end
-return false
+return false,0
 end
 function DYNAMICCARGO:_GetPossibleHeloNearby(pos,loading)
 local set=_DYNAMICCARGO_HELOS:GetAliveSet()
 local success=false
 local Helo=nil
 local Playername=nil
+local carrierName=nil
+if loading~=true and self._carrierUnitName and self:_FindClientByUnitName(self._carrierUnitName)then
+carrierName=self._carrierUnitName
+end
 for _,_helo in pairs(set or{})do
 local helo=_helo
 local name=helo:GetPlayerName()or _DATABASE:_FindPlayerNameByUnitName(helo:GetName())or"None"
 self:T(self.lid.." Checking: "..name)
 local hpos=helo:GetCoordinate()
 local typename=helo:GetTypeName()
-if not self:_IsC130Type(typename)then
+if not self:_IsC130Type(typename)and(carrierName==nil or helo:GetName()==carrierName)then
 local dimensions=DYNAMICCARGO.AircraftDimensions[typename]
 if hpos and typename and dimensions then
 local hovering,height=self:_HeloHovering(helo,dimensions.ropelength)
@@ -37333,7 +37459,7 @@ success=true
 Helo=helo
 Playername=name
 end
-if loading==true and((delta2D<dimensions.length and delta2D<dimensions.width and helolanded)or(delta3D==dimensions.ropelength and helo:InAir()))then
+if loading==true and((delta2D<dimensions.length and delta2D<dimensions.width and helolanded)or(delta3D<=dimensions.ropelength and helo:InAir()))then
 success=true
 Helo=helo
 Playername=name
@@ -37347,6 +37473,10 @@ function DYNAMICCARGO:_UpdatePosition()
 self:T(self.lid.." _UpdatePositionAndState")
 if self:IsAlive()then
 local pos=self:GetCoordinate()
+if not self.LastPosition then
+self.LastPosition=pos
+self._spawnVec3=self._spawnVec3 or(pos and pos:GetVec3())
+end
 if self.testing then
 self:T(string.format("Cargo position: x=%d, y=%d, z=%d",pos.x,pos.y,pos.z))
 self:T(string.format("Last position: x=%d, y=%d, z=%d",self.LastPosition.x,self.LastPosition.y,self.LastPosition.z))
