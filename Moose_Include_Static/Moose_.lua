@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:28:56+01:00-5681464875cd23b22c140396ca6bbf17645410a5 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T15:54:28+01:00-8bd91776d15c32a3b63efde7b7c0dda7cd019cde ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -2292,10 +2292,10 @@ local lookup_table={}
 local function _Serialize(tbl)
 if type(tbl)=='table'then
 if lookup_table[tbl]then
-return lookup_table[object]
+return"nil"
 end
 local tbl_str={}
-lookup_table[tbl]=tbl_str
+lookup_table[tbl]=true
 tbl_str[#tbl_str+1]='{'
 for ind,val in pairs(tbl)do
 local ind_str={}
@@ -2340,6 +2340,7 @@ env.info(debug.traceback())
 end
 end
 tbl_str[#tbl_str+1]='}'
+lookup_table[tbl]=nil
 return table.concat(tbl_str)
 else
 return tostring(tbl)
@@ -2515,11 +2516,15 @@ end
 end
 function UTILS.Gdump(fname)
 if lfs and io then
-local fdir=lfs.writedir()..[[Logs\]]..fname
+local fdir=lfs.writedir()..[[Logs\]]..(fname or"Gdump.txt")
 local f=io.open(fdir,'w')
+if not f then
+env.error(string.format("ERROR: Gdump could not open file %s",tostring(fdir)))
+return
+end
 f:write(UTILS.TableShow(_G))
 f:close()
-env.info(string.format('Wrote debug data to $1',fdir))
+env.info(string.format('Wrote debug data to %s',fdir))
 else
 env.error("WARNING: lfs and/or io not de-sanitized - cannot dump _G!")
 end
@@ -2666,6 +2671,14 @@ if lonSec==60 then
 lonSec=0
 lonMin=lonMin+1
 end
+if latMin==60 then
+latMin=0
+latDeg=latDeg+1
+end
+if lonMin==60 then
+lonMin=0
+lonDeg=lonDeg+1
+end
 local secFrmtStr
 secFrmtStr='%02d'
 if acc<=0 then
@@ -2752,14 +2765,6 @@ end
 function UTILS.Round(num,idp)
 local mult=10^(idp or 0)
 return math.floor(num*mult+0.5)/mult
-end
-function UTILS.DoString(s)
-local f,err=loadstring(s)
-if f then
-return true,f()
-else
-return false,err
-end
 end
 function UTILS.spairs(t,order)
 local keys={}
@@ -2971,11 +2976,11 @@ local r
 local gotit=false
 local i=0
 while not gotit do
-local x1=math.random()
+local x1=1-math.random()
 local x2=math.random()
 r=math.sqrt(-2*sigma*sigma*math.log(x1))*math.cos(2*math.pi*x2)+x0
 i=i+1
-if(r>=xmin and r<=xmax)or i>imax then
+if((xmin==nil or r>=xmin)and(xmax==nil or r<=xmax))or i>imax then
 gotit=true
 end
 end
@@ -2994,7 +2999,15 @@ max=math.min(value+value*fac,upper)
 else
 max=value+value*fac
 end
-local r=math.random(min,max)
+if min>max then
+min,max=max,min
+end
+local r
+if value==math.floor(value)and math.ceil(min)<=math.floor(max)then
+r=math.random(math.ceil(min),math.floor(max))
+else
+r=min+(max-min)*math.random()
+end
 return r
 end
 function UTILS.VecDot(a,b)
@@ -3051,7 +3064,11 @@ function UTILS.Vec2Add(a,b)
 return{x=a.x+b.x,y=a.y+b.y}
 end
 function UTILS.VecAngle(a,b)
-local cosalpha=UTILS.VecDot(a,b)/(UTILS.VecNorm(a)*UTILS.VecNorm(b))
+local norms=UTILS.VecNorm(a)*UTILS.VecNorm(b)
+if norms==0 then
+return 0
+end
+local cosalpha=UTILS.VecDot(a,b)/norms
 local alpha=0
 if cosalpha>=0.9999999999 then
 alpha=0
@@ -3276,6 +3293,9 @@ return"Unknown"
 end
 end
 function UTILS.GetReportingName(Typename)
+if type(Typename)~="string"then
+return"Bogey"
+end
 local typename=string.lower(Typename)
 if string.find(typename,"ka-50",1,true)then
 return"Shark"
@@ -3513,16 +3533,21 @@ math.random()
 math.random()
 local TempTable={}
 for i=1,#t do
-local r=math.random(1,#t)
-TempTable[i]=t[r]
-table.remove(t,r)
+TempTable[i]=t[i]
+end
+for i=#TempTable,2,-1 do
+local r=math.random(1,i)
+TempTable[i],TempTable[r]=TempTable[r],TempTable[i]
 end
 return TempTable
 end
 function UTILS.GetRandomTableElement(t,replace)
 if t==nil or type(t)~="table"then
-BASE:I("Error in ShuffleTable: Missing or wrong type of Argument")
+BASE:I("Error in GetRandomTableElement: Missing or wrong type of Argument")
 return
+end
+if#t==0 then
+return nil
 end
 math.random()
 math.random()
@@ -3715,11 +3740,10 @@ end
 _start=_start+500000
 end
 else
-local myend=End*1000000 or 399000000
-local mystart=Start*1000000 or 220000000
+local myend=(End or 399)*1000000
+local mystart=Start*1000000
 while _start<399000000 do
 if _start~=243000000 and(_start<mystart or _start>myend)then
-print(_start)
 table.insert(FreeUHFFrequencies,_start)
 end
 _start=_start+500000
@@ -3870,7 +3894,7 @@ return TypeNameTable
 end
 function UTILS.SaveStationaryListOfGroups(List,Path,Filename,Structured)
 local filename=Filename or"StateListofGroups"
-local data="--Save Stationary List of Groups: "..Filename.."\n"
+local data="--Save Stationary List of Groups: "..filename.."\n"
 for _,_group in pairs(List)do
 local group=GROUP:FindByName(_group)
 if group and group:IsAlive()then
@@ -3890,12 +3914,12 @@ else
 data=string.format("%s%s,0,0,0,0\n",data,_group)
 end
 end
-local outcome=UTILS.SaveToFile(Path,Filename,data)
+local outcome=UTILS.SaveToFile(Path,filename,data)
 return outcome
 end
 function UTILS.SaveSetOfGroups(Set,Path,Filename,Structured)
 local filename=Filename or"SetOfGroups"
-local data="--Save SET of groups: "..Filename.."\n"
+local data="--Save SET of groups: "..filename.."\n"
 local List=Set:GetSetObjects()
 for _,_group in pairs(List)do
 local group=_group
@@ -3903,7 +3927,10 @@ if group and group:IsAlive()then
 local name=group:GetName()
 local template=string.gsub(name,"-(.+)$","")
 if string.find(name,"AID")then
-template=string.gsub(name,"(.AID.%d+$","")
+local t,n=string.gsub(name,"_AID%-%d+.*$","")
+if n>0 then
+template=t
+end
 end
 if string.find(template,"#")then
 template=string.gsub(name,"#(%d+)$","")
@@ -3922,12 +3949,12 @@ data=string.format("%s%s,%s,%d,%d,%d,%d\n",data,name,template,units,position.x,p
 end
 end
 end
-local outcome=UTILS.SaveToFile(Path,Filename,data)
+local outcome=UTILS.SaveToFile(Path,filename,data)
 return outcome
 end
 function UTILS.SaveSetOfStatics(Set,Path,Filename)
 local filename=Filename or"SetOfStatics"
-local data="--Save SET of statics: "..Filename.."\n"
+local data="--Save SET of statics: "..filename.."\n"
 local List=Set:GetSetObjects()
 for _,_group in pairs(List)do
 local group=_group
@@ -3937,12 +3964,12 @@ local position=group:GetVec3()
 data=string.format("%s%s,%d,%d,%d\n",data,name,position.x,position.y,position.z)
 end
 end
-local outcome=UTILS.SaveToFile(Path,Filename,data)
+local outcome=UTILS.SaveToFile(Path,filename,data)
 return outcome
 end
 function UTILS.SaveStationaryListOfStatics(List,Path,Filename)
 local filename=Filename or"StateListofStatics"
-local data="--Save Stationary List of Statics: "..Filename.."\n"
+local data="--Save Stationary List of Statics: "..filename.."\n"
 for _,_group in pairs(List)do
 local group=STATIC:FindByName(_group,false)
 if group and group:IsAlive()then
@@ -3952,7 +3979,7 @@ else
 data=string.format("%s%s,0,0,0,0\n",data,_group)
 end
 end
-local outcome=UTILS.SaveToFile(Path,Filename,data)
+local outcome=UTILS.SaveToFile(Path,filename,data)
 return outcome
 end
 function UTILS.LoadStationaryListOfGroups(Path,Filename,Reduce,Structured,Cinematic,Effect,Density,Resurrection,ResurrectPercentage,Healmin,Healmax)
@@ -3979,10 +4006,10 @@ local name=_unit:GetName()
 Smokers(name,coordinate,Effect,Density)
 end
 local resurectok=math.random(1,100)
-BASE:E(string.format("Load Group | Resurrection | Resurrect %s | Thresh %d | Random %d",tostring(resurrection),resurrectpercentage,resurectok))
-if resurrection==true and(resurectok<resurrectpercentage)then
+BASE:T(string.format("Load Group | Resurrection | Resurrect %s | Thresh %d | Random %d",tostring(resurrection),resurrectpercentage,resurectok))
+if resurrection==true and(resurectok<=resurrectpercentage)then
 local heallife=math.random(healmin,healmax)
-BASE:E("Load Group | Resurrection | Life "..heallife)
+BASE:T("Load Group | Resurrection | Life "..heallife)
 _unit:SetLife(heallife)
 else
 _unit:Destroy(false)
@@ -3997,7 +4024,7 @@ if Reduce==false then reduce=false end
 local filename=Filename or"StateListofGroups"
 local datatable={}
 if UTILS.CheckFileExists(Path,filename)then
-local outcome,loadeddata=UTILS.LoadFromFile(Path,Filename)
+local outcome,loadeddata=UTILS.LoadFromFile(Path,filename)
 table.remove(loadeddata,1)
 for _id,_entry in pairs(loadeddata)do
 local dataset=UTILS.Split(_entry,",")
@@ -4009,7 +4036,7 @@ local posz=tonumber(dataset[5])
 local structure=dataset[6]
 local coordinate=COORDINATE:NewFromVec3({x=posx,y=posy,z=posz})
 local data={groupname=groupname,size=size,coordinate=coordinate,group=GROUP:FindByName(groupname)}
-if reduce then
+if reduce and size then
 local actualgroup=GROUP:FindByName(groupname)
 if actualgroup and actualgroup:IsAlive()and actualgroup:CountAliveUnits()>size then
 if Structured and structure then
@@ -4059,7 +4086,7 @@ local datatable={}
 local function Smokers(name,coord,effect,density)
 local eff=math.random(8)
 if type(effect)=="number"then eff=effect end
-coord:BigSmokeAndFire(eff,density,name)
+coord:BigSmokeAndFire(eff,density,nil,nil,name)
 table.insert(fires,name)
 end
 local function Cruncher(group,typename,anzahl)
@@ -4083,6 +4110,7 @@ local function PostSpawn(args)
 local spwndgrp=args[1]
 local size=args[2]
 local structure=args[3]
+if not spwndgrp then return end
 setdata:AddObject(spwndgrp)
 local actualsize=spwndgrp:CountAliveUnits()
 if actualsize>size then
@@ -4135,7 +4163,7 @@ return false
 end
 end
 if UTILS.CheckFileExists(Path,filename)then
-local outcome,loadeddata=UTILS.LoadFromFile(Path,Filename)
+local outcome,loadeddata=UTILS.LoadFromFile(Path,filename)
 table.remove(loadeddata,1)
 for _id,_entry in pairs(loadeddata)do
 local dataset=UTILS.Split(_entry,",")
@@ -4148,7 +4176,7 @@ local posz=tonumber(dataset[6])
 local structure=dataset[7]
 local coordinate=COORDINATE:NewFromVec3({x=posx,y=posy,z=posz})
 local group=nil
-if size>0 then
+if size and size>0 then
 local data={groupname=groupname,size=size,coordinate=coordinate,template=template,structure=structure}
 table.insert(datatable,data)
 if usedtemplates[template]then
@@ -4184,7 +4212,7 @@ function UTILS.LoadSetOfStatics(Path,Filename)
 local filename=Filename or"SetOfStatics"
 local datatable=SET_STATIC:New()
 if UTILS.CheckFileExists(Path,filename)then
-local outcome,loadeddata=UTILS.LoadFromFile(Path,Filename)
+local outcome,loadeddata=UTILS.LoadFromFile(Path,filename)
 table.remove(loadeddata,1)
 for _id,_entry in pairs(loadeddata)do
 local dataset=UTILS.Split(_entry,",")
@@ -4206,7 +4234,7 @@ if Reduce==false then reduce=false end
 local filename=Filename or"StateListofStatics"
 local datatable={}
 if UTILS.CheckFileExists(Path,filename)then
-local outcome,loadeddata=UTILS.LoadFromFile(Path,Filename)
+local outcome,loadeddata=UTILS.LoadFromFile(Path,filename)
 table.remove(loadeddata,1)
 for _id,_entry in pairs(loadeddata)do
 local dataset=UTILS.Split(_entry,",")
@@ -4233,7 +4261,7 @@ local effect=math.random(8)
 if type(Effect)=="number"then
 effect=Effect
 end
-coord:BigSmokeAndFire(effect,Density,staticname)
+coord:BigSmokeAndFire(effect,Density,nil,nil,staticname)
 table.insert(fires,staticname)
 end
 else
@@ -4248,15 +4276,16 @@ end
 return datatable,fires
 end
 function UTILS.BearingToCardinal(Heading)
-if Heading>=0 and Heading<=22 then return"North"
-elseif Heading>=23 and Heading<=66 then return"North-East"
-elseif Heading>=67 and Heading<=101 then return"East"
-elseif Heading>=102 and Heading<=146 then return"South-East"
-elseif Heading>=147 and Heading<=201 then return"South"
-elseif Heading>=202 and Heading<=246 then return"South-West"
-elseif Heading>=247 and Heading<=291 then return"West"
-elseif Heading>=292 and Heading<=338 then return"North-West"
-elseif Heading>=339 then return"North"
+Heading=UTILS.AdjustHeading360(Heading or 0)
+if Heading<23 then return"North"
+elseif Heading<67 then return"North-East"
+elseif Heading<102 then return"East"
+elseif Heading<147 then return"South-East"
+elseif Heading<202 then return"South"
+elseif Heading<247 then return"South-West"
+elseif Heading<292 then return"West"
+elseif Heading<339 then return"North-West"
+else return"North"
 end
 end
 function UTILS.AdjustHeading360(Heading)
@@ -4335,7 +4364,7 @@ local coalition=Coalition or-1
 local color=Color or{1,0,0}
 local alpha=Alpha or 1
 local lineType=LineType or 1
-speed=UTILS.IasToTas(speed,UTILS.FeetToMeters(altitude),oatcorr)
+speed=UTILS.IasToTas(speed,UTILS.FeetToMeters(altitude),nil)
 local turn_radius=0.0211*speed-3.01
 local point_two=fix_coordinate:Translate(UTILS.NMToMeters(leg_distance),heading,true,false)
 local point_three=point_two:Translate(UTILS.NMToMeters(turn_radius)*2,heading-90,true,false)
@@ -4399,8 +4428,8 @@ end
 function UTILS.PercentageChance(chance)
 chance=chance or math.random(0,100)
 chance=UTILS.Clamp(chance,0,100)
-local percentage=math.random(0,100)
-if percentage<chance then
+local percentage=math.random(1,100)
+if percentage<=chance then
 return true
 end
 return false
@@ -4411,8 +4440,7 @@ if value>max then value=max end
 return value
 end
 function UTILS.ClampAngle(value)
-if value>360 then return value-360 end
-if value<0 then return value+360 end
+if value>360 or value<0 then return value%360 end
 return value
 end
 function UTILS.RemapValue(value,old_min,old_max,new_min,new_max)
@@ -4440,17 +4468,29 @@ if min<max then return min<=angle and angle<=max end
 return min<=angle or angle<=max
 end
 function UTILS.WriteJSON(data,file_path)
+if not string.find(package.path,".\\Scripts\\?.lua",1,true)then
 package.path=package.path..";.\\Scripts\\?.lua"
+end
 local JSON=require("json")
 local pretty_json_text=JSON:encode_pretty(data)
 local write_file=io.open(file_path,"w")
+if not write_file then
+BASE:E("ERROR: WriteJSON could not open file "..tostring(file_path))
+return
+end
 write_file:write(pretty_json_text)
 write_file:close()
 end
 function UTILS.ReadJSON(file_path)
+if not string.find(package.path,".\\Scripts\\?.lua",1,true)then
 package.path=package.path..";.\\Scripts\\?.lua"
+end
 local JSON=require("json")
 local read_file=io.open(file_path,"r")
+if not read_file then
+BASE:E("ERROR: ReadJSON could not open file "..tostring(file_path))
+return nil
+end
 local contents=read_file:read("*a")
 io.close(read_file)
 return JSON:decode(contents)
@@ -4459,7 +4499,7 @@ function UTILS.GetZoneProperties(zone_name)
 local return_table={}
 for _,zone in pairs(env.mission.triggers.zones)do
 if zone["name"]==zone_name then
-if table.length(zone["properties"])>0 then
+if zone["properties"]and table.length(zone["properties"])>0 then
 for _,property in pairs(zone["properties"])do
 return_table[property["key"]]=property["value"]
 end
@@ -4497,13 +4537,14 @@ return value==""or str:sub(-#value)==value
 end
 function string.split(input,separator)
 local parts={}
-for part in input:gmatch("[^"..separator.."]+")do
+local sep=string.gsub(separator,"%p","%%%0")
+for part in input:gmatch("[^"..sep.."]+")do
 table.insert(parts,part)
 end
 return parts
 end
 function string.contains(str,value)
-return string.match(str,value)
+return string.find(str,value,1,true)~=nil
 end
 function table.move_object(obj,from_table,to_table)
 local index
@@ -4538,16 +4579,10 @@ table.insert(tbl,element)
 end
 end
 function table.remove_by_value(tbl,element)
-local indices_to_remove={}
-local index=1
-for _,value in pairs(tbl)do
-if value==element then
-table.insert(indices_to_remove,index)
-end
-index=index+1
-end
-for _,idx in pairs(indices_to_remove)do
+for idx=#tbl,1,-1 do
+if tbl[idx]==element then
 table.remove(tbl,idx)
+end
 end
 end
 function table.remove_key(table,key)
@@ -4571,13 +4606,9 @@ end
 function table.slice(tbl,first,last)
 local sliced={}
 local start=first or 1
-local stop=last or table.length(tbl)
-local count=1
-for key,value in pairs(tbl)do
-if count>=start and count<=stop then
-sliced[key]=value
-end
-count=count+1
+local stop=last or#tbl
+for i=start,stop do
+sliced[#sliced+1]=tbl[i]
 end
 return sliced
 end
@@ -4666,13 +4697,13 @@ return{R=red,G=green,B=blue,A=alpha}
 end
 function UTILS.SaveSetOfOpsGroups(Set,Path,Filename,Structured)
 local filename=Filename or"SetOfGroups"
-local data="--Save SET of groups: (name,legion,template,alttemplate,units,position.x,position.y,position.z,strucdata) "..Filename.."\n"
+local data="--Save SET of groups: (name,legion,template,alttemplate,units,position.x,position.y,position.z,strucdata) "..filename.."\n"
 local List=Set:GetSetObjects()
 for _,_group in pairs(List)do
 local group=_group:GetGroup()
 if group and group:IsAlive()then
 local name=group:GetName()
-local template=string.gsub(name,"(.AID.%d+$","")
+local template=string.gsub(name,"_AID%-%d+.*$","")
 if string.find(template,"#")then
 template=string.gsub(name,"#(%d+)$","")
 end
@@ -4682,7 +4713,9 @@ local legion="none"
 if legiono and type(legiono)=="table"and legiono.ClassName then
 legion=legiono:GetName()
 local asset=legiono:GetAssetByName(name)
-alttemplate=asset.templatename
+if asset then
+alttemplate=asset.templatename or alttemplate
+end
 end
 local units=group:CountAliveUnits()
 local position=group:GetVec3()
@@ -4698,14 +4731,14 @@ data=string.format("%s%s,%s,%s,%s,%d,%d,%d,%d\n",data,name,legion,template,altte
 end
 end
 end
-local outcome=UTILS.SaveToFile(Path,Filename,data)
+local outcome=UTILS.SaveToFile(Path,filename,data)
 return outcome
 end
 function UTILS.LoadSetOfOpsGroups(Path,Filename)
 local filename=Filename or"SetOfGroups"
 local datatable={}
 if UTILS.CheckFileExists(Path,filename)then
-local outcome,loadeddata=UTILS.LoadFromFile(Path,Filename)
+local outcome,loadeddata=UTILS.LoadFromFile(Path,filename)
 table.remove(loadeddata,1)
 for _id,_entry in pairs(loadeddata)do
 local dataset=UTILS.Split(_entry,",")
@@ -4719,7 +4752,7 @@ local posy=tonumber(dataset[7])
 local posz=tonumber(dataset[8])
 local structure=dataset[9]
 local coordinate=COORDINATE:NewFromVec3({x=posx,y=posy,z=posz})
-if size>0 then
+if size and size>0 then
 local data={groupname=groupname,size=size,coordinate=coordinate,template=template,structure=structure,legion=legion,alttemplate=alttemplate}
 table.insert(datatable,data)
 end
@@ -4734,7 +4767,8 @@ local relativeAngle=tgtHdg-refHdg
 if relativeAngle<0 then
 relativeAngle=relativeAngle+360
 end
-local clockPos=math.ceil((relativeAngle%360)/30)
+local clockPos=math.floor(((relativeAngle%360)+15)/30)%12
+if clockPos==0 then clockPos=12 end
 return clockPos.." o'clock"
 end
 function UTILS.MGRSStringToSRSFriendly(Text,Slow,Backend)
@@ -4792,6 +4826,9 @@ return nil
 end
 end
 local data=_loadfile(filename)
+if not data then
+return nil
+end
 local lines=UTILS.Split(data,"\n")
 for _,line in pairs(lines)do
 line=string.gsub(line,"[\n\r]","")
@@ -4804,8 +4841,10 @@ for i,line in pairs(lines)do
 line=string.gsub(line,"[\n\r]","")
 local row={}
 for j,value in pairs(UTILS.Split(line,sep))do
+if columns[j]then
 local key=string.gsub(columns[j],"[\n\r]","")
 row[key]=value
+end
 end
 table.insert(csvdata,row)
 end
@@ -4813,7 +4852,7 @@ return csvdata
 end
 function UTILS.LCGRandomSeed(seed)
 UTILS.lcg={
-seed=seed or math.random(1,2^32-1),
+seed=seed or(math.floor(math.random()*(2^32-1))+1),
 a=1664525,
 c=1013904223,
 m=2^32
@@ -4828,9 +4867,9 @@ return UTILS.lcg.seed/UTILS.lcg.m
 end
 function UTILS.GenerateGridPoints(startVec2,n,spacingX,spacingY)
 local points={}
+local n=n or 1
 local gridSize=math.ceil(math.sqrt(n))
 local count=0
-local n=n or 1
 local spacingX=spacingX or 100
 local spacingY=spacingY or 100
 local startX=startVec2.x or 100
@@ -5315,9 +5354,9 @@ end
 return nil
 end
 function UTILS.GetRandomClearZoneCoordinate(Zone,PosRadius,NumPositions)
-local clearPositions=UTILS.GetClearZonePositions(Zone,PosRadius,NumPositions)
+local clearPositions,radius=UTILS.GetClearZonePositions(Zone,PosRadius,NumPositions)
 if clearPositions and#clearPositions>0 then
-local randomPosition,radius=clearPositions[math.random(1,#clearPositions)]
+local randomPosition=clearPositions[math.random(1,#clearPositions)]
 return COORDINATE:NewFromVec2(randomPosition),radius
 end
 return nil
@@ -5345,7 +5384,18 @@ return{x=qx,y=qy}
 end
 function UTILS.ValidateAndRepositionGroundUnits(Positions,Anchor,MaxRadius,Spacing)
 local units=Positions
-Anchor=Anchor or UTILS.GetCenterPoint(units)
+if not Anchor then
+local sumX,sumY,num=0,0,0
+for _,unit in pairs(units)do
+sumX=sumX+unit.x
+sumY=sumY+(unit.z or unit.y)
+num=num+1
+end
+if num==0 then
+return
+end
+Anchor={x=sumX/num,y=sumY/num}
+end
 local gPos={x=Anchor.x,y=Anchor.z or Anchor.y}
 local maxRadius=0
 local unitCount=0
@@ -5653,7 +5703,7 @@ return welzlHelper(pts,#pts,{})
 end
 function UTILS.CalculateInterceptBearing(A1,V1,A2,V2_speed)
 local function berechne_bearing(richtung)
-local bearing=math.deg(math.atan2(richtung.x,richtung.z))
+local bearing=math.deg(math.atan2(richtung.z,richtung.x))
 if bearing<0 then
 bearing=bearing+360
 end
@@ -5685,13 +5735,21 @@ local v2=V2_speed
 local a=UTILS.VecDot(V1,V1)-v2*v2
 local b=2*UTILS.VecDot(rel_pos,V1)
 local c=UTILS.VecDot(rel_pos,rel_pos)
+local t=nil
+if math.abs(a)<1e-6 then
+if b>=0 then
+return nil
+end
+t=-c/b
+local treffpunkt=UTILS.VecAdd(A1,UTILS.VecScale(V1,t))
+return UTILS.Round(berechne_bearing(UTILS.VecSubstract(treffpunkt,A2)),0)
+end
 local discriminant=b*b-4*a*c
 if discriminant<0 then
 return nil
 end
 local t1=(-b+math.sqrt(discriminant))/(2*a)
 local t2=(-b-math.sqrt(discriminant))/(2*a)
-local t=nil
 if t1>0 and t2>0 then
 t=math.min(t1,t2)
 elseif t1>0 then
@@ -5717,7 +5775,8 @@ logUnknown=false,
 ThreshCPS=0.0,
 ThreshTtot=0.005,
 fileNamePrefix="MooseProfiler",
-fileNameSuffix="txt"
+fileNameSuffix="txt",
+isRunning=false,
 }
 function PROFILER.Start(Delay,Duration)
 local go=true
@@ -5739,6 +5798,11 @@ end
 if Delay and Delay>0 then
 BASE:ScheduleOnce(Delay,PROFILER.Start,0,Duration)
 else
+if PROFILER.isRunning then
+env.info("Profiler is already running!")
+return
+end
+PROFILER.isRunning=true
 PROFILER.TstartGame=timer.getTime()
 PROFILER.TstartOS=os.clock()
 world.addEventHandler(PROFILER.eventHandler)
@@ -5750,8 +5814,8 @@ env.info(string.format("- Will be stopped when mission ends"))
 end
 env.info(string.format("- Calls per second threshold %.3f/sec",PROFILER.ThreshCPS))
 env.info(string.format("- Total function time threshold %.3f sec",PROFILER.ThreshTtot))
-env.info(string.format("- Output file \"%s\" in your DCS log file folder",PROFILER.getfilename(PROFILER.fileNameSuffix)))
-env.info(string.format("- Output file \"%s\" in CSV format",PROFILER.getfilename("csv")))
+env.info(string.format("- Output file \"%s\" in your DCS log file folder",tostring(PROFILER.getfilename(PROFILER.fileNameSuffix))))
+env.info(string.format("- Output file \"%s\" in CSV format",tostring(PROFILER.getfilename("csv"))))
 env.info('###############################################################################')
 local duration=Duration or 600
 trigger.action.outText("### Profiler running ###",duration)
@@ -5764,13 +5828,13 @@ end
 function PROFILER.Stop(Delay)
 if Delay and Delay>0 then
 BASE:ScheduleOnce(Delay,PROFILER.Stop)
-end
-end
-function PROFILER.Stop(Delay)
-if Delay and Delay>0 then
-BASE:ScheduleOnce(Delay,PROFILER.Stop)
 else
+if not PROFILER.isRunning then
+return
+end
+PROFILER.isRunning=false
 debug.sethook()
+world.removeEventHandler(PROFILER.eventHandler)
 local runTimeGame=timer.getTime()-PROFILER.TstartGame
 local runTimeOS=os.clock()-PROFILER.TstartOS
 PROFILER.showInfo(runTimeGame,runTimeOS)
@@ -5827,8 +5891,12 @@ end
 end
 function PROFILER.printCSV(data,runTimeGame)
 local file=PROFILER.getfilename("csv")
-local g=io.open(file,'w')
-local text="Function,Total Calls,Calls per Sec,Total Time,Total in %,Sec per Call,Source File;Line Number,"
+local g=file and io.open(file,'w')or nil
+if not g then
+env.error(string.format("ERROR: Profiler could not open CSV file %s",tostring(file)))
+return
+end
+local text="Function,Total Calls,Calls per Sec,Total Time,Total in %,Sec per Call,Source File,Line Number,"
 g:write(text.."\r\n")
 for i=1,#data do
 local t=data[i]
@@ -5854,7 +5922,11 @@ end
 end
 function PROFILER.showInfo(runTimeGame,runTimeOS)
 local file=PROFILER.getfilename(PROFILER.fileNameSuffix)
-local f=io.open(file,'w')
+local f=file and io.open(file,'w')or nil
+if not f then
+env.error(string.format("ERROR: Profiler could not open output file %s",tostring(file)))
+return
+end
 local Ttot=0
 local Calls=0
 local t={}
@@ -5929,7 +6001,7 @@ env.info(string.format("* Function time    : %s = %.1f sec (%.1f percent of runt
 env.info(string.format("* Total functions  : %d",#t))
 env.info(string.format("* Total func calls : %d",Calls))
 env.info(string.format("* Writing to file  : \"%s\"",file))
-env.info(string.format("* Writing to file  : \"%s\"",PROFILER.getfilename("csv")))
+env.info(string.format("* Writing to file  : \"%s\"",tostring(PROFILER.getfilename("csv"))))
 env.info("##############################################################################")
 table.sort(t,function(a,b)return a.tm>b.tm end)
 PROFILER._flog(f,"")
@@ -5995,7 +6067,7 @@ do
 FIFO={
 ClassName="FIFO",
 lid="",
-version="0.0.5",
+version="0.0.6",
 counter=0,
 pointer=0,
 stackbypointer={},
@@ -6026,11 +6098,22 @@ end
 function FIFO:Push(Object,UniqueID)
 self:T(self.lid.."Push")
 self:T({Object,UniqueID})
+if UniqueID~=nil and self.stackbyid[UniqueID]then
+local entry=self.stackbyid[UniqueID]
+entry.data=Object
+if self.stackbypointer[entry.pointer]then
+self.stackbypointer[entry.pointer].data=Object
+end
+return self
+end
 self.pointer=self.pointer+1
 self.counter=self.counter+1
 local uniID=UniqueID
 if not UniqueID then
 self.uniquecounter=self.uniquecounter+1
+while self.stackbyid[self.uniquecounter]do
+self.uniquecounter=self.uniquecounter+1
+end
 uniID=self.uniquecounter
 end
 self.stackbyid[uniID]={pointer=self.pointer,data=Object,uniqueID=uniID}
@@ -6095,9 +6178,12 @@ self:T(self.lid.."Flatten")
 local pointerstack={}
 local idstack={}
 local counter=0
-for _ID,_entry in pairs(self.stackbypointer)do
+for _ID=1,table.maxn(self.stackbypointer)do
+local _entry=self.stackbypointer[_ID]
+if _entry then
 counter=counter+1
 pointerstack[counter]={pointer=counter,data=_entry.data,uniqueID=_entry.uniqueID}
+end
 end
 for _ID,_entry in pairs(pointerstack)do
 idstack[_entry.uniqueID]={pointer=_entry.pointer,data=_entry.data,uniqueID=_entry.uniqueID}
@@ -6150,17 +6236,17 @@ for _id,_entry in pairs(stack)do
 idstack[#idstack+1]=_id
 self:T({"pre",_id})
 end
-local function sortID(a,b)
-return a<b
-end
 table.sort(idstack)
 return idstack
 end
 function FIFO:GetDataTable()
 self:T(self.lid.."GetDataTable")
 local datatable={}
-for _,_entry in pairs(self.stackbypointer)do
+for _ID=1,table.maxn(self.stackbypointer)do
+local _entry=self.stackbypointer[_ID]
+if _entry then
 datatable[#datatable+1]=_entry.data
+end
 end
 return datatable
 end
@@ -6179,7 +6265,9 @@ local Set=self:GetPointerStack()or{}
 Arg=Arg or{}
 local function CoRoutine()
 local Count=0
-for ObjectID,ObjectData in pairs(Set)do
+for ObjectID=1,table.maxn(Set)do
+local ObjectData=Set[ObjectID]
+if ObjectData then
 local Object=ObjectData.data
 self:T({Object})
 if Function then
@@ -6190,6 +6278,7 @@ else
 IteratorFunction(Object,unpack(Arg))
 end
 Count=Count+1
+end
 end
 return true
 end
@@ -6229,7 +6318,7 @@ do
 LIFO={
 ClassName="LIFO",
 lid="",
-version="0.0.5",
+version="0.0.6",
 counter=0,
 pointer=0,
 stackbypointer={},
@@ -6260,11 +6349,22 @@ end
 function LIFO:Push(Object,UniqueID)
 self:T(self.lid.."Push")
 self:T({Object,UniqueID})
+if UniqueID~=nil and self.stackbyid[UniqueID]then
+local entry=self.stackbyid[UniqueID]
+entry.data=Object
+if self.stackbypointer[entry.pointer]then
+self.stackbypointer[entry.pointer].data=Object
+end
+return self
+end
 self.pointer=self.pointer+1
 self.counter=self.counter+1
 local uniID=UniqueID
 if not UniqueID then
 self.uniquecounter=self.uniquecounter+1
+while self.stackbyid[self.uniquecounter]do
+self.uniquecounter=self.uniquecounter+1
+end
 uniID=self.uniquecounter
 end
 self.stackbyid[uniID]={pointer=self.pointer,data=Object,uniqueID=uniID}
@@ -6330,9 +6430,12 @@ self:T(self.lid.."Flatten")
 local pointerstack={}
 local idstack={}
 local counter=0
-for _ID,_entry in pairs(self.stackbypointer)do
+for _ID=1,table.maxn(self.stackbypointer)do
+local _entry=self.stackbypointer[_ID]
+if _entry then
 counter=counter+1
 pointerstack[counter]={pointer=counter,data=_entry.data,uniqueID=_entry.uniqueID}
+end
 end
 for _ID,_entry in pairs(pointerstack)do
 idstack[_entry.uniqueID]={pointer=_entry.pointer,data=_entry.data,uniqueID=_entry.uniqueID}
@@ -6377,9 +6480,6 @@ for _id,_entry in pairs(stack)do
 idstack[#idstack+1]=_id
 self:T({"pre",_id})
 end
-local function sortID(a,b)
-return a<b
-end
 table.sort(idstack)
 return idstack
 end
@@ -6406,8 +6506,11 @@ end
 function LIFO:GetDataTable()
 self:T(self.lid.."GetDataTable")
 local datatable={}
-for _,_entry in pairs(self.stackbypointer)do
+for _ID=1,table.maxn(self.stackbypointer)do
+local _entry=self.stackbypointer[_ID]
+if _entry then
 datatable[#datatable+1]=_entry.data
+end
 end
 return datatable
 end
@@ -6426,7 +6529,9 @@ local Set=self:GetPointerStack()or{}
 Arg=Arg or{}
 local function CoRoutine()
 local Count=0
-for ObjectID,ObjectData in pairs(Set)do
+for ObjectID=1,table.maxn(Set)do
+local ObjectData=Set[ObjectID]
+if ObjectData then
 local Object=ObjectData.data
 self:T({Object})
 if Function then
@@ -6437,6 +6542,7 @@ else
 IteratorFunction(Object,unpack(Arg))
 end
 Count=Count+1
+end
 end
 return true
 end
@@ -6471,8 +6577,12 @@ TTS="moose_text2speech"
 SOCKET.version="0.3.0"
 function SOCKET:New(Port,Host)
 local self=BASE:Inherit(self,FSM:New())
+if not string.find(package.path,".\\LuaSocket\\?.lua",1,true)then
 package.path=package.path..";.\\LuaSocket\\?.lua;"
+end
+if not string.find(package.cpath,".\\LuaSocket\\?.dll",1,true)then
 package.cpath=package.cpath..";.\\LuaSocket\\?.dll;"
+end
 self.socket=require("socket")
 self.port=Port or 10042
 self.host=Host or"127.0.0.1"
@@ -6483,16 +6593,21 @@ return self
 end
 function SOCKET:SetPort(Port)
 self.port=Port or 10042
+return self
 end
 function SOCKET:SetHost(Host)
 self.host=Host or"127.0.0.1"
+return self
 end
 function SOCKET:SendTable(Table)
 Table.server_name=BASE.ServerName or"Unknown"
 local json=self.json:encode(Table)
 self:T("Json table:")
 self:T(json)
-self.socket.try(self.UDPSendSocket:sendto(json,self.host,self.port))
+local ok,err=self.UDPSendSocket:sendto(json,self.host,self.port)
+if not ok then
+self:E(string.format("SOCKET: Error sending data to %s:%s - %s",tostring(self.host),tostring(self.port),tostring(err)))
+end
 return self
 end
 function SOCKET:SendText(Text)
@@ -88439,7 +88554,7 @@ FreeVHFFrequencies={},
 UsedVHFFrequencies={},
 takenOff={},
 csarUnits={},
-downedPilots={},
+downedPilots=nil,
 landedStatus={},
 addedTo={},
 woundedGroups={},
@@ -88616,7 +88731,7 @@ CSAR.AircraftType["MH-6J"]=2
 CSAR.AircraftType["Ka-50_3"]=0
 CSAR.AircraftType["Ka-50"]=0
 CSAR.AircraftType["AV8BNA"]=0
-CSAR.version="1.1.39"
+CSAR.version="1.2.40"
 function CSAR:New(Coalition,Template,Alias)
 local self=BASE:Inherit(self,FSM:New())
 BASE:T({Coalition,Template,Alias})
@@ -88677,7 +88792,7 @@ self.takenOff={}
 self.smokeMarkers={}
 self.UsedVHFFrequencies={}
 self.woundedGroups={}
-self.downedPilots={}
+self.downedPilots=FIFO:New()
 self.downedpilotcounter=1
 self.paraEjections={}
 self.returningTimestamps={}
@@ -88780,12 +88895,8 @@ DownedPilot.timestamp=0
 DownedPilot.alive=true
 DownedPilot.wetfeet=Wetfeet or false
 DownedPilot.BeaconName=BeaconName
-local PilotTable=self.downedPilots
-local counter=self.downedpilotcounter
-PilotTable[counter]={}
-PilotTable[counter]=DownedPilot
-self:T({Table=PilotTable})
-self.downedPilots=PilotTable
+self.downedPilots:Push(DownedPilot,DownedPilot.name)
+self:T({Table=self.downedPilots:GetDataTable()})
 self.downedpilotcounter=self.downedpilotcounter+1
 return self
 end
@@ -89122,9 +89233,9 @@ initcoord=COORDINATE:NewFromVec3(initdcscoord)
 self:T({initdcscoord})
 end
 if _event.IniPlayerName then
-local PilotTable=self.downedPilots
+local PilotTable=self.downedPilots:GetDataTable()
 local _foundPilot=nil
-for _,_pilot in pairs(PilotTable)do
+for _,_pilot in ipairs(PilotTable)do
 if _pilot.player==_event.IniPlayerName and _pilot.alive==true then
 _foundPilot=_pilot
 break
@@ -89290,27 +89401,33 @@ self:__PilotDown(2,_downedGroup,_freqk,_groupName,_coordinatesText,_playername)
 return self
 end
 function CSAR:_CheckNameInDownedPilots(name)
-local PilotTable=self.downedPilots
-local found=false
-local table=nil
-for _,_pilot in pairs(PilotTable)do
-if _pilot.name==name and _pilot.alive==true then
-found=true
-table=_pilot
-break
+local pilot=name and self.downedPilots:ReadByID(name)or nil
+if pilot and pilot.alive==true then
+return true,pilot
 end
-end
-return found,table
+return false,nil
 end
 function CSAR:_RemoveNameFromDownedPilots(name,force)
-local PilotTable=self.downedPilots
-local found=false
-for _index,_pilot in pairs(PilotTable)do
-if _pilot.name==name then
-self.downedPilots[_index].alive=false
+if not name then return false end
+local pilot=self.downedPilots:PullByID(name)
+if pilot then
+pilot.alive=false
+self:_StopPilotBeacon(pilot)
+return true
 end
+return false
 end
-return found
+function CSAR:_StopPilotBeacon(Pilot)
+if Pilot and Pilot.BeaconName and(Pilot.frequency or 0)>0 then
+trigger.action.stopRadioTransmission(Pilot.BeaconName)
+end
+return self
+end
+function CSAR:GetDownedPilots()
+return self.downedPilots:GetDataTable()
+end
+function CSAR:CountDownedPilots()
+return self:_CountActiveDownedPilots()
 end
 function CSAR:SetCallSignOptions(ShortCallsign,Keepnumber,CallsignTranslations)
 if not ShortCallsign or ShortCallsign==false then
@@ -89740,9 +89857,9 @@ return
 end
 local _heliSide=self.coalition
 local _csarList={}
-local _DownedPilotTable=self.downedPilots
+local _DownedPilotTable=self.downedPilots:GetDataTable()
 self:T({Table=_DownedPilotTable})
-for _,_value in pairs(_DownedPilotTable)do
+for _,_value in ipairs(_DownedPilotTable)do
 local _groupName=_value.name
 self:T(string.format("Display Active Pilot: %s",tostring(_groupName)))
 self:T({Table=_value})
@@ -89793,8 +89910,8 @@ if _heliCoord==nil then
 self:E("****Error obtaining coordinate!")
 return nil
 end
-local DownedPilotsTable=self.downedPilots
-for _,_groupInfo in UTILS.spairs(DownedPilotsTable)do
+local DownedPilotsTable=self.downedPilots:GetDataTable()
+for _,_groupInfo in ipairs(DownedPilotsTable)do
 local _woundedName=_groupInfo.name
 local _tempWounded=_groupInfo.group
 if _tempWounded and _groupInfo.alive and _tempWounded:IsAlive()then
@@ -90191,8 +90308,8 @@ function CSAR:_RefreshRadioBeacons()
 self:T(self.lid.." _RefreshRadioBeacons")
 if self.CreateRadioBeacons==false then return end
 if self:_CountActiveDownedPilots()>0 then
-local PilotTable=self.downedPilots
-for _,_pilot in pairs(PilotTable)do
+local PilotTable=self.downedPilots:GetDataTable()
+for _,_pilot in ipairs(PilotTable)do
 self:T({_pilot.name})
 local pilot=_pilot
 local group=pilot.group
@@ -90211,7 +90328,7 @@ end
 function CSAR:_CountActiveDownedPilots()
 self:T(self.lid.." _CountActiveDownedPilots")
 local PilotsInFieldN=0
-for _,_unitName in pairs(self.downedPilots)do
+for _,_unitName in ipairs(self.downedPilots:GetDataTable())do
 self:T({_unitName.desc})
 if _unitName.alive==true then
 PilotsInFieldN=PilotsInFieldN+1
@@ -90226,19 +90343,18 @@ local islimited=self.limitmaxdownedpilots
 local count=self:_CountActiveDownedPilots()
 if islimited and(count>=limit)then
 if self.useFIFOLimitReplacement then
-local oldIndex=-1
 local oldDownedPilot=nil
-for _index,_downedpilot in pairs(self.downedPilots)do
-if _downedpilot.alive==true and(oldIndex==-1 or _index<oldIndex)then
-oldIndex=_index
+for _,_downedpilot in ipairs(self.downedPilots:GetDataTable())do
+if _downedpilot.alive==true then
 oldDownedPilot=_downedpilot
+break
 end
 end
 if oldDownedPilot then
 if oldDownedPilot.group then
 oldDownedPilot.group:Destroy(false)
 end
-oldDownedPilot.alive=false
+self:_RemoveNameFromDownedPilots(oldDownedPilot.name)
 self:_CheckDownedPilotTable()
 return false
 end
@@ -90323,19 +90439,16 @@ self:_InitLocalization(self.locale)
 return self
 end
 function CSAR:_CheckDownedPilotTable()
-local pilots=self.downedPilots
-local npilots={}
-for _ind,_entry in pairs(pilots)do
+for _,_entry in ipairs(self.downedPilots:GetDataTable())do
 local _group=_entry.group
-if _group and _group:IsAlive()then
-npilots[_ind]=_entry
-else
-if _entry.alive then
+if not(_group and _group:IsAlive())then
+local wasalive=_entry.alive
+self:_RemoveNameFromDownedPilots(_entry.name)
+if wasalive then
 self:__KIA(1,_entry.desc)
 end
 end
 end
-self.downedPilots=npilots
 return self
 end
 function CSAR:onbeforeStatus(From,Event,To)
@@ -90348,8 +90461,8 @@ self.BeaconTimer:Start(2,self.beaconRefresher)
 end
 self:_CheckDownedPilotTable()
 for _,_sar in pairs(self.csarUnits)do
-local PilotTable=self.downedPilots
-for _,_entry in pairs(PilotTable)do
+local PilotTable=self.downedPilots:GetDataTable()
+for _,_entry in ipairs(PilotTable)do
 if _entry.alive then
 local entry=_entry
 local name=entry.name
@@ -90501,10 +90614,10 @@ filename=filename or self.filename
 if path~=nil then
 filename=path.."\\"..filename
 end
-local pilots=self.downedPilots
+local pilots=self.downedPilots:GetDataTable()
 local data="playerName,x,y,z,coalition,country,description,typeName,unitName,freq\n"
 local n=0
-for _,_grp in pairs(pilots)do
+for _,_grp in ipairs(pilots)do
 local DownedPilot=_grp
 if DownedPilot and DownedPilot.alive and DownedPilot.group and DownedPilot.group:IsAlive()and DownedPilot.group:GetVec3()then
 local playerName=DownedPilot.player
