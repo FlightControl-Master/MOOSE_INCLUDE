@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-04T16:27:41+01:00-f820015c9f4475c55a7ef6dd28bec46aafc88413 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-06T12:40:26+01:00-f442539d1521a77ce35c772a06d00a5f4ec42082 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -4434,7 +4434,7 @@ end
 -- @param #number Longitude Longitude.
 -- @param #boolean Rising If true, calc sun rise, or sun set otherwise.
 -- @param #number Tlocal Local time offset in hours. E.g. +4 for a location which has GMT+4.
--- @return #number Sun rise/set in seconds of the day.
+-- @return #number Sun rise/set in seconds of the day. The string "N/R" if the sun does not rise (polar night) or "N/S" if it does not set (polar day) on that day, for both rise and set.
 function UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, Rising, Tlocal)
 
   -- Defaults
@@ -4506,7 +4506,8 @@ function UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, Rising, Tlocal)
    -- Calculate the Sun's local hour angle
    local cosH = (cos(zenith) - (sinDec * sin(latitude))) / (cosDec * cos(latitude))
 
-   if rising and cosH > 1 then
+   -- Polar night or day. Checked for both events since acos() is undefined outside [-1, 1].
+   if cosH > 1 then
       return "N/R" -- The sun never rises on this location on the specified date
    elseif cosH < -1 then
       return "N/S" -- The sun never sets on this location on the specified date
@@ -14054,7 +14055,7 @@ function SCHEDULEDISPATCHER:_Reclaim( Scheduler, CallID )
     self.PersistentSchedulers[CallID] = nil
   end
 end
--- **Core** - Models DCS event dispatching using a publish-subscribe model.
+--- **Core** - Models DCS event dispatching using a publish-subscribe model.
 --
 -- ===
 --
@@ -14139,6 +14140,8 @@ end
 --
 -- Further unsubscribe methods are @{Core.Base#BASE.EventRemoveAll}() (all events of an object),
 -- @{Wrapper.Unit#UNIT.UnHandleEvent}() and @{Wrapper.Group#GROUP.UnHandleEvent}().
+--
+-- Mission scripts can use an @{#EVENTHANDLER} for subscriptions independent of a specific unit or group.
 --
 -- **Changing subscriptions from a handler**
 -- New subscriptions and subscriptions moved to another priority receive subsequent events. Removing a subscription
@@ -15887,19 +15890,43 @@ function EVENT:onEvent( Event )
   Event = nil
 end
 
---- The EVENTHANDLER structure.
+--- An object for mission scripts that subscribes to events independently of a specific unit or group.
+--
+-- Use @{Core.Base#BASE.HandleEvent}() with a named `OnEvent*` method or pass a callback to it.
+--
+--      MyEventHandler = EVENTHANDLER:New()
+--
+--      function MyEventHandler:OnEventBirth( EventData )
+--        self:I( "Birth: " .. tostring( EventData.IniUnitName ) )
+--      end
+--
+--      MyEventHandler:HandleEvent( EVENTS.Birth )
+--      MyEventHandler:HandleEvent( EVENTS.Dead, function( self, EventData )
+--        self:I( "Dead: " .. tostring( EventData.IniUnitName ) )
+--      end )
+--
+-- Use @{Core.Base#BASE.UnHandleEvent}() to remove one subscription or
+-- @{Core.Base#BASE.EventRemoveAll}() to remove all subscriptions for this handler.
+--
+-- **Keep a reference to the handler** while it should receive events, for example in a global
+-- variable or a field of another object. The dispatcher uses weak keys for subscriptions, so a handler
+-- without a strong reference can be garbage-collected while it is subscribed. A registered callback
+-- that captures the handler can keep it alive until the subscription is removed.
+--
+-- Define event methods on an instance or on a derived class. Changes to methods on the
+-- `EVENTHANDLER` class table apply only to instances created after the change.
+--
 -- @type EVENTHANDLER
 -- @extends Core.Base#BASE
 EVENTHANDLER = {
   ClassName = "EVENTHANDLER",
-  ClassID = 0,
 }
 
---- The EVENTHANDLER constructor.
+--- Creates a new EVENTHANDLER object with its own ClassID.
 -- @param #EVENTHANDLER self
--- @return #EVENTHANDLER self
+-- @return #EVENTHANDLER The new object.
 function EVENTHANDLER:New()
-  self = BASE:Inherit( self, BASE:New() ) -- #EVENTHANDLER
+  local self = BASE:Inherit( self, BASE:New() ) -- #EVENTHANDLER
   return self
 end
 --- **Core** - Manages various settings for missions, providing a menu for players to tweak settings in running missions.
@@ -16907,44 +16934,59 @@ end
 --
 -- ## Features:
 --
---   * Setup mission sub menus.
---   * Setup mission command menus.
---   * Setup coalition sub menus.
---   * Setup coalition command menus.
---   * Setup group sub menus.
---   * Setup group command menus.
---   * Manage menu creation intelligently, avoid double menu creation.
+--   * Set up mission sub menus and command menus.
+--   * Set up coalition sub menus and command menus.
+--   * Set up group sub menus and command menus, also with a delayed creation.
+--   * Reuse entries with the same scope, parent path and menu text. Give sibling entries distinct labels.
 --   * Only create or delete menus when required, and keep existing menus persistent.
---   * Update menu structures.
---   * Refresh menu structures intelligently, based on a time stamp of updates.
+--   * Rebuild menu structures based on a time stamp and a tag:
 --     - Delete obsolete menus.
---     - Create new one where required.
+--     - Create new ones where required.
 --     - Don't touch the existing ones.
---   * Provide a variable amount of parameters to menus.
---   * Update the parameters and the receiving methods, without updating the menu within DCS!
---   * Provide a great performance boost in menu management.
---   * Provide a great tool to manage menus in your code.
+--   * Pass a variable number of arguments to a menu callback, including explicit `nil` values.
+--   * Update the function and its arguments without recreating the menu item within DCS.
 --
--- DCS Menus can be managed using the MENU classes.
--- The advantage of using MENU classes is that it hides the complexity of dealing with menu management in more advanced scenarios where you need to
--- set menus and later remove them, and later set them again. You'll find while using use normal DCS scripting functions, that setting and removing
--- menus is not a easy feat if you have complex menu hierarchies defined.
--- Using the MOOSE menu classes, the removal and refreshing of menus are nicely being handled within these classes, and becomes much more easy.
--- On top, MOOSE implements **variable parameter** passing for command menus.
+-- DCS menus can be managed using the MENU classes.
+-- The MENU classes hide the complexity of menu management in scenarios where you need to
+-- set menus, later remove them, and later set them again. With the plain DCS scripting functions, setting and removing
+-- menus is not easy if you have complex menu hierarchies.
+-- The MOOSE menu classes keep track of the menus, remove sub menus together with their parent and refresh menus.
+-- On top, MOOSE implements **variable argument** passing for command menus.
 --
 -- There are basically two different MENU class types that you need to use:
 --
--- ### To manage **main menus**, the classes begin with **MENU_**:
+-- ### To manage **sub menus**, the classes are:
 --
---   * @{Core.Menu#MENU_MISSION}: Manages main menus for whole mission file.
---   * @{Core.Menu#MENU_COALITION}: Manages main menus for whole coalition.
---   * @{Core.Menu#MENU_GROUP}: Manages main menus for GROUPs.
+--   * @{Core.Menu#MENU_MISSION}: Manages sub menus for all players of the mission.
+--   * @{Core.Menu#MENU_COALITION}: Manages sub menus for all players of a coalition.
+--   * @{Core.Menu#MENU_GROUP}: Manages sub menus for the players of a GROUP.
+--   * @{Core.Menu#MENU_GROUP_DELAYED}: Manages sub menus for the players of a GROUP, which are created later with @{Core.Menu#MENU_GROUP_DELAYED.Set}.
 --
--- ### To manage **command menus**, which are menus that allow the player to issue **functions**, the classes begin with **MENU_COMMAND_**:
+-- ### To manage **command menus**, which are menu items that allow the player to call **functions**, the classes end with **_COMMAND**:
 --
---   * @{Core.Menu#MENU_MISSION_COMMAND}: Manages command menus for whole mission file.
---   * @{Core.Menu#MENU_COALITION_COMMAND}: Manages command menus for whole coalition.
---   * @{Core.Menu#MENU_GROUP_COMMAND}: Manages command menus for GROUPs.
+--   * @{Core.Menu#MENU_MISSION_COMMAND}: Manages command menus for all players of the mission.
+--   * @{Core.Menu#MENU_COALITION_COMMAND}: Manages command menus for all players of a coalition.
+--   * @{Core.Menu#MENU_GROUP_COMMAND}: Manages command menus for the players of a GROUP.
+--   * @{Core.Menu#MENU_GROUP_COMMAND_DELAYED}: Manages command menus for the players of a GROUP, which are created later with @{Core.Menu#MENU_GROUP_COMMAND_DELAYED.Set}.
+--
+-- ### Rebuild a menu structure with a time stamp and a tag
+--
+-- Every menu has a time stamp, by default its creation time. A periodic rebuild of a menu structure can use it to remove only obsolete menus:
+--
+--   1. Choose a new stamp for this rebuild, for example `local MenuTime = timer.getTime()`.
+--   2. Call `New()` for each current entry and apply the stamp with @{Core.Menu#MENU_BASE.SetTime}.
+--      An existing entry is reused. For a command, `New()` also replaces the callback and its arguments.
+--   3. Call `Remove( MenuTime )` on the top menu. Entries with this stamp are kept.
+--
+-- A tag set with @{Core.Menu#MENU_BASE.SetTag} limits removal to matching entries, for example `Remove( MenuTime, "MyTag" )`.
+-- Entries with a different tag stay in place. During filtered removal, each retained entry also keeps its parent menus.
+--
+--     local MenuTime = timer.getTime()
+--     local MenuTop = MENU_GROUP:New( PlayerGroup, "Targets" ):SetTime( MenuTime ):SetTag( "Targets" )
+--     for _, TargetName in ipairs( TargetNames ) do
+--       MENU_GROUP_COMMAND:New( PlayerGroup, TargetName, MenuTop, ShowTarget, PlayerGroup, TargetName ):SetTime( MenuTime ):SetTag( "Targets" )
+--     end
+--     MenuTop:Remove( MenuTime, "Targets" )
 --
 -- ===
 --
@@ -16960,6 +17002,9 @@ end
 -- @module Core.Menu
 -- @image Core_Menu.JPG
 
+--- Index of all menus of the MENU classes, by mission, coalition and group name and by the path of the menu texts.
+-- The MENU classes use it to return an existing menu instead of creating it twice. It is not meant to be used in missions directly.
+-- @type MENU_INDEX
 MENU_INDEX = {}
 MENU_INDEX.MenuMission = {}
 MENU_INDEX.MenuMission.Menus = {}
@@ -16970,6 +17015,12 @@ MENU_INDEX.Coalition[coalition.side.RED] = {}
 MENU_INDEX.Coalition[coalition.side.RED].Menus = {}
 MENU_INDEX.Group = {}
 
+--- Returns the index path of a menu, made of the menu texts of the parents and the menu text, e.g. `"@Parent@Text"`.
+-- Raises a Lua error for an unregistered mission, coalition or immediate group parent.
+-- @param #MENU_INDEX self
+-- @param #MENU_BASE ParentMenu (Optional) The parent menu.
+-- @param #string MenuText The text of the menu.
+-- @return #string The path.
 function MENU_INDEX:ParentPath( ParentMenu, MenuText )
   local Path = ParentMenu and "@" .. table.concat( ParentMenu.MenuPath or {}, "@" ) or ""
   if ParentMenu then
@@ -17000,51 +17051,128 @@ function MENU_INDEX:ParentPath( ParentMenu, MenuText )
   return Path
 end
 
+--- Prepares the menu index of the mission.
+-- @param #MENU_INDEX self
 function MENU_INDEX:PrepareMission()
     self.MenuMission.Menus = self.MenuMission.Menus or {}
 end
 
+--- Prepares the menu index of a coalition.
+-- @param #MENU_INDEX self
+-- @param #number CoalitionSide The coalition side, e.g. `coalition.side.BLUE`.
 function MENU_INDEX:PrepareCoalition( CoalitionSide )
     self.Coalition[CoalitionSide] = self.Coalition[CoalitionSide] or {}
     self.Coalition[CoalitionSide].Menus = self.Coalition[CoalitionSide].Menus or {}
 end
 
----
--- @param Wrapper.Group#GROUP Group
+--- Prepares the menu index of a group. The index is kept by group name, also when the group is not alive.
+-- If a group with the same name now has another DCS group ID, for example after a respawn, the menus of the group
+-- are moved from the old ID to the new one. The menu objects stay valid.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group.
+-- @return #boolean True if the menus were moved to a new group ID, i.e. all set menus of the group were just added again.
 function MENU_INDEX:PrepareGroup( Group )
-  if Group and Group:IsAlive() ~= nil  then -- something was changed here!
+  if Group then
     local GroupName = Group:GetName()
     self.Group[GroupName] = self.Group[GroupName] or {}
-    self.Group[GroupName].Menus = self.Group[GroupName].Menus or {}
+    local GroupIndex = self.Group[GroupName]
+    GroupIndex.Menus = GroupIndex.Menus or {}
+
+    local GroupID = Group:IsAlive() ~= nil and Group:GetID() or nil
+    if GroupID and GroupID ~= GroupIndex.GroupID then
+      local OldGroupID = GroupIndex.GroupID
+      GroupIndex.GroupID = GroupID
+      if OldGroupID then
+        self:_MoveGroupMenus( GroupIndex, GroupID )
+        return true
+      end
+    end
+  end
+  return false
+end
+
+--- [Internal] Moves the menus of a group index to a new DCS group ID.
+-- @param #MENU_INDEX self
+-- @param #table GroupIndex The menu index of the group.
+-- @param #number GroupID The new DCS group ID.
+function MENU_INDEX:_MoveGroupMenus( GroupIndex, GroupID )
+
+  -- Remove the top level items from the old group ID. DCS removes their sub menus with them.
+  for Path, Menu in pairs( GroupIndex.Menus ) do
+    if not Menu.ParentMenu and Menu.MenuPath then
+      missionCommands.removeItemForGroup( Menu.GroupID, Menu.MenuPath )
+    end
+  end
+
+  for Path, Menu in pairs( GroupIndex.Menus ) do
+    Menu.GroupID = GroupID
+  end
+
+  -- Add the menus again for the new group ID. The top level menus refresh their sub menus.
+  -- Delayed menus that were not set yet stay unset, see MENU_GROUP_DELAYED:Refresh.
+  for Path, Menu in pairs( GroupIndex.Menus ) do
+    if not Menu.ParentMenu then
+      Menu:Refresh()
+    end
   end
 end
 
+--- Returns the mission menu with the given path.
+-- @param #MENU_INDEX self
+-- @param #string Path The path of the menu.
+-- @return #MENU_BASE The menu, or nil.
 function MENU_INDEX:HasMissionMenu( Path )
   return self.MenuMission.Menus[Path]
 end
 
+--- Adds a mission menu to the index.
+-- @param #MENU_INDEX self
+-- @param #string Path The path of the menu.
+-- @param #MENU_BASE Menu The menu.
 function MENU_INDEX:SetMissionMenu( Path, Menu )
   self.MenuMission.Menus[Path] = Menu
 end
 
+--- Removes a mission menu from the index.
+-- @param #MENU_INDEX self
+-- @param #string Path The path of the menu.
 function MENU_INDEX:ClearMissionMenu( Path )
   self.MenuMission.Menus[Path] = nil
 end
 
+--- Returns the coalition menu with the given path.
+-- @param #MENU_INDEX self
+-- @param #number Coalition The coalition side.
+-- @param #string Path The path of the menu.
+-- @return #MENU_BASE The menu, or nil.
 function MENU_INDEX:HasCoalitionMenu( Coalition, Path )
   return self.Coalition[Coalition].Menus[Path]
 end
 
+--- Adds a coalition menu to the index.
+-- @param #MENU_INDEX self
+-- @param #number Coalition The coalition side.
+-- @param #string Path The path of the menu.
+-- @param #MENU_BASE Menu The menu.
 function MENU_INDEX:SetCoalitionMenu( Coalition, Path, Menu )
   self.Coalition[Coalition].Menus[Path] = Menu
 end
 
+--- Removes a coalition menu from the index.
+-- @param #MENU_INDEX self
+-- @param #number Coalition The coalition side.
+-- @param #string Path The path of the menu.
 function MENU_INDEX:ClearCoalitionMenu( Coalition, Path )
   self.Coalition[Coalition].Menus[Path] = nil
 end
 
+--- Returns the menu of a group with the given path. The group does not need to be alive.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group.
+-- @param #string Path The path of the menu.
+-- @return #MENU_BASE The menu, or nil.
 function MENU_INDEX:HasGroupMenu( Group, Path )
-  if Group and Group:IsAlive() then
+  if Group then
     local MenuGroupName = Group:GetName()
     if self.Group[MenuGroupName] and self.Group[MenuGroupName].Menus and self.Group[MenuGroupName].Menus[Path] then
       return self.Group[MenuGroupName].Menus[Path]
@@ -17053,31 +17181,52 @@ function MENU_INDEX:HasGroupMenu( Group, Path )
   return nil
 end
 
+--- Adds a group menu to the index. The index of the group must be prepared with @{#MENU_INDEX.PrepareGroup}.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group.
+-- @param #string Path The path of the menu.
+-- @param #MENU_BASE Menu The menu.
 function MENU_INDEX:SetGroupMenu( Group, Path, Menu )
   local MenuGroupName = Group:GetName()
   --Group:F({MenuGroupName=MenuGroupName,Path=Path})
   self.Group[MenuGroupName].Menus[Path] = Menu
 end
 
+--- Removes a group menu from the index.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group.
+-- @param #string Path The path of the menu.
 function MENU_INDEX:ClearGroupMenu( Group, Path )
   local MenuGroupName = Group:GetName()
   self.Group[MenuGroupName].Menus[Path] = nil
 end
 
+--- Refreshes the mission menus, the red and blue coalition menus, and the menus of one group.
+-- Each top-level menu refreshes its own descendants.
+-- If the group ID changed, the migration rebuilds its installed menus for the new ID.
+-- @param #MENU_INDEX self
+-- @param Wrapper.Group#GROUP Group The group whose menus are refreshed.
+-- @return #MENU_INDEX self
 function MENU_INDEX:Refresh( Group )
-    for MenuID, Menu in pairs( self.MenuMission.Menus ) do
-      Menu:Refresh()
+
+  local function RefreshTopMenus( Menus )
+    for MenuID, Menu in pairs( Menus or {} ) do
+      if not Menu.ParentMenu then
+        Menu:Refresh()
+      end
     end
-    for MenuID, Menu in pairs( self.Coalition[coalition.side.BLUE].Menus ) do
-      Menu:Refresh()
-    end
-    for MenuID, Menu in pairs( self.Coalition[coalition.side.RED].Menus ) do
-      Menu:Refresh()
-    end
-    local GroupName = Group:GetName()
-    for MenuID, Menu in pairs( self.Group[GroupName].Menus ) do
-      Menu:Refresh()
-    end
+  end
+
+  RefreshTopMenus( self.MenuMission.Menus )
+  RefreshTopMenus( self.Coalition[coalition.side.BLUE].Menus )
+  RefreshTopMenus( self.Coalition[coalition.side.RED].Menus )
+
+  -- A move to a new group ID has just added the group menus again.
+  local Moved = self:PrepareGroup( Group )
+  local GroupMenus = self.Group[Group:GetName()]
+  if GroupMenus and not Moved then
+    RefreshTopMenus( GroupMenus.Menus )
+  end
 
   return self
 end
@@ -17086,8 +17235,8 @@ do -- MENU_BASE
     ---
   -- @type MENU_BASE
   -- @extends Core.Base#BASE
-  --- Defines the main MENU class where other MENU classes are derived from.
-  -- This is an abstract class, so don't use it.
+  --- Defines the base class of all MENU classes.
+  -- This is an abstract class, so don't use it directly.
   -- @field #MENU_BASE
   MENU_BASE = {
     ClassName = "MENU_BASE",
@@ -17096,8 +17245,10 @@ do -- MENU_BASE
     MenuParentPath = nil,
   }
 
-  --- Constructor
-  -- @param #MENU_BASE
+  --- Constructor. Registers the new menu as sub menu of the parent menu.
+  -- @param #MENU_BASE self
+  -- @param #string MenuText The text of the menu.
+  -- @param #MENU_BASE ParentMenu (Optional) The parent menu.
   -- @return #MENU_BASE
   function MENU_BASE:New( MenuText, ParentMenu )
 
@@ -17125,6 +17276,10 @@ do -- MENU_BASE
     return self
   end
   
+  --- [Internal] Registers a menu as sub menu of the parent menu of this menu.
+  -- @param #MENU_BASE self
+  -- @param #string MenuText The text of the sub menu.
+  -- @param #MENU_BASE Menu The sub menu.
   function MENU_BASE:SetParentMenu( MenuText, Menu )
     if self.ParentMenu then
       self.ParentMenu.Menus = self.ParentMenu.Menus or {}
@@ -17132,6 +17287,10 @@ do -- MENU_BASE
       self.ParentMenu.MenuCount = self.ParentMenu.MenuCount + 1
     end
   end
+
+  --- [Internal] Removes a menu from the sub menus of the parent menu of this menu.
+  -- @param #MENU_BASE self
+  -- @param #string MenuText The text of the sub menu.
   function MENU_BASE:ClearParentMenu( MenuText )
     if self.ParentMenu and self.ParentMenu.Menus[MenuText] then
       self.ParentMenu.Menus[MenuText] = nil
@@ -17141,55 +17300,57 @@ do -- MENU_BASE
       end
     end
   end
-  --- Sets a @{Menu} to remove automatically the parent menu when the menu removed is the last child menu of that parent @{Menu}.
+  --- Stores the legacy parent-removal flag. The menu classes currently ignore this flag.
   -- @param #MENU_BASE self
-  -- @param #boolean RemoveParent If true, the parent menu is automatically removed when this menu is the last child menu of that parent @{Menu}.
-  -- @return #MENU_BASE
+  -- @param #boolean RemoveParent The value to store.
+  -- @return #MENU_BASE self
   function MENU_BASE:SetRemoveParent( RemoveParent )
     --self:F( { RemoveParent } )
     self.MenuRemoveParent = RemoveParent
     return self
   end
 
-  --- Gets a @{Menu} from a parent @{Menu}
+  --- Looks up a direct child menu or command by its text.
   -- @param #MENU_BASE self
-  -- @param #string MenuText The text of the child menu.
-  -- @return #MENU_BASE
+  -- @param #string MenuText The text of the child entry.
+  -- @return #MENU_BASE The child entry, or nil if none has that text.
   function MENU_BASE:GetMenu( MenuText )
     return self.Menus[MenuText]
   end
 
-  --- Sets a menu stamp for later prevention of menu removal.
+  --- Sets the stamp used to protect this entry from removal.
+  -- A `Remove( MenuStamp )` call keeps entries with the matching stamp and their parent menus.
   -- @param #MENU_BASE self
-  -- @param MenuStamp
-  -- @return #MENU_BASE
+  -- @param #number MenuStamp The menu stamp, typically the time when the menu structure was built.
+  -- @return #MENU_BASE self
   function MENU_BASE:SetStamp( MenuStamp )
     self.MenuStamp = MenuStamp
     return self
   end
 
 
-  --- Gets a menu stamp for later prevention of menu removal.
+  --- Gets the menu stamp, which prevents the menu removal with this stamp.
   -- @param #MENU_BASE self
-  -- @return MenuStamp
+  -- @return #number The menu stamp set by @{#MENU_BASE.SetStamp} or @{#MENU_BASE.SetTime}, by default the creation time.
   function MENU_BASE:GetStamp()
-    return timer.getTime()
+    return self.MenuStamp
   end
 
 
-  --- Sets a time stamp for later prevention of menu removal.
+  --- Sets a time stamp for later prevention of menu removal. Same as @{#MENU_BASE.SetStamp}.
   -- @param #MENU_BASE self
-  -- @param MenuStamp
-  -- @return #MENU_BASE
+  -- @param #number MenuStamp The menu stamp, typically the time when the menu structure was built.
+  -- @return #MENU_BASE self
   function MENU_BASE:SetTime( MenuStamp )
     self.MenuStamp = MenuStamp
     return self
   end
 
-  --- Sets a tag for later selection of menu refresh.
+  --- Sets the tag used by `Remove( MenuStamp, MenuTag )` to select entries for removal.
+  -- @{#MENU_GROUP.RefreshAndOrderByTag} also uses numerical tags to order child entries.
   -- @param #MENU_BASE self
-  -- @param #string MenuTag A Tag or Key that will filter only menu items set with this key.
-  -- @return #MENU_BASE
+  -- @param #string|#number MenuTag (Optional) The tag to assign. Pass nil to clear it.
+  -- @return #MENU_BASE self
   function MENU_BASE:SetTag( MenuTag )
     self.MenuTag = MenuTag
     return self
@@ -17203,61 +17364,78 @@ do
   -- @field #function MenuCallHandler
   -- @extends Core.Menu#MENU_BASE
 
-  --- Defines the main MENU class where other MENU COMMAND_
-  -- classes are derived from, in order to set commands.
+  --- Defines the base class of the command menu classes, which call a function when the player selects the menu item.
+  -- This is an abstract class, so don't use it directly.
   --
   -- @field #MENU_COMMAND_BASE
   MENU_COMMAND_BASE = {
     ClassName = "MENU_COMMAND_BASE",
     CommandMenuFunction = nil,
-    CommandMenuArgument = nil,
+    CommandMenuArguments = nil,
     MenuCallHandler = nil,
   }
 
   --- Constructor
-  -- @param #MENU_COMMAND_BASE
-  -- @return #MENU_COMMAND_BASE
+  -- @param #MENU_COMMAND_BASE self
+  -- @param #string MenuText The text of the menu.
+  -- @param #MENU_BASE ParentMenu (Optional) The parent menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param #table CommandMenuArguments The arguments passed to the function, see @{#MENU_COMMAND_BASE.SetCommandMenuArguments}.
+  -- @return #MENU_COMMAND_BASE self
   function MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, CommandMenuArguments )
 
     local self = BASE:Inherit( self, MENU_BASE:New( MenuText, ParentMenu ) ) -- #MENU_COMMAND_BASE
+
+    self:SetCommandMenuFunction( CommandMenuFunction )
+    self:SetCommandMenuArguments( CommandMenuArguments )
+    self.MenuCallHandler = self:_NewCallHandler()
+
+    return self
+  end
+
+  --- [Internal] Creates the function that DCS calls when the menu item is selected.
+  -- The derived classes call this method again on their final instance, so that the function and arguments
+  -- set later with @{#MENU_COMMAND_BASE.SetCommandMenuFunction} and @{#MENU_COMMAND_BASE.SetCommandMenuArguments} are used.
+  -- @param #MENU_COMMAND_BASE self
+  -- @return #function The call handler.
+  function MENU_COMMAND_BASE:_NewCallHandler()
+
     -- When a menu function goes into error, DCS displays an obscure menu message.
     -- This error handler catches the menu error and displays the full call stack.
-    local ErrorHandler = function( errmsg )
-      env.info( "MOOSE error in MENU COMMAND function: " .. errmsg )
+    local function ErrorHandler( errmsg )
+      env.info( "MOOSE error in MENU COMMAND function: " .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
       return errmsg
     end
 
-    self:SetCommandMenuFunction( CommandMenuFunction )
-    self:SetCommandMenuArguments( CommandMenuArguments )
-    self.MenuCallHandler = function()
+    local Menu = self
+    return function()
       local function MenuFunction()
-        return self.CommandMenuFunction( unpack( self.CommandMenuArguments ) )
+        local Arguments = Menu.CommandMenuArguments or {}
+        return Menu.CommandMenuFunction( unpack( Arguments, 1, Arguments.n or #Arguments ) )
       end
-      local Status, Result = xpcall( MenuFunction, ErrorHandler )
+      xpcall( MenuFunction, ErrorHandler )
     end
-
-    return self
   end
 
-  --- This sets the new command function of a menu,
-  -- so that if a menu is regenerated, or if command function changes,
-  -- that the function set for the menu is loosely coupled with the menu itself!!!
-  -- If the function changes, no new menu needs to be generated if the menu text is the same!!!
-  -- @param #MENU_COMMAND_BASE
-  -- @return #MENU_COMMAND_BASE
+  --- Sets the function that is called when the menu item is selected.
+  -- The next selection calls the new function. DCS keeps the registered entry.
+  -- Reusing the entry through `New()` also updates the function.
+  -- @param #MENU_COMMAND_BASE self
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @return #MENU_COMMAND_BASE self
   function MENU_COMMAND_BASE:SetCommandMenuFunction( CommandMenuFunction )
     self.CommandMenuFunction = CommandMenuFunction
     return self
   end
-  --- This sets the new command arguments of a menu,
-  -- so that if a menu is regenerated, or if command arguments change,
-  -- that the arguments set for the menu are loosely coupled with the menu itself!!!
-  -- If the arguments change, no new menu needs to be generated if the menu text is the same!!!
-  -- @param #MENU_COMMAND_BASE
-  -- @return #MENU_COMMAND_BASE
+  --- Sets the arguments passed to the function when the menu item is selected.
+  -- Reusing the entry through `New()` also updates the arguments.
+  -- @param #MENU_COMMAND_BASE self
+  -- @param #table CommandMenuArguments (Optional) Arguments for the next invocation. Set `n` to the argument count to preserve nil positions and trailing nil values.
+  -- By default the count is the table length. Pass nil to call the function with no arguments.
+  -- @return #MENU_COMMAND_BASE self
   function MENU_COMMAND_BASE:SetCommandMenuArguments( CommandMenuArguments )
     self.CommandMenuArguments = CommandMenuArguments
     return self
@@ -17271,18 +17449,20 @@ do
   -- @extends Core.Menu#MENU_BASE
   --- Manages the main menus for a complete mission.
   --
+  -- The menus are shown in the F10 radio menu of all players.
   -- You can add menus with the @{#MENU_MISSION.New} method, which constructs a MENU_MISSION object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_MISSION.Remove}.
+  -- Using this object reference, you can then remove the menu and all its sub menus with @{#MENU_MISSION.Remove}.
   -- @field #MENU_MISSION
   MENU_MISSION = {
     ClassName = "MENU_MISSION",
   }
 
-  --- MENU_MISSION constructor. Creates a new MENU_MISSION object and creates the menu for a complete mission file.
+  --- MENU_MISSION constructor. Creates a new MENU_MISSION object and the sub menu for all players.
+  -- If a mission menu with the same text exists below the same parent menu, the existing menu is returned.
   -- @param #MENU_MISSION self
   -- @param #string MenuText The text for the menu.
-  -- @param #table ParentMenu The parent menu. This parameter can be ignored if you want the menu to be located at the parent menu of DCS world (under F10 other).
-  -- @return #MENU_MISSION
+  -- @param #MENU_MISSION ParentMenu (Optional) The parent menu. Without a parent, the menu is located in the F10 "Other" menu.
+  -- @return #MENU_MISSION self
   function MENU_MISSION:New( MenuText, ParentMenu )
 
     MENU_INDEX:PrepareMission()
@@ -17301,41 +17481,53 @@ do
 
   end
 
-  --- Refreshes a radio item for a mission
+  --- Refreshes the radio item for the mission and its sub menus, i.e. removes them and adds them again in DCS.
   -- @param #MENU_MISSION self
-  -- @return #MENU_MISSION
+  -- @return #MENU_MISSION self
   function MENU_MISSION:Refresh()
     do
       missionCommands.removeItem( self.MenuPath )
       self.MenuPath = missionCommands.addSubMenu( self.MenuText, self.MenuParentPath )
+
+      -- DCS removed the sub menus together with this menu.
+      for MenuText, Menu in pairs( self.Menus or {} ) do
+        Menu:Refresh()
+      end
     end
     return self
   end
 
   --- Removes the sub menus recursively of this MENU_MISSION. Note that the main menu is kept!
   -- @param #MENU_MISSION self
-  -- @return #MENU_MISSION
-  function MENU_MISSION:RemoveSubMenus()
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to child entries with this tag.
+  -- @return #MENU_MISSION self
+  function MENU_MISSION:RemoveSubMenus( MenuStamp, MenuTag )
 
     for MenuID, Menu in pairs( self.Menus or {} ) do
-      Menu:Remove()
+      Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
-
+    return self
   end
 
-  --- Removes the main menu and the sub menus recursively of this MENU_MISSION.
+  --- Removes this MENU_MISSION and its sub menus recursively.
+  -- During filtered removal, a retained child also keeps this menu.
   -- @param #MENU_MISSION self
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) Retain entries with this stamp, including this menu if it matches.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to entries with this tag.
+  -- @return #MENU_MISSION self if no removal occurs, or nil after removal.
   function MENU_MISSION:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareMission()
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local MissionMenu = MENU_INDEX:HasMissionMenu( Path )
     if MissionMenu == self then
-      self:RemoveSubMenus()
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+      self:RemoveSubMenus( MenuStamp, MenuTag )
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           self:F( { Text = self.MenuText, Path = self.MenuPath } )
           if self.MenuPath ~= nil then
@@ -17359,22 +17551,23 @@ do -- MENU_MISSION_COMMAND
   --- @type MENU_MISSION_COMMAND
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- Manages the command menus for a complete mission, which allow players to execute functions during mission execution.
+  --- Manages the command menus for all players of the mission, which allow players to execute functions during mission execution.
   --
   -- You can add menus with the @{#MENU_MISSION_COMMAND.New} method, which constructs a MENU_MISSION_COMMAND object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_MISSION_COMMAND.Remove}.
+  -- Using this object reference, you can then remove the menu item with @{#MENU_MISSION_COMMAND.Remove}.
   --
   -- @field #MENU_MISSION_COMMAND
   MENU_MISSION_COMMAND = {
     ClassName = "MENU_MISSION_COMMAND",
   }
 
-  --- MENU_MISSION constructor. Creates a new radio command item for a complete mission file, which can invoke a function with parameters.
+  --- MENU_MISSION_COMMAND constructor. Creates a new radio command item for all players, which calls a function with arguments.
+  -- If a mission command with the same text exists below the same parent menu, the existing command is returned and gets the new function and arguments.
   -- @param #MENU_MISSION_COMMAND self
   -- @param #string MenuText The text for the menu.
-  -- @param Core.Menu#MENU_MISSION ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function. There can only be ONE argument given. So multiple arguments must be wrapped into a table. See the below example how to do this.
+  -- @param Core.Menu#MENU_MISSION ParentMenu (Optional) The parent menu. Without a parent, the item is located in the F10 "Other" menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the callback, including explicit nil values.
   -- @return #MENU_MISSION_COMMAND self
   function MENU_MISSION_COMMAND:New( MenuText, ParentMenu, CommandMenuFunction, ... )
 
@@ -17387,6 +17580,7 @@ do -- MENU_MISSION_COMMAND
       return MissionMenu
     else
       local self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetMissionMenu( Path, self )
 
       self.MenuPath = missionCommands.addCommand( MenuText, self.MenuParentPath, self.MenuCallHandler )
@@ -17394,21 +17588,23 @@ do -- MENU_MISSION_COMMAND
       return self
     end
   end
-  --- Refreshes a radio item for a mission
+  --- Refreshes the radio command item for the mission, i.e. removes it and adds it again in DCS.
   -- @param #MENU_MISSION_COMMAND self
-  -- @return #MENU_MISSION_COMMAND
+  -- @return #MENU_MISSION_COMMAND self
   function MENU_MISSION_COMMAND:Refresh()
     do
       missionCommands.removeItem( self.MenuPath )
-      missionCommands.addCommand( self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuPath = missionCommands.addCommand( self.MenuText, self.MenuParentPath, self.MenuCallHandler )
     end
     return self
   end
 
-  --- Removes a radio command item for a coalition
+  --- Removes a radio command item for a mission.
   -- @param #MENU_MISSION_COMMAND self
-  -- @return #nil
-  function MENU_MISSION_COMMAND:Remove()
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to an entry with this tag.
+  -- @return #MENU_MISSION_COMMAND self if no removal occurs, or nil after removal.
+  function MENU_MISSION_COMMAND:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareMission()
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
@@ -17437,10 +17633,10 @@ do
   -- @type MENU_COALITION
   -- @extends Core.Menu#MENU_BASE
 
-  --- Manages the main menus for DCS.coalition.
+  --- Manages the sub menus for all players of a coalition.
   --
   -- You can add menus with the @{#MENU_COALITION.New} method, which constructs a MENU_COALITION object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_COALITION.Remove}.
+  -- Using this object reference, you can then remove the menu and all its sub menus with @{#MENU_COALITION.Remove}.
   --
   --
   -- @usage
@@ -17448,32 +17644,26 @@ do
   --  -- To test, join the planes, then look at the other radio menus (Option F10).
   --  -- Then switch planes and check if the menu is still there.
   --
-  --  local Plane1 = CLIENT:FindByName( "Plane 1" )
-  --  local Plane2 = CLIENT:FindByName( "Plane 2" )
-  --
-  --
-  --  -- This would create a menu for the red coalition under the main DCS "Others" menu.
+  --  -- This creates a menu for the red coalition in the F10 "Other" menu.
   --  local MenuCoalitionRed = MENU_COALITION:New( coalition.side.RED, "Manage Menus" )
   --
-  --
-  --  local function ShowStatus( StatusText, Coalition )
-  --
-  --    MESSAGE:New( Coalition, 15 ):ToRed()
-  --    Plane1:Message( StatusText, 15 )
-  --    Plane2:Message( StatusText, 15 )
+  --  local function ShowStatus( StatusText, Title )
+  --    MESSAGE:New( StatusText, 15, Title ):ToRed()
   --  end
   --
   --  local MenuStatus -- Menu#MENU_COALITION
   --  local MenuStatusShow -- Menu#MENU_COALITION_COMMAND
   --
   --  local function RemoveStatusMenu()
-  --    MenuStatus:Remove()
+  --    if MenuStatus then
+  --      MenuStatus = MenuStatus:Remove()
+  --    end
   --  end
   --
   --  local function AddStatusMenu()
   --
-  --    -- This would create a menu for the red coalition under the MenuCoalitionRed menu object.
-  --    MenuStatus = MENU_COALITION:New( coalition.side.RED, "Status for Planes" )
+  --    -- This creates a menu for the red coalition below the MenuCoalitionRed menu object.
+  --    MenuStatus = MENU_COALITION:New( coalition.side.RED, "Status for Planes", MenuCoalitionRed )
   --    MenuStatusShow = MENU_COALITION_COMMAND:New( coalition.side.RED, "Show Status", MenuStatus, ShowStatus, "Status of planes is ok!", "Message to Red Coalition" )
   --  end
   --
@@ -17485,11 +17675,12 @@ do
     ClassName = "MENU_COALITION"
   }
 
-  --- MENU_COALITION constructor. Creates a new MENU_COALITION object and creates the menu for a complete coalition.
+  --- MENU_COALITION constructor. Creates a new MENU_COALITION object and the sub menu for all players of a coalition.
+  -- If a menu of the coalition with the same text exists below the same parent menu, the existing menu is returned.
   -- @param #MENU_COALITION self
   -- @param DCS#coalition.side Coalition The coalition owning the menu.
   -- @param #string MenuText The text for the menu.
-  -- @param #table ParentMenu The parent menu. This parameter can be ignored if you want the menu to be located at the parent menu of DCS world (under F10 other).
+  -- @param #MENU_COALITION ParentMenu (Optional) The parent menu. Without a parent, the menu is located in the F10 "Other" menu.
   -- @return #MENU_COALITION self
   function MENU_COALITION:New( Coalition, MenuText, ParentMenu )
     MENU_INDEX:PrepareCoalition( Coalition )
@@ -17508,40 +17699,53 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a coalition
+  --- Refreshes the radio item for the coalition and its sub menus, i.e. removes them and adds them again in DCS.
   -- @param #MENU_COALITION self
-  -- @return #MENU_COALITION
+  -- @return #MENU_COALITION self
   function MENU_COALITION:Refresh()
     do
       missionCommands.removeItemForCoalition( self.Coalition, self.MenuPath )
-      missionCommands.addSubMenuForCoalition( self.Coalition, self.MenuText, self.MenuParentPath )
+      self.MenuPath = missionCommands.addSubMenuForCoalition( self.Coalition, self.MenuText, self.MenuParentPath )
+
+      -- DCS removed the sub menus together with this menu.
+      for MenuText, Menu in pairs( self.Menus or {} ) do
+        Menu:Refresh()
+      end
     end
     return self
   end
 
   --- Removes the sub menus recursively of this MENU_COALITION. Note that the main menu is kept!
   -- @param #MENU_COALITION self
-  -- @return #MENU_COALITION
-  function MENU_COALITION:RemoveSubMenus()
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to child entries with this tag.
+  -- @return #MENU_COALITION self
+  function MENU_COALITION:RemoveSubMenus( MenuStamp, MenuTag )
 
     for MenuID, Menu in pairs( self.Menus or {} ) do
-      Menu:Remove()
+      Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
+    return self
   end
 
-  --- Removes the main menu and the sub menus recursively of this MENU_COALITION.
+  --- Removes this MENU_COALITION and its sub menus recursively.
+  -- During filtered removal, a retained child also keeps this menu.
   -- @param #MENU_COALITION self
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) Retain entries with this stamp, including this menu if it matches.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to entries with this tag.
+  -- @return #MENU_COALITION self if no removal occurs, or nil after removal.
   function MENU_COALITION:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareCoalition( self.Coalition )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local CoalitionMenu = MENU_INDEX:HasCoalitionMenu( self.Coalition, Path )
     if CoalitionMenu == self then
-      self:RemoveSubMenus()
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+      self:RemoveSubMenus( MenuStamp, MenuTag )
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           self:F( { Coalition = self.Coalition, Text = self.MenuText, Path = self.MenuPath } )
           if self.MenuPath ~= nil then
@@ -17565,24 +17769,25 @@ do
   -- @type MENU_COALITION_COMMAND
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- Manages the command menus for coalitions, which allow players to execute functions during mission execution.
+  --- Manages the command menus for all players of a coalition, which allow players to execute functions during mission execution.
   --
   -- You can add menus with the @{#MENU_COALITION_COMMAND.New} method, which constructs a MENU_COALITION_COMMAND object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_COALITION_COMMAND.Remove}.
+  -- Using this object reference, you can then remove the menu item with @{#MENU_COALITION_COMMAND.Remove}.
   --
   -- @field #MENU_COALITION_COMMAND
   MENU_COALITION_COMMAND = {
     ClassName = "MENU_COALITION_COMMAND"
   }
 
-  --- MENU_COALITION constructor. Creates a new radio command item for a coalition, which can invoke a function with parameters.
+  --- MENU_COALITION_COMMAND constructor. Creates a new radio command item for a coalition, which calls a function with arguments.
+  -- If a command of the coalition with the same text exists below the same parent menu, the existing command is returned and gets the new function and arguments.
   -- @param #MENU_COALITION_COMMAND self
   -- @param DCS#coalition.side Coalition The coalition owning the menu.
   -- @param #string MenuText The text for the menu.
-  -- @param Core.Menu#MENU_COALITION ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function. There can only be ONE argument given. So multiple arguments must be wrapped into a table. See the below example how to do this.
-  -- @return #MENU_COALITION_COMMAND
+  -- @param Core.Menu#MENU_COALITION ParentMenu (Optional) The parent menu. Without a parent, the item is located in the F10 "Other" menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the callback, including explicit nil values.
+  -- @return #MENU_COALITION_COMMAND self
   function MENU_COALITION_COMMAND:New( Coalition, MenuText, ParentMenu, CommandMenuFunction, ... )
 
     MENU_INDEX:PrepareCoalition( Coalition )
@@ -17595,6 +17800,7 @@ do
     else
 
       local self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetCoalitionMenu( Coalition, Path, self )
 
       self.Coalition = Coalition
@@ -17603,21 +17809,23 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a coalition
+  --- Refreshes the radio command item for the coalition, i.e. removes it and adds it again in DCS.
   -- @param #MENU_COALITION_COMMAND self
-  -- @return #MENU_COALITION_COMMAND
+  -- @return #MENU_COALITION_COMMAND self
   function MENU_COALITION_COMMAND:Refresh()
     do
       missionCommands.removeItemForCoalition( self.Coalition, self.MenuPath )
-      missionCommands.addCommandForCoalition( self.Coalition, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuPath = missionCommands.addCommandForCoalition( self.Coalition, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
     end
 
     return self
   end
 
-  --- Removes a radio command item for a coalition
+  --- Removes a radio command item for a coalition.
   -- @param #MENU_COALITION_COMMAND self
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to an entry with this tag.
+  -- @return #MENU_COALITION_COMMAND self if no removal occurs, or nil after removal.
   function MENU_COALITION_COMMAND:Remove( MenuStamp, MenuTag )
 
     MENU_INDEX:PrepareCoalition( self.Coalition )
@@ -17645,23 +17853,19 @@ end
 
 --- MENU_GROUP
 do
-  -- This local variable is used to cache the menus registered under groups.
-  -- Menus don't disappear when groups for players are destroyed and restarted.
-  -- So every menu for a client created must be tracked so that program logic accidentally does not create.
-  -- the same menus twice during initialization logic.
-  -- These menu classes are handling this logic with this variable.
-  
-  local _MENUGROUPS = {}
-  
   ---
   -- @type MENU_GROUP
   -- @extends Core.Menu#MENU_BASE
 
 
-  --- Manages the main menus for @{Wrapper.Group}s.
+  --- Manages the sub menus for the players of a @{Wrapper.Group}.
   --
   -- You can add menus with the @{#MENU_GROUP.New} method, which constructs a MENU_GROUP object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP.Remove}.
+  -- Using this object reference, you can then remove the menu and all its sub menus with @{#MENU_GROUP.Remove}.
+  --
+  -- MOOSE indexes group menus by group name and registers them with DCS using the current group ID.
+  -- When a menu operation detects a new ID for the same name, MOOSE rebuilds the installed entries for that ID
+  -- and keeps the existing Lua menu objects. Delayed entries still awaiting `Set()` remain pending.
   --
   -- @usage
   --  -- This demo creates a menu structure for the two groups of planes.
@@ -17670,25 +17874,24 @@ do
   --  -- Then switch planes and check if the menu is still there.
   --  -- And play with the Add and Remove menu options.
   --
-  --  -- Note that in multi player, this will only work after the DCS groups bug is solved.
-  --
-  --  local function ShowStatus( PlaneGroup, StatusText, Coalition )
-  --
-  --    MESSAGE:New( Coalition, 15 ):ToRed()
-  --    PlaneGroup:Message( StatusText, 15 )
+  --  local function ShowStatus( PlaneGroup, StatusText, Title )
+  --    MESSAGE:New( StatusText, 15, Title ):ToGroup( PlaneGroup )
   --  end
   --
   --  local MenuStatus = {}
   --
   --  local function RemoveStatusMenu( MenuGroup )
   --    local MenuGroupName = MenuGroup:GetName()
-  --    MenuStatus[MenuGroupName]:Remove()
+  --    local StatusMenu = MenuStatus[MenuGroupName]
+  --    if StatusMenu then
+  --      MenuStatus[MenuGroupName] = StatusMenu:Remove()
+  --    end
   --  end
   --
   --  -- @param Wrapper.Group#GROUP MenuGroup
   --  local function AddStatusMenu( MenuGroup )
   --    local MenuGroupName = MenuGroup:GetName()
-  --    -- This would create a menu for the red coalition under the MenuCoalitionRed menu object.
+  --    -- This creates a menu for the group in the F10 "Other" menu.
   --    MenuStatus[MenuGroupName] = MENU_GROUP:New( MenuGroup, "Status for Planes" )
   --    MENU_GROUP_COMMAND:New( MenuGroup, "Show Status", MenuStatus[MenuGroupName], ShowStatus, MenuGroup, "Status of planes is ok!", "Message to Red Coalition" )
   --  end
@@ -17719,11 +17922,13 @@ do
   }
 
   --- MENU_GROUP constructor. Creates a new radio menu item for a group.
+  -- If a menu of the group with the same text exists below the same parent menu, the existing menu is returned.
+  -- An existing inactive group can receive new entries, including a group set up for late activation.
   -- @param #MENU_GROUP self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
   -- @param #string MenuText The text for the menu.
-  -- @param #table ParentMenu The parent menu.
-  -- @return #MENU_GROUP self
+  -- @param #MENU_GROUP ParentMenu (Optional) The parent menu. Without a parent, the menu is located in the F10 "Other" menu.
+  -- @return #MENU_GROUP The existing or new entry, or nil if the group is absent and no matching entry is indexed.
   function MENU_GROUP:New( Group, MenuText, ParentMenu )
 
     MENU_INDEX:PrepareGroup( Group )
@@ -17732,6 +17937,12 @@ do
     if GroupMenu then
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_BASE:New( MenuText, ParentMenu ) )
       MENU_INDEX:SetGroupMenu( Group, Path, self )
       self.Group = Group
@@ -17744,15 +17955,22 @@ do
 
   end
 
-  --- Refreshes a new radio item for a group and submenus
+  --- Refreshes the radio item for the group and its sub menus, i.e. removes them and adds them again in DCS.
+  -- After @{#MENU_GROUP.RefreshAndOrderByTag} was used once, the sub menus are always ordered by their tag.
   -- @param #MENU_GROUP self
-  -- @return #MENU_GROUP
+  -- @return #MENU_GROUP self
   function MENU_GROUP:Refresh()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
 
-      for MenuText, Menu in pairs( self.Menus or {} ) do
+      for _, Menu in ipairs( self:_GetSubMenus() ) do
         Menu:Refresh()
       end
     end
@@ -17760,66 +17978,77 @@ do
     return self
   end
 
-  --- Refreshes a new radio item for a group and submenus, ordering by (numerical) MenuTag
+  --- Refreshes the radio item for the group and its sub menus, ordering the sub menus by their (numerical) tag.
+  -- Sub menus with a numerical tag come first in ascending order of the tag. Sub menus without a numerical tag follow.
+  -- Sub menus with the same tag, or without a numerical tag, are ordered by their menu text.
+  -- The menu keeps this order for later refreshes, also when the group gets a new ID.
+  -- Each nested menu keeps its own sort setting. Call this method on a nested menu to sort its children.
   -- @param #MENU_GROUP self
-  -- @return #MENU_GROUP
+  -- @return #MENU_GROUP self
   function MENU_GROUP:RefreshAndOrderByTag()
-
-    do
-      missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
-      missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
-
-      local MenuTable = {}
-      for MenuText, Menu in pairs( self.Menus or {} ) do
-        local tag = Menu.MenuTag or math.random(1,10000)
-        MenuTable[#MenuTable+1] = {Tag=tag, Entry=Menu}
-      end
-      local function SortTable(k1,k2)
-        if not k1 then
-          if not k2 then return true else return false end
-        elseif not k2 then
-         if not k1 then return true else return false end
-        else
-          return (k1.Tag or 15) <= (k2.Tag or 15)
-        end
-        return false
-      end
-      table.sort(MenuTable, SortTable)
-      --table.sort(MenuTable, function (k1, k2) return (k1.tag or 15) <= (k2.tag or 15) end )
-      for _, Menu in ipairs( MenuTable ) do
-        Menu.Entry:Refresh()
-      end
-    end
-
-    return self
+    self.MenuOrderByTag = true
+    return self:Refresh()
   end
 
-  --- Removes the sub menus recursively of this MENU_GROUP.
+  --- [Internal] Returns the sub menus in the order they are added to the radio menu.
   -- @param #MENU_GROUP self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @return #table The sub menus, ordered by tag if @{#MENU_GROUP.RefreshAndOrderByTag} was used.
+  function MENU_GROUP:_GetSubMenus()
+
+    local MenuTable = {}
+    for MenuText, Menu in pairs( self.Menus or {} ) do
+      MenuTable[#MenuTable + 1] = Menu
+    end
+
+    if self.MenuOrderByTag then
+
+      -- Strict order as required by table.sort.
+      local function SortByTag( Menu1, Menu2 )
+        local Tag1 = type( Menu1.MenuTag ) == "number" and Menu1.MenuTag or nil
+        local Tag2 = type( Menu2.MenuTag ) == "number" and Menu2.MenuTag or nil
+        if Tag1 and Tag2 and Tag1 ~= Tag2 then
+          return Tag1 < Tag2
+        elseif ( Tag1 == nil ) ~= ( Tag2 == nil ) then
+          return Tag1 ~= nil
+        end
+        return tostring( Menu1.MenuText ) < tostring( Menu2.MenuText )
+      end
+      table.sort( MenuTable, SortByTag )
+
+    end
+
+    return MenuTable
+  end
+
+  --- Removes the sub menus of this MENU_GROUP recursively. The menu itself is kept.
+  -- @param #MENU_GROUP self
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to child entries with this tag.
   -- @return #MENU_GROUP self
   function MENU_GROUP:RemoveSubMenus( MenuStamp, MenuTag )
     for MenuText, Menu in pairs( self.Menus or {} ) do
       Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
-
+    return self
   end
 
-  --- Removes the main menu and sub menus recursively of this MENU_GROUP.
+  --- Removes this MENU_GROUP and its sub menus recursively.
+  -- During filtered removal, a retained child also keeps this menu.
   -- @param #MENU_GROUP self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) Retain entries with this stamp, including this menu if it matches.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to entries with this tag.
+  -- @return #MENU_GROUP self if retained, or nil if removed or missing from the index.
   function MENU_GROUP:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local GroupMenu = MENU_INDEX:HasGroupMenu( self.Group, Path )
     if GroupMenu == self then
       self:RemoveSubMenus( MenuStamp, MenuTag )
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           if self.MenuPath ~= nil then
             self:F( { Group = self.GroupID, Text = self.MenuText, Path = self.MenuPath } )
@@ -17842,23 +18071,25 @@ do
   -- @type MENU_GROUP_COMMAND
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- The @{Core.Menu#MENU_GROUP_COMMAND} class manages the command menus for coalitions, which allow players to execute functions during mission execution.
+  --- Manages the command menus for the players of a group, which allow players to execute functions during mission execution.
   -- You can add menus with the @{#MENU_GROUP_COMMAND.New} method, which constructs a MENU_GROUP_COMMAND object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP_COMMAND.Remove}.
+  -- Using this object reference, you can then remove the menu item with @{#MENU_GROUP_COMMAND.Remove}.
   --
   -- @field #MENU_GROUP_COMMAND
   MENU_GROUP_COMMAND = {
     ClassName = "MENU_GROUP_COMMAND"
   }
 
-  --- Creates a new radio command item for a group
+  --- MENU_GROUP_COMMAND constructor. Creates a new radio command item for a group, which calls a function with arguments.
+  -- If a command of the group with the same text exists below the same parent menu, the existing command is returned and gets the new function and arguments.
+  -- An existing inactive group can receive new entries, including a group set up for late activation.
   -- @param #MENU_GROUP_COMMAND self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
-  -- @param MenuText The text for the menu.
-  -- @param ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function.
-  -- @return #MENU_GROUP_COMMAND
+  -- @param #string MenuText The text for the menu.
+  -- @param #MENU_GROUP ParentMenu (Optional) The parent menu. Without a parent, the item is located in the F10 "Other" menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the callback, including explicit nil values.
+  -- @return #MENU_GROUP_COMMAND The existing or new entry, or nil if the group is absent and no matching entry is indexed.
   function MENU_GROUP_COMMAND:New( Group, MenuText, ParentMenu, CommandMenuFunction, ... )
     MENU_INDEX:PrepareGroup( Group )
     local Path = MENU_INDEX:ParentPath( ParentMenu, MenuText )
@@ -17868,7 +18099,14 @@ do
       GroupMenu:SetCommandMenuArguments( arg )
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP_COMMAND for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetGroupMenu( Group, Path, self )
 
       self.Group = Group
@@ -17880,10 +18118,16 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a group
+  --- Refreshes the radio command item for the group, i.e. removes it and adds it again in DCS.
   -- @param #MENU_GROUP_COMMAND self
-  -- @return #MENU_GROUP_COMMAND
+  -- @return #MENU_GROUP_COMMAND self
   function MENU_GROUP_COMMAND:Refresh()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
@@ -17892,11 +18136,11 @@ do
     return self
   end
 
-  --- Removes a menu structure for a group.
+  --- Removes the radio command item for the group.
   -- @param #MENU_GROUP_COMMAND self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to an entry with this tag.
+  -- @return #MENU_GROUP_COMMAND self if no removal occurs, or nil after removal.
   function MENU_GROUP_COMMAND:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
@@ -17927,11 +18171,11 @@ do
   -- @extends Core.Menu#MENU_BASE
 
 
-  --- The MENU_GROUP_DELAYED class manages the main menus for groups.
-  -- You can add menus with the @{#MENU_GROUP.New} method, which constructs a MENU_GROUP object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP.Remove}.
-  -- The creation of the menu item is delayed however, and must be created using the @{#MENU_GROUP.Set} method.
-  -- This method is most of the time called after the "old" menu items have been removed from the sub menu.
+  --- Manages the sub menus for the players of a group, like @{#MENU_GROUP}, but the menu item is created later.
+  -- You can add menus with the @{#MENU_GROUP_DELAYED.New} method, which constructs a MENU_GROUP_DELAYED object and returns you the object reference.
+  -- Using this object reference, you can then remove the menu and all its sub menus with @{#MENU_GROUP_DELAYED.Remove}.
+  -- The menu item and its sub menus are only created in DCS with the @{#MENU_GROUP_DELAYED.Set} method.
+  -- This method is usually called after the obsolete menu items have been removed, so that the new items are added at once.
   --
   --
   -- @field #MENU_GROUP_DELAYED
@@ -17939,12 +18183,14 @@ do
     ClassName = "MENU_GROUP_DELAYED"
   }
 
-  --- MENU_GROUP_DELAYED constructor. Creates a new radio menu item for a group.
+  --- MENU_GROUP_DELAYED constructor. Creates a new delayed radio menu item for a group. The item is added in DCS with @{#MENU_GROUP_DELAYED.Set}.
+  -- If a menu of the group with the same text exists below the same parent menu, the existing menu is returned.
+  -- An existing inactive group can receive new entries, including a group set up for late activation.
   -- @param #MENU_GROUP_DELAYED self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
   -- @param #string MenuText The text for the menu.
-  -- @param #table ParentMenu The parent menu.
-  -- @return #MENU_GROUP_DELAYED self
+  -- @param #MENU_GROUP_DELAYED ParentMenu (Optional) The parent menu. Without a parent, the menu is located in the F10 "Other" menu.
+  -- @return #MENU_GROUP_DELAYED The existing or new entry, or nil if the group is absent and no matching entry is indexed.
   function MENU_GROUP_DELAYED:New( Group, MenuText, ParentMenu )
 
     MENU_INDEX:PrepareGroup( Group )
@@ -17953,6 +18199,12 @@ do
     if GroupMenu then
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP_DELAYED for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_BASE:New( MenuText, ParentMenu ) )
       MENU_INDEX:SetGroupMenu( Group, Path, self )
       self.Group = Group
@@ -17970,10 +18222,14 @@ do
 
   end
 
-  --- Refreshes a new radio item for a group and submenus
+  --- Installs the delayed radio menu and its pending descendants.
+  -- Call this on the top menu of the delayed tree to install parents before their children.
+  -- Calling it again installs any newly prepared descendants.
   -- @param #MENU_GROUP_DELAYED self
-  -- @return #MENU_GROUP_DELAYED
   function MENU_GROUP_DELAYED:Set()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     if not self.GroupID then return end
     do
       if not self.MenuSet then
@@ -17987,10 +18243,22 @@ do
     end
   end
 
-  --- Refreshes a new radio item for a group and submenus
+  --- Refreshes the radio item for the group and its sub menus, i.e. removes them and adds them again in DCS.
+  -- Items that were not set yet with @{#MENU_GROUP_DELAYED.Set} stay unset.
   -- @param #MENU_GROUP_DELAYED self
-  -- @return #MENU_GROUP_DELAYED
+  -- @return #MENU_GROUP_DELAYED self
   function MENU_GROUP_DELAYED:Refresh()
+    -- A delayed item that was not set yet stays unset.
+    if not self.MenuSet then
+      return self
+    end
+
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
       missionCommands.addSubMenuForGroup( self.GroupID, self.MenuText, self.MenuParentPath )
@@ -18003,32 +18271,35 @@ do
     return self
   end
 
-  --- Removes the sub menus recursively of this MENU_GROUP_DELAYED.
+  --- Removes the sub menus of this MENU_GROUP_DELAYED recursively. The menu itself is kept.
   -- @param #MENU_GROUP_DELAYED self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
+  -- @param #number MenuStamp (Optional) Sub menus with this time stamp are kept.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to child entries with this tag.
   -- @return #MENU_GROUP_DELAYED self
   function MENU_GROUP_DELAYED:RemoveSubMenus( MenuStamp, MenuTag )
     for MenuText, Menu in pairs( self.Menus or {} ) do
       Menu:Remove( MenuStamp, MenuTag )
     end
 
-    self.Menus = nil
-
+    return self
   end
 
-  --- Removes the main menu and sub menus recursively of this MENU_GROUP.
+  --- Removes this MENU_GROUP_DELAYED and its sub menus recursively.
+  -- During filtered removal, a retained child also keeps this menu.
   -- @param #MENU_GROUP_DELAYED self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) Retain entries with this stamp, including this menu if it matches.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to entries with this tag.
+  -- @return #MENU_GROUP_DELAYED self if retained, or nil if removed or missing from the index.
   function MENU_GROUP_DELAYED:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
     local GroupMenu = MENU_INDEX:HasGroupMenu( self.Group, Path )
     if GroupMenu == self then
       self:RemoveSubMenus( MenuStamp, MenuTag )
-      if not MenuStamp or self.MenuStamp ~= MenuStamp then
+
+      -- DCS removes the sub menus together with this menu. Keep it while the stamp or tag keeps sub menus.
+      local SubMenusKept = ( MenuStamp ~= nil or MenuTag ~= nil ) and next( self.Menus or {} ) ~= nil
+      if ( not MenuStamp or self.MenuStamp ~= MenuStamp ) and not SubMenusKept then
         if ( not MenuTag ) or ( MenuTag and self.MenuTag and MenuTag == self.MenuTag ) then
           if self.MenuPath ~= nil then
             self:F( { Group = self.GroupID, Text = self.MenuText, Path = self.MenuPath } )
@@ -18051,24 +18322,28 @@ do
   -- @type MENU_GROUP_COMMAND_DELAYED
   -- @extends Core.Menu#MENU_COMMAND_BASE
 
-  --- Manages the command menus for coalitions, which allow players to execute functions during mission execution.
+  --- Manages the command menus for the players of a group, which allow players to execute functions during mission execution.
+  -- The creation of the menu item is delayed until @{#MENU_GROUP_COMMAND_DELAYED.Set} or @{#MENU_GROUP_DELAYED.Set} of a parent menu is called.
   --
   -- You can add menus with the @{#MENU_GROUP_COMMAND_DELAYED.New} method, which constructs a MENU_GROUP_COMMAND_DELAYED object and returns you the object reference.
-  -- Using this object reference, you can then remove ALL the menus and submenus underlying automatically with @{#MENU_GROUP_COMMAND_DELAYED.Remove}.
+  -- Using this object reference, you can then remove the menu item with @{#MENU_GROUP_COMMAND_DELAYED.Remove}.
   --
   -- @field #MENU_GROUP_COMMAND_DELAYED
   MENU_GROUP_COMMAND_DELAYED = {
     ClassName = "MENU_GROUP_COMMAND_DELAYED"
   }
 
-  --- Creates a new radio command item for a group
+  --- MENU_GROUP_COMMAND_DELAYED constructor. Creates a new delayed radio command item for a group, which calls a function with arguments.
+  -- The item is added in DCS with @{#MENU_GROUP_COMMAND_DELAYED.Set}.
+  -- If a command of the group with the same text exists below the same parent menu, the existing command is returned and gets the new function and arguments.
+  -- An existing inactive group can receive new entries, including a group set up for late activation.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
   -- @param Wrapper.Group#GROUP Group The Group owning the menu.
-  -- @param MenuText The text for the menu.
-  -- @param ParentMenu The parent menu.
-  -- @param CommandMenuFunction A function that is called when the menu key is pressed.
-  -- @param CommandMenuArgument An argument for the function.
-  -- @return #MENU_GROUP_COMMAND_DELAYED
+  -- @param #string MenuText The text for the menu.
+  -- @param #MENU_GROUP_DELAYED ParentMenu (Optional) The parent menu. Without a parent, the item is located in the F10 "Other" menu.
+  -- @param #function CommandMenuFunction The function that is called when the menu item is selected.
+  -- @param ... (Optional) Arguments passed to the callback, including explicit nil values.
+  -- @return #MENU_GROUP_COMMAND_DELAYED The existing or new entry, or nil if the group is absent and no matching entry is indexed.
   function MENU_GROUP_COMMAND_DELAYED:New( Group, MenuText, ParentMenu, CommandMenuFunction, ... )
     MENU_INDEX:PrepareGroup( Group )
     local Path = MENU_INDEX:ParentPath( ParentMenu, MenuText )
@@ -18078,7 +18353,14 @@ do
       GroupMenu:SetCommandMenuArguments( arg )
       return GroupMenu
     else
+      -- A menu needs the ID of an existing DCS group.
+      if not Group or Group:IsAlive() == nil then
+        BASE:E( { "Cannot create MENU_GROUP_COMMAND_DELAYED for a group that does not exist", Group = Group and Group:GetName(), MenuText = MenuText } )
+        return nil
+      end
+
       self = BASE:Inherit( self, MENU_COMMAND_BASE:New( MenuText, ParentMenu, CommandMenuFunction, arg ) )
+      self.MenuCallHandler = self:_NewCallHandler()
       MENU_INDEX:SetGroupMenu( Group, Path, self )
 
       self.Group = Group
@@ -18095,10 +18377,13 @@ do
       return self
     end
   end
-  --- Refreshes a radio item for a group
+  --- Installs the delayed radio command if it is still pending.
+  -- For a nested command, call @{#MENU_GROUP_DELAYED.Set}() on the parent tree or install the parent before calling this method directly.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
-  -- @return #MENU_GROUP_COMMAND_DELAYED
   function MENU_GROUP_COMMAND_DELAYED:Set()
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    MENU_INDEX:PrepareGroup( self.Group )
+
     do
       if not self.MenuSet then
         self.MenuPath = missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
@@ -18107,23 +18392,35 @@ do
     end
   end
 
-  --- Refreshes a radio item for a group
+  --- Refreshes the radio command item for the group, i.e. removes it and adds it again in DCS.
+  -- An item that was not set yet with @{#MENU_GROUP_COMMAND_DELAYED.Set} stays unset.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
-  -- @return #MENU_GROUP_COMMAND_DELAYED
+  -- @return #MENU_GROUP_COMMAND_DELAYED self
   function MENU_GROUP_COMMAND_DELAYED:Refresh()
+    -- A delayed item that was not set yet stays unset.
+    if not self.MenuSet then
+      return self
+    end
+
+    -- Use the current ID of the group, which changes when a group with the same name is spawned again.
+    -- A move to a new ID has just added all set menus of the group again.
+    if MENU_INDEX:PrepareGroup( self.Group ) then
+      return self
+    end
+
     do
       missionCommands.removeItemForGroup( self.GroupID, self.MenuPath )
-      missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
+      self.MenuPath = missionCommands.addCommandForGroup( self.GroupID, self.MenuText, self.MenuParentPath, self.MenuCallHandler )
     end
 
     return self
   end
 
-  --- Removes a menu structure for a group.
+  --- Removes the radio command item for the group.
   -- @param #MENU_GROUP_COMMAND_DELAYED self
-  -- @param MenuStamp
-  -- @param MenuTag A Tag or Key to filter the menus to be refreshed with the Tag set.
-  -- @return #nil
+  -- @param #number MenuStamp (Optional) The item is kept if it has this time stamp.
+  -- @param #string|#number MenuTag (Optional) Restrict removal to an entry with this tag.
+  -- @return #MENU_GROUP_COMMAND_DELAYED self if no removal occurs, or nil after removal.
   function MENU_GROUP_COMMAND_DELAYED:Remove( MenuStamp, MenuTag )
     MENU_INDEX:PrepareGroup( self.Group )
     local Path = MENU_INDEX:ParentPath( self.ParentMenu, self.MenuText )
@@ -22622,10 +22919,21 @@ end
 -- @type DATABASE
 -- @field #string ClassName Name of the class.
 -- @field #table Templates Templates: Units, Groups, Statics, ClientsByName, ClientsByID.
--- @field #table CLIENTS Clients.
+-- @field #table UNITS UNIT objects by unit name.
+-- @field #table GROUPS GROUP objects by group name.
+-- @field #table STATICS STATIC objects by static name.
+-- @field #table CLIENTS CLIENT objects by unit name.
+-- @field #table AIRBASES AIRBASE objects by airbase name.
+-- @field #table PLAYERS Unit names of the players currently in a unit, by player name.
+-- @field #table PLAYERUNITS UNIT objects of the players currently in a unit, by player name.
+-- @field #table PLAYERSJOINED Names of all players that joined the mission, by player name.
+-- @field #table ZONES Zones by zone name.
+-- @field #table ZONES_GOAL Zone goals by zone name.
+-- @field #table OPSZONES OPSZONE objects by zone name.
+-- @field #table PATHLINES PATHLINE objects by name.
 -- @field #table STORAGES DCS warehouse storages.
--- @field #table STNS Used Link16 octal numbers for F16/15/18/AWACS planes.
--- @field #table SADL Used Link16 octal numbers for A10/C-II planes.
+-- @field #table STNS Used Link16 STNs for F16/15/18/AWACS planes. Key is the decimal value of the octal STN, value is the unit name. Use @{#DATABASE.IsSTNUsed} to look up an octal STN.
+-- @field #table SADL Used SADL TNs for A10/C-II planes. Key is the decimal value of the octal TN, value is the unit name. Use @{#DATABASE.IsSADLUsed} to look up an octal TN.
 -- @field #table DYNAMICCARGO Dynamic Cargo objects.
 -- @extends Core.Base#BASE
 
@@ -22642,6 +22950,8 @@ end
 --  * PLAYERS
 --  * STORAGES (DCS warehouses)
 --  * DYNAMICCARGO
+--  * ZONES, ZONES_GOAL and OPSZONES
+--  * PATHLINES
 --
 -- On top, for internal MOOSE administration purposes, the DATABASE administers the Unit and Group TEMPLATES as defined within the Mission Editor.
 --
@@ -22703,13 +23013,25 @@ local _DATABASECategory =
     ["static"] = Unit.Category.STRUCTURE,
   }
 
+--- Converts the color string of a mission editor drawing into a color and an alpha value.
+-- @param #string ColorString Color in the format "0xRRGGBBAA", e.g. "0xff0000ff".
+-- @return #table Color as RGB table with values between 0 and 1.
+-- @return #number Alpha value between 0 and 1.
+local function _DrawingColor( ColorString )
+  local color = string.gsub( ColorString, "^0x", "" )
+  local r = tonumber( string.sub( color, 1, 2 ), 16 ) / 255
+  local g = tonumber( string.sub( color, 3, 4 ), 16 ) / 255
+  local b = tonumber( string.sub( color, 5, 6 ), 16 ) / 255
+  local a = tonumber( string.sub( color, 7, 8 ), 16 ) / 255
+  return { r, g, b }, a
+end
 
---- Creates a new DATABASE object, building a set of units belonging to a coalitions, categories, countries, types or with defined prefix names.
+
+--- Creates the DATABASE object.
+-- It registers the templates of the mission editor and the groups, units, clients and statics that exist at mission start, and handles the events that keep the DATABASE up to date.
+-- MOOSE creates the singleton **_DATABASE** with this method. Mission scripts should use _DATABASE and not create another DATABASE.
 -- @param #DATABASE self
--- @return #DATABASE
--- @usage
--- -- Define a new DATABASE Object. This DBObject will contain a reference to all Group and Unit Templates defined within the ME and the DCSRTE.
--- DBObject = DATABASE:New()
+-- @return #DATABASE self
 function DATABASE:New()
 
   -- Inherits from BASE
@@ -22746,10 +23068,10 @@ function DATABASE:New()
   return self
 end
 
---- Finds a Unit based on the Unit Name.
+--- Finds a UNIT based on the unit name.
 -- @param #DATABASE self
--- @param #string UnitName
--- @return Wrapper.Unit#UNIT The found Unit.
+-- @param #string UnitName Name of the unit.
+-- @return Wrapper.Unit#UNIT The found UNIT or `nil` if no UNIT with this name is in the DATABASE.
 function DATABASE:FindUnit( UnitName )
 
   local UnitFound = self.UNITS[UnitName]
@@ -22757,11 +23079,12 @@ function DATABASE:FindUnit( UnitName )
 end
 
 
---- Adds a Unit based on the Unit Name in the DATABASE.
+--- Adds a UNIT based on the unit name to the DATABASE.
+-- If a UNIT with this name exists, it is kept and its option cache is reset if the DCS unit changed.
 -- @param #DATABASE self
--- @param #string DCSUnitName Unit name.
--- @param #boolean force
--- @return Wrapper.Unit#UNIT The added unit.
+-- @param #string DCSUnitName Unit name. A number is converted to a string.
+-- @param #boolean force (Optional) If `true`, a new UNIT object replaces an existing one.
+-- @return Wrapper.Unit#UNIT The added or existing UNIT.
 function DATABASE:AddUnit( DCSUnitName, force )
   
   local DCSunitName = DCSUnitName
@@ -22782,17 +23105,42 @@ function DATABASE:AddUnit( DCSUnitName, force )
 end
 
 
---- Deletes a Unit from the DATABASE based on the Unit Name.
+--- Deletes a UNIT from the DATABASE based on the unit name.
 -- @param #DATABASE self
+-- @param #string DCSUnitName Name of the unit.
 function DATABASE:DeleteUnit( DCSUnitName )
   self:T("DeleteUnit "..tostring(DCSUnitName))
   self.UNITS[DCSUnitName] = nil
 end
 
---- Adds a Static based on the Static Name in the DATABASE.
+--- Checks if a unit or static was spawned again, i.e. a DCS object with the same name but another object identifier exists.
+-- @param #DATABASE self
+-- @param #string Name Name of the unit or static.
+-- @param #number ObjectID Object identifier `id_` of the old DCS object.
+-- @param #table DCSClass (Optional) DCS class to look up the name, `Unit` or `StaticObject`. Default `Unit`.
+-- @return #boolean If `true`, another DCS object with this name exists.
+function DATABASE:_IsReplaced( Name, ObjectID, DCSClass )
+  local DCSObject = ( DCSClass or Unit ).getByName( Name )
+  return DCSObject ~= nil and DCSObject.id_ ~= ObjectID
+end
+
+--- Deletes a UNIT from the DATABASE unless another DCS unit with the same name exists.
+-- This keeps the UNIT of a unit that was spawned again with the same name, also if the event of the old unit arrives after the birth of the new one.
+-- @param #DATABASE self
+-- @param #string UnitName Name of the unit.
+-- @param #number ObjectID Object identifier `id_` of the DCS unit that was removed.
+function DATABASE:_DeleteUnitIfGone( UnitName, ObjectID )
+  if self:_IsReplaced( UnitName, ObjectID ) then
+    self:T( "Keeping UNIT " .. tostring( UnitName ) .. " of a new DCS unit with the same name" )
+  else
+    self:DeleteUnit( UnitName )
+  end
+end
+
+--- Adds a STATIC based on the static name to the DATABASE. An existing STATIC with this name is kept.
 -- @param #DATABASE self
 -- @param #string DCSStaticName Name of the static.
--- @return Wrapper.Static#STATIC The static object.
+-- @return Wrapper.Static#STATIC The added or existing STATIC.
 function DATABASE:AddStatic( DCSStaticName )
 
   if not self.STATICS[DCSStaticName] then
@@ -22803,8 +23151,9 @@ function DATABASE:AddStatic( DCSStaticName )
 end
 
 
---- Deletes a Static from the DATABASE based on the Static Name.
+--- Deletes a STATIC from the DATABASE based on the static name.
 -- @param #DATABASE self
+-- @param #string DCSStaticName Name of the static.
 function DATABASE:DeleteStatic( DCSStaticName )
   self.STATICS[DCSStaticName] = nil
 end
@@ -22812,16 +23161,16 @@ end
 --- Finds a STATIC based on the Static Name.
 -- @param #DATABASE self
 -- @param #string StaticName Name of the static object.
--- @return Wrapper.Static#STATIC The found STATIC.
+-- @return Wrapper.Static#STATIC The found STATIC or `nil`.
 function DATABASE:FindStatic( StaticName )
   local StaticFound = self.STATICS[StaticName]
   return StaticFound
 end
 
---- Add a DynamicCargo to the database.
+--- Adds a DYNAMICCARGO to the DATABASE. An existing DYNAMICCARGO with this name is kept.
 -- @param #DATABASE self
 -- @param #string Name Name of the dynamic cargo.
--- @return Wrapper.DynamicCargo#DYNAMICCARGO The dynamic cargo object.
+-- @return Wrapper.DynamicCargo#DYNAMICCARGO The added or existing DYNAMICCARGO.
 function DATABASE:AddDynamicCargo( Name )
   if not self.DYNAMICCARGO[Name] then
     self.DYNAMICCARGO[Name] = DYNAMICCARGO:Register(Name)
@@ -22829,26 +23178,28 @@ function DATABASE:AddDynamicCargo( Name )
   return self.DYNAMICCARGO[Name]
 end
 
---- Finds a DYNAMICCARGO based on the Dynamic Cargo Name.
+--- Finds a DYNAMICCARGO based on the dynamic cargo name.
 -- @param #DATABASE self
--- @param #string DynamicCargoName
--- @return Wrapper.DynamicCargo#DYNAMICCARGO The found DYNAMICCARGO.
+-- @param #string DynamicCargoName Name of the dynamic cargo.
+-- @return Wrapper.DynamicCargo#DYNAMICCARGO The found DYNAMICCARGO or `nil`.
 function DATABASE:FindDynamicCargo( DynamicCargoName )
   local StaticFound = self.DYNAMICCARGO[DynamicCargoName]
   return StaticFound
 end
 
---- Deletes a DYNAMICCARGO from the DATABASE based on the Dynamic Cargo Name.
+--- Deletes a DYNAMICCARGO from the DATABASE based on the dynamic cargo name.
 -- @param #DATABASE self
+-- @param #string DynamicCargoName Name of the dynamic cargo.
+-- @return #DATABASE self
 function DATABASE:DeleteDynamicCargo( DynamicCargoName )
   self.DYNAMICCARGO[DynamicCargoName] = nil
   return self
 end
 
---- Adds a Airbase based on the Airbase Name in the DATABASE.
+--- Adds an AIRBASE based on the airbase name to the DATABASE. An existing AIRBASE with this name is kept.
 -- @param #DATABASE self
 -- @param #string AirbaseName The name of the airbase.
--- @return Wrapper.Airbase#AIRBASE Airbase object.
+-- @return Wrapper.Airbase#AIRBASE The added or existing AIRBASE.
 function DATABASE:AddAirbase( AirbaseName )
 
   if not self.AIRBASES[AirbaseName] then
@@ -22859,18 +23210,18 @@ function DATABASE:AddAirbase( AirbaseName )
 end
 
 
---- Deletes a Airbase from the DATABASE based on the Airbase Name.
+--- Deletes an AIRBASE from the DATABASE based on the airbase name.
 -- @param #DATABASE self
--- @param #string AirbaseName The name of the airbase
+-- @param #string AirbaseName The name of the airbase.
 function DATABASE:DeleteAirbase( AirbaseName )
 
   self.AIRBASES[AirbaseName] = nil
 end
 
---- Finds an AIRBASE based on the AirbaseName.
+--- Finds an AIRBASE based on the airbase name.
 -- @param #DATABASE self
--- @param #string AirbaseName
--- @return Wrapper.Airbase#AIRBASE The found AIRBASE.
+-- @param #string AirbaseName Name of the airbase.
+-- @return Wrapper.Airbase#AIRBASE The found AIRBASE or `nil`.
 function DATABASE:FindAirbase( AirbaseName )
 
   local AirbaseFound = self.AIRBASES[AirbaseName]
@@ -22879,10 +23230,10 @@ end
 
 
 
---- Adds a STORAGE (DCS warehouse wrapper) based on the Airbase Name to the DATABASE.
+--- Adds a STORAGE (DCS warehouse wrapper) based on the airbase name to the DATABASE. An existing STORAGE is kept.
 -- @param #DATABASE self
 -- @param #string AirbaseName The name of the airbase.
--- @return Wrapper.Storage#STORAGE Storage object.
+-- @return Wrapper.Storage#STORAGE The added or existing STORAGE.
 function DATABASE:AddStorage( AirbaseName )
 
   if not self.STORAGES[AirbaseName] then
@@ -22901,10 +23252,10 @@ function DATABASE:DeleteStorage( AirbaseName )
 end
 
 
---- Finds an STORAGE based on the name of the associated airbase.
+--- Finds a STORAGE based on the name of the associated airbase.
 -- @param #DATABASE self
 -- @param #string AirbaseName Name of the airbase.
--- @return Wrapper.Storage#STORAGE The found STORAGE.
+-- @return Wrapper.Storage#STORAGE The found STORAGE or `nil`.
 function DATABASE:FindStorage( AirbaseName )
   local storage = self.STORAGES[AirbaseName]
   return storage
@@ -22915,14 +23266,14 @@ do -- Zones and Pathlines
   --- Finds a @{Core.Zone} based on the zone name.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
-  -- @return Core.Zone#ZONE_BASE The found ZONE.
+  -- @return Core.Zone#ZONE_BASE The found zone or `nil`.
   function DATABASE:FindZone( ZoneName )
 
     local ZoneFound = self.ZONES[ZoneName]
     return ZoneFound
   end
 
-  --- Adds a @{Core.Zone} based on the zone name in the DATABASE.
+  --- Adds a @{Core.Zone} based on the zone name to the DATABASE. An existing zone with this name is kept.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
   -- @param Core.Zone#ZONE_BASE Zone The zone.
@@ -22942,9 +23293,9 @@ do -- Zones and Pathlines
   end
 
 
-  --- Adds a @{Core.Pathline} based on its name in the DATABASE.
+  --- Adds a @{Core.Pathline} based on its name to the DATABASE. An existing pathline with this name is kept.
   -- @param #DATABASE self
-  -- @param #string PathlineName The name of the pathline
+  -- @param #string PathlineName The name of the pathline.
   -- @param Core.Pathline#PATHLINE Pathline The pathline.
   function DATABASE:AddPathline( PathlineName, Pathline )
 
@@ -22956,7 +23307,7 @@ do -- Zones and Pathlines
   --- Finds a @{Core.Pathline} by its name.
   -- @param #DATABASE self
   -- @param #string PathlineName The name of the Pathline.
-  -- @return Core.Pathline#PATHLINE The found PATHLINE.
+  -- @return Core.Pathline#PATHLINE The found PATHLINE or `nil`.
   function DATABASE:FindPathline( PathlineName )
 
     local pathline = self.PATHLINES[PathlineName]
@@ -22968,6 +23319,7 @@ do -- Zones and Pathlines
   --- Deletes a @{Core.Pathline} from the DATABASE based on its name.
   -- @param #DATABASE self
   -- @param #string PathlineName The name of the PATHLINE.
+  -- @return #DATABASE self
   function DATABASE:DeletePathline( PathlineName )
 
     self.PATHLINES[PathlineName]=nil
@@ -22975,9 +23327,10 @@ do -- Zones and Pathlines
     return self
   end
 
-  --- Private method that registers new ZONE_BASE derived objects within the DATABASE Object.
+  --- Private method that registers the zones of the mission.
+  -- These are the trigger zones, polygon zones defined by late activated groups with "#ZONE_POLYGON" in their name, and polygon drawings.
+  -- Line drawings are registered as PATHLINE objects.
   -- @param #DATABASE self
-  -- @return #DATABASE self
   function DATABASE:_RegisterZones()
 
     for ZoneID, ZoneData in pairs(env.mission.triggers.zones) do
@@ -23122,23 +23475,12 @@ do -- Zones and Pathlines
             Zone:SetColor({1, 0, 0}, 0.15)
             Zone:SetFillColor({1, 0, 0}, 0.15)
             
-            if objectData.colorString then 
-              -- eg colorString = 0xff0000ff
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetColor({r, g, b}, a)
+            -- Colors of the drawing, e.g. colorString = 0xff0000ff and fillColorString = 0xff00004b.
+            if objectData.colorString then
+              Zone:SetColor( _DrawingColor( objectData.colorString ) )
             end
-            if objectData.fillColorString then 
-              -- eg fillColorString = 0xff00004b
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetFillColor({r, g, b}, a)
+            if objectData.fillColorString then
+              Zone:SetFillColor( _DrawingColor( objectData.fillColorString ) )
             end
             
             -- Store in DB.
@@ -23188,23 +23530,12 @@ do -- Zones and Pathlines
             -- Set color.
             Zone:SetColor({1, 0, 0}, 0.15)
             
-           if objectData.colorString then 
-              -- eg colorString = 0xff0000ff
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetColor({r, g, b}, a)
+            -- Colors of the drawing, e.g. colorString = 0xff0000ff and fillColorString = 0xff00004b.
+            if objectData.colorString then
+              Zone:SetColor( _DrawingColor( objectData.colorString ) )
             end
-            if objectData.fillColorString then 
-              -- eg fillColorString = 0xff00004b
-              local color = string.gsub(objectData.colorString,"^0x","")
-              local r = tonumber(string.sub(color,1,2),16)/255
-              local g = tonumber(string.sub(color,3,4),16)/255
-              local b = tonumber(string.sub(color,5,6),16)/255
-              local a = tonumber(string.sub(color,7,8),16)/255
-              Zone:SetFillColor({r, g, b}, a)
+            if objectData.fillColorString then
+              Zone:SetFillColor( _DrawingColor( objectData.fillColorString ) )
             end
             
             -- Store in DB.
@@ -23270,20 +23601,20 @@ end -- zone
 
 do -- Zone_Goal
 
-  --- Finds a @{Core.Zone} based on the zone name.
+  --- Finds a @{Functional.ZoneGoal#ZONE_GOAL} based on the zone name.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
-  -- @return Core.Zone#ZONE_BASE The found ZONE.
+  -- @return Functional.ZoneGoal#ZONE_GOAL The found zone goal or `nil`.
   function DATABASE:FindZoneGoal( ZoneName )
 
     local ZoneFound = self.ZONES_GOAL[ZoneName]
     return ZoneFound
   end
 
-  --- Adds a @{Core.Zone} based on the zone name in the DATABASE.
+  --- Adds a @{Functional.ZoneGoal#ZONE_GOAL} based on the zone name to the DATABASE. An existing zone goal with this name is kept.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
-  -- @param Core.Zone#ZONE_BASE Zone The zone.
+  -- @param Functional.ZoneGoal#ZONE_GOAL Zone The zone goal.
   function DATABASE:AddZoneGoal( ZoneName, Zone )
 
     if not self.ZONES_GOAL[ZoneName] then
@@ -23292,7 +23623,7 @@ do -- Zone_Goal
   end
 
 
-  --- Deletes a @{Core.Zone} from the DATABASE based on the zone name.
+  --- Deletes a @{Functional.ZoneGoal#ZONE_GOAL} from the DATABASE based on the zone name.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
   function DATABASE:DeleteZoneGoal( ZoneName )
@@ -23307,7 +23638,7 @@ do -- OpsZone
   --- Finds a @{Ops.OpsZone#OPSZONE} based on the zone name.
   -- @param #DATABASE self
   -- @param #string ZoneName The name of the zone.
-  -- @return Ops.OpsZone#OPSZONE The found OPSZONE.
+  -- @return Ops.OpsZone#OPSZONE The found OPSZONE or `nil`.
   function DATABASE:FindOpsZone( ZoneName )
 
     local ZoneFound = self.OPSZONES[ZoneName]
@@ -23315,7 +23646,7 @@ do -- OpsZone
     return ZoneFound
   end
 
-  --- Adds a @{Ops.OpsZone#OPSZONE} based on the zone name in the DATABASE.
+  --- Adds a @{Ops.OpsZone#OPSZONE} based on its zone name to the DATABASE. An existing OPSZONE with this name is kept.
   -- @param #DATABASE self
   -- @param Ops.OpsZone#OPSZONE OpsZone The zone.
   function DATABASE:AddOpsZone( OpsZone )
@@ -23341,10 +23672,10 @@ do -- OpsZone
 
 end -- OpsZone
 
---- Finds a CLIENT based on the ClientName.
+--- Finds a CLIENT based on the client name.
 -- @param #DATABASE self
--- @param #string ClientName - Note this is the UNIT name of the client!
--- @return Wrapper.Client#CLIENT The found CLIENT.
+-- @param #string ClientName Name of the client. This is the UNIT name of the client slot.
+-- @return Wrapper.Client#CLIENT The found CLIENT or `nil`.
 function DATABASE:FindClient( ClientName )
 
   local ClientFound = self.CLIENTS[ClientName]
@@ -23352,11 +23683,11 @@ function DATABASE:FindClient( ClientName )
 end
 
 
---- Adds a CLIENT based on the ClientName in the DATABASE.
+--- Adds a CLIENT based on the client name to the DATABASE. An existing CLIENT is kept unless `Force` is set.
 -- @param #DATABASE self
--- @param #string ClientName Name of the Client unit.
--- @param #boolean Force (optional) Force registration of client.
--- @return Wrapper.Client#CLIENT The client object.
+-- @param #string ClientName Name of the client unit. A number is converted to a string.
+-- @param #boolean Force (Optional) If `true`, a new CLIENT object replaces an existing one.
+-- @return Wrapper.Client#CLIENT The added or existing CLIENT.
 function DATABASE:AddClient( ClientName, Force )
   
   local DCSUnitName = ClientName
@@ -23371,10 +23702,11 @@ function DATABASE:AddClient( ClientName, Force )
 end
 
 
---- Finds a GROUP based on the GroupName.
+--- Finds a GROUP based on the group name.
+-- If the group is not in the DATABASE and has no template, e.g. a group of a dynamic slot, the group is registered if it exists in DCS.
 -- @param #DATABASE self
--- @param #string GroupName
--- @return Wrapper.Group#GROUP The found GROUP.
+-- @param #string GroupName Name of the group.
+-- @return Wrapper.Group#GROUP The found GROUP or `nil`. Also `nil` if the name is not a string or empty.
 function DATABASE:FindGroup( GroupName )
 
   if type(GroupName) ~= "string" or GroupName == "" then return end
@@ -23391,11 +23723,12 @@ function DATABASE:FindGroup( GroupName )
 end
 
 
---- Adds a GROUP based on the GroupName in the DATABASE.
+--- Adds a GROUP based on the group name to the DATABASE.
+-- If a GROUP with this name exists, it is kept and its option cache is reset if the DCS group changed.
 -- @param #DATABASE self
--- @param #string GroupName
--- @param #boolean force
--- @return Wrapper.Group#GROUP The Group
+-- @param #string GroupName Name of the group.
+-- @param #boolean force (Optional) If `true`, a new GROUP object replaces an existing one.
+-- @return Wrapper.Group#GROUP The added or existing GROUP.
 function DATABASE:AddGroup( GroupName, force )
 
   if not self.GROUPS[GroupName] or force == true then
@@ -23408,8 +23741,11 @@ function DATABASE:AddGroup( GroupName, force )
   return self.GROUPS[GroupName]
 end
 
---- Adds a player based on the Player Name in the DATABASE.
+--- Adds a player to the DATABASE.
+-- The player is added to PLAYERS, PLAYERUNITS and PLAYERSJOINED. Nothing is added without a player name.
 -- @param #DATABASE self
+-- @param #string UnitName Name of the unit of the player. A number is converted to a string.
+-- @param #string PlayerName Name of the player.
 function DATABASE:AddPlayer( UnitName, PlayerName )
   
   if type(UnitName) == "number" then UnitName = string.format("%d",UnitName) end
@@ -23423,10 +23759,11 @@ function DATABASE:AddPlayer( UnitName, PlayerName )
   
 end
 
---- Get a PlayerName by UnitName from PLAYERS in DATABASE.
+--- Gets the player name of an alive player unit from PLAYERS.
 -- @param #DATABASE self
--- @return #string PlayerName
--- @return Wrapper.Unit#UNIT PlayerUnit
+-- @param #string UnitName Name of the unit.
+-- @return #string Name of the player or `nil` if no alive player unit with this name is found.
+-- @return Wrapper.Unit#UNIT UNIT of the player.
 function DATABASE:_FindPlayerNameByUnitName(UnitName)
   if UnitName then
     for playername,unitname in pairs(self.PLAYERS) do
@@ -23438,8 +23775,10 @@ function DATABASE:_FindPlayerNameByUnitName(UnitName)
   return nil
 end
 
---- Deletes a player from the DATABASE based on the Player Name.
+--- Deletes a player from PLAYERS and PLAYERUNITS of the DATABASE. The player stays in PLAYERSJOINED.
 -- @param #DATABASE self
+-- @param #string UnitName Not used.
+-- @param #string PlayerName Name of the player.
 function DATABASE:DeletePlayer( UnitName, PlayerName )
 
   if PlayerName then
@@ -23450,8 +23789,9 @@ function DATABASE:DeletePlayer( UnitName, PlayerName )
 end
 
 --- Get the player table from the DATABASE.
--- The player table contains all unit names with the key the name of the player (PlayerName).
+-- The player table contains the unit names of the players currently in a unit, with the name of the player as key.
 -- @param #DATABASE self
+-- @return #table Unit names by player name.
 -- @usage
 --   local Players = _DATABASE:GetPlayers()
 --   for PlayerName, UnitName in pairs( Players ) do
@@ -23462,9 +23802,10 @@ function DATABASE:GetPlayers()
 end
 
 
---- Get the player table from the DATABASE, which contains all UNIT objects.
--- The player table contains all UNIT objects of the player with the key the name of the player (PlayerName).
+--- Get the player unit table from the DATABASE.
+-- The table contains the UNIT objects of the players currently in a unit, with the name of the player as key.
 -- @param #DATABASE self
+-- @return #table UNIT objects by player name.
 -- @usage
 --   local PlayerUnits = _DATABASE:GetPlayerUnits()
 --   for PlayerName, PlayerUnit in pairs( PlayerUnits ) do
@@ -23475,12 +23816,13 @@ function DATABASE:GetPlayerUnits()
 end
 
 
---- Get the player table from the DATABASE which have joined in the mission historically.
--- The player table contains all UNIT objects with the key the name of the player (PlayerName).
+--- Get the table of all players that have joined the mission so far.
+-- The table contains the player names, with the name of the player as key.
 -- @param #DATABASE self
+-- @return #table Player names by player name.
 -- @usage
 --   local PlayersJoined = _DATABASE:GetPlayersJoined()
---   for PlayerName, PlayerUnit in pairs( PlayersJoined ) do
+--   for PlayerName, _ in pairs( PlayersJoined ) do
 --     ..
 --   end
 function DATABASE:GetPlayersJoined()
@@ -23488,13 +23830,13 @@ function DATABASE:GetPlayersJoined()
 end
 
 
---- Instantiate new Groups within the DCSRTE.
--- This method expects EXACTLY the same structure as a structure within the ME, and needs 2 additional fields defined:
--- SpawnCountryID, SpawnCategoryID
+--- Spawns a group in DCS from a group template and registers the GROUP and its UNITs in the DATABASE.
+-- The template has the structure of a mission editor group template and needs the additional fields CountryID, CategoryID and CoalitionID.
 -- This method is used by the SPAWN class.
+-- If DCS does not spawn the group, the previous registration of the group template is restored and no GROUP or UNIT objects are added.
 -- @param #DATABASE self
 -- @param #table SpawnTemplate Template of the group to spawn.
--- @return Wrapper.Group#GROUP Spawned group.
+-- @return Wrapper.Group#GROUP Spawned group or `nil` if DCS could not spawn the group.
 function DATABASE:Spawn( SpawnTemplate )
   self:F( SpawnTemplate.name )
 
@@ -23510,15 +23852,25 @@ function DATABASE:Spawn( SpawnTemplate )
   SpawnTemplate.CountryID = nil
   SpawnTemplate.CategoryID = nil
 
+  -- Save the current registration of the group. The template is registered before the spawn, because the birth event handlers use it.
+  local Backup = self:_BackupGroupTemplate( SpawnTemplate, SpawnTemplate.name )
+
   self:_RegisterGroupTemplate( SpawnTemplate, SpawnCoalitionID, SpawnCategoryID, SpawnCountryID, SpawnTemplate.name  )
 
   self:T3( SpawnTemplate )
-  coalition.addGroup( SpawnCountryID, SpawnCategoryID, SpawnTemplate )
+  local DCSGroup = coalition.addGroup( SpawnCountryID, SpawnCategoryID, SpawnTemplate )
 
   -- Restore
   SpawnTemplate.CoalitionID = SpawnCoalitionID
   SpawnTemplate.CountryID = SpawnCountryID
   SpawnTemplate.CategoryID = SpawnCategoryID
+
+  -- DCS did not spawn the group. Keep the previous registration.
+  if not DCSGroup then
+    self:E( string.format( "ERROR: DCS could not spawn group %s!", tostring( SpawnTemplate.name ) ) )
+    self:_RestoreGroupTemplate( Backup )
+    return nil
+  end
 
   -- Ensure that for the spawned group and its units, there are GROUP and UNIT objects created in the DATABASE.
   local SpawnGroup = self:AddGroup( SpawnTemplate.name )
@@ -23529,38 +23881,106 @@ function DATABASE:Spawn( SpawnTemplate )
   return SpawnGroup
 end
 
---- Set a status to a Group within the Database, this to check crossing events for example.
+--- Saves the DATABASE entries that the registration of a group template changes, so they can be restored if the spawn fails.
+-- @param #DATABASE self
+-- @param #table GroupTemplate Group template that will be registered.
+-- @param #string GroupName Name of the group.
+-- @return #table Saved entries. Each entry holds a table, a key and the value before the registration.
+function DATABASE:_BackupGroupTemplate( GroupTemplate, GroupName )
+
+  local Backup = {}
+  local function Save( Table, Key )
+    if Key ~= nil then
+      Backup[#Backup + 1] = { Table = Table, Key = Key, Value = Table[Key] }
+    end
+  end
+
+  -- The group entry is changed in place, so save a copy of it.
+  local GroupEntry = self.Templates.Groups[GroupName]
+  local GroupCopy = nil
+  if GroupEntry then
+    GroupCopy = {}
+    for Key, Value in pairs( GroupEntry ) do
+      GroupCopy[Key] = Value
+    end
+  end
+  Backup[#Backup + 1] = { Table = self.Templates.Groups, Key = GroupName, Value = GroupCopy }
+
+  -- Unit and client templates of the current units, which are removed when the group template is replaced.
+  for _, UnitName in pairs( GroupEntry and GroupEntry.UnitNames or {} ) do
+    Save( self.Templates.Units, UnitName )
+  end
+  for _, UnitTemplate in pairs( GroupEntry and GroupEntry.Units or {} ) do
+    Save( self.Templates.ClientsByName, UnitTemplate.name )
+    Save( self.Templates.ClientsByID, UnitTemplate.unitId )
+  end
+
+  -- Unit, client, STN and SADL entries of the new units.
+  for _, UnitTemplate in pairs( GroupTemplate.units ) do
+    local UnitName = env.getValueDictByKey( UnitTemplate.name )
+    Save( self.Templates.Units, UnitName )
+    Save( self.Templates.ClientsByName, UnitName )
+    Save( self.Templates.ClientsByID, UnitTemplate.unitId )
+    local AddProps = UnitTemplate.AddPropAircraft
+    if AddProps and AddProps.STN_L16 then
+      Save( self.STNS, UTILS.OctalToDecimal( AddProps.STN_L16 ) )
+    end
+    if AddProps and AddProps.SADL_TN then
+      Save( self.SADL, UTILS.OctalToDecimal( AddProps.SADL_TN ) )
+    end
+  end
+
+  return Backup
+end
+
+--- Restores the DATABASE entries saved by @{#DATABASE._BackupGroupTemplate}.
+-- @param #DATABASE self
+-- @param #table Backup Saved entries.
+function DATABASE:_RestoreGroupTemplate( Backup )
+  for i = #Backup, 1, -1 do
+    local Entry = Backup[i]
+    Entry.Table[Entry.Key] = Entry.Value
+  end
+end
+
+--- Sets a status of a group template in the DATABASE, e.g. to check crossing events.
+-- Nothing is set and an error is logged if the group template does not exist.
 -- @param #DATABASE self
 -- @param #string GroupName Group name.
 -- @param #string Status Status.
 function DATABASE:SetStatusGroup( GroupName, Status )
   self:F2( Status )
 
-  self.Templates.Groups[GroupName].Status = Status
+  if self.Templates.Groups[GroupName] then
+    self.Templates.Groups[GroupName].Status = Status
+  else
+    self:E( "ERROR: Group template does not exist for group " .. tostring( GroupName ) )
+  end
 end
 
---- Get a status to a Group within the Database, this to check crossing events for example.
+--- Gets the status of a group template in the DATABASE.
 -- @param #DATABASE self
 -- @param #string GroupName Group name.
--- @return #string Status or an empty string "".
+-- @return #string Status, or an empty string "" if no status is set or the group template does not exist.
 function DATABASE:GetStatusGroup( GroupName )
   self:F2( GroupName )
 
   if self.Templates.Groups[GroupName] then
-    return self.Templates.Groups[GroupName].Status
+    return self.Templates.Groups[GroupName].Status or ""
   else
     return ""
   end
 end
 
---- Private method that registers new Group Templates within the DATABASE Object.
+--- Private method that registers a group template and its unit templates in the DATABASE.
+-- A previous template of the same group is replaced. Its unit and client templates are removed unless another group template uses them now.
+-- STN and SADL numbers of the units are registered as used.
 -- @param #DATABASE self
--- @param #table GroupTemplate
--- @param DCS#coalition.side CoalitionSide The coalition.side of the object.
--- @param DCS#Object.Category CategoryID The Object.category of the object.
--- @param DCS#country.id CountryID the country ID of the object.
+-- @param #table GroupTemplate Group template.
+-- @param DCS#coalition.side CoalitionSide The coalition.side of the group.
+-- @param DCS#Group.Category CategoryID The group category.
+-- @param DCS#country.id CountryID The country ID of the group.
 -- @param #string GroupName (Optional) The name of the group. Default is `GroupTemplate.name`.
--- @return #DATABASE self
 function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, CategoryID, CountryID, GroupName )
 
   local GroupTemplateName = GroupName or env.getValueDictByKey( GroupTemplate.name )
@@ -23568,6 +23988,26 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
   if not self.Templates.Groups[GroupTemplateName] then
     self.Templates.Groups[GroupTemplateName] = {}
     self.Templates.Groups[GroupTemplateName].Status = nil
+  else
+    local GroupEntry = self.Templates.Groups[GroupTemplateName]
+
+    -- Remove the unit templates of the replaced group template, unless another group template uses the unit name now.
+    for _, UnitName in pairs( GroupEntry.UnitNames or {} ) do
+      local UnitEntry = self.Templates.Units[UnitName]
+      if UnitEntry and UnitEntry.GroupName == GroupTemplateName then
+        self.Templates.Units[UnitName] = nil
+      end
+    end
+
+    -- Remove the client templates of the replaced group template. Entries that point to the template of another group stay.
+    for _, UnitTemplate in pairs( GroupEntry.Units or {} ) do
+      if self.Templates.ClientsByName[UnitTemplate.name] == UnitTemplate then
+        self.Templates.ClientsByName[UnitTemplate.name] = nil
+      end
+      if UnitTemplate.unitId and self.Templates.ClientsByID[UnitTemplate.unitId] == UnitTemplate then
+        self.Templates.ClientsByID[UnitTemplate.unitId] = nil
+      end
+    end
   end
 
   -- Delete the spans from the route, it is not needed and takes memory.
@@ -23635,6 +24075,9 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
 
     UnitNames[#UnitNames+1] = self.Templates.Units[UnitTemplate.name].UnitName
   end
+
+  -- Unit names of this group template, used to remove the unit templates when the group template is replaced.
+  self.Templates.Groups[GroupTemplateName].UnitNames = UnitNames
     
   -- Debug info.
   self:T( { Group     = self.Templates.Groups[GroupTemplateName].GroupName,
@@ -23646,11 +24089,37 @@ function DATABASE:_RegisterGroupTemplate( GroupTemplate, CoalitionSide, Category
         )
 end
 
---- Get next (consecutive) free STN as octal number.
+--- Checks if a Link16 STN is used.
 -- @param #DATABASE self
--- @param #number octal Starting octal.
--- @param #string unitname Name of the associated unit.
--- @return #number Octal
+-- @param #number Octal The STN as octal number or string, e.g. 100 or "00100".
+-- @return #string Name of the unit using the STN or `nil` if the STN is free or invalid.
+function DATABASE:IsSTNUsed( Octal )
+  local stn = UTILS.OctalToDecimal( Octal )
+  if stn then
+    return self.STNS[stn]
+  end
+  return nil
+end
+
+--- Checks if a SADL TN is used.
+-- @param #DATABASE self
+-- @param #number Octal The SADL TN as octal number or string, e.g. 100 or "0100".
+-- @return #string Name of the unit using the SADL TN or `nil` if the TN is free or invalid.
+function DATABASE:IsSADLUsed( Octal )
+  local sadl = UTILS.OctalToDecimal( Octal )
+  if sadl then
+    return self.SADL[sadl]
+  end
+  return nil
+end
+
+--- Gets the next free STN after a starting STN and registers it for a unit.
+-- If the starting STN is already registered for this unit, it is returned unchanged.
+-- @param #DATABASE self
+-- @param #number octal Starting STN as octal number or string.
+-- @param #string unitname Name of the unit.
+-- @return #number The allocated STN as an octal number, the numeric starting STN if already assigned to this unit, or `77777` if no free STN is found.
+-- @return #string The original `octal` string if the starting STN is already assigned to this unit.
 function DATABASE:GetNextSTN(octal,unitname)
   local first = UTILS.OctalToDecimal(octal) or 0
   if self.STNS[first] == unitname then return octal end
@@ -23683,11 +24152,13 @@ function DATABASE:GetNextSTN(octal,unitname)
   return nextoctal 
 end
 
---- Get next (consecutive) free SADL as octal number.
+--- Gets the next free SADL TN after a starting TN and registers it for a unit.
+-- If the starting TN is already registered for this unit, it is returned unchanged.
 -- @param #DATABASE self
--- @param #number octal Starting octal.
--- @param #string unitname Name of the associated unit.
--- @return #number Octal
+-- @param #number octal Starting TN as octal number or string.
+-- @param #string unitname Name of the unit.
+-- @return #number The allocated TN as an octal number, the numeric starting TN if already assigned to this unit, or `7777` if no free TN is found.
+-- @return #string The original `octal` string if the starting TN is already assigned to this unit.
 function DATABASE:GetNextSADL(octal,unitname)
   local first = UTILS.OctalToDecimal(octal) or 0
   if self.SADL[first] == unitname then return octal end
@@ -23720,10 +24191,11 @@ function DATABASE:GetNextSADL(octal,unitname)
   return nextoctal 
 end
 
---- Get group template.
+--- Gets a group template.
+-- The fields SpawnCoalitionID, SpawnCategoryID and SpawnCountryID of the returned template are set from the registration.
 -- @param #DATABASE self
 -- @param #string GroupName Group name.
--- @return #table Group template table.
+-- @return #table Group template table or `nil` if the group template does not exist.
 function DATABASE:GetGroupTemplate( GroupName )
   local GroupTemplate=nil
   if self.Templates.Groups[GroupName] then
@@ -23735,7 +24207,7 @@ function DATABASE:GetGroupTemplate( GroupName )
   return GroupTemplate
 end
 
---- Private method that registers new Static Templates within the DATABASE Object.
+--- Private method that registers a copy of a static template in the DATABASE and adds the STATIC.
 -- @param #DATABASE self
 -- @param #table StaticTemplate Template table.
 -- @param #number CoalitionID Coalition ID.
@@ -23776,7 +24248,7 @@ function DATABASE:_RegisterStaticTemplate( StaticTemplate, CoalitionID, Category
   return self
 end
 
---- Get a generic static cargo group template from scratch for dynamic cargo spawns register. Does not register the template!
+--- Creates a generic static cargo group template, e.g. to register dynamic cargo. The template is not registered.
 -- @param #DATABASE self
 -- @param #string Name Name of the static.
 -- @param #string Typename (Optional) Typename of the static. Defaults to "container_cargo".
@@ -23813,10 +24285,13 @@ function DATABASE:_GetGenericStaticCargoGroupTemplate(Name,Typename,Mass,Coaliti
   return StaticTemplate
 end
 
---- Get static group template.
+--- Gets a static group template.
 -- @param #DATABASE self
 -- @param #string StaticName Name of the static.
--- @return #table Static template table.
+-- @return #table Static group template or `nil` if the template does not exist.
+-- @return #number Coalition ID.
+-- @return #number Category ID.
+-- @return #number Country ID.
 function DATABASE:GetStaticGroupTemplate( StaticName )
   if self.Templates.Statics[StaticName] then
     local StaticTemplate = self.Templates.Statics[StaticName].GroupTemplate
@@ -23827,10 +24302,13 @@ function DATABASE:GetStaticGroupTemplate( StaticName )
   end
 end
 
---- Get static unit template.
+--- Gets a static unit template.
 -- @param #DATABASE self
 -- @param #string StaticName Name of the static.
--- @return #table Static template table.
+-- @return #table Static unit template or `nil` if the template does not exist.
+-- @return #number Coalition ID.
+-- @return #number Category ID.
+-- @return #number Country ID.
 function DATABASE:GetStaticUnitTemplate( StaticName )
   if self.Templates.Statics[StaticName] then
     local UnitTemplate = self.Templates.Statics[StaticName].UnitTemplate
@@ -23844,7 +24322,7 @@ end
 --- Get group name from unit name.
 -- @param #DATABASE self
 -- @param #string UnitName Name of the unit.
--- @return #string Group name.
+-- @return #string Group name or `nil` if the unit template does not exist.
 function DATABASE:GetGroupNameFromUnitName( UnitName )
   if self.Templates.Units[UnitName] then
     return self.Templates.Units[UnitName].GroupName
@@ -23857,7 +24335,7 @@ end
 --- Get group template from unit name.
 -- @param #DATABASE self
 -- @param #string UnitName Name of the unit.
--- @return #table Group template.
+-- @return #table Group template or `nil` if the unit template does not exist.
 function DATABASE:GetGroupTemplateFromUnitName( UnitName )
   if self.Templates.Units[UnitName] then
     return self.Templates.Units[UnitName].GroupTemplate
@@ -23867,10 +24345,10 @@ function DATABASE:GetGroupTemplateFromUnitName( UnitName )
   end
 end
 
---- Get group template from unit name.
+--- Get the unit template entry from the unit name.
 -- @param #DATABASE self
 -- @param #string UnitName Name of the unit.
--- @return #table Group template.
+-- @return #table Entry with the fields UnitName, Template, GroupName, GroupTemplate, GroupId, CategoryID, CoalitionID and CountryID, or `nil` if the unit template does not exist.
 function DATABASE:GetUnitTemplateFromUnitName( UnitName )
   if self.Templates.Units[UnitName] then
     return self.Templates.Units[UnitName]
@@ -23884,7 +24362,7 @@ end
 --- Get coalition ID from client name.
 -- @param #DATABASE self
 -- @param #string ClientName Name of the Client.
--- @return #number Coalition ID.
+-- @return #number Coalition ID or `nil` if the client template does not exist.
 function DATABASE:GetCoalitionFromClientTemplate( ClientName )
   if self.Templates.ClientsByName[ClientName] then  
     return self.Templates.ClientsByName[ClientName].CoalitionID
@@ -23896,7 +24374,7 @@ end
 --- Get category ID from client name.
 -- @param #DATABASE self
 -- @param #string ClientName Name of the Client.
--- @return #number Category ID.
+-- @return #number Category ID or `nil` if the client template does not exist.
 function DATABASE:GetCategoryFromClientTemplate( ClientName )
   if self.Templates.ClientsByName[ClientName] then  
     return self.Templates.ClientsByName[ClientName].CategoryID
@@ -23908,7 +24386,7 @@ end
 --- Get country ID from client name.
 -- @param #DATABASE self
 -- @param #string ClientName Name of the Client.
--- @return #number Country ID.
+-- @return #number Country ID or `nil` if the client template does not exist.
 function DATABASE:GetCountryFromClientTemplate( ClientName )
   if self.Templates.ClientsByName[ClientName] then  
     return self.Templates.ClientsByName[ClientName].CountryID
@@ -23922,17 +24400,25 @@ end
 --- Get coalition ID from airbase name.
 -- @param #DATABASE self
 -- @param #string AirbaseName Name of the airbase.
--- @return #number Coalition ID.
+-- @return #number Coalition ID or `nil` if the airbase is not in the DATABASE.
 function DATABASE:GetCoalitionFromAirbase( AirbaseName )
-  return self.AIRBASES[AirbaseName]:GetCoalition()
+  local airbase = self.AIRBASES[AirbaseName]
+  if airbase then
+    return airbase:GetCoalition()
+  end
+  return nil
 end
 
 --- Get category from airbase name.
 -- @param #DATABASE self
 -- @param #string AirbaseName Name of the airbase.
--- @return #number Category.
+-- @return #number Category or `nil` if the airbase is not in the DATABASE.
 function DATABASE:GetCategoryFromAirbase( AirbaseName )
-  return self.AIRBASES[AirbaseName]:GetAirbaseCategory()
+  local airbase = self.AIRBASES[AirbaseName]
+  if airbase then
+    return airbase:GetAirbaseCategory()
+  end
+  return nil
 end
 
 
@@ -23960,8 +24446,9 @@ function DATABASE:_RegisterPlayers()
   return self
 end
 
---- Private method that registers a single dynamic slot Group and Units within in the mission.
+--- Private method that registers the GROUP and UNITs of a single group, e.g. of a dynamic slot, if the group exists in DCS.
 -- @param #DATABASE self
+-- @param #string Groupname Name of the group.
 -- @return #DATABASE self
 function DATABASE:_RegisterDynamicGroup(Groupname)
   local DCSGroup = Group.getByName(Groupname)
@@ -23991,7 +24478,7 @@ function DATABASE:_RegisterDynamicGroup(Groupname)
   return self
 end
 
---- Private method that registers all Groups and Units within in the mission.
+--- Private method that registers all groups and units in the mission.
 -- @param #DATABASE self
 -- @return #DATABASE self
 function DATABASE:_RegisterGroupsAndUnits()
@@ -24032,7 +24519,7 @@ function DATABASE:_RegisterGroupsAndUnits()
   return self
 end
 
---- Private method that registers all Units of skill Client or Player within in the mission.
+--- Private method that registers all units of skill Client or Player in the mission.
 -- @param #DATABASE self
 -- @return #DATABASE self
 function DATABASE:_RegisterClients()
@@ -24046,8 +24533,9 @@ function DATABASE:_RegisterClients()
   return self
 end
 
---- Private method that registeres all static objects.
+--- Private method that registers all static objects.
 -- @param #DATABASE self
+-- @return #DATABASE self
 function DATABASE:_RegisterStatics()
 
   local CoalitionsData={GroupsRed=coalition.getStaticObjects(coalition.side.RED), GroupsBlue=coalition.getStaticObjects(coalition.side.BLUE), GroupsNeutral=coalition.getStaticObjects(coalition.side.NEUTRAL)}
@@ -24147,7 +24635,7 @@ end
 
 --- Events
 
---- Handles the OnBirth event for the alive units set.
+--- Handles the Birth event. Adds the new unit, group, static or dynamic cargo and registers players.
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA Event
 function DATABASE:_EventOnBirth( Event )
@@ -24157,8 +24645,15 @@ function DATABASE:_EventOnBirth( Event )
 
     if Event.IniObjectCategory == Object.Category.STATIC then
 
-      -- Add static object to DB.
-      self:AddStatic( Event.IniDCSUnitName )
+      local Static = self.STATICS[Event.IniDCSUnitName] --Wrapper.Static#STATIC
+      if Static then
+        -- A static spawned again with the same name keeps its STATIC object. Update the values cached from the old static.
+        Static.Life0 = Event.IniDCSUnit:getLife() or 1
+        Static._vec3 = Static:GetVec3()
+      else
+        -- Add static object to DB.
+        self:AddStatic( Event.IniDCSUnitName )
+      end
     
     elseif Event.IniObjectCategory == Object.Category.CARGO and string.match(Event.IniUnitName,".+|%d%d:%d%d|PKG%d+") then
 
@@ -24174,9 +24669,11 @@ function DATABASE:_EventOnBirth( Event )
 
       if Event.IniObjectCategory == Object.Category.UNIT then
 
-        -- Add unit and group to DB.
+        -- Add unit and group to DB. The group name is empty if the group of the unit could not be determined.
         self:AddUnit( Event.IniDCSUnitName )
-        self:AddGroup( Event.IniDCSGroupName )
+        if Event.IniDCSGroupName and Event.IniDCSGroupName ~= "" then
+          self:AddGroup( Event.IniDCSGroupName )
+        end
 
         -- A unit can also be an airbase (e.g. ships).
         local DCSAirbase = Airbase.getByName(Event.IniDCSUnitName)
@@ -24243,7 +24740,8 @@ function DATABASE:_EventOnBirth( Event )
 end
 
 
---- Handles the OnDead or OnCrash event for alive units set.
+--- Handles the Dead, Crash, RemoveUnit and UnitLost events.
+-- Removes the unit or static, the client players and a helipad or ship airbase, unless a new object with the same name exists, and accounts destroys.
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA Event
 function DATABASE:_EventOnDeadOrCrash( Event )
@@ -24251,13 +24749,24 @@ function DATABASE:_EventOnDeadOrCrash( Event )
 
     local name=Event.IniDCSUnitName
 
+    -- A unit or static spawned again with the same name before this event arrived keeps its DATABASE entries, client players and airbase.
+    local replaced = false
+    if Event.IniObjectCategory == Object.Category.UNIT then
+      replaced = self:_IsReplaced( name, Event.IniDCSUnit.id_, Unit )
+    elseif Event.IniObjectCategory == Object.Category.STATIC then
+      replaced = self:_IsReplaced( name, Event.IniDCSUnit.id_, StaticObject )
+    end
+    if replaced then
+      self:T( "Event of a replaced object " .. tostring( name ) )
+    end
+
     if Event.IniObjectCategory == 3 then
 
       ---
       -- STATICS 
       ---
 
-      if self.STATICS[Event.IniDCSUnitName] then
+      if self.STATICS[Event.IniDCSUnitName] and not replaced then
         self:DeleteStatic( Event.IniDCSUnitName )
       end
 
@@ -24285,16 +24794,15 @@ function DATABASE:_EventOnDeadOrCrash( Event )
         -- UNITS
         ---
 
-        -- Delete unit.
+        -- Delete unit after a short delay. Keep it if a new DCS unit with the same name exists then, e.g. after SPAWN:ReSpawn().
         if self.UNITS[Event.IniDCSUnitName] then
-          self:ScheduleOnce(1,self.DeleteUnit,self,Event.IniDCSUnitName)
-          --self:DeleteUnit(Event.IniDCSUnitName)
+          self:ScheduleOnce(1, self._DeleteUnitIfGone, self, Event.IniDCSUnitName, Event.IniDCSUnit.id_)
         end
 
         -- Remove client players.
         local client=self.CLIENTS[name] --Wrapper.Client#CLIENT
 
-        if client then
+        if client and not replaced then
           client:RemovePlayers()
         end
 
@@ -24303,7 +24811,7 @@ function DATABASE:_EventOnDeadOrCrash( Event )
 
     -- Add airbase if it was spawned later in the mission.
     local airbase=self.AIRBASES[Event.IniDCSUnitName] --Wrapper.Airbase#AIRBASE
-    if airbase and (airbase:IsHelipad() or airbase:IsShip()) then
+    if airbase and not replaced and (airbase:IsHelipad() or airbase:IsShip()) then
       self:DeleteAirbase(Event.IniDCSUnitName)
     end
 
@@ -24415,9 +24923,12 @@ end
 
 --- Iterators
 
---- Iterate the DATABASE and call an iterator function for the given set, providing the Object for each element within the set and optional parameters.
+--- Iterate a table of the DATABASE and call an iterator function for each value, providing the value and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called when there is an alive player in the database.
+-- @param #function IteratorFunction The function that will be called for each value of the table.
+-- @param #function FinalizeFunction (Optional) The function that will be called with the optional parameters after the iteration.
+-- @param #table arg Optional parameters passed to both functions.
+-- @param #table Set The table to iterate.
 -- @return #DATABASE self
 function DATABASE:ForEach( IteratorFunction, FinalizeFunction, arg, Set )
   self:F2( arg )
@@ -24463,9 +24974,11 @@ function DATABASE:ForEach( IteratorFunction, FinalizeFunction, arg, Set )
 end
 
 
---- Iterate the DATABASE and call an iterator function for each **alive** STATIC, providing the STATIC and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each STATIC, providing the STATIC and optional parameters.
 -- @param #DATABASE self
 -- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept a STATIC parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachStatic( IteratorFunction, FinalizeFunction, ... )  --R2.1
   self:F2( arg )
@@ -24476,9 +24989,11 @@ function DATABASE:ForEachStatic( IteratorFunction, FinalizeFunction, ... )  --R2
 end
 
 
---- Iterate the DATABASE and call an iterator function for each **alive** UNIT, providing the UNIT and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each UNIT, providing the UNIT and optional parameters.
 -- @param #DATABASE self
 -- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept a UNIT parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachUnit( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24489,9 +25004,12 @@ function DATABASE:ForEachUnit( IteratorFunction, FinalizeFunction, ... )
 end
 
 
---- Iterate the DATABASE and call an iterator function for each **alive** GROUP, providing the GROUP and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each GROUP, providing the GROUP and optional parameters.
+-- GROUP objects stay in the DATABASE after the group is dead. Check if the group is alive in the iterator function if needed.
 -- @param #DATABASE self
 -- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept a GROUP parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachGroup( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24502,9 +25020,11 @@ function DATABASE:ForEachGroup( IteratorFunction, FinalizeFunction, ... )
 end
 
 
---- Iterate the DATABASE and call an iterator function for each **ALIVE** player, providing the player name and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each player currently in a unit, providing the unit name of the player and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept the player name.
+-- @param #function IteratorFunction The function that will be called for each player. The function needs to accept the unit name.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachPlayer( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24515,9 +25035,11 @@ function DATABASE:ForEachPlayer( IteratorFunction, FinalizeFunction, ... )
 end
 
 
---- Iterate the DATABASE and call an iterator function for each player who has joined the mission, providing the Unit of the player and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each player who has joined the mission, providing the player name and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept a UNIT parameter.
+-- @param #function IteratorFunction The function that will be called for each player. The function needs to accept the player name.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachPlayerJoined( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24527,9 +25049,11 @@ function DATABASE:ForEachPlayerJoined( IteratorFunction, FinalizeFunction, ... )
   return self
 end
 
---- Iterate the DATABASE and call an iterator function for each **ALIVE** player UNIT, providing the player UNIT and optional parameters.
+--- Iterate the DATABASE and call an iterator function for each UNIT of a player currently in a unit, providing the UNIT and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called for each object in the database. The function needs to accept the player name.
+-- @param #function IteratorFunction The function that will be called for each player UNIT. The function needs to accept a UNIT parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachPlayerUnit( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24542,7 +25066,9 @@ end
 
 --- Iterate the DATABASE and call an iterator function for each CLIENT, providing the CLIENT to the function and optional parameters.
 -- @param #DATABASE self
--- @param #function IteratorFunction The function that will be called object in the database. The function needs to accept a CLIENT parameter.
+-- @param #function IteratorFunction The function that will be called for each CLIENT. The function needs to accept a CLIENT parameter.
+-- @param #function FinalizeFunction (Optional) The function that will be called after the iteration.
+-- @param ... Optional parameters passed to both functions.
 -- @return #DATABASE self
 function DATABASE:ForEachClient( IteratorFunction, FinalizeFunction, ... )
   self:F2( arg )
@@ -24551,30 +25077,6 @@ function DATABASE:ForEachClient( IteratorFunction, FinalizeFunction, ... )
 
   return self
 end
-
---- Handles the OnEventNewCargo event.
--- @param #DATABASE self
--- @param Core.Event#EVENTDATA EventData
-function DATABASE:OnEventNewCargo( EventData )
-  self:F2( { EventData } )
-
-  if EventData.Cargo then
-    self:AddCargo( EventData.Cargo )
-  end
-end
-
-
---- Handles the OnEventDeleteCargo.
--- @param #DATABASE self
--- @param Core.Event#EVENTDATA EventData
-function DATABASE:OnEventDeleteCargo( EventData )
-  self:F2( { EventData } )
-
-  if EventData.Cargo then
-    self:DeleteCargo( EventData.Cargo.Name )
-  end
-end
-
 
 --- Handles the OnEventNewZone event.
 -- @param #DATABASE self
@@ -24645,21 +25147,20 @@ end
 
 
 
---- Gets the player settings
+--- Gets the settings of a player.
 -- @param #DATABASE self
--- @param #string PlayerName
--- @return Core.Settings#SETTINGS
+-- @param #string PlayerName Name of the player.
+-- @return Core.Settings#SETTINGS Settings of the player or `nil`.
 function DATABASE:GetPlayerSettings( PlayerName )
   self:F2( { PlayerName } )
   return self.PLAYERSETTINGS[PlayerName]
 end
 
 
---- Sets the player settings
+--- Sets the settings of a player.
 -- @param #DATABASE self
--- @param #string PlayerName
--- @param Core.Settings#SETTINGS Settings
--- @return Core.Settings#SETTINGS
+-- @param #string PlayerName Name of the player.
+-- @param Core.Settings#SETTINGS Settings Settings of the player.
 function DATABASE:SetPlayerSettings( PlayerName, Settings )
   self:F2( { PlayerName, Settings } )
   self.PLAYERSETTINGS[PlayerName] = Settings
@@ -24676,7 +25177,7 @@ end
 --- Get an OPS group (FLIGHTGROUP, ARMYGROUP, NAVYGROUP) from the data base.
 -- @param #DATABASE self
 -- @param #string groupname Group name of the group. Can also be passed as GROUP object.
--- @return Ops.OpsGroup#OPSGROUP OPS group object.
+-- @return Ops.OpsGroup#OPSGROUP OPS group object or `nil`.
 function DATABASE:GetOpsGroup(groupname)
 
   -- Get group and group name.
@@ -24692,7 +25193,7 @@ end
 --- Find an OPSGROUP (FLIGHTGROUP, ARMYGROUP, NAVYGROUP) in the data base.
 -- @param #DATABASE self
 -- @param #string groupname Group name of the group. Can also be passed as GROUP object.
--- @return Ops.OpsGroup#OPSGROUP OPS group object.
+-- @return Ops.OpsGroup#OPSGROUP OPS group object or `nil`.
 function DATABASE:FindOpsGroup(groupname)
 
   -- Get group and group name.
@@ -24708,7 +25209,7 @@ end
 --- Find an OPSGROUP (FLIGHTGROUP, ARMYGROUP, NAVYGROUP) in the data base for a given unit.
 -- @param #DATABASE self
 -- @param #string unitname Unit name. Can also be passed as UNIT object.
--- @return Ops.OpsGroup#OPSGROUP OPS group object.
+-- @return Ops.OpsGroup#OPSGROUP OPS group object or `nil`.
 function DATABASE:FindOpsGroupFromUnit(unitname)
 
   local unit=nil --Wrapper.Unit#UNIT
@@ -24737,7 +25238,7 @@ end
 
 --- Add a flight control to the data base.
 -- @param #DATABASE self
--- @param OPS.FlightControl#FLIGHTCONTROL flightcontrol
+-- @param Ops.FlightControl#FLIGHTCONTROL flightcontrol The FLIGHTCONTROL object.
 function DATABASE:AddFlightControl(flightcontrol)
   self:F2( { flightcontrol } )
   self.FLIGHTCONTROLS[flightcontrol.airbasename]=flightcontrol
@@ -24746,12 +25247,14 @@ end
 --- Get a flight control object from the data base.
 -- @param #DATABASE self
 -- @param #string airbasename Name of the associated airbase.
--- @return OPS.FlightControl#FLIGHTCONTROL The FLIGHTCONTROL object.s
+-- @return Ops.FlightControl#FLIGHTCONTROL The FLIGHTCONTROL object or `nil`.
 function DATABASE:GetFlightControl(airbasename)
   return self.FLIGHTCONTROLS[airbasename]
 end
 
+--- Private method that registers the nav points, countries, group templates and static templates of the mission.
 -- @param #DATABASE self
+-- @return #DATABASE self
 function DATABASE:_RegisterTemplates()
   self:F2()
 
@@ -24851,7 +25354,7 @@ function DATABASE:_RegisterTemplates()
   return self
 end
 
-  --- Account the Hits of the Players.
+  --- Accounts the hits of players. The players that hit a unit or static are stored in HITS.
   -- @param #DATABASE self
   -- @param Core.Event#EVENTDATA Event
   function DATABASE:AccountHits( Event )
@@ -24894,45 +25397,13 @@ end
   end
 
   --- Account the destroys.
+  -- A unit or static counts as destroyed by players if a player hit it before.
   -- @param #DATABASE self
   -- @param Core.Event#EVENTDATA Event
   function DATABASE:AccountDestroys( Event )
     self:F( { Event } )
 
-    local TargetUnit = nil
-    local TargetGroup = nil
-    local TargetUnitName = ""
-    local TargetGroupName = ""
-    local TargetPlayerName = ""
-    local TargetCoalition = nil
-    local TargetCategory = nil
-    local TargetType = nil
-    local TargetUnitCoalition = nil
-    local TargetUnitCategory = nil
-    local TargetUnitType = nil
-
-    if Event.IniDCSUnit then
-
-      TargetUnit = Event.IniUnit
-      TargetUnitName = Event.IniDCSUnitName
-      TargetGroup = Event.IniDCSGroup
-      TargetGroupName = Event.IniDCSGroupName
-      TargetPlayerName = Event.IniPlayerName
-
-      TargetCoalition = Event.IniCoalition
-      TargetCategory = Event.IniCategory
-      TargetType = Event.IniTypeName
-
-      TargetUnitType = TargetType
-
-      self:T( { TargetUnitName, TargetGroupName, TargetPlayerName, TargetCoalition, TargetCategory, TargetType } )
-    end
-
-    local Destroyed = false
-
-    -- What is the player destroying?
-    if self.HITS[Event.IniUnitName] then -- Was there a hit for this unit for this player before registered???
-      self.DESTROYS[Event.IniUnitName] = self.DESTROYS[Event.IniUnitName] or {}
+    if self.HITS[Event.IniUnitName] then
       self.DESTROYS[Event.IniUnitName] = true
     end
   end
@@ -33954,18 +34425,30 @@ do -- COORDINATE
   -- @field #number z Component of the 3D vector.
   -- @field #number Heading Heading in degrees. Needs to be set first.
   -- @field #number Velocity Velocity in meters per second. Needs to be set first.
+  -- @field #boolean SmokeOffset If true, smoke is placed with an offset. See @{#COORDINATE.SwitchSmokeOffsetOn}().
+  -- @field #number SmokeOffsetDirection Direction of the smoke offset in degrees.
+  -- @field #number SmokeOffsetDistance Distance of the smoke offset in meters.
+  -- @field #string firename Name of the last smoke or fire started at this coordinate.
   -- @extends Core.Base#BASE
 
 
   --- Defines a 3D point in the simulator and with its methods, you can use or manipulate the point in 3D space.
   --
+  -- A COORDINATE uses the DCS coordinate system in meters: `x` points north, `z` points east, and `y` is the altitude above sea level.
+  -- Note that a @{DCS#Vec2} uses `x` (north) and `y` (east), so the `y` of a Vec2 corresponds to the `z` of a COORDINATE.
+  --
   -- # 1) Create a COORDINATE object.
   --
-  -- A new COORDINATE object can be created with 3 various methods:
+  -- A new COORDINATE object can be created with these methods:
   --
-  --  * @{#COORDINATE.New}(): from a 3D point.
-  --  * @{#COORDINATE.NewFromVec2}(): from a @{DCS#Vec2} and possible altitude.
+  --  * @{#COORDINATE.New}(): from x, y and z components.
+  --  * @{#COORDINATE.NewFromVec2}(): from a @{DCS#Vec2} at land height, optionally with an extra height.
   --  * @{#COORDINATE.NewFromVec3}(): from a @{DCS#Vec3}.
+  --  * @{#COORDINATE.NewFromCoordinate}(): copy of another COORDINATE.
+  --  * @{#COORDINATE.NewFromWaypoint}(): from a DCS waypoint.
+  --  * @{#COORDINATE.NewFromLLDD}(): from latitude and longitude in decimal degrees.
+  --  * @{#COORDINATE.NewFromMGRS}() and @{#COORDINATE.NewFromMGRSString}(): from an MGRS grid coordinate.
+  --  * @{#COORDINATE.GetBullseyeCoordinate}(): the bullseye of a coalition.
   --
   --
   -- # 2) Smoke, flare, explode, illuminate at the coordinate.
@@ -33980,10 +34463,18 @@ do -- COORDINATE
   --   * @{#COORDINATE.SmokeOrange}(): To smoke the point in orange.
   --   * @{#COORDINATE.SmokeWhite}(): To smoke the point in white.
   --   * @{#COORDINATE.SmokeGreen}(): To smoke the point in green.
+  --   * @{#COORDINATE.StopSmoke}(): To stop the smoke before DCS stops it after 5 minutes.
   --   * @{#COORDINATE.SetSmokeOffsetDirection}(): To set an offset point direction for smoke.
   --   * @{#COORDINATE.SetSmokeOffsetDistance}(): To set an offset point distance for smoke.
   --   * @{#COORDINATE.SwitchSmokeOffsetOn}(): To set an offset point for smoke to on.
   --   * @{#COORDINATE.SwitchSmokeOffsetOff}(): To set an offset point for smoke to off.
+  --
+  -- Big smoke and fire effects:
+  --
+  --   * @{#COORDINATE.BigSmokeAndFire}(): Big smoke and fire with a given preset.
+  --   * @{#COORDINATE.BigSmokeAndFireSmall}(), @{#COORDINATE.BigSmokeAndFireMedium}(), @{#COORDINATE.BigSmokeAndFireLarge}(), @{#COORDINATE.BigSmokeAndFireHuge}(): Smoke and fire.
+  --   * @{#COORDINATE.BigSmokeSmall}(), @{#COORDINATE.BigSmokeMedium}(), @{#COORDINATE.BigSmokeLarge}(), @{#COORDINATE.BigSmokeHuge}(): Smoke only.
+  --   * @{#COORDINATE.StopBigSmokeAndFire}(): To stop the effect.
   --
   -- ## 2.2) Flare
   --
@@ -34025,39 +34516,56 @@ do -- COORDINATE
   --
   -- ## 4.2) Get the angle.
   --
+  -- Angles are measured from north clockwise, i.e. 90° is east.
+  --
   --   * @{#COORDINATE.GetAngleDegrees}(): Obtain the angle in degrees from the current 3D point with the provided 3D direction vector.
   --   * @{#COORDINATE.GetAngleRadians}(): Obtain the angle in radians from the current 3D point with the provided 3D direction vector.
   --   * @{#COORDINATE.GetDirectionVec3}(): Obtain the 3D direction vector from the current 3D point to the provided 3D point.
+  --   * @{#COORDINATE.HeadingTo}(): Obtain the heading in degrees from the current 3D point to another one.
   --
   -- ## 4.3) Coordinate translation.
   --
   --   * @{#COORDINATE.Translate}(): Translate the current 3D point towards an other 3D point using the given Distance and Angle.
+  --   * @{#COORDINATE.Rotate2D}(): Rotate the current 3D point around the origin of the map in the horizontal plane.
+  --   * @{#COORDINATE.GetIntermediateCoordinate}(): Get a point between the current 3D point and another one.
   --
   -- ## 4.4) Get the North correction of the current location.
   --
   --   * @{#COORDINATE.GetNorthCorrectionRadians}(): Obtains the north correction at the current 3D point.
+  --   * @{#COORDINATE.GetMagneticDeclination}(): Obtains the magnetic declination at the current 3D point.
   --
   -- ## 4.5) Point Randomization
   --
   -- Various methods exist to calculate random locations around a given 3D point.
   --
   --   * @{#COORDINATE.GetRandomVec2InRadius}(): Provides a random 2D vector around the current 3D point, in the given inner to outer band.
-  --   * @{#COORDINATE.GetRandomVec3InRadius}(): Provides a random 3D vector around the current 3D point, in the given inner to outer band.
+  --   * @{#COORDINATE.GetRandomVec3InRadius}(): Provides a random 3D vector around the current 3D point, in the given inner to outer band, at the same altitude.
+  --   * @{#COORDINATE.GetRandomCoordinateInRadius}(): Provides a random COORDINATE at land height around the current 3D point, in the given inner to outer band.
   --
   -- ## 4.6) LOS between coordinates.
   --
   -- Calculate if the coordinate has Line of Sight (LOS) with the other given coordinate.
-  -- Mountains, trees and other objects can be positioned between the two 3D points, preventing visibilty in a straight continuous line.
+  -- Mountains, trees and other objects can be positioned between the two 3D points, preventing visibility in a straight continuous line.
   -- The method @{#COORDINATE.IsLOS}() returns if the two coordinates have LOS.
   --
   -- ## 4.7) Check the coordinate position.
   --
   -- Various methods are available that allow to check if a coordinate is:
   --
-  --   * @{#COORDINATE.IsInRadius}(): in a give radius.
+  --   * @{#COORDINATE.IsInRadius}(): in a given radius.
   --   * @{#COORDINATE.IsInSphere}(): is in a given sphere.
   --   * @{#COORDINATE.IsAtCoordinate2D}(): is in a given coordinate within a specific precision.
+  --   * @{#COORDINATE.IsInSteepArea}() and @{#COORDINATE.IsInFlatArea}(): in a steep or flat area.
   --
+  -- ## 4.8) Search objects around the coordinate.
+  --
+  --   * @{#COORDINATE.ScanObjects}(): Find units, statics and scenery in a sphere.
+  --   * @{#COORDINATE.ScanObjectsSquare}(): Find units, statics and scenery in a cube.
+  --   * @{#COORDINATE.ScanUnits}(), @{#COORDINATE.ScanStatics}(), @{#COORDINATE.ScanScenery}(): Find objects of one category.
+  --   * @{#COORDINATE.FindClosestUnit}(), @{#COORDINATE.FindClosestStatic}(), @{#COORDINATE.FindClosestScenery}(): Find the closest object.
+  --   * @{#COORDINATE.GetClosestAirbase}(): Find the closest airbase.
+  --   * @{#COORDINATE.GetClosestParkingSpot}(), @{#COORDINATE.GetClosestFreeParkingSpot}(), @{#COORDINATE.GetClosestOccupiedParkingSpot}(): Find the closest parking spot.
+  --   * @{#COORDINATE.GetSimpleZones}(): Find positions clear of map objects for spawning ground units.
   --
   --
   -- # 5) Measure the simulation environment at the coordinate.
@@ -34066,7 +34574,8 @@ do -- COORDINATE
   --
   -- Within the DCS simulator, a coordinate has specific environmental properties, like wind, temperature, humidity etc.
   --
-  --   * @{#COORDINATE.GetWind}(): Retrieve the wind at the specific coordinate within the DCS simulator.
+  --   * @{#COORDINATE.GetWind}(): Retrieve the wind direction and strength at the specific coordinate within the DCS simulator.
+  --   * @{#COORDINATE.GetWindVec3}(): Retrieve the wind vector at the specific coordinate within the DCS simulator.
   --   * @{#COORDINATE.GetTemperature}(): Retrieve the temperature at the specific height within the DCS simulator.
   --   * @{#COORDINATE.GetPressure}(): Retrieve the pressure at the specific height within the DCS simulator.
   --
@@ -34076,12 +34585,25 @@ do -- COORDINATE
   --
   --   * @{#COORDINATE.GetLandHeight}(): Retrieve the height of the surface (on the ground) within the DCS simulator.
   --   * @{#COORDINATE.GetSurfaceType}(): Retrieve the surface type (on the ground) within the DCS simulator.
+  --   * @{#COORDINATE.GetLandProfileCoordinates}(): Retrieve the terrain profile between the coordinate and another one.
+  --
+  -- ## 5.3) Sun rise and sun set.
+  --
+  -- Times are local mission times. In polar night or polar day, the methods return "N/R" (no sun rise) or "N/S" (no sun set) instead of a time.
+  --
+  --   * @{#COORDINATE.GetSunrise}() and @{#COORDINATE.GetSunset}(): Sun rise and set of the current mission day.
+  --   * @{#COORDINATE.GetSunriseAtDate}(), @{#COORDINATE.GetSunsetAtDate}() and @{#COORDINATE.GetSunriseAtDayOfYear}(): Sun rise and set of another day.
+  --   * @{#COORDINATE.GetMinutesToSunrise}() and @{#COORDINATE.GetMinutesToSunset}(): Minutes to the next sun rise or set.
+  --   * @{#COORDINATE.IsDay}() and @{#COORDINATE.IsNight}(): Check if the sun is above the horizon.
   --
   -- # 6) Create waypoints for routes.
   --
   -- A COORDINATE can prepare waypoints for Ground and Air groups to be embedded into a Route.
   --
   --   * @{#COORDINATE.WaypointAir}(): Build an air route point.
+  --   * @{#COORDINATE.WaypointAirTurningPoint}(), @{#COORDINATE.WaypointAirFlyOverPoint}(): Build an air route point to fly by or over.
+  --   * @{#COORDINATE.WaypointAirTakeOffParking}(), @{#COORDINATE.WaypointAirTakeOffParkingHot}(), @{#COORDINATE.WaypointAirTakeOffRunway}(): Build an air take off point.
+  --   * @{#COORDINATE.WaypointAirLanding}(), @{#COORDINATE.WaypointAirLandingReFu}(): Build an air landing point.
   --   * @{#COORDINATE.WaypointGround}(): Build a ground route point.
   --   * @{#COORDINATE.WaypointNaval}(): Build a naval route point.
   --
@@ -34092,31 +34614,41 @@ do -- COORDINATE
   -- Important for ground vehicle transportation and movement, the method @{#COORDINATE.GetClosestPointToRoad}() will calculate
   -- the closest point on the nearest road.
   --
-  -- In order to use the most optimal road system to transport vehicles, the method @{#COORDINATE.GetPathOnRoad}() will calculate
+  -- In order to use the most optimal road system to transport vehicles, the methods @{#COORDINATE.GetPathOnRoad}() and @{#COORDINATE.GetPathlineOnRoad}() will calculate
   -- the most optimal path following the road between two coordinates.
   --
   -- ## 8) Metric or imperial system
   --
-  --   * @{#COORDINATE.IsMetric}(): Returns if the 3D point is Metric or Nautical Miles.
-  --   * @{#COORDINATE.SetMetric}(): Sets the 3D point to Metric or Nautical Miles.
+  -- Texts use the measurement system and locale of @{Core.Settings#SETTINGS}. Pass a SETTINGS object to the text methods
+  -- or a controllable to use the settings of its player. Otherwise, the default settings `_SETTINGS` are used.
+  -- Only the locales "en" and "ru" have their own texts. All other locales use English.
   --
   --
   -- ## 9) Coordinate text generation
   --
   --   * @{#COORDINATE.ToStringBR}(): Generates a Bearing & Range text in the format of DDD for DI where DDD is degrees and DI is distance.
   --   * @{#COORDINATE.ToStringBRA}(): Generates a Bearing, Range & Altitude text.
-  --   * @{#COORDINATE.ToStringBRAANATO}(): Generates a Generates a Bearing, Range, Aspect & Altitude text in NATOPS.
+  --   * @{#COORDINATE.ToStringBRAANATO}(): Generates a Bearing, Range, Altitude & Aspect text in NATO brevity format.
+  --   * @{#COORDINATE.ToStringBULLS}(): Generates a Bearing & Range text from the bullseye of a coalition.
+  --   * @{#COORDINATE.ToStringAspect}(): Generates the aspect (Hot, Flanking, Cold) relative to a target.
   --   * @{#COORDINATE.ToStringLL}(): Generates a Latitude & Longitude text.
   --   * @{#COORDINATE.ToStringLLDMS}(): Generates a Lat, Lon, Degree, Minute, Second text.
   --   * @{#COORDINATE.ToStringLLDDM}(): Generates a Lat, Lon, Degree, decimal Minute text.
   --   * @{#COORDINATE.ToStringMGRS}(): Generates a MGRS grid coordinate text.
+  --   * @{#COORDINATE.ToStringFromRP}(): Generates a Bearing & Range text from a reference point.
+  --   * @{#COORDINATE.ToStringA2G}(), @{#COORDINATE.ToStringA2A}() and @{#COORDINATE.ToString}(): Generate a text in the coordinate system of the settings.
+  --     BR, BRAA and BULLS need a controllable with a position and coalition. Without one, e.g. if the unit is no longer alive, MGRS is used.
+  --   * @{#COORDINATE.ToStringPressure}(), @{#COORDINATE.ToStringWind}() and @{#COORDINATE.ToStringTemperature}(): Weather texts in the measurement system of the settings.
   --
   -- ## 10) Drawings on F10 map
+  --
+  -- Colors are RGB tables {r, g, b} with values in [0,1]. The transparency is given separately. The tables passed are not changed.
   --
   --   * @{#COORDINATE.CircleToAll}(): Draw a circle on the F10 map.
   --   * @{#COORDINATE.LineToAll}(): Draw a line on the F10 map.
   --   * @{#COORDINATE.RectToAll}(): Draw a rectangle on the F10 map.
   --   * @{#COORDINATE.QuadToAll}(): Draw a shape with four points on the F10 map.
+  --   * @{#COORDINATE.MarkupToAllFreeForm}(): Draw a polygon with any number of points on the F10 map.
   --   * @{#COORDINATE.TextToAll}(): Write some text on the F10 map.
   --   * @{#COORDINATE.ArrowToAll}(): Draw an arrow on the F10 map.
   --
@@ -34159,10 +34691,10 @@ do -- COORDINATE
 
   --- Waypoint types.
   -- @type COORDINATE.WaypointType
-  -- @field #string TakeOffParking Take of parking.
-  -- @field #string TakeOffParkingHot Take of parking hot.
+  -- @field #string TakeOffParking Take off from parking.
+  -- @field #string TakeOffParkingHot Take off from parking hot.
   -- @field #string TakeOff Take off parking hot.
-  -- @field #string TakeOffGroundHot Take of from ground hot.
+  -- @field #string TakeOffGroundHot Take off from ground hot.
   -- @field #string TurningPoint Turning point.
   -- @field #string Land Landing point.
   -- @field #string LandingReFuAr Landing and refuel and rearm.
@@ -34197,7 +34729,7 @@ do -- COORDINATE
 
   --- COORDINATE constructor.
   -- @param #COORDINATE self
-  -- @param #COORDINATE Coordinate.
+  -- @param #COORDINATE Coordinate The coordinate to copy. Can also be a DCS#Vec3.
   -- @return #COORDINATE self
   function COORDINATE:NewFromCoordinate( Coordinate )
 
@@ -34318,7 +34850,7 @@ do -- COORDINATE
 
   --- Returns the magnetic declination at the given coordinate.
   -- NOTE that this needs `require` to be available so you need to desanitize the `MissionScripting.lua` file in your DCS/Scrips folder.
-  -- If `require` is not available, a constant value for the whole map.
+  -- If `require` is not available, a constant value for the whole map is returned.
   -- @param #COORDINATE self
   -- @param #number Month (Optional) The month at which the declination is calculated. Default is the mission month.
   -- @param #number Year (Optional) The year at which the declination is calculated. Default is the mission year.
@@ -34380,10 +34912,12 @@ do -- COORDINATE
 
   --- Returns if the 2 coordinates are at the same 2D position.
   -- @param #COORDINATE self
-  -- @param #COORDINATE Coordinate
-  -- @param #number Precision
+  -- @param #COORDINATE Coordinate The other coordinate.
+  -- @param #number Precision (Optional) Maximum difference in x and z in meters. Default 0.
   -- @return #boolean true if at the same position.
   function COORDINATE:IsAtCoordinate2D( Coordinate, Precision )
+
+    Precision = Precision or 0
 
     self:F( { Coordinate = Coordinate:GetVec2() } )
     self:F( { self = self:GetVec2() } )
@@ -34394,23 +34928,25 @@ do -- COORDINATE
     return x - Precision <= self.x and x + Precision >= self.x and z - Precision <= self.z and z + Precision >= self.z
   end
 
-  ---
-  --Box volume scanning function matching MOOSE COORDINATE:ScanObjects() structure
-  --For use as COORDINATE:ScanObjectsSquare(sideLength, scanunits, scanstatics, scanscenery)
-  --Creates a cubic search volume with the COORDINATE as the lower-left (southwest) corner.
-  --Perfect for grid-based map scanning: increment X and Z by sideLength for next grid cell.
+  --- Scan/find objects (units, statics, scenery) in a cube using the world.searchObjects() DCS API function.
+  -- The COORDINATE is the south-west corner of the cube in the horizontal plane. Vertically, the cube is centered on the altitude of the COORDINATE.
+  -- For grid-based map scanning, increment x and z by sideLength for the next grid cell.
   -- @param #COORDINATE self
-  -- @param #number radius (Optional) Scan radius in meters. Default 100 m.
+  -- @param #number sideLength (Optional) Side length of the cube in meters. Default 100 m.
   -- @param #boolean scanunits (Optional) If true scan for units. Default true.
   -- @param #boolean scanstatics (Optional) If true scan for static objects. Default true.
   -- @param #boolean scanscenery (Optional) If true scan for scenery objects. Default false.
   -- @return #boolean True if units were found.
   -- @return #boolean True if statics were found.
   -- @return #boolean True if scenery objects were found.
-  -- @return #table Table of MOOSE @{Wrapper.Unit#UNIT} objects found.
+  -- @return #table Table of DCS unit objects found. Unlike @{#COORDINATE.ScanObjects}(), these are not MOOSE UNIT objects.
   -- @return #table Table of DCS static objects found.
   -- @return #table Table of DCS scenery objects found.
   function COORDINATE:ScanObjectsSquare(sideLength, scanunits, scanstatics, scanscenery)
+
+    -- Default side length.
+    sideLength=sideLength or 100
+
     self:F(string.format("Scanning cube volume (lower-left corner) with side length %.1f m.", sideLength))
   
     local CornerVec3 = self:GetVec3()
@@ -34522,7 +35058,11 @@ do -- COORDINATE
   -- @return #table Table of DCS static objects found.
   -- @return #table Table of DCS scenery objects found.
   function COORDINATE:ScanObjects(radius, scanunits, scanstatics, scanscenery)
-    self:F(string.format("Scanning in radius %.1f m.", radius or 100))
+
+    -- Defaults
+    radius=radius or 100
+
+    self:F(string.format("Scanning in radius %.1f m.", radius))
 
     local SphereSearch = {
       id = world.VolumeType.SPHERE,
@@ -34532,8 +35072,6 @@ do -- COORDINATE
         }
       }
 
-    -- Defaults
-    radius=radius or 100
     if scanunits==nil then
       scanunits=true
     end
@@ -34632,7 +35170,7 @@ do -- COORDINATE
   --- Scan/find STATICS within a certain radius around the coordinate using the world.searchObjects() DCS API function.
   -- @param #COORDINATE self
   -- @param #number radius (Optional) Scan radius in meters. Default 100 m.
-  -- @return Core.Set#SET_UNIT Set of units.
+  -- @return Core.Set#SET_STATIC Set of statics.
   function COORDINATE:ScanStatics(radius)
 
     local _,_,_,_,statics=self:ScanObjects(radius, false, true, false)
@@ -34695,7 +35233,7 @@ do -- COORDINATE
   --- Scan/find SCENERY objects within a certain radius around the coordinate using the world.searchObjects() DCS API function.
   -- @param #COORDINATE self
   -- @param #number radius (Optional) Scan radius in meters. Default 100 m.
-  -- @return table Table of SCENERY objects.
+  -- @return #table Table of @{Wrapper.Scenery#SCENERY} objects.
   function COORDINATE:ScanScenery(radius)
 
     local _,_,_,_,_,scenerys=self:ScanObjects(radius, false, false, true)
@@ -34808,8 +35346,8 @@ do -- COORDINATE
 
   --- Return a random Vec2 within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param DCS#Distance OuterRadius
-  -- @param DCS#Distance InnerRadius
+  -- @param DCS#Distance OuterRadius Outer radius in meters.
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Ignored if larger than the outer radius. Default 0.
   -- @return DCS#Vec2 Vec2
   function COORDINATE:GetRandomVec2InRadius( OuterRadius, InnerRadius )
     self:F2( { OuterRadius, InnerRadius } )
@@ -34843,8 +35381,8 @@ do -- COORDINATE
   --- Return a random Coordinate within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
   -- @param #COORDINATE self
   -- @param DCS#Distance OuterRadius Outer radius in meters.
-  -- @param DCS#Distance InnerRadius Inner radius in meters.
-  -- @return #COORDINATE self
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Default 0.
+  -- @return #COORDINATE New coordinate at land height.
   function COORDINATE:GetRandomCoordinateInRadius( OuterRadius, InnerRadius )
     self:F2( { OuterRadius, InnerRadius } )
 
@@ -34854,15 +35392,15 @@ do -- COORDINATE
 
 
   --- Return a random Vec3 within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
+  -- The point is randomized in the horizontal plane and keeps the altitude of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param DCS#Distance OuterRadius
-  -- @param DCS#Distance InnerRadius
+  -- @param DCS#Distance OuterRadius Outer radius in meters.
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Default 0.
   -- @return DCS#Vec3 Vec3
   function COORDINATE:GetRandomVec3InRadius( OuterRadius, InnerRadius )
 
     local RandomVec2 = self:GetRandomVec2InRadius( OuterRadius, InnerRadius )
-    local y = self.y + math.random( InnerRadius, OuterRadius )
-    local RandomVec3 = { x = RandomVec2.x, y = y, z = RandomVec2.y }
+    local RandomVec3 = { x = RandomVec2.x, y = self.y, z = RandomVec2.y }
 
     return RandomVec3
   end
@@ -34877,7 +35415,7 @@ do -- COORDINATE
 
   --- Returns a table of DCS#Vec3 points representing the terrain profile between two points.
   -- @param #COORDINATE self
-  -- @param Destination DCS#Vec3 Ending point of the profile.
+  -- @param DCS#Vec3 Destination Ending point of the profile.
   -- @return #table DCS#Vec3 table of the profile
   function COORDINATE:GetLandProfileVec3(Destination)
     return land.profile(self:GetVec3(), Destination)
@@ -34885,8 +35423,8 @@ do -- COORDINATE
 
   --- Returns a table of #COORDINATE representing the terrain profile between two points.
   -- @param #COORDINATE self
-  -- @param Destination #COORDINATE Ending coordinate of the profile.
-  -- @return #table #COORDINATE table of the profile
+  -- @param #COORDINATE Destination Ending coordinate of the profile.
+  -- @return #table Table of #COORDINATE objects of the profile.
   function COORDINATE:GetLandProfileCoordinates(Destination)
     local points = self:GetLandProfileVec3(Destination:GetVec3())
     local coords = {}
@@ -34897,7 +35435,9 @@ do -- COORDINATE
   end
 
   --- Set the heading of the coordinate, if applicable.
+  -- Used by @{#COORDINATE.ToStringAspect}(), @{#COORDINATE.ToStringBRAANATO}() and the heading text.
   -- @param #COORDINATE self
+  -- @param #number Heading Heading in degrees.
   function COORDINATE:SetHeading( Heading )
     self.Heading = Heading
   end
@@ -34913,9 +35453,9 @@ do -- COORDINATE
 
   --- Set the velocity of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param #string Velocity Velocity in meters per second.
+  -- @param #number Velocity Velocity in meters per second. A numeric string is converted to a number.
   function COORDINATE:SetVelocity( Velocity )
-    self.Velocity = Velocity
+    self.Velocity = tonumber( Velocity ) or Velocity
   end
 
 
@@ -34935,9 +35475,10 @@ do -- COORDINATE
     return name
   end
 
-  --- Return velocity text of the COORDINATE.
+  --- Return the velocity and heading text of the COORDINATE.
   -- @param #COORDINATE self
-  -- @return #string
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
+  -- @return #string Velocity and heading text.
   function COORDINATE:GetMovingText( Settings )
 
     return self:GetVelocityText( Settings ) .. ", " .. self:GetHeadingText( Settings )
@@ -34969,9 +35510,10 @@ do -- COORDINATE
 
 
   --- Return an angle in radians from the COORDINATE using a **direction vector in Vec3 format**.
+  -- The angle is measured from north (x axis) clockwise towards east (z axis).
   -- @param #COORDINATE self
   -- @param DCS#Vec3 DirectionVec3 The direction vector in Vec3 format.
-  -- @return #number DirectionRadians The angle in radians.
+  -- @return #number DirectionRadians The angle in radians in the interval [0, 2*pi).
   function COORDINATE:GetAngleRadians( DirectionVec3 )
     local DirectionRadians = math.atan2( DirectionVec3.z, DirectionVec3.x )
     --DirectionRadians = DirectionRadians + self:GetNorthCorrectionRadians()
@@ -34982,9 +35524,10 @@ do -- COORDINATE
   end
 
   --- Return an angle in degrees from the COORDINATE using a **direction vector in Vec3 format**.
+  -- The angle is measured from north (x axis) clockwise towards east (z axis).
   -- @param #COORDINATE self
   -- @param DCS#Vec3 DirectionVec3 The direction vector in Vec3 format.
-  -- @return #number DirectionRadians The angle in degrees.
+  -- @return #number DirectionDegrees The angle in degrees in the interval [0, 360).
   -- @usage
   --         local directionAngle = currentCoordinate:GetAngleDegrees(currentCoordinate:GetDirectionVec3(sourceCoordinate:GetVec3()))
   function COORDINATE:GetAngleDegrees( DirectionVec3 )
@@ -34996,7 +35539,7 @@ do -- COORDINATE
   --- Return an intermediate COORDINATE between this an another coordinate.
   -- @param #COORDINATE self
   -- @param #COORDINATE ToCoordinate The other coordinate.
-  -- @param #number Fraction (Optional) The fraction (0,1) where the new coordinate is created. Default 0.5, i.e. in the middle.
+  -- @param #number Fraction (Optional) The fraction (0,1) where the new coordinate is created. Default 0.5, i.e. in the middle. A value greater than 1 is used as the distance from this coordinate in meters.
   -- @return #COORDINATE Coordinate between this and the other coordinate.
   function COORDINATE:GetIntermediateCoordinate( ToCoordinate, Fraction )
 
@@ -35018,7 +35561,7 @@ do -- COORDINATE
     -- Move the vector to start at the end of A.
     vec=UTILS.VecAdd(self, vec)
 
-    -- Create a new coordiante object.
+    -- Create a new coordinate object.
     local coord=COORDINATE:New(vec.x,vec.y,vec.z)
     
     return coord
@@ -35027,7 +35570,7 @@ do -- COORDINATE
   --- Return the 2D distance in meters between the target COORDINATE and the COORDINATE.
   -- @param #COORDINATE self
   -- @param #COORDINATE TargetCoordinate The target COORDINATE. Can also be a DCS#Vec3.
-  -- @return DCS#Distance Distance The distance in meters.
+  -- @return DCS#Distance Distance The distance in meters. 1000000 if no target is given.
   function COORDINATE:Get2DDistance(TargetCoordinate)
     if not TargetCoordinate then return 1000000 end
     --local a={x=TargetCoordinate.x-self.x, y=0, z=TargetCoordinate.z-self.z}
@@ -35042,11 +35585,10 @@ do -- COORDINATE
 
   --- Returns the temperature in Degrees Celsius.
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL.
-  -- @return Temperature in Degrees Celsius.
+  -- @param #number height (Optional) Height ASL in meters. Default is the altitude of the coordinate.
+  -- @return #number Temperature in Degrees Celsius.
   function COORDINATE:GetTemperature(height)
     self:F2(height)
-    local y=height or self.y
     local point={x=self.x, y=height or self.y, z=self.z}
     -- get temperature [K] and pressure [Pa] at point
     local T,P=atmosphere.getTemperatureAndPressure(point)
@@ -35057,16 +35599,17 @@ do -- COORDINATE
   --- Returns a text of the temperature according the measurement system @{Core.Settings}.
   -- The text will reflect the temperature like this:
   --
-  --   - For Russian and European aircraft using the metric system - Degrees Celcius (°C)
-  --   - For American aircraft we link to the imperial system - Degrees Fahrenheit (°F)
+  --   - For Russian and European aircraft using the metric system - Degrees Celsius (°C)
+  --   - For American aircraft using the imperial system - Degrees Fahrenheit (°F)
   --
-  -- A text containing a pressure will look like this:
+  -- The text will look like this, with two decimals:
   --
-  --   - `Temperature: %n.d °C`
-  --   - `Temperature: %n.d °F`
+  --   - ` 15.00 °C`
+  --   - ` 59.00 °F`
   --
-   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL.
+  -- @param #COORDINATE self
+  -- @param #number height (Optional) Height ASL in meters.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
   -- @return #string Temperature according the measurement system @{Core.Settings}.
   function COORDINATE:GetTemperatureText( height, Settings )
 
@@ -35090,8 +35633,8 @@ do -- COORDINATE
 
   --- Returns the pressure in hPa.
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL. E.g. set height=0 for QNH.
-  -- @return Pressure in hPa.
+  -- @param #number height (Optional) Height ASL in meters. E.g. set height=0 for QNH. Default is the altitude of the coordinate.
+  -- @return #number Pressure in hPa.
   function COORDINATE:GetPressure(height)
     local point={x=self.x, y=height or self.y, z=self.z}
     -- get temperature [K] and pressure [Pa] at point
@@ -35104,35 +35647,30 @@ do -- COORDINATE
   -- The text will contain always the pressure in hPa and:
   --
   --   - For Russian and European aircraft using the metric system - hPa and mmHg
-  --   - For American and European aircraft we link to the imperial system - hPa and inHg
+  --   - For American aircraft using the imperial system - hPa and inHg
   --
-  -- A text containing a pressure will look like this:
+  -- The text will look like this:
   --
-  --   - `QFE: x hPa (y mmHg)`
-  --   - `QFE: x hPa (y inHg)`
+  --   - ` 1013.2 hPa (760.0 mmHg)`
+  --   - ` 1013.2 hPa (29.92 inHg)`
   --
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL. E.g. set height=0 for QNH.
+  -- @param #number height (Optional) Height ASL in meters. E.g. set height=0 for QNH.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
   -- @return #string Pressure in hPa and mmHg or inHg depending on the measurement system @{Core.Settings}.
   function COORDINATE:GetPressureText( height, Settings )
 
     local Pressure_hPa = self:GetPressure( height )
-    local Pressure_mmHg = Pressure_hPa * 0.7500615613030
-    local Pressure_inHg = Pressure_hPa * 0.0295299830714
 
     local Settings = Settings or _SETTINGS
 
-    if Pressure_hPa then
-      if Settings:IsMetric() then
-        return string.format( " %4.1f hPa (%3.1f mmHg)", Pressure_hPa, Pressure_mmHg )
-      else
-        return string.format( " %4.1f hPa (%3.2f inHg)", Pressure_hPa, Pressure_inHg )
-      end
+    if Settings:IsMetric() then
+      local Pressure_mmHg = Pressure_hPa * 0.7500615613030
+      return string.format( " %4.1f hPa (%3.1f mmHg)", Pressure_hPa, Pressure_mmHg )
     else
-      return " no pressure"
+      local Pressure_inHg = Pressure_hPa * 0.0295299830714
+      return string.format( " %4.1f hPa (%3.2f inHg)", Pressure_hPa, Pressure_inHg )
     end
-
-    return nil
   end
 
   --- Returns the heading from this to another coordinate.
@@ -35201,10 +35739,10 @@ do -- COORDINATE
     return direction, strength
   end
 
-  --- Returns the wind direction (from) and strength.
+  --- Returns the 3D wind vector including turbulence. Note that the vector points into the direction the wind is blowing to.
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL. The minimum height will be always be the land height since the wind is zero below the ground.
-  -- @return Direction the wind is blowing from in degrees.
+  -- @param #number height (Optional) Height ASL in meters. The minimum height will always be the land height since the wind is zero below the ground.
+  -- @return DCS#Vec3 Wind 3D vector. Components in m/s.
   function COORDINATE:GetWindWithTurbulenceVec3(height)
 
     -- AGL height if
@@ -35230,9 +35768,6 @@ do -- COORDINATE
   -- @param #COORDINATE self
   -- @return #number The y coordinate.
   function COORDINATE:GetY()
-    if self:IsInstanceOf("POINT_VEC2") then
-      return self.z
-    end
     return self.y
   end
 
@@ -35257,11 +35792,7 @@ do -- COORDINATE
   -- @param #number y The y coordinate.
   -- @return #COORDINATE
   function COORDINATE:SetY( y )
-    if self:IsInstanceOf("POINT_VEC2") then
-      self.z = y
-    else
-      self.y = y
-    end
+    self.y = y
     return self
   end
 
@@ -35284,32 +35815,32 @@ do -- COORDINATE
   end
   
   
-  --- Return Return the Lat(itude) coordinate of the COORDINATE (ie: (parent)COORDINATE.x).
+  --- Return the x component of the COORDINATE in meters (north). Despite the name, this is not the latitude. Use @{#COORDINATE.GetLLDDM}() for geographic coordinates.
   -- @param #COORDINATE self
-  -- @return #number The x coordinate.
+  -- @return #number The x coordinate in meters.
   function COORDINATE:GetLat()
     return self.x
   end
 
-  --- Set the Lat(itude) coordinate of the COORDINATE (ie: COORDINATE.x).
+  --- Set the x component of the COORDINATE in meters (north). Despite the name, this is not the latitude.
   -- @param #COORDINATE self
-  -- @param #number x The x coordinate.
+  -- @param #number x The x coordinate in meters.
   -- @return #COORDINATE
   function COORDINATE:SetLat( x )
     self.x = x
     return self
   end
 
-  --- Return the Lon(gitude) coordinate of the COORDINATE (ie: (parent)COORDINATE.z).
+  --- Return the z component of the COORDINATE in meters (east). Despite the name, this is not the longitude. Use @{#COORDINATE.GetLLDDM}() for geographic coordinates.
   -- @param #COORDINATE self
-  -- @return #number The y coordinate.
+  -- @return #number The z coordinate in meters.
   function COORDINATE:GetLon()
     return self.z
   end
 
-  --- Set the Lon(gitude) coordinate of the COORDINATE (ie: COORDINATE.z).
+  --- Set the z component of the COORDINATE in meters (east). Despite the name, this is not the longitude.
   -- @param #COORDINATE self
-  -- @param #number y The y coordinate.
+  -- @param #number z The z coordinate in meters.
   -- @return #COORDINATE
   function COORDINATE:SetLon( z )
     self.z = z
@@ -35326,7 +35857,7 @@ do -- COORDINATE
 
   --- Set the altitude of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param #number Altitude The land altitude. If nothing (nil) is given, then the current land altitude is set.
+  -- @param #number Altitude (Optional) Altitude above sea level in meters. Default is the land height at the coordinate.
   -- @return #COORDINATE
   function COORDINATE:SetAlt( Altitude )
     self.y = Altitude or land.getHeight( { x = self.x, y = self.z } )
@@ -35345,8 +35876,9 @@ do -- COORDINATE
 
   --- Return a random COORDINATE within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param DCS#Distance OuterRadius
-  -- @param DCS#Distance InnerRadius
+  -- The altitude of the new coordinate is the land height.
+  -- @param DCS#Distance OuterRadius Outer radius in meters.
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Default 0.
   -- @return #COORDINATE
   function COORDINATE:GetRandomPointVec2InRadius( OuterRadius, InnerRadius )
     self:F2( { OuterRadius, InnerRadius } )
@@ -35359,11 +35891,7 @@ do -- COORDINATE
   -- @param #number y The y coordinate value to add to the current y coordinate.
   -- @return #COORDINATE
   function COORDINATE:AddY( y )
-    if self:IsInstanceOf("POINT_VEC2") then
-      return self:AddZ(y)
-    else
-      self.y = self.y + y
-    end
+    self.y = self.y + y
     return self
   end
 
@@ -35381,15 +35909,16 @@ do -- COORDINATE
   -- The text will reflect the wind like this:
   --
   --   - For Russian and European aircraft using the metric system - Wind direction in degrees (°) and wind speed in meters per second (mps).
-  --   - For American aircraft we link to the imperial system - Wind direction in degrees (°) and wind speed in knots per second (kps).
+  --   - For American aircraft using the imperial system - Wind direction in degrees (°) and wind speed in knots (kts).
   --
-  -- A text containing a pressure will look like this:
+  -- A text containing the wind will look like this:
   --
-  --   - `Wind: %n ° at n.d mps`
-  --   - `Wind: %n ° at n.d kps`
+  --   - ` n ° at n.dd mps`
+  --   - ` n ° at n.dd kts`
   --
   -- @param #COORDINATE self
-  -- @param height (Optional) parameter specifying the height ASL. The minimum height will be always be the land height since the wind is zero below the ground.
+  -- @param #number height (Optional) Height ASL in meters. The minimum height will be always be the land height since the wind is zero below the ground.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
   -- @return #string Wind direction and strength according the measurement system @{Core.Settings}.
   function COORDINATE:GetWindText( height, Settings )
 
@@ -35399,9 +35928,9 @@ do -- COORDINATE
 
     if Direction and Strength then
       if Settings:IsMetric() then
-        return string.format( " %d ° at %3.2f mps", Direction, UTILS.MpsToKmph( Strength ) )
+        return string.format( " %d ° at %3.2f mps", Direction, Strength )
       else
-        return string.format( " %d ° at %3.2f kps", Direction, UTILS.MpsToKnots( Strength ) )
+        return string.format( " %d ° at %3.2f kts", Direction, UTILS.MpsToKnots( Strength ) )
       end
     else
       return " no wind"
@@ -35426,24 +35955,25 @@ do -- COORDINATE
 
   --- Provides a bearing text in degrees.
   -- @param #COORDINATE self
-  -- @param #number AngleRadians The angle in randians.
+  -- @param #number AngleRadians The angle in radians.
   -- @param #number Precision The precision.
   -- @param Core.Settings#SETTINGS Settings
-  -- @param #boolean MagVar If true, include magentic degrees
+  -- @param #boolean MagVar If true, include magnetic degrees
   -- @return #string The bearing text in degrees.
   function COORDINATE:GetBearingText( AngleRadians, Precision, Settings, MagVar )
 
     local Settings = Settings or _SETTINGS -- Core.Settings#SETTINGS
 
-    local AngleDegrees = UTILS.Round( UTILS.ToDegree( AngleRadians ), Precision )
+    -- Bearings are given in the interval [0, 360).
+    local AngleTrue = UTILS.ToDegree( AngleRadians )
+    local AngleDegrees = UTILS.Round( AngleTrue, Precision ) % 360
 
     local s = string.format( '%03d°', AngleDegrees )
     
     if MagVar then
       local variation = self:GetMagneticDeclination() or 0
-      local AngleMagnetic = AngleDegrees - variation
-      
-      if AngleMagnetic < 0 then AngleMagnetic = 360-AngleMagnetic end
+      -- Subtract the declination before rounding.
+      local AngleMagnetic = UTILS.Round( AngleTrue - variation, Precision ) % 360
       
       s = string.format( '%03d°M|%03d°', AngleMagnetic,AngleDegrees )
     end
@@ -35451,12 +35981,12 @@ do -- COORDINATE
     return s
   end
 
-  --- Provides a distance text expressed in the units of measurement.
+  --- Provides a distance text expressed in the units of measurement: km (metric) or nautical miles (imperial, shown as "miles").
   -- @param #COORDINATE self
   -- @param #number Distance The distance in meters.
-  -- @param Core.Settings#SETTINGS Settings
-  -- @param #string Language (optional) "EN" or "RU"
-  -- @param #number Precision (optional) round to this many decimal places
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
+  -- @param #string Language (Optional) "EN" or "RU". Other languages use English. Default is the locale of the settings.
+  -- @param #number Precision (Optional) Round to this many decimal places. Default 0.
   -- @return #string The distance text expressed in the units of measurement.
   function COORDINATE:GetDistanceText( Distance, Settings, Language, Precision )
 
@@ -35467,17 +35997,18 @@ do -- COORDINATE
     
     local DistanceText
 
+    -- Only Russian has its own text. All other languages use English.
     if Settings:IsMetric() then
-      if     Language == "en" then
-        DistanceText = " for " .. UTILS.Round( Distance / 1000, Precision ) .. " km"
-      elseif Language == "ru" then
+      if Language == "ru" then
         DistanceText = " за " .. UTILS.Round( Distance / 1000, Precision ) .. " километров"
+      else
+        DistanceText = " for " .. UTILS.Round( Distance / 1000, Precision ) .. " km"
       end
     else
-      if     Language == "en" then
-        DistanceText = " for " .. UTILS.Round( UTILS.MetersToNM( Distance ), Precision ) .. " miles"
-      elseif Language == "ru" then
+      if Language == "ru" then
         DistanceText = " за " .. UTILS.Round( UTILS.MetersToNM( Distance ), Precision ) .. " миль"
+      else
+        DistanceText = " for " .. UTILS.Round( UTILS.MetersToNM( Distance ), Precision ) .. " miles"
       end
     end
 
@@ -35485,8 +36016,11 @@ do -- COORDINATE
   end
 
   --- Return the altitude text of the COORDINATE.
+  -- The altitude is rounded to 1000 meters (metric) or 1000 feet (imperial).
   -- @param #COORDINATE self
-  -- @return #string Altitude text.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
+  -- @param #string Language (Optional) "EN" or "RU". Other languages use English. Default is the locale of the settings.
+  -- @return #string Altitude text. Empty string if the altitude is zero.
   function COORDINATE:GetAltitudeText( Settings, Language )
     local Altitude = self.y
     local Settings = Settings or _SETTINGS
@@ -35495,17 +36029,18 @@ do -- COORDINATE
     Language = string.lower(Language)
     
     if Altitude ~= 0 then
+      -- Only Russian has its own text. All other languages use English.
       if Settings:IsMetric() then
-        if     Language == "en" then
-          return " at " .. UTILS.Round( self.y, -3 ) .. " meters"
-        elseif Language == "ru" then
+        if Language == "ru" then
           return " в " .. UTILS.Round( self.y, -3 ) .. " метры"
+        else
+          return " at " .. UTILS.Round( self.y, -3 ) .. " meters"
         end
       else
-        if     Language == "en" then
+        if Language == "ru" then
+          return " в " .. UTILS.Round( UTILS.MetersToFeet( self.y ), -3 ) .. " ноги"
+        else
           return " at " .. UTILS.Round( UTILS.MetersToFeet( self.y ), -3 ) .. " feet"
-        elseif Language == "ru" then
-          return " в " .. UTILS.Round( self.y, -3 ) .. " ноги"
         end
       end
     else
@@ -35515,17 +36050,18 @@ do -- COORDINATE
 
 
 
-  --- Return the velocity text of the COORDINATE.
+  --- Return the velocity text of the COORDINATE in km/h (metric) or knots (imperial).
   -- @param #COORDINATE self
-  -- @return #string Velocity text.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
+  -- @return #string Velocity text, or " stationary" if the velocity is zero or not set.
   function COORDINATE:GetVelocityText( Settings )
     local Velocity = self:GetVelocity()
     local Settings = Settings or _SETTINGS
-    if Velocity then
+    if Velocity > 0 then
       if Settings:IsMetric() then
         return string.format( " moving at %d km/h", UTILS.MpsToKmph( Velocity ) )
       else
-        return string.format( " moving at %d mi/h", UTILS.MpsToKmph( Velocity ) / 1.852 )
+        return string.format( " moving at %d kts", UTILS.MpsToKnots( Velocity ) )
       end
     else
       return " stationary"
@@ -35535,7 +36071,8 @@ do -- COORDINATE
 
   --- Return the heading text of the COORDINATE.
   -- @param #COORDINATE self
-  -- @return #string Heading text.
+  -- @param Core.Settings#SETTINGS Settings Not used.
+  -- @return #string Heading text, or " bearing unknown" if no heading is set.
   function COORDINATE:GetHeadingText( Settings )
     local Heading = self:GetHeading()
     if Heading then
@@ -35548,7 +36085,7 @@ do -- COORDINATE
 
   --- Provides a Bearing / Range string
   -- @param #COORDINATE self
-  -- @param #number AngleRadians The angle in randians
+  -- @param #number AngleRadians The angle in radians
   -- @param #number Distance The distance
   -- @param Core.Settings#SETTINGS Settings
   -- @param #string Language (Optional) Language "en" or "ru"
@@ -35571,7 +36108,7 @@ do -- COORDINATE
 
   --- Provides a Bearing / Range / Altitude string
   -- @param #COORDINATE self
-  -- @param #number AngleRadians The angle in randians
+  -- @param #number AngleRadians The angle in radians
   -- @param #number Distance The distance
   -- @param Core.Settings#SETTINGS Settings
   -- @param #string Language (Optional) Language "en" or "ru"
@@ -35609,6 +36146,7 @@ do -- COORDINATE
   
   --- Set altitude to be at land height (i.e. on the ground!)
   -- @param #COORDINATE self
+  -- @return #COORDINATE self
   function COORDINATE:SetAtLandheight()
     local alt=self:GetLandHeight()
     self.y=alt
@@ -35617,15 +36155,15 @@ do -- COORDINATE
   
   --- Build an air type route point.
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param #COORDINATE.WaypointType Type The route point type.
-  -- @param #COORDINATE.WaypointAction Action The route point action.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param #COORDINATE.WaypointType Type (Optional) The route point type.
+  -- @param #COORDINATE.WaypointAction Action (Optional) The route point action.
   -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default is 500 km/h.
-  -- @param #boolean SpeedLocked true means the speed is locked.
-  -- @param Wrapper.Airbase#AIRBASE airbase The airbase for takeoff and landing points.
-  -- @param #table DCSTasks A table of @{DCS#Task} items which are executed at the waypoint.
-  -- @param #string description A text description of the waypoint, which will be shown on the F10 map.
-  -- @param #number timeReFuAr Time in minutes the aircraft stays at the airport for ReFueling and ReArming.
+  -- @param #boolean SpeedLocked (Optional) If true, the speed is locked. Default true.
+  -- @param Wrapper.Airbase#AIRBASE airbase (Optional) The airbase for takeoff and landing points.
+  -- @param #table DCSTasks (Optional) A table of @{DCS#Task} items which are executed at the waypoint.
+  -- @param #string description (Optional) A text description of the waypoint, which will be shown on the F10 map.
+  -- @param #number timeReFuAr (Optional) Time in minutes the aircraft stays at the airport for ReFueling and ReArming. Only for type LandingReFuAr. Default 10 min.
   -- @return #table The route point.
   function COORDINATE:WaypointAir( AltType, Type, Action, Speed, SpeedLocked, airbase, DCSTasks, description, timeReFuAr )
     self:F2( { AltType, Type, Action, Speed, SpeedLocked } )
@@ -35708,8 +36246,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Turning Point".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @param #table DCSTasks (Optional) A table of @{DCS#Task} items which are executed at the waypoint.
   -- @param #string description (Optional) A text description of the waypoint, which will be shown on the F10 map.
   -- @return #table The route point.
@@ -35720,8 +36258,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Fly Over Point".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @return #table The route point.
   function COORDINATE:WaypointAirFlyOverPoint( AltType, Speed )
     return self:WaypointAir( AltType, COORDINATE.WaypointType.TurningPoint, COORDINATE.WaypointAction.FlyoverPoint, Speed )
@@ -35730,8 +36268,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Take Off Parking Hot".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @return #table The route point.
   function COORDINATE:WaypointAirTakeOffParkingHot( AltType, Speed )
     return self:WaypointAir( AltType, COORDINATE.WaypointType.TakeOffParkingHot, COORDINATE.WaypointAction.FromParkingAreaHot, Speed )
@@ -35740,8 +36278,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Take Off Parking".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @return #table The route point.
   function COORDINATE:WaypointAirTakeOffParking( AltType, Speed )
     return self:WaypointAir( AltType, COORDINATE.WaypointType.TakeOffParking, COORDINATE.WaypointAction.FromParkingArea, Speed )
@@ -35750,8 +36288,8 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Take Off Runway".
   -- @param #COORDINATE self
-  -- @param #COORDINATE.WaypointAltType AltType The altitude type.
-  -- @param DCS#Speed Speed Airspeed in km/h.
+  -- @param #COORDINATE.WaypointAltType AltType (Optional) The altitude type. Default "RADIO", i.e. above ground level.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
   -- @return #table The route point.
   function COORDINATE:WaypointAirTakeOffRunway( AltType, Speed )
     return self:WaypointAir( AltType, COORDINATE.WaypointType.TakeOff, COORDINATE.WaypointAction.FromRunway, Speed )
@@ -35760,17 +36298,17 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "Landing".
   -- @param #COORDINATE self
-  -- @param DCS#Speed Speed Airspeed in km/h.
-  -- @param Wrapper.Airbase#AIRBASE airbase The airbase for takeoff and landing points.
-  -- @param #table DCSTasks A table of @{DCS#Task} items which are executed at the waypoint.
-  -- @param #string description A text description of the waypoint, which will be shown on the F10 map.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
+  -- @param Wrapper.Airbase#AIRBASE airbase (Optional) The airbase for takeoff and landing points.
+  -- @param #table DCSTasks (Optional) A table of @{DCS#Task} items which are executed at the waypoint.
+  -- @param #string description (Optional) A text description of the waypoint, which will be shown on the F10 map.
   -- @return #table The route point.
   -- @usage
   --
   --    LandingZone = ZONE:New( "LandingZone" )
   --    LandingCoord = LandingZone:GetCoordinate()
   --    LandingWaypoint = LandingCoord:WaypointAirLanding( 60 )
-  --    HeliGroup:Route( { LandWaypoint }, 1 ) -- Start landing the helicopter in one second.
+  --    HeliGroup:Route( { LandingWaypoint }, 1 ) -- Start landing the helicopter in one second.
   --
   function COORDINATE:WaypointAirLanding( Speed, airbase, DCSTasks, description )
     return self:WaypointAir(nil, COORDINATE.WaypointType.Land, COORDINATE.WaypointAction.Landing, Speed, false, airbase, DCSTasks, description)
@@ -35778,11 +36316,11 @@ do -- COORDINATE
 
   --- Build a Waypoint Air "LandingReFuAr". Mimics the aircraft ReFueling and ReArming.
   -- @param #COORDINATE self
-  -- @param DCS#Speed Speed Airspeed in km/h.
-  -- @param Wrapper.Airbase#AIRBASE airbase The airbase for takeoff and landing points.
+  -- @param DCS#Speed Speed (Optional) Airspeed in km/h. Default 500 km/h.
+  -- @param Wrapper.Airbase#AIRBASE airbase (Optional) The airbase for takeoff and landing points.
   -- @param #number timeReFuAr (Optional) Time in minutes, the aircraft stays at the airbase. Default 10 min.
-  -- @param #table DCSTasks A table of @{DCS#Task} items which are executed at the waypoint.
-  -- @param #string description A text description of the waypoint, which will be shown on the F10 map.
+  -- @param #table DCSTasks (Optional) A table of @{DCS#Task} items which are executed at the waypoint.
+  -- @param #string description (Optional) A text description of the waypoint, which will be shown on the F10 map.
   -- @return #table The route point.
   function COORDINATE:WaypointAirLandingReFu( Speed, airbase, timeReFuAr, DCSTasks, description )
     return self:WaypointAir(nil, COORDINATE.WaypointType.LandingReFuAr, COORDINATE.WaypointAction.LandingReFuAr, Speed, false, airbase, DCSTasks, description, timeReFuAr or 10)
@@ -35828,7 +36366,7 @@ do -- COORDINATE
   --- Build route waypoint point for Naval units.
   -- @param #COORDINATE self
   -- @param #number Speed (Optional) Speed in km/h. The default speed is 20 km/h.
-  -- @param #string Depth (Optional) Dive depth in meters. Only for submarines. Default is COORDINATE.y component.
+  -- @param #number Depth (Optional) Dive depth in meters. Only for submarines. Default is COORDINATE.y component.
   -- @param #table DCSTasks (Optional) A table of DCS tasks that are executed at the waypoints. Mind the curly brackets {}!
   -- @return #table The route point.
   function COORDINATE:WaypointNaval( Speed, Depth, DCSTasks )
@@ -35919,7 +36457,7 @@ do -- COORDINATE
   -- @return Core.Point#COORDINATE Coordinate of the nearest parking spot.
   -- @return #number Terminal ID.
   -- @return #number Distance to closest parking spot in meters.
-  -- @return Wrapper.Airbase#AIRBASE#ParkingSpot Parking spot table.
+  -- @return Wrapper.Airbase#AIRBASE.ParkingSpot Parking spot table.
   function COORDINATE:GetClosestParkingSpot(airbase, terminaltype, free)
 
     -- Get airbase table.
@@ -36020,9 +36558,9 @@ do -- COORDINATE
   -- @param #boolean IncludeEndpoints (Optional) Include the coordinate itself and the ToCoordinate in the path.
   -- @param #boolean Railroad (Optional) If true, path on railroad is returned. Default false.
   -- @param #boolean MarkPath (Optional) If true, place markers on F10 map along the path.
-  -- @param #boolean SmokePath (Optional) If true, put (green) smoke along the
+  -- @param #boolean SmokePath (Optional) If true, put smoke along the path: blue at the first and last point, green in between.
   -- @return #table Table of coordinates on road. If no path on road can be found, nil is returned or just the endpoints.
-  -- @return #number Tonal length of path.
+  -- @return #number Total length of the path in meters.
   -- @return #boolean If true a valid path on road/rail was found. If false, only the direct way is possible.
   function COORDINATE:GetPathOnRoad(ToCoord, IncludeEndpoints, Railroad, MarkPath, SmokePath)
 
@@ -36141,13 +36679,6 @@ do -- COORDINATE
     return surface
   end
 
-  --- Checks if the surface type is on land.
-  -- @param #COORDINATE self
-  -- @return #boolean If true, the surface type at the coordinate is land.
-  function COORDINATE:IsSurfaceTypeLand()
-    return self:GetSurfaceType()==land.SurfaceType.LAND
-  end
-
   --- Checks if the surface type is land.
   -- @param #COORDINATE self
   -- @return #boolean If true, the surface type at the coordinate is land.
@@ -36219,10 +36750,10 @@ do -- COORDINATE
   --- Create colored smoke the point. The smoke we last up to 5 min (DCS limitation) but you can optionally specify a shorter duration or stop it manually.
   -- @param #COORDINATE self
   -- @param #number SmokeColor Color of smoke, e.g. `SMOKECOLOR.Green` for green smoke.
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @param #string Name (Optional) Name if you want to stop the smoke early (normal duration: 5mins)
-  -- @param #boolean Offset (Optional) If true, offset the smokle a bit.
+  -- @param #boolean Offset (Optional) If true, offset the smoke a bit.
   -- @param #number Direction (Optional) If Offset is true this is the direction of the offset, 1-359 (degrees). Default random.
   -- @param #number Distance (Optional) If Offset is true this is the distance of the offset in meters. Default random 10-20.
   -- @return #COORDINATE self
@@ -36232,7 +36763,7 @@ do -- COORDINATE
     SmokeColor=SmokeColor or SMOKECOLOR.Green
     
     if Delay and Delay>0 then
-      self:ScheduleOnce(Delay, COORDINATE.Smoke, self, SmokeColor, Duration, 0, Name, Direction,Distance)
+      self:ScheduleOnce(Delay, COORDINATE.Smoke, self, SmokeColor, Duration, 0, Name, Offset, Direction, Distance)
     else
     
       -- Create a name which is used to stop the smoke manually
@@ -36326,14 +36857,14 @@ do -- COORDINATE
 
   --- Stops smoking the point in a color.
   -- @param #COORDINATE self
-  -- @param #string name (Optional) Name if you want to stop the smoke early (normal duration: 5mins)
+  -- @param #string name (Optional) Name of the smoke to stop it early (normal duration: 5 min). Default is the name of the last smoke or fire started at this COORDINATE object.
   function COORDINATE:StopSmoke( name )
     self:StopBigSmokeAndFire( name )
   end
 
   --- Smoke the COORDINATE Green.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self
   function COORDINATE:SmokeGreen(Duration, Delay)
@@ -36343,7 +36874,7 @@ do -- COORDINATE
 
   --- Smoke the COORDINATE Red.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self
   function COORDINATE:SmokeRed(Duration, Delay)
@@ -36353,7 +36884,7 @@ do -- COORDINATE
 
   --- Smoke the COORDINATE White.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self 
   function COORDINATE:SmokeWhite(Duration, Delay)
@@ -36363,7 +36894,7 @@ do -- COORDINATE
 
   --- Smoke the COORDINATE Orange.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self
   function COORDINATE:SmokeOrange(Duration, Delay)
@@ -36373,7 +36904,7 @@ do -- COORDINATE
 
   --- Smoke the COORDINATE Blue.
   -- @param #COORDINATE self
-  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stopps the smoke automatically after 5 min.
+  -- @param #number Duration (Optional) Duration of the smoke in seconds. DCS stops the smoke automatically after 5 min.
   -- @param #number Delay (Optional) Delay before the smoke is started in seconds.
   -- @return #COORDINATE self
   function COORDINATE:SmokeBlue(Duration, Delay)
@@ -36387,7 +36918,7 @@ do -- COORDINATE
   -- @param #number Density (Optional) Smoke density. Number in [0,...,1]. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFire( Preset, Density, Duration, Delay, Name )
     self:F2( { preset=Preset, density=Density } )
@@ -36414,7 +36945,7 @@ do -- COORDINATE
   
   --- Stop big smoke and fire at the coordinate.
   -- @param #COORDINATE self
-  -- @param #string name (Optional) Name of the fire to stop it, if not using the same COORDINATE object.
+  -- @param #string name (Optional) Name of the fire to stop it, if not using the same COORDINATE object. Default is the name of the last smoke or fire started at this COORDINATE object.
   function COORDINATE:StopBigSmokeAndFire( name )
     name = name or self.firename
     trigger.action.effectSmokeStop( name )
@@ -36425,7 +36956,7 @@ do -- COORDINATE
   -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFireSmall( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.SmallSmokeAndFire, Density, Duration, Delay, Name)
@@ -36434,10 +36965,10 @@ do -- COORDINATE
 
   --- Medium smoke and fire at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFireMedium( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.MediumSmokeAndFire, Density, Duration, Delay, Name)
@@ -36446,10 +36977,10 @@ do -- COORDINATE
 
   --- Large smoke and fire at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFireLarge( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.LargeSmokeAndFire, Density, Duration, Delay, Name)
@@ -36458,10 +36989,10 @@ do -- COORDINATE
 
   --- Huge smoke and fire at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeAndFireHuge( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.HugeSmokeAndFire, Density, Duration, Delay, Name)
@@ -36470,10 +37001,10 @@ do -- COORDINATE
 
   --- Small smoke at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeSmall( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.SmallSmoke, Density, Duration, Delay, Name)
@@ -36482,10 +37013,10 @@ do -- COORDINATE
 
   --- Medium smoke at the coordinate.
   -- @param #COORDINATE self
-  -- @param number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeMedium( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.MediumSmoke, Density, Duration, Delay, Name)
@@ -36494,10 +37025,10 @@ do -- COORDINATE
 
   --- Large smoke at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeLarge( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.LargeSmoke, Density, Duration, Delay, Name)
@@ -36506,10 +37037,10 @@ do -- COORDINATE
 
   --- Huge smoke at the coordinate.
   -- @param #COORDINATE self
-  -- @param #number density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
+  -- @param #number Density (Optional) Smoke density. Number between 0 and 1. Default 0.5.
   -- @param #number Duration (Optional) Duration of the smoke and fire in seconds.
   -- @param #number Delay (Optional) Delay before the smoke and fire is started in seconds.
-  -- @param #string name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Defaults to "Fire-" plus a random 5-digit-number.
+  -- @param #string Name (Optional) Name of the fire to stop it later again if not using the same COORDINATE object. Default "Fire-" plus a random number.
   -- @return #COORDINATE self
   function COORDINATE:BigSmokeHuge( Density, Duration, Delay, Name )
     self:BigSmokeAndFire(BIGSMOKEPRESET.HugeSmoke, Density, Duration, Delay, Name)
@@ -36518,8 +37049,8 @@ do -- COORDINATE
 
   --- Flares the point in a color.
   -- @param #COORDINATE self
-  -- @param Utilities.Utils#FLARECOLOR FlareColor
-  -- @param DCS#Azimuth Azimuth (optional) The azimuth of the flare direction. The default azimuth is 0.
+  -- @param Utilities.Utils#FLARECOLOR FlareColor Color of the flare, e.g. `FLARECOLOR.Red`.
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:Flare( FlareColor, Azimuth )
     self:F2( { FlareColor } )
     trigger.action.signalFlare( self:GetVec3(), FlareColor, Azimuth and Azimuth or 0 )
@@ -36527,7 +37058,7 @@ do -- COORDINATE
 
   --- Flare the COORDINATE White.
   -- @param #COORDINATE self
-  -- @param DCS#Azimuth Azimuth (optional) The azimuth of the flare direction. The default azimuth is 0.
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:FlareWhite( Azimuth )
     self:F2( Azimuth )
     self:Flare( FLARECOLOR.White, Azimuth )
@@ -36535,7 +37066,7 @@ do -- COORDINATE
 
   --- Flare the COORDINATE Yellow.
   -- @param #COORDINATE self
-  -- @param DCS#Azimuth Azimuth (optional) The azimuth of the flare direction. The default azimuth is 0.
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:FlareYellow( Azimuth )
     self:F2( Azimuth )
     self:Flare( FLARECOLOR.Yellow, Azimuth )
@@ -36543,7 +37074,7 @@ do -- COORDINATE
 
   --- Flare the COORDINATE Green.
   -- @param #COORDINATE self
-  -- @param DCS#Azimuth Azimuth (optional) The azimuth of the flare direction. The default azimuth is 0.
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:FlareGreen( Azimuth )
     self:F2( Azimuth )
     self:Flare( FLARECOLOR.Green, Azimuth )
@@ -36551,9 +37082,18 @@ do -- COORDINATE
 
   --- Flare the COORDINATE Red.
   -- @param #COORDINATE self
+  -- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction. The default azimuth is 0.
   function COORDINATE:FlareRed( Azimuth )
     self:F2( Azimuth )
     self:Flare( FLARECOLOR.Red, Azimuth )
+  end
+
+  --- Copy an RGB color table and set its alpha value. The F10 drawing methods use this to leave the caller's tables unchanged.
+  -- @param #table Color RGB color table {r, g, b}. A fourth entry is ignored.
+  -- @param #number Alpha Transparency [0,1].
+  -- @return #table New RGBA color table {r, g, b, a}.
+  local function _ColorWithAlpha(Color, Alpha)
+    return { Color[1], Color[2], Color[3], Alpha }
   end
 
   do -- Markings
@@ -36580,7 +37120,7 @@ do -- COORDINATE
     --- Mark to Coalition
     -- @param #COORDINATE self
     -- @param #string MarkText Free format text that shows the marking clarification.
-    -- @param Coalition
+    -- @param #number Coalition Coalition of the mark, e.g. `coalition.side.BLUE`.
     -- @param #boolean ReadOnly (Optional) Mark is readonly and cannot be removed by users. Default false.
     -- @param #string Text (Optional) Text displayed when mark is added. Default none.
     -- @return #number The resulting Mark ID which is a number.
@@ -36633,7 +37173,7 @@ do -- COORDINATE
     -- @usage
     --   local TargetCoord = TargetGroup:GetCoordinate()
     --   local MarkGroup = GROUP:FindByName( "AttackGroup" )
-    --   local MarkID = TargetCoord:MarkToGroup( "This is a target for the attack group", AttackGroup )
+    --   local MarkID = TargetCoord:MarkToGroup( "This is a target for the attack group", MarkGroup )
     function COORDINATE:MarkToGroup( MarkText, MarkGroup, ReadOnly, Text )
       local MarkID = UTILS.GetMarkID()
       if ReadOnly==nil then
@@ -36650,7 +37190,7 @@ do -- COORDINATE
     -- @usage
     --   local TargetCoord = TargetGroup:GetCoordinate()
     --   local MarkGroup = GROUP:FindByName( "AttackGroup" )
-    --   local MarkID = TargetCoord:MarkToGroup( "This is a target for the attack group", AttackGroup )
+    --   local MarkID = TargetCoord:MarkToGroup( "This is a target for the attack group", MarkGroup )
     --   <<< logic >>>
     --   TargetCoord:RemoveMark( MarkID ) -- The mark is now removed
     function COORDINATE:RemoveMark( MarkID )
@@ -36675,8 +37215,7 @@ do -- COORDINATE
       end
       local vec3=Endpoint:GetVec3()
       Coalition=Coalition or -1
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       LineType=LineType or 1
       trigger.action.lineToAll(Coalition, MarkID, self:GetVec3(), vec3, Color, LineType, ReadOnly, Text or "")
       return MarkID
@@ -36707,13 +37246,11 @@ do -- COORDINATE
       
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
       LineType=LineType or 1
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
       
       trigger.action.circleToAll(Coalition, MarkID, vec3, Radius, Color, FillColor, LineType, ReadOnly, Text or "")
       return MarkID
@@ -36722,7 +37259,6 @@ do -- COORDINATE
   end -- Markings
 
     --- Rectangle to all. Creates a rectangle on the map from the COORDINATE in one corner to the end COORDINATE in the opposite corner.
-    -- Creates a line on the F10 map from one point to another.
     -- @param #COORDINATE self
     -- @param #COORDINATE Endpoint COORDINATE in the opposite corner.
     -- @param #number Coalition (Optional) Coalition: All=-1, Neutral=0, Red=1, Blue=2. Default -1=All.
@@ -36744,13 +37280,11 @@ do -- COORDINATE
       
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
       LineType=LineType or 1
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
       
       trigger.action.rectToAll(Coalition, MarkID, self:GetVec3(), vec3, Color, FillColor, LineType, ReadOnly, Text or "")
       return MarkID
@@ -36783,13 +37317,11 @@ do -- COORDINATE
       
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
       LineType=LineType or 1
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
       
       trigger.action.quadToAll(Coalition, MarkID, point1, point2, point3, point4, Color, FillColor, LineType, ReadOnly, Text or "")
       return MarkID
@@ -36816,13 +37348,11 @@ do -- COORDINATE
 
       Coalition=Coalition or -1
 
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
 
       LineType=LineType or 1
 
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
 
       local vecs={}
       vecs[1]=self:GetVec3()
@@ -36884,7 +37414,8 @@ do -- COORDINATE
         s=s..string.format("%d,", LineType or 1)
         s=s..string.format("%s", tostring(ReadOnly))
         if Text and type(Text)=="string" and string.len(Text)>0 then
-          s=s..string.format(", \"%s\"", tostring(Text))
+          -- Quote the text as a Lua string literal so that quotes and line breaks are kept.
+          s=s..string.format(", %q", Text)
         end
         s=s..")"
         
@@ -36903,7 +37434,7 @@ do -- COORDINATE
 
     --- Text to all. Creates a text imposed on the map at the COORDINATE. Text scales with the map.
     -- @param #COORDINATE self
-    -- @param #string Text Text displayed on the F10 map.
+    -- @param #string Text (Optional) Text displayed on the F10 map. Default "Hello World".
     -- @param #number Coalition (Optional) Coalition: All=-1, Neutral=0, Red=1, Blue=2. Default -1=All.
     -- @param #table Color (Optional) RGB color table {r, g, b}, e.g. {1,0,0} for red (default).
     -- @param #number Alpha (Optional) Transparency [0,1]. Default 1.
@@ -36919,11 +37450,9 @@ do -- COORDINATE
       end
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.3
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.3)
       
       FontSize=FontSize or 14
       
@@ -36953,13 +37482,11 @@ do -- COORDINATE
       
       Coalition=Coalition or -1
       
-      Color=Color or {1,0,0}
-      Color[4]=Alpha or 1.0
+      Color=_ColorWithAlpha(Color or {1,0,0}, Alpha or 1.0)
       
       LineType=LineType or 1
       
-      FillColor=FillColor or UTILS.DeepCopy(Color)
-      FillColor[4]=FillAlpha or 0.15
+      FillColor=_ColorWithAlpha(FillColor or Color, FillAlpha or 0.15)
       
       --trigger.action.textToAll(Coalition, MarkID, self:GetVec3(), Color, FillColor, FontSize, ReadOnly, Text or "Hello World")
       trigger.action.arrowToAll(Coalition, MarkID, vec3, self:GetVec3(), Color, FillColor, LineType, ReadOnly, Text or "")
@@ -37007,7 +37534,7 @@ do -- COORDINATE
   --- Returns if a Coordinate is in a certain radius of this Coordinate in 3D space using the X, Y and Z axis.
   -- So Radius defines the radius of the a Sphere in 3D space around this coordinate.
   -- @param #COORDINATE self
-  -- @param #COORDINATE ToCoordinate The coordinate that will be tested if it is in the radius of this coordinate.
+  -- @param #COORDINATE Coordinate The coordinate that will be tested if it is in the radius of this coordinate.
   -- @param #number Radius The radius of the sphere in the 3D space around this coordinate.
   -- @return #boolean true if in the Sphere.
   function COORDINATE:IsInSphere( Coordinate, Radius )
@@ -37026,7 +37553,7 @@ do -- COORDINATE
   -- @param #number Month The month.
   -- @param #number Year The year.
   -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunrise time, e.g. "05:41".
+  -- @return #string Sunrise time, e.g. "05:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunriseAtDate(Day, Month, Year, InSeconds)
 
     -- Day of the year.
@@ -37038,7 +37565,8 @@ do -- COORDINATE
 
     local sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
 
-    if InSeconds then
+    -- "N/R" or "N/S" in polar night or day.
+    if InSeconds or type(sunrise) == "string" then
       return sunrise
     else
       return UTILS.SecondsToClock(sunrise, true)
@@ -37050,7 +37578,7 @@ do -- COORDINATE
   -- @param #COORDINATE self
   -- @param #number DayOfYear The day of the year.
   -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunrise time, e.g. "05:41".
+  -- @return #string Sunrise time, e.g. "05:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunriseAtDayOfYear(DayOfYear, InSeconds)
 
     local Latitude, Longitude=self:GetLLDDM()
@@ -37059,7 +37587,8 @@ do -- COORDINATE
 
     local sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
 
-    if InSeconds then
+    -- "N/R" or "N/S" in polar night or day.
+    if InSeconds or type(sunrise) == "string" then
       return sunrise
     else
       return UTILS.SecondsToClock(sunrise, true)
@@ -37070,7 +37599,7 @@ do -- COORDINATE
   --- Get todays sun rise time.
   -- @param #COORDINATE self
   -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunrise time, e.g. "05:41".
+  -- @return #string Sunrise time, e.g. "05:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunrise(InSeconds)
 
     -- Get current day of the year.
@@ -37085,8 +37614,6 @@ do -- COORDINATE
     -- Sunrise in seconds of the day.
     local sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
 
-    local date=UTILS.GetDCSMissionDate()
-
     -- Debug output.
     --self:I(string.format("Sun rise at lat=%.3f long=%.3f on %s (DayOfYear=%d): %s (%s sec of the day) (GMT %d)", Latitude, Longitude, date, DayOfYear, tostring(UTILS.SecondsToClock(sunrise)), tonumber(sunrise) or "0", Tdiff))
 
@@ -37099,50 +37626,40 @@ do -- COORDINATE
   end
 
   --- Get minutes until the next sun rise at this coordinate.
+  -- The next sun rise is today if it is still ahead, otherwise tomorrow.
   -- @param #COORDINATE self
-  -- @param OnlyToday If true, only calculate the sun rise of today. If sun has already risen, the time in negative minutes since sunrise is reported.
-  -- @return #number Minutes to the next sunrise.
+  -- @param #boolean OnlyToday (Optional) If true, only calculate the sun rise of today. If the sun has already risen, the time in negative minutes since sun rise is reported.
+  -- @return #number Minutes to the next sun rise. Nil if the sun does not rise on the relevant day at this location.
   function COORDINATE:GetMinutesToSunrise(OnlyToday)
 
-    -- Seconds of today
+    -- Seconds of today.
     local time=UTILS.SecondsOfToday()
 
-    -- Next Sunrise in seconds.
-    local sunrise=nil
+    -- Sun rise of today in seconds of the day. A string means the sun does not rise today.
+    local sunrise=self:GetSunrise(true)
 
-    -- Time to sunrise.
-    local delta=nil
-
-    if OnlyToday then
-
-      ---
-      -- Sunrise of today
-      ---
-
-      sunrise=self:GetSunrise(true)
-
-      delta=sunrise-time
-
-    else
-
-      ---
-      -- Sunrise of tomorrow
-      ---
-
-      -- Tomorrows day of the year.
-      local DayOfYear=UTILS.GetMissionDayOfYear()+1
-
-      local Latitude, Longitude=self:GetLLDDM()
-
-      local Tdiff=UTILS.GMTToLocalTimeDifference()
-
-      sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
-
-      delta=sunrise+UTILS.SecondsToMidnight()
-
+    if type(sunrise)=="number" and (OnlyToday or sunrise>=time) then
+      return (sunrise-time)/60
     end
 
-    return delta/60
+    if OnlyToday then
+      return nil
+    end
+
+    -- Sun rise of tomorrow.
+    local DayOfYear=UTILS.GetMissionDayOfYear()+1
+
+    local Latitude, Longitude=self:GetLLDDM()
+
+    local Tdiff=UTILS.GMTToLocalTimeDifference()
+
+    sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, true, Tdiff)
+
+    if type(sunrise)~="number" then
+      return nil
+    end
+
+    return (sunrise+UTILS.SecondsToMidnight())/60
   end
 
   --- Check if it is day, i.e. if the sun has risen about the horizon at this coordinate.
@@ -37221,8 +37738,8 @@ do -- COORDINATE
   -- @param #number Day The day.
   -- @param #number Month The month.
   -- @param #number Year The year.
-  -- @param #boolean InSeconds If true, return the sun rise time in seconds.
-  -- @return #string Sunset time, e.g. "20:41".
+  -- @param #boolean InSeconds If true, return the sun set time in seconds.
+  -- @return #string Sunset time, e.g. "20:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunsetAtDate(Day, Month, Year, InSeconds)
 
     -- Day of the year.
@@ -37234,7 +37751,8 @@ do -- COORDINATE
 
     local sunset=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, false, Tdiff)
 
-    if InSeconds then
+    -- "N/R" or "N/S" in polar night or day.
+    if InSeconds or type(sunset) == "string" then
       return sunset
     else
       return UTILS.SecondsToClock(sunset, true)
@@ -37245,7 +37763,7 @@ do -- COORDINATE
   --- Get todays sun set time.
   -- @param #COORDINATE self
   -- @param #boolean InSeconds If true, return the sun set time in seconds.
-  -- @return #string Sunrise time, e.g. "20:41".
+  -- @return #string Sunset time, e.g. "20:41". A number of seconds of the day if `InSeconds` is true. "N/R" if the sun does not rise (polar night), "N/S" if it does not set (polar day).
   function COORDINATE:GetSunset(InSeconds)
 
     -- Get current day of the year.
@@ -37260,8 +37778,6 @@ do -- COORDINATE
     -- Sunrise in seconds of the day.
     local sunrise=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, false, Tdiff)
 
-    local date=UTILS.GetDCSMissionDate()
-
     -- Debug output.
     --self:I(string.format("Sun set at lat=%.3f long=%.3f on %s (DayOfYear=%d): %s (%s sec of the day) (GMT %d)", Latitude, Longitude, date, DayOfYear, tostring(UTILS.SecondsToClock(sunrise)), tostring(sunrise) or "0", Tdiff))
 
@@ -37274,50 +37790,40 @@ do -- COORDINATE
   end
 
   --- Get minutes until the next sun set at this coordinate.
+  -- The next sun set is today if it is still ahead, otherwise tomorrow.
   -- @param #COORDINATE self
-  -- @param OnlyToday If true, only calculate the sun set of today. If sun has already set, the time in negative minutes since sunset is reported.
-  -- @return #number Minutes to the next sunrise.
+  -- @param #boolean OnlyToday (Optional) If true, only calculate the sun set of today. If the sun has already set, the time in negative minutes since sun set is reported.
+  -- @return #number Minutes to the next sun set. Nil if the sun does not set on the relevant day at this location.
   function COORDINATE:GetMinutesToSunset(OnlyToday)
 
-    -- Seconds of today
+    -- Seconds of today.
     local time=UTILS.SecondsOfToday()
 
-    -- Next Sunset in seconds.
-    local sunset=nil
+    -- Sun set of today in seconds of the day. A string means the sun does not set today.
+    local sunset=self:GetSunset(true)
 
-    -- Time to sunrise.
-    local delta=nil
-
-    if OnlyToday then
-
-      ---
-      -- Sunset of today
-      ---
-
-      sunset=self:GetSunset(true)
-
-      delta=sunset-time
-
-    else
-
-      ---
-      -- Sunset of tomorrow
-      ---
-
-      -- Tomorrows day of the year.
-      local DayOfYear=UTILS.GetMissionDayOfYear()+1
-
-      local Latitude, Longitude=self:GetLLDDM()
-
-      local Tdiff=UTILS.GMTToLocalTimeDifference()
-
-      sunset=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, false, Tdiff)
-
-      delta=sunset+UTILS.SecondsToMidnight()
-
+    if type(sunset)=="number" and (OnlyToday or sunset>=time) then
+      return (sunset-time)/60
     end
 
-    return delta/60
+    if OnlyToday then
+      return nil
+    end
+
+    -- Sun set of tomorrow.
+    local DayOfYear=UTILS.GetMissionDayOfYear()+1
+
+    local Latitude, Longitude=self:GetLLDDM()
+
+    local Tdiff=UTILS.GMTToLocalTimeDifference()
+
+    sunset=UTILS.GetSunRiseAndSet(DayOfYear, Latitude, Longitude, false, Tdiff)
+
+    if type(sunset)~="number" then
+      return nil
+    end
+
+    return (sunset+UTILS.SecondsToMidnight())/60
   end
 
   --- Return a BR string from a COORDINATE to the COORDINATE.
@@ -37325,7 +37831,7 @@ do -- COORDINATE
   -- @param #COORDINATE FromCoordinate The coordinate to measure the distance and the bearing from.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
-  -- @param #number Precision (Optional) Rounding precision, currently full km as default (=0)
+  -- @param #number Precision (Optional) Number of decimals of the distance in km or NM. Default 0.
   -- @return #string The BR text.
   function COORDINATE:ToStringBR( FromCoordinate, Settings, MagVar, Precision )
     local DirectionVec3 = FromCoordinate:GetDirectionVec3( self )
@@ -37339,8 +37845,8 @@ do -- COORDINATE
   -- @param #COORDINATE FromCoordinate The coordinate to measure the distance and the bearing from.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
-  -- @param #number Precision (Optional) Rounding precision, currently full km as default (=0)
-  -- @return #string The BR text.
+  -- @param #number Precision (Optional) Number of decimals of the bearing. Default 0.
+  -- @return #string The bearing text.
   function COORDINATE:ToStringBearing( FromCoordinate, Settings, MagVar, Precision )
     local DirectionVec3 = FromCoordinate:GetDirectionVec3( self )
     local AngleRadians =  self:GetAngleRadians( DirectionVec3 )
@@ -37353,12 +37859,11 @@ do -- COORDINATE
   -- @param #COORDINATE FromCoordinate The coordinate to measure the distance and the bearing from.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
-  -- @return #string The BR text.
+  -- @return #string The BRA text.
   function COORDINATE:ToStringBRA( FromCoordinate, Settings, MagVar )
     local DirectionVec3 = FromCoordinate:GetDirectionVec3( self )
     local AngleRadians =  self:GetAngleRadians( DirectionVec3 )
     local Distance = FromCoordinate:Get2DDistance( self )
-    local Altitude = self:GetAltitudeText()
     return "BRA, " .. self:GetBRAText( AngleRadians, Distance, Settings, nil, MagVar )
   end
   
@@ -37380,9 +37885,9 @@ do -- COORDINATE
     local DirectionVec3 = FromCoordinate:GetDirectionVec3( self )
     local AngleRadians =  self:GetAngleRadians( DirectionVec3 )
     
-    local bearing = UTILS.Round( UTILS.ToDegree( AngleRadians ),0 )
+    -- Magnetic bearing, rounded after subtracting the declination.
     local magnetic = self:GetMagneticDeclination() or 0
-    bearing = bearing - magnetic
+    local bearing = UTILS.Round( UTILS.ToDegree( AngleRadians ) - magnetic, 0 ) % 360
     
     local rangeMetres = self:Get2DDistance(currentCoord)
     local rangeNM = UTILS.Round( UTILS.MetersToNM(rangeMetres), 0)
@@ -37471,28 +37976,29 @@ do -- COORDINATE
   -- @param #COORDINATE self
   -- @param DCS#coalition.side Coalition The coalition.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
-  -- @param #boolean MagVar If true, als get angle in magnetic
-  -- @return #string The BR text.
+  -- @param #boolean MagVar If true, also get angle in magnetic
+  -- @return #string The BULLS text.
   function COORDINATE:ToStringBULLS( Coalition, Settings, MagVar )
     local BullsCoordinate = COORDINATE:NewFromVec3( coalition.getMainRefPoint( Coalition ) )
     local DirectionVec3 = BullsCoordinate:GetDirectionVec3( self )
     local AngleRadians =  self:GetAngleRadians( DirectionVec3 )
     local Distance = self:Get2DDistance( BullsCoordinate )
-    local Altitude = self:GetAltitudeText()
     return "BULLS, " .. self:GetBRText( AngleRadians, Distance, Settings, nil, MagVar )
   end
 
-  --- Return an aspect string from a COORDINATE to the Angle of the object.
+  --- Return the aspect of this COORDINATE relative to a target, based on the heading set with @{#COORDINATE.SetHeading}().
+  -- The aspect is "Hot" if the heading points towards the target (within 45°), "Flanking" up to 135° and "Cold" beyond.
   -- @param #COORDINATE self
-  -- @param #COORDINATE TargetCoordinate The target COORDINATE.
-  -- @return #string The Aspect string, which is Hot, Cold or Flanking.
+  -- @param #COORDINATE TargetCoordinate The target COORDINATE, e.g. the position of the observer.
+  -- @return #string The aspect string, which is "Hot", "Cold" or "Flanking". Empty string if no heading is set.
   function COORDINATE:ToStringAspect( TargetCoordinate )
     local Heading = self.Heading
     local DirectionVec3 = self:GetDirectionVec3( TargetCoordinate )
     local Angle = self:GetAngleDegrees( DirectionVec3 )
 
     if Heading then
-      local Aspect = Angle - Heading
+      -- Normalize the difference to the interval [-180, 180).
+      local Aspect = ( Angle - Heading + 180 ) % 360 - 180
       if Aspect > -135 and Aspect <= -45 then
         return "Flanking"
       end
@@ -37509,10 +38015,11 @@ do -- COORDINATE
     return ""
   end
 
-  --- Get Latitude and Longitude in Degrees Decimal Minutes (DDM).
+  --- Get latitude and longitude in decimal degrees. Despite the name, the values are not in Degrees Decimal Minutes (DDM).
   -- @param #COORDINATE self
-  -- @return #number Latitude in DDM.
-  -- @return #number Lontitude in DDM.
+  -- @return #number Latitude in decimal degrees. Positive north of the equator.
+  -- @return #number Longitude in decimal degrees. Positive east of Greenwich.
+  -- @return #number Altitude in meters.
   function COORDINATE:GetLLDDM()
     return coord.LOtoLL( self:GetVec3() )
   end
@@ -37563,14 +38070,14 @@ do -- COORDINATE
     return "MGRS " .. UTILS.tostringMGRS( MGRS, MGRS_Accuracy )
   end
   
-  --- Provides a COORDINATE from an MGRS String
+  --- Provides a COORDINATE from an MGRS String. The altitude is the land height.
   -- @param #COORDINATE self
-  -- @param #string MGRSString MGRS String, e.g. "MGRS 37T DK 12345 12345"
+  -- @param #string MGRSString MGRS String, e.g. "MGRS 37T DK 12345 12345". Easting and northing with fewer than 5 digits are padded with zeros. Missing ones are treated as zero.
   -- @return #COORDINATE self
   function COORDINATE:NewFromMGRSString( MGRSString )
     local myparts = UTILS.Split(MGRSString," ")
-    local northing = tostring(myparts[5]) or ""
-    local easting = tostring(myparts[4]) or ""
+    local northing = tostring(myparts[5] or "")
+    local easting = tostring(myparts[4] or "")
     if string.len(easting) < 5 then easting = easting..string.rep("0",5-string.len(easting)) end  
     if string.len(northing) < 5 then northing = northing..string.rep("0",5-string.len(northing)) end
     local MGRS = {
@@ -37585,12 +38092,12 @@ do -- COORDINATE
     return coord
   end
   
-  --- Provides a COORDINATE from an MGRS Coordinate
+  --- Provides a COORDINATE from an MGRS Coordinate. The altitude is the land height.
   -- @param #COORDINATE self
   -- @param #string UTMZone UTM Zone, e.g. "37T"
   -- @param #string MGRSDigraph Digraph, e.g. "DK"
-  -- @param #string Easting Meters easting - string in order to allow for leading zeros, e.g. "01234". Should be 5 digits.
-  -- @param #string Northing Meters northing - string in order to allow for leading zeros, e.g. "12340". Should be 5 digits.
+  -- @param #string Easting Meters easting - string in order to allow for leading zeros, e.g. "01234". Fewer than 5 digits are padded with zeros.
+  -- @param #string Northing Meters northing - string in order to allow for leading zeros, e.g. "12340". Fewer than 5 digits are padded with zeros.
   -- @return #COORDINATE self
   function COORDINATE:NewFromMGRS( UTMZone, MGRSDigraph, Easting, Northing )
     if string.len(Easting) < 5 then Easting = tostring(Easting..string.rep("0",5-string.len(Easting) )) end  
@@ -37676,8 +38183,9 @@ do -- COORDINATE
   end
   
   --- Provides a coordinate string of the point, based on the A2G coordinate format system.
+  -- BR needs the position of a Controllable. Without one, MGRS is returned.
   -- @param #COORDINATE self
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable
+  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (Optional) The controllable for BR, and to retrieve the player settings.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
   -- @return #string The coordinate Text in the configured coordinate system.
@@ -37688,10 +38196,10 @@ do -- COORDINATE
     local Settings = Settings or ( Controllable and _DATABASE:GetPlayerSettings( Controllable:GetPlayerName() ) ) or _SETTINGS
 
     if Settings:IsA2G_BR()  then
-      -- If no Controllable is given to calculate the BR from, then MGRS will be used!!!
-      if Controllable then
-        local Coordinate = Controllable:GetCoordinate()
-        return Controllable and self:ToStringBR( Coordinate, Settings, MagVar ) or self:ToStringMGRS( Settings )
+      -- Without a position of the Controllable, e.g. if it is no longer alive, MGRS is used.
+      local Coordinate = Controllable and Controllable:GetCoordinate()
+      if Coordinate then
+        return self:ToStringBR( Coordinate, Settings, MagVar )
       else
         return self:ToStringMGRS( Settings )
       end
@@ -37712,8 +38220,9 @@ do -- COORDINATE
 
 
   --- Provides a coordinate string of the point, based on the A2A coordinate format system.
+  -- BRAA and BULLS need the position or coalition of a Controllable. Without them, MGRS is returned.
   -- @param #COORDINATE self
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable
+  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (Optional) The controllable for BRAA and BULLS, and to retrieve the player settings.
   -- @param Core.Settings#SETTINGS Settings (optional) The settings. Can be nil, and in this case the default settings are used. If you want to specify your own settings, use the _SETTINGS object.
   -- @param #boolean MagVar If true, also get angle in MagVar for BR/BRA
   -- @return #string The coordinate Text in the configured coordinate system.
@@ -37724,16 +38233,22 @@ do -- COORDINATE
     local Settings = Settings or ( Controllable and _DATABASE:GetPlayerSettings( Controllable:GetPlayerName() ) ) or _SETTINGS
 
     if Settings:IsA2A_BRAA() then
-      if Controllable then
-        local Coordinate = Controllable:GetCoordinate()
+      -- Without a position of the Controllable, e.g. if it is no longer alive, MGRS is used.
+      local Coordinate = Controllable and Controllable:GetCoordinate()
+      if Coordinate then
         return self:ToStringBRA( Coordinate, Settings, MagVar )
       else
         return self:ToStringMGRS( Settings )
       end
     end
     if Settings:IsA2A_BULLS() then
-      local Coalition = Controllable:GetCoalition()
-      return self:ToStringBULLS( Coalition, Settings, MagVar )
+      -- Without a coalition of the Controllable, the bullseye is unknown. Fall back to MGRS as for BRAA.
+      local Coalition = Controllable and Controllable:GetCoalition()
+      if Coalition then
+        return self:ToStringBULLS( Coalition, Settings, MagVar )
+      else
+        return self:ToStringMGRS( Settings )
+      end
     end
     if Settings:IsA2A_LL_DMS()  then
       return self:ToStringLLDMS( Settings )
@@ -37820,8 +38335,8 @@ do -- COORDINATE
   --   * Uses default settings in COORDINATE.
   --   * Can be overridden if for a GROUP containing x clients, a menu was selected to override the default.
   -- @param #COORDINATE self
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable
-  -- @param Core.Settings#SETTINGS
+  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (Optional) The controllable to retrieve the player settings from.
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default are the player settings or `_SETTINGS`.
   -- @return #string The temperature text in the configured measurement system.
   function COORDINATE:ToStringTemperature( Controllable, Settings )
 
@@ -37838,11 +38353,11 @@ do -- COORDINATE
   -- @param #number Radius (Optional) Radius to check around the coordinate, defaults to 50m (100m diameter)
   -- @param #number Minelevation (Optional) Elevation from which on a area is defined as steep, defaults to 8% (8m height gain across 100 meters)
   -- @return #boolean IsSteep If true, area is steep
-  -- @return #number MaxElevation Elevation in meters measured over 100m
+  -- @return #number MaxElevation Largest slope in percent, i.e. height change in meters over 100 m, rounded down
   function COORDINATE:IsInSteepArea(Radius,Minelevation)
     local steep = false
     local elev = Minelevation or 8
-    local bdelta = 0
+    local steepness = 0
     local h0 = self:GetLandHeight()
     local radius = Radius or 50
     local diam = radius * 2
@@ -37852,15 +38367,13 @@ do -- COORDINATE
       local c2 = self:Translate(radius,polar,false,false)
       local h1 = c1:GetLandHeight()
       local h2 = c2:GetLandHeight()
-      local d1 = math.abs(h1-h2)
-      local d2 = math.abs(h0-h1)
-      local d3 = math.abs(h0-h2)
-      local dm = d1 > d2 and d1 or d2
-      local dm1 = dm > d3 and dm or d3
-      bdelta = dm1 > bdelta and dm1 or bdelta
-      self:T(string.format("d1=%d, d2=%d, d3=%d, max delta=%d",d1,d2,d3,bdelta))
+      -- Slopes in percent: across the diameter and from the center to each side.
+      local s1 = math.abs(h1-h2) / diam * 100
+      local s2 = math.abs(h0-h1) / radius * 100
+      local s3 = math.abs(h0-h2) / radius * 100
+      steepness = math.max(steepness, s1, s2, s3)
+      self:T(string.format("s1=%.1f%%, s2=%.1f%%, s3=%.1f%%, max=%.1f%%",s1,s2,s3,steepness))
     end
-    local steepness = bdelta / (radius / 100)    
     if steepness >= elev then steep = true end
     return steep, math.floor(steepness)
   end
@@ -37870,7 +38383,7 @@ do -- COORDINATE
   -- @param #number Radius (Optional) Radius to check around the coordinate, defaults to 50m (100m diameter)
   -- @param #number Minelevation (Optional) Elevation from which on a area is defined as steep, defaults to 8% (8m height gain across 100 meters)
   -- @return #boolean IsFlat If true, area is flat
-  -- @return #number MaxElevation Elevation in meters measured over 100m
+  -- @return #number MaxElevation Largest slope in percent, i.e. height change in meters over 100 m, rounded down
   function COORDINATE:IsInFlatArea(Radius,Minelevation)
     local steep, elev = self:IsInSteepArea(Radius,Minelevation)
     local flat = not steep
@@ -37878,20 +38391,22 @@ do -- COORDINATE
   end
   
   --- Return a random COORDINATE within an Outer Radius and optionally NOT within an Inner Radius of the COORDINATE.
+  -- The point is randomized in the horizontal plane and keeps the altitude of the COORDINATE.
   -- @param #COORDINATE self
-  -- @param DCS#Distance OuterRadius
-  -- @param DCS#Distance InnerRadius
+  -- @param DCS#Distance OuterRadius Outer radius in meters.
+  -- @param DCS#Distance InnerRadius (Optional) Inner radius in meters. Default 0.
   -- @return #COORDINATE
   function COORDINATE:GetRandomPointVec3InRadius( OuterRadius, InnerRadius )
     return COORDINATE:NewFromVec3( self:GetRandomVec3InRadius( OuterRadius, InnerRadius ) )
   end
 
 
---- Search for clear zones in a given area. A powerful and efficient function using Disposition to find clear areas for spawning ground units avoiding trees, water and map scenery.
--- @param #number SearchRadius Radius of the search area.
--- @param #number PosRadius Required clear radius around each position.
--- @param #number NumPositions Number of positions to find.
--- @return #table A table of Core.Point#COORDINATE that are clear of map objects within the given PosRadius. nil if no positions are found.
+  --- Search for clear zones in a given area. A powerful and efficient function using Disposition to find clear areas for spawning ground units avoiding trees, water and map scenery.
+  -- @param #COORDINATE self
+  -- @param #number SearchRadius Radius of the search area in meters.
+  -- @param #number PosRadius Required clear radius around each position in meters.
+  -- @param #number NumPositions Number of positions to find.
+  -- @return #table A table of Core.Point#COORDINATE that are clear of map objects within the given PosRadius. nil if no positions are found.
   function COORDINATE:GetSimpleZones(SearchRadius, PosRadius, NumPositions)
     local clearPositions = UTILS.GetSimpleZones(self:GetVec3(), SearchRadius, PosRadius, NumPositions)
     if clearPositions and #clearPositions > 0 then
@@ -37906,16 +38421,16 @@ do -- COORDINATE
   end
 
 end
---- **Core** - Models a velocity or speed, which can be expressed in various formats according the settings.
+--- **Core** - Stores or reads speed and formats it according to the selected settings.
 -- 
 -- ===
 -- 
 -- ## Features:
 -- 
---   * Convert velocity in various metric systems.
---   * Set the velocity.
---   * Create a text in a specific format of a velocity.
---   
+--   * Set and get a velocity in meters per second, kilometers per hour, miles per hour or knots.
+--   * Get the current velocity of a unit, group or other positionable.
+--   * Create a text of a velocity in km/h or knots according to the player or default settings.
+--
 -- ===
 -- 
 -- ### Author: **FlightControl**
@@ -37929,35 +38444,57 @@ end
 do -- Velocity
 
   -- @type VELOCITY
+  -- @field #number Velocity The velocity in meters per second.
   -- @extends Core.Base#BASE
 
 
-  --- VELOCITY models a speed, which can be expressed in various formats according the Settings.
+  --- Stores a scalar speed in meters per second and provides conversions and text formatting.
   -- 
   -- ## VELOCITY constructor
   --   
   --   * @{#VELOCITY.New}(): Creates a new VELOCITY object.
   -- 
+  -- ## Set and get the velocity
+  --
+  --   * @{#VELOCITY.Set}() and @{#VELOCITY.Get}(): In meters per second.
+  --   * @{#VELOCITY.SetKmph}() and @{#VELOCITY.GetKmph}(): In kilometers per hour.
+  --   * @{#VELOCITY.SetMiph}() and @{#VELOCITY.GetMiph}(): In miles per hour.
+  --   * @{#VELOCITY.SetKnots}() and @{#VELOCITY.GetKnots}(): In knots.
+  --
+  -- ## Velocity text
+  --
+  -- @{#VELOCITY.GetText}() and @{#VELOCITY.ToString}() return the velocity rounded to whole km/h for metric settings and to whole knots for imperial settings.
+  -- A velocity that rounds to zero is returned as "stationary".
+  -- @{#VELOCITY.GetText}() uses the supplied settings or `_SETTINGS`. @{#VELOCITY.ToString}() can also use a player profile.
+  -- When a profile is available, explicit settings take precedence.
+  --
+  -- ## Example
+  --
+  --     local Velocity = VELOCITY:New():SetKmph( 80 )
+  --     local Mps = Velocity:Get()                -- 22.2 meters per second
+  --     local Knots = Velocity:GetKnots()         -- 43.2 knots
+  --     MESSAGE:New( "Maximum taxi speed: " .. Velocity:ToString( Client ), 10 ):ToClient( Client ) -- "80 km/h" or "43 kts"
+  --
   -- @field #VELOCITY
   VELOCITY = {
     ClassName = "VELOCITY",
   }
 
-  --- VELOCITY Constructor.
+  --- Create a new VELOCITY object.
   -- @param #VELOCITY self
-  -- @param #number VelocityMps The velocity in meters per second. 
-  -- @return #VELOCITY
+  -- @param #number VelocityMps (Optional) The velocity in meters per second. Default 0.
+  -- @return #VELOCITY self
   function VELOCITY:New( VelocityMps )
     local self = BASE:Inherit( self, BASE:New() ) -- #VELOCITY
     self:F( {} )
-    self.Velocity = VelocityMps
+    self.Velocity = VelocityMps or 0
     return self
   end
 
   --- Set the velocity in Mps (meters per second).
   -- @param #VELOCITY self
-  -- @param #number VelocityMps The velocity in meters per second. 
-  -- @return #VELOCITY
+  -- @param #number VelocityMps The velocity in meters per second.
+  -- @return #VELOCITY self
   function VELOCITY:Set( VelocityMps )
     self.Velocity = VelocityMps
     return self
@@ -37965,15 +38502,15 @@ do -- Velocity
 
   --- Get the velocity in Mps (meters per second).
   -- @param #VELOCITY self
-  -- @return #number The velocity in meters per second. 
+  -- @return #number The velocity in meters per second.
   function VELOCITY:Get()
     return self.Velocity
   end
 
   --- Set the velocity in Kmph (kilometers per hour).
   -- @param #VELOCITY self
-  -- @param #number VelocityKmph The velocity in kilometers per hour. 
-  -- @return #VELOCITY
+  -- @param #number VelocityKmph The velocity in kilometers per hour.
+  -- @return #VELOCITY self
   function VELOCITY:SetKmph( VelocityKmph )
     self.Velocity = UTILS.KmphToMps( VelocityKmph )
     return self
@@ -37981,16 +38518,15 @@ do -- Velocity
 
   --- Get the velocity in Kmph (kilometers per hour).
   -- @param #VELOCITY self
-  -- @return #number The velocity in kilometers per hour. 
+  -- @return #number The velocity in kilometers per hour.
   function VELOCITY:GetKmph()
-
-    return UTILS.MpsToKmph( self.Velocity )
+    return UTILS.MpsToKmph( self:Get() )
   end
 
   --- Set the velocity in Miph (miles per hour).
   -- @param #VELOCITY self
-  -- @param #number VelocityMiph The velocity in miles per hour. 
-  -- @return #VELOCITY
+  -- @param #number VelocityMiph The velocity in miles per hour.
+  -- @return #VELOCITY self
   function VELOCITY:SetMiph( VelocityMiph )
     self.Velocity = UTILS.MiphToMps( VelocityMiph )
     return self
@@ -37998,33 +38534,55 @@ do -- Velocity
 
   --- Get the velocity in Miph (miles per hour).
   -- @param #VELOCITY self
-  -- @return #number The velocity in miles per hour. 
+  -- @return #number The velocity in miles per hour.
   function VELOCITY:GetMiph()
-    return UTILS.MpsToMiph( self.Velocity )
+    return UTILS.MpsToMiph( self:Get() )
   end
 
-  --- Get the velocity in text, according the player @{Core.Settings}.
+  --- Set the velocity in knots.
   -- @param #VELOCITY self
-  -- @param Core.Settings#SETTINGS Settings
-  -- @return #string The velocity in text. 
+  -- @param #number VelocityKnots The velocity in knots.
+  -- @return #VELOCITY self
+  function VELOCITY:SetKnots( VelocityKnots )
+    self.Velocity = UTILS.KnotsToMps( VelocityKnots )
+    return self
+  end
+
+  --- Get the velocity in knots.
+  -- @param #VELOCITY self
+  -- @return #number The velocity in knots.
+  function VELOCITY:GetKnots()
+    return UTILS.MpsToKnots( self:Get() )
+  end
+
+  --- Get the velocity in text, according to the given or default @{Core.Settings}.
+  -- The velocity is rounded to whole km/h (metric) or whole knots (imperial). A velocity that rounds to zero is returned as "stationary".
+  -- @param #VELOCITY self
+  -- @param Core.Settings#SETTINGS Settings (Optional) The settings. Default `_SETTINGS`.
+  -- @return #string The velocity in text, e.g. "120 km/h", "65 kts" or "stationary".
   function VELOCITY:GetText( Settings )
     local Settings = Settings or _SETTINGS
-    if self.Velocity ~= 0 then
-      if Settings:IsMetric() then
-        return string.format( "%d km/h", UTILS.MpsToKmph( self.Velocity ) )
-      else
-        return string.format( "%d mi/h", UTILS.MpsToMiph( self.Velocity ) )
-      end
+
+    local Value, Unit
+    if Settings:IsMetric() then
+      Value, Unit = UTILS.Round( self:GetKmph(), 0 ), "km/h"
     else
+      Value, Unit = UTILS.Round( self:GetKnots(), 0 ), "kts"
+    end
+
+    if Value == 0 then
       return "stationary"
     end
+
+    return string.format( "%d %s", Value, Unit )
   end
 
-  --- Get the velocity in text, according the player or default @{Core.Settings}.
+  --- Get the velocity in text, according to the given, player or default @{Core.Settings}.
+  -- The text has the format of @{#VELOCITY.GetText}().
   -- @param #VELOCITY self
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable
-  -- @param Core.Settings#SETTINGS Settings
-  -- @return #string The velocity in text according the player or default @{Core.Settings}
+  -- @param Wrapper.Controllable#CONTROLLABLE VelocityGroup (Optional) The unit or group whose player settings are used. For a group, this is the player of the first unit.
+  -- @param Core.Settings#SETTINGS Settings (Optional) Settings to use for formatting. If omitted, use the player profile of `VelocityGroup` when available, or `_SETTINGS`.
+  -- @return #string The velocity in text, e.g. "120 km/h", "65 kts" or "stationary".
   function VELOCITY:ToString( VelocityGroup, Settings ) -- R2.3
     self:F( { Group = VelocityGroup and VelocityGroup:GetName() } )
     local Settings = Settings or ( VelocityGroup and _DATABASE:GetPlayerSettings( VelocityGroup:GetPlayerName() ) ) or _SETTINGS
@@ -38036,26 +38594,40 @@ end
 do -- VELOCITY_POSITIONABLE
 
   -- @type VELOCITY_POSITIONABLE
-  -- @extends Core.Base#BASE
+  -- @field Wrapper.Positionable#POSITIONABLE Positionable The monitored positionable.
+  -- @extends Core.Velocity#VELOCITY
 
 
-  --- # VELOCITY_POSITIONABLE class, extends @{Core.Base#BASE}
-  -- 
-  -- @{#VELOCITY_POSITIONABLE} monitors the speed of a @{Wrapper.Positionable#POSITIONABLE} in the simulation, which can be expressed in various formats according the Settings.
+  --- Reads the current speed of a @{Wrapper.Positionable#POSITIONABLE} in the simulation.
+  --
+  -- @{Wrapper.Positionable#POSITIONABLE.GetVelocity}() returns a `VELOCITY_POSITIONABLE` that can be kept and queried repeatedly.
   -- 
   -- ## 1. VELOCITY_POSITIONABLE constructor
   --   
   --   * @{#VELOCITY_POSITIONABLE.New}(): Creates a new VELOCITY_POSITIONABLE object.
   -- 
+  -- ## 2. Velocity
+  --
+  -- The numeric getters and text methods read the current speed on each call.
+  -- If the DCS object is unavailable, the numeric getters return 0 and the text methods return `"stationary"`.
+  -- A group's speed is the magnitude of the mean velocity vector of its active units.
+  -- Use @{Core.Velocity#VELOCITY} for an independently settable speed value.
+  --
+  -- ## 3. Velocity text
+  --
+  -- The inherited @{Core.Velocity#VELOCITY.GetText}() uses the supplied settings or `_SETTINGS`.
+  -- @{#VELOCITY_POSITIONABLE.ToString}() uses the supplied settings, the player profile of a unit, client or group when available,
+  -- then `_SETTINGS`. Statics and other positionables without a player profile use `_SETTINGS` by default.
+  --
   -- @field #VELOCITY_POSITIONABLE
   VELOCITY_POSITIONABLE = {
     ClassName = "VELOCITY_POSITIONABLE",
   }
 
-  --- VELOCITY_POSITIONABLE Constructor.
+  --- Create a new VELOCITY_POSITIONABLE object.
   -- @param #VELOCITY_POSITIONABLE self
-  -- @param Wrapper.Positionable#POSITIONABLE Positionable The Positionable to monitor the speed. 
-  -- @return #VELOCITY_POSITIONABLE
+  -- @param Wrapper.Positionable#POSITIONABLE Positionable The unit, group or other positionable whose speed is returned.
+  -- @return #VELOCITY_POSITIONABLE self
   function VELOCITY_POSITIONABLE:New( Positionable )
     local self = BASE:Inherit( self, VELOCITY:New() ) -- #VELOCITY_POSITIONABLE
     self:F( {} )
@@ -38063,39 +38635,33 @@ do -- VELOCITY_POSITIONABLE
     return self
   end
 
-  --- Get the velocity in Mps (meters per second).
+  --- Returns the current speed of the positionable in meters per second.
   -- @param #VELOCITY_POSITIONABLE self
-  -- @return #number The velocity in meters per second. 
+  -- @return #number The velocity in meters per second, or 0 if the positionable does not exist.
   function VELOCITY_POSITIONABLE:Get()
     return self.Positionable:GetVelocityMPS() or 0
   end
 
-  --- Get the velocity in Kmph (kilometers per hour).
+  --- Get the current velocity in text, according to the given, player or default @{Core.Settings}.
+  -- The text has the format of @{Core.Velocity#VELOCITY.GetText}().
   -- @param #VELOCITY_POSITIONABLE self
-  -- @return #number The velocity in kilometers per hour. 
-  function VELOCITY_POSITIONABLE:GetKmph()
+  -- @param Core.Settings#SETTINGS Settings (Optional) Settings to use for formatting. If omitted, use the player profile of the unit or the group's first unit when available, or `_SETTINGS`.
+  -- @return #string The velocity in text, e.g. "120 km/h", "65 kts" or "stationary".
+  function VELOCITY_POSITIONABLE:ToString( Settings ) -- R2.3
+    local Positionable = self.Positionable
+    self:F( { Group = Positionable and Positionable:GetName() } )
 
-    return UTILS.MpsToKmph( self.Positionable:GetVelocityMPS() or 0)
+    -- Only units (including clients) and groups have players with own settings.
+    local PlayerSettings = nil
+    if Positionable and ( Positionable:IsInstanceOf( "UNIT" ) or Positionable:IsInstanceOf( "GROUP" ) ) then
+      PlayerSettings = _DATABASE:GetPlayerSettings( Positionable:GetPlayerName() )
+    end
+
+    return self:GetText( Settings or PlayerSettings or _SETTINGS )
   end
 
-  --- Get the velocity in Miph (miles per hour).
-  -- @param #VELOCITY_POSITIONABLE self
-  -- @return #number The velocity in miles per hour. 
-  function VELOCITY_POSITIONABLE:GetMiph()
-    return UTILS.MpsToMiph( self.Positionable:GetVelocityMPS() or 0 )
-  end
-
-  --- Get the velocity in text, according the player or default @{Core.Settings}.
-  -- @param #VELOCITY_POSITIONABLE self
-  -- @return #string The velocity in text according the player or default @{Core.Settings}
-  function VELOCITY_POSITIONABLE:ToString() -- R2.3
-    self:F( { Group = self.Positionable and self.Positionable:GetName() } )
-    local Settings = Settings or ( self.Positionable and _DATABASE:GetPlayerSettings( self.Positionable:GetPlayerName() ) ) or _SETTINGS
-    self.Velocity = self.Positionable:GetVelocityMPS()
-    return self:GetText( Settings )
-  end
-
-end--- **Core** - Informs the players using messages during a simulation.
+end
+--- **Core** - Informs the players using messages during a simulation.
 --
 -- ===
 --
@@ -40265,88 +40831,57 @@ end -- FSM_SET
 -- @field #string SpawnTemplatePrefix
 -- @field #string SpawnAliasPrefix
 -- @field #number AliveUnits
--- @field #number MaxAliveUnits
+-- @field #number SpawnMaxUnitsAlive
 -- @field #number SpawnIndex
--- @field #number MaxAliveGroups
+-- @field #number SpawnMaxGroups
 -- @field #SPAWN.SpawnZoneTable SpawnZoneTable
 -- @extends Core.Base#BASE
 
---- Allows to spawn dynamically new @{Wrapper.Group}s.
+--- Spawns new @{Wrapper.Group}s dynamically.
 --
--- Each SPAWN object needs to be have related **template groups** setup in the Mission Editor (ME),
--- which is a normal group with the **Late Activation** flag set.
--- This template group will never be activated in your mission.
--- SPAWN uses that **template group** to reference to all the characteristics
--- (air, ground, livery, unit composition, formation, skill level etc) of each new group to be spawned.
---
--- Therefore, when creating a SPAWN object, the @{#SPAWN.New} and @{#SPAWN.NewWithAlias} require
--- **the name of the template group** to be given as a string to those constructor methods.
+-- SPAWN uses a group template for properties such as the unit composition, route, formation, livery and skill.
+-- @{#SPAWN.New}() and @{#SPAWN.NewWithAlias}() take the name of a group defined in the Mission Editor.
+-- Enable **Late Activation** on that group and leave it inactive if it serves only as a template.
+-- @{#SPAWN.NewFromTemplate}() takes a group template table supplied by the script.
 --
 -- Initialization settings can be applied on the SPAWN object,
 -- which modify the behavior or the way groups are spawned.
 -- These initialization methods have the prefix **Init**.
 -- There are also spawn methods with the prefix **Spawn** and will spawn new groups in various ways.
 --
--- ### IMPORTANT! The methods with prefix **Init** must be used before any methods with prefix **Spawn** method are used, or unexpected results may appear!!!
+-- Configure the SPAWN object before spawning. A positive group limit in @{#SPAWN.InitLimit}() prepares templates in advance.
+-- Set @{#SPAWN.InitKeepUnitNames}(), @{#SPAWN.InitCallSignRed}(), @{#SPAWN.InitRandomizeCallsign}(),
+-- the speed settings such as @{#SPAWN.InitSpeedMps}(), @{#SPAWN.InitSTN}() and @{#SPAWN.InitSADL}() before preparing these templates.
+-- @{#SPAWN.InitCallSign}(), @{#SPAWN.InitGrouping}() and @{#SPAWN.InitLateActivated}() can also update prepared templates
+-- before those groups are created in DCS.
 --
 -- Because SPAWN can spawn multiple groups of a template group,
 -- SPAWN has an **internal index** that keeps track
 -- which was the latest group that was spawned.
 --
--- **Limits** can be set on how many groups can be spawn in each SPAWN object,
--- using the method @{#SPAWN.InitLimit}. SPAWN has 2 kind of limits:
+-- @{#SPAWN.InitLimit}() sets two independent limits for each SPAWN object.
 --
---   * The maximum amount of @{Wrapper.Unit}s that can be **alive** at the same time...
---   * The maximum amount of @{Wrapper.Group}s that can be **spawned**... This is more of a **resource**-type of limit.
+--   * The maximum number of @{Wrapper.Unit}s alive at the same time. The check counts the units in the prepared template
+--     after @{#SPAWN.InitGrouping}() and @{#SPAWN.InitRandomizeTemplate}() have been applied.
+--   * The maximum number of new group indices. A respawn can reuse an existing index, subject to the live-unit limit.
 --
--- When new groups get spawned using the **Spawn** methods,
--- it will be evaluated whether any limits have been reached.
--- When no spawn limit is reached, a new group will be created by the spawning methods,
--- and the internal index will be increased with 1.
+-- For example, `InitLimit(100, 0)` allows up to 100 live units and unlimited new group indices.
+-- If 82 units are alive, another group of 10 units can spawn. A group of 20 units has to wait until enough units are gone.
 --
--- These limits ensure that your mission does not accidentally get flooded with spawned groups.
--- Additionally, it also guarantees that independent of the group composition,
--- at any time, the most optimal amount of groups are alive in your mission.
--- For example, if your template group has a group composition of 10 units, and you specify a limit of 100 units alive at the same time,
--- with unlimited resources = :InitLimit( 100, 0 ) and 10 groups are alive, but two groups have only one unit alive in the group,
--- then a sequent Spawn(Scheduled) will allow a new group to be spawned!!!
+-- By default, SPAWN uses the template group name or the alias as the prefix for generated names.
 --
--- ### IMPORTANT!! If a limit has been reached, it is possible that a **Spawn** method returns **nil**, meaning, no @{Wrapper.Group} had been spawned!!!
+--   * A group name such as `GroupName#001` ends with its spawn index, padded to at least three digits.
+--   * A unit name such as `GroupName#001-01` also includes its index within the group, padded to at least two digits.
+--   * With @{#SPAWN.InitKeepUnitNames}(), unit names use the template unit's base name, for example `UnitName#001-01`.
 --
--- Spawned groups get **the same name** as the name of the template group.
--- Spawned units in those groups keep _by default_ **the same name** as the name of the template group.
--- However, because multiple groups and units are created from the template group,
--- a suffix is added to each spawned group and unit.
---
--- Newly spawned groups will get the following naming structure at run-time:
---
---   1. Spawned groups will have the name _GroupName_#_nnn_, where _GroupName_ is the name of the **template group**,
---   and _nnn_ is a **counter from 0 to 999**.
---   2. Spawned units will have the name _GroupName_#_nnn_-_uu_,
---   where _uu_ is a **counter from 0 to 99** for each new spawned unit belonging to the group.
---
--- That being said, there is a way to keep the same unit names!
--- The method @{#SPAWN.InitKeepUnitNames}() will keep the same unit names as defined within the template group, thus:
---
---   3. Spawned units will have the name _UnitName_#_nnn_-_uu_,
---   where _UnitName_ is the **unit name as defined in the template group*,
---   and _uu_ is a **counter from 0 to 99** for each new spawned unit belonging to the group.
---
--- Some **additional notes that need to be considered!!**:
---
---   * templates are actually groups defined within the mission editor, with the flag "Late Activation" set.
---   As such, these groups are never used within the mission, but are used by the @{#SPAWN} module.
---   * It is important to defined BEFORE you spawn new groups, 
---   a proper initialization of the SPAWN instance is done with the options you want to use.
---   * When designing a mission, NEVER name groups using a "#" within the name of the group Spawn template(s),
---   or the SPAWN module logic won't work anymore.
+-- Keep `#` out of template group names because SPAWN uses it to delimit the generated suffix.
+-- @{#SPAWN.NewFromTemplate}() can omit the group index suffix through its `NoMooseNamingPostfix` argument.
 --
 -- ## SPAWN construction methods
 --
--- Create a new SPAWN object with the @{#SPAWN.New}() or the @{#SPAWN.NewWithAlias}() methods:
---
---   * @{#SPAWN.New}(): Creates a new SPAWN object taking the name of the group that represents the GROUP template (definition).
---   * @{#SPAWN.NewWithAlias}(): Creates a new SPAWN object taking the name of the group that represents the GROUP template (definition), and gives each spawned @{Wrapper.Group} an different name.
+--   * @{#SPAWN.New}() uses a named Mission Editor group as the template.
+--   * @{#SPAWN.NewWithAlias}() also takes an alias to use as the prefix for generated group names.
+--   * @{#SPAWN.NewFromTemplate}() uses a Lua table as the template and registers it under the supplied template name.
 --
 -- It is important to understand how the SPAWN class works internally. The SPAWN object created will contain internally a list of groups that will be spawned and that are already spawned.
 -- The initialization methods will modify this list of groups so that when a group gets spawned, ALL information is already prepared when spawning. This is done for performance reasons.
@@ -40358,7 +40893,7 @@ end -- FSM_SET
 --
 -- ### Unit Names
 --
---   * @{#SPAWN.InitKeepUnitNames}(): Keeps the unit names as defined within the mission editor, but note that anything after a # mark is ignored, and any spaces before and after the resulting name are removed. IMPORTANT! This method MUST be the first used after :New !!!
+--   * @{#SPAWN.InitKeepUnitNames}(): Uses the template unit names as the prefix for generated unit names. Set this before preparing templates.
 --
 -- ### Route randomization
 --
@@ -40370,7 +40905,7 @@ end -- FSM_SET
 --
 -- ### Uncontrolled
 --
---   * @{#SPAWN.InitUnControlled}(): Spawn plane groups uncontrolled.
+--   * @{#SPAWN.InitUnControlled}(): Spawn airplane or helicopter groups uncontrolled. DCS supports this only if the first waypoint is a takeoff from parking or from ground.
 --
 -- ### Array formation
 --
@@ -40390,7 +40925,7 @@ end -- FSM_SET
 --
 --   * @{#SPAWN.InitRandomizePosition}(): Randomizes the position of @{Wrapper.Group}s that are spawned within a **radius band**, given an Outer and Inner radius, from the point that the spawn happens.
 --   * @{#SPAWN.InitRandomizeUnits}(): Randomizes the @{Wrapper.Unit}s in the @{Wrapper.Group} that is spawned within a **radius band**, given an Outer and Inner radius.
---   * @{#SPAWN.InitRandomizeZones}(): Randomizes the spawning between a predefined list of @{Core.Zone}s that are declared using this function. Each zone can be given a probability factor.
+--   * @{#SPAWN.InitRandomizeZones}(): Randomizes the spawning between a predefined list of @{Core.Zone}s that are declared using this function. Each zone can be given a probability factor with @{Core.Zone#ZONE_BASE.SetZoneProbability}(), which is used as weight.
 --
 -- ### Enable / Disable AI when spawning a new @{Wrapper.Group}
 --
@@ -40400,7 +40935,7 @@ end -- FSM_SET
 --
 -- ### Limit scheduled spawning
 --
---   * @{#SPAWN.InitLimit}(): Limits the amount of groups that can be alive at the same time and that can be dynamically spawned.
+--   * @{#SPAWN.InitLimit}(): Limits the amount of units that can be alive at the same time and the amount of groups that can be dynamically spawned.
 --
 -- ### Delay initial scheduled spawn
 --
@@ -40422,7 +40957,8 @@ end -- FSM_SET
 -- ### Callsigns
 -- 
 --   * @{#SPAWN.InitRandomizeCallsign}(): Set a random callsign name per spawn.
---   * @{#SPAWN.SpawnInitCallSign}(): Set a specific callsign for a spawned group.
+--   * @{#SPAWN.InitCallSign}(): Set a specific callsign for a spawned group.
+--   * @{#SPAWN.InitCallSignRed}(): Set a specific callsign for a spawned red group.
 --   
 -- ### Speed
 -- 
@@ -40445,13 +40981,13 @@ end -- FSM_SET
 --   * @{#SPAWN.SpawnInZone}(): Spawn a new group in a @{Core.Zone}.
 --   * @{#SPAWN.SpawnAtAirbase}(): Spawn a new group at an @{Wrapper.Airbase}, which can be an airdrome, ship or helipad.
 --
--- Note that @{#SPAWN.Spawn} and @{#SPAWN.ReSpawn} return a @{Wrapper.Group#GROUP.New} object, that contains a reference to the DCSGroup object.
--- You can use the @{Wrapper.Group#GROUP} object to do further actions with the DCSGroup.
+-- Spawn methods return a @{Wrapper.Group#GROUP} wrapper on success and **nil** if a limit prevents the spawn or DCS cannot create the group.
+-- A spawn rejected by a limit leaves the new index available. A new index reserved for a failed spawn is released.
 --
 -- ### **Scheduled** spawning methods
 --
 --   * @{#SPAWN.SpawnScheduled}(): Spawn groups at scheduled but randomized intervals.
----  * @{#SPAWN.SpawnScheduleStart}(): Start or continue to spawn groups at scheduled time intervals.
+--   * @{#SPAWN.SpawnScheduleStart}(): Start or continue to spawn groups at scheduled time intervals.
 --   * @{#SPAWN.SpawnScheduleStop}(): Stop the spawning of groups at scheduled time intervals.
 --
 -- ## Retrieve alive GROUPs spawned by the SPAWN object
@@ -40462,7 +40998,7 @@ end -- FSM_SET
 --
 --   * @{#SPAWN.GetFirstAliveGroup}(): Will find the first alive GROUP it has spawned, and return the alive GROUP object and the first Index where the first alive GROUP object has been found.
 --   * @{#SPAWN.GetNextAliveGroup}(): Will find the next alive GROUP object from a given Index, and return a reference to the alive GROUP object and the next Index where the alive GROUP has been found.
---   * @{#SPAWN.GetLastAliveGroup}(): Will find the last alive GROUP object, and will return a reference to the last live GROUP object and the last Index where the last alive GROUP object has been found.
+--   * @{#SPAWN.GetLastAliveGroup}(): Will find the last alive GROUP object, and will return a reference to the last live GROUP object and the last Index where the last alive GROUP object has been found. The spawn index is not changed.
 --
 -- You can use the methods @{#SPAWN.GetFirstAliveGroup}() and sequently @{#SPAWN.GetNextAliveGroup}() to iterate through the alive GROUPS within the SPAWN object, and to actions... See the respective methods for an example.
 -- The method @{#SPAWN.GetGroupFromIndex}() will return the GROUP object reference from the given Index, dead or alive...
@@ -40481,7 +41017,7 @@ end -- FSM_SET
 --
 -- ## Catch the @{Wrapper.Group} Spawn Event in a callback function!
 --
--- When using the @{#SPAWN.SpawnScheduled)() method, new @{Wrapper.Group}s are created following the spawn time interval parameters.
+-- When using the @{#SPAWN.SpawnScheduled}() method, new @{Wrapper.Group}s are created following the spawn time interval parameters.
 -- When a new @{Wrapper.Group} is spawned, you maybe want to execute actions with that group spawned at the spawn event.
 -- The SPAWN class supports this functionality through the method @{#SPAWN.OnSpawnGroup}( **function( SpawnedGroup ) end ** ),
 -- which takes a function as a parameter that you can define locally.
@@ -40491,7 +41027,7 @@ end -- FSM_SET
 --
 -- ## Delay the initial spawning
 --
--- When using the @{#SPAWN.SpawnScheduled)() method, the default behavior of this method will be that it will spawn the initial (first) @{Wrapper.Group}
+-- When using the @{#SPAWN.SpawnScheduled}() method, the default behavior of this method will be that it will spawn the initial (first) @{Wrapper.Group}
 -- immediately when :SpawnScheduled() is initiated. The methods @{#SPAWN.InitDelayOnOff}() and @{#SPAWN.InitDelayOn}() can be used to
 -- activate a delay before the first @{Wrapper.Group} is spawned. For completeness, a method @{#SPAWN.InitDelayOff}() is also available, that
 -- can be used to switch off the initial delay. Because there is no delay by default, this method would only be used when a
@@ -40549,7 +41085,7 @@ function SPAWN:New( SpawnTemplatePrefix )
     self.SpawnRandomize = false -- Sets the randomization flag of new Spawned units to false.
     self.SpawnVisible = false -- Flag that indicates if all the Groups of the SpawnGroup need to be visible when Spawned.
     self.AIOnOff = true -- The AI is on by default when spawning a group.
-    self.SpawnUnControlled = false
+    self.SpawnUnControlled = nil -- Not set, the uncontrolled setting of the template is kept.
     self.SpawnInitKeepUnitNames = false -- Overwrite unit names by default with group name.
     self.DelayOnOff = false -- No initial delay when spawning the first group.
     self.SpawnGrouping = nil -- No grouping.
@@ -40606,7 +41142,7 @@ function SPAWN:NewWithAlias( SpawnTemplatePrefix, SpawnAliasPrefix )
     self.SpawnRandomize = false -- Sets the randomization flag of new Spawned units to false.
     self.SpawnVisible = false -- Flag that indicates if all the Groups of the SpawnGroup need to be visible when Spawned.
     self.AIOnOff = true -- The AI is on by default when spawning a group.
-    self.SpawnUnControlled = false
+    self.SpawnUnControlled = nil -- Not set, the uncontrolled setting of the template is kept.
     self.SpawnInitKeepUnitNames = false -- Overwrite unit names by default with group name.
     self.DelayOnOff = false -- No initial delay when spawning the first group.
     self.SpawnGrouping = nil -- No grouping.
@@ -40637,7 +41173,7 @@ end
 -- @param #table SpawnTemplate is the Template of the Group. This must be a valid Group Template structure - see [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_func_addGroup)!
 -- @param #string SpawnTemplatePrefix [Mandatory] is the name of the template and the prefix of the GROUP on spawn. The name in the template **will** be overwritten!
 -- @param #string SpawnAliasPrefix [Optional] is the prefix that will be given to the GROUP on spawn.
--- @param #boolean NoMooseNamingPostfix [Optional] If true, skip the Moose naming additions (like groupname#001-01) - **but** you need to ensure yourself no duplicate group names exist!
+-- @param #boolean NoMooseNamingPostfix (optional) If true, omit the group index suffix, such as `#001`. The caller must ensure group names are unique.
 -- @return #SPAWN self
 -- @usage
 -- -- Spawn a P51 Mustang from scratch
@@ -40767,10 +41303,10 @@ function SPAWN:NewFromTemplate( SpawnTemplate, SpawnTemplatePrefix, SpawnAliasPr
     self.SpawnRandomize = false -- Sets the randomization flag of new Spawned units to false.
     self.SpawnVisible = false -- Flag that indicates if all the Groups of the SpawnGroup need to be visible when Spawned.
     self.AIOnOff = true -- The AI is on by default when spawning a group.
-    self.SpawnUnControlled = false
+    self.SpawnUnControlled = nil -- Not set, the uncontrolled setting of the template is kept.
     self.SpawnInitKeepUnitNames = false -- Overwrite unit names by default with group name.
     self.DelayOnOff = false -- No initial delay when spawning the first group.
-    self.Grouping = nil -- No grouping.
+    self.SpawnGrouping = nil -- No grouping.
     self.SpawnInitLivery = nil -- No special livery.
     self.SpawnInitSkill = nil -- No special skill.
     self.SpawnInitFreq = nil -- No special frequency.
@@ -40801,12 +41337,14 @@ end
 -- Exceptionally powerful when combined with SpawnSchedule for Respawning.
 -- Note that this method is exceptionally important to balance the performance of the mission. Depending on the machine etc, a mission can only process a maximum amount of units.
 -- If the time interval must be short, but there should not be more Units or Groups alive than a maximum amount of units, then this method should be used...
--- When a @{#SPAWN.New} is executed and the limit of the amount of units alive is reached, then no new spawn will happen of the group, until some of these units of the spawn object will be destroyed.
+-- When the limit of the amount of units alive would be exceeded by the next group, then no new spawn will happen of the group, until some of these units of the spawn object will be destroyed.
+-- The size of the next group is counted after @{#SPAWN.InitGrouping}() and the template selection of @{#SPAWN.InitRandomizeTemplate}().
+-- A spawn attempt that is rejected by a limit returns nil and does not use up a spawn index.
+-- A positive group limit prepares the group templates in advance. Set @{#SPAWN.InitKeepUnitNames}(),
+-- red or randomized callsigns, speed, @{#SPAWN.InitSTN}() and @{#SPAWN.InitSADL}() before this method.
 -- @param #SPAWN self
--- @param #number SpawnMaxUnitsAlive The maximum amount of units that can be alive at runtime.
--- @param #number SpawnMaxGroups The maximum amount of groups that can be spawned. When the limit is reached, then no more actual spawns will happen of the group.
--- This parameter is useful to define a maximum amount of airplanes, ground troops, helicopters, ships etc within a supply area.
--- This parameter accepts the value 0, which defines that there are no maximum group limits, but there are limits on the maximum of units that can be alive at the same time.
+-- @param #number SpawnMaxUnitsAlive The maximum number of units alive at the same time. Set to 0 for no unit limit.
+-- @param #number SpawnMaxGroups The maximum number of new group indices. A respawn can reuse an existing index. Set to 0 for no group limit.
 -- @return #SPAWN self
 -- @usage
 --
@@ -40829,12 +41367,12 @@ function SPAWN:InitLimit( SpawnMaxUnitsAlive, SpawnMaxGroups )
   return self
 end
 
---- Keeps the unit names as defined within the mission editor, 
--- but note that anything after a # mark is ignored, 
--- and any spaces before and after the resulting name are removed.
--- IMPORTANT! This method MUST be the first used after :New !!!
+--- Uses the template unit names as the prefix for generated unit names.
+-- SPAWN discards the first `#` and everything after it, trims the base name, then adds a suffix such as `#001-01`.
+-- Unit names containing `#IFF_` are preserved as written regardless of this setting.
+-- Set this option before preparing templates, for example before @{#SPAWN.InitLimit}() with a positive group limit.
 -- @param #SPAWN self
--- @param #boolean KeepUnitNames (optional) If true, the unit names are kept, false or not provided create new unit names.
+-- @param #boolean KeepUnitNames (optional) If true, use the template unit name as the prefix. If false or omitted, use the group name or alias.
 -- @return #SPAWN self
 function SPAWN:InitKeepUnitNames( KeepUnitNames )
   --self:F()
@@ -40846,14 +41384,22 @@ function SPAWN:InitKeepUnitNames( KeepUnitNames )
   return self
 end
 
---- Flags that the spawned groups must be spawned late activated. 
+--- Flags that the spawned groups must be spawned late activated.
+-- The setting also applies to groups that are already prepared, e.g. by @{#SPAWN.InitLimit}(), and not spawned yet.
 -- @param #SPAWN self
--- @param #boolean LateActivated (optional) If true, the spawned groups are late activated.
+-- @param #boolean LateActivated (optional) If true or nil, the spawned groups are late activated. If false, they are not.
 -- @return #SPAWN self
 function SPAWN:InitLateActivated( LateActivated )
   --self:F()
 
-  self.LateActivated = LateActivated or true
+  self.LateActivated = LateActivated ~= false
+
+  -- Update the prepared templates of pending spawns. Groups with a DCS group, e.g. of InitArray(), are kept.
+  for _, SpawnGroup in pairs( self.SpawnGroups or {} ) do
+    if SpawnGroup.SpawnTemplate and not SpawnGroup.Spawned and not SpawnGroup.Group then
+      SpawnGroup.SpawnTemplate.lateActivation = self.LateActivated
+    end
+  end
 
   return self
 end
@@ -40880,7 +41426,7 @@ end
 -- The heading can be given as one fixed degree, or can be randomized between minimum and maximum degrees.
 -- @param #SPAWN self
 -- @param #number HeadingMin The minimum or fixed heading in degrees.
--- @param #number HeadingMax (optional) The maximum heading in degrees. This there is no maximum heading, then the heading will be fixed for all units using minimum heading.
+-- @param #number HeadingMax (optional) The maximum heading in degrees. If there is no maximum heading, then the heading will be fixed for all units using minimum heading.
 -- @return #SPAWN self
 -- @usage
 --
@@ -40906,9 +41452,10 @@ end
 -- The Group's formation as laid out in its template will be rotated around the first unit in the group
 -- Group individual units facings will rotate to match.  If InitHeading is also applied to this SPAWN then that will take precedence for individual unit facings.
 -- Note that InitGroupHeading does *not* rotate the groups route; only its initial facing!
+-- A @{#SPAWN.ReSpawn}() rotates the original formation of the index again, it does not add a second rotation.
 -- @param #SPAWN self
 -- @param #number HeadingMin The minimum or fixed heading in degrees.
--- @param #number HeadingMax (optional) The maximum heading in degrees. This there is no maximum heading, then the heading for the group will be HeadingMin.
+-- @param #number HeadingMax (optional) The maximum heading in degrees. If there is no maximum heading, then the heading for the group will be HeadingMin.
 -- @param #number unitVar (optional) Individual units within the group will have their heading randomized by +/- unitVar degrees.  Default is zero.
 -- @return #SPAWN self
 -- @usage
@@ -40994,19 +41541,20 @@ end
 
 --- Sets skill of the group.
 -- @param #SPAWN self
--- @param #string Skill Skill, possible values "Cadet, "Average", "Good", "High", "Excellent" or "Random".
+-- @param #string Skill Skill, possible values "Cadet, "Average", "Good", "High", "Excellent" or "Random". Other values and nil set "High".
 -- @return #SPAWN self
 function SPAWN:InitSkill( Skill )
   --self:F( { skill = Skill } )
-  if Skill:lower() == "average" then
+  local skill = tostring( Skill or "" ):lower()
+  if skill == "average" then
     self.SpawnInitSkill = "Average"
-  elseif Skill:lower() == "good" then
+  elseif skill == "good" then
     self.SpawnInitSkill = "Good"
-  elseif Skill:lower() == "excellent" then
+  elseif skill == "excellent" then
     self.SpawnInitSkill = "Excellent"
-  elseif Skill:lower() == "random" then
+  elseif skill == "random" then
     self.SpawnInitSkill = "Random"
-  elseif Skill:lower() == "cadet" then
+  elseif skill == "cadet" then
     self.SpawnInitSkill = "Cadet"
   else
     self.SpawnInitSkill = "High"
@@ -41015,7 +41563,10 @@ function SPAWN:InitSkill( Skill )
   return self
 end
 
---- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Set the STN Link16 starting number of the Group; each unit of the spawned group will have a consecutive STN set.
+--- [Airplane - F15/16/18/AWACS/B1B/Tanker only] Sets the starting Link 16 STN for the group.
+-- The first unit uses the requested STN. Subsequent units receive the next available STNs.
+-- A warning is logged if the requested STN is already assigned.
+-- Set this before preparing group templates, for example before @{#SPAWN.InitLimit}() with a positive group limit.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 5 digits, i.e. 1..77777, cannot be zero) to set the STN to. Every STN needs to be unique!
 -- @return #SPAWN self
@@ -41027,14 +41578,17 @@ function SPAWN:InitSTN(Octal)
     self:E("WARNING - STN "..tostring(Octal).." is not valid!")
     return self
   end
-  -- FIX: _DATABASE.STNS is keyed by octal, not by decimal num
-  if _DATABASE.STNS[tonumber(Octal)] ~= nil then
-    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.STNS[tonumber(Octal)]))
+  local UnitName = _DATABASE:IsSTNUsed(Octal)
+  if UnitName then
+    self:E("WARNING - STN already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
   end
   return self
 end
 
---- [Airplane - A10-C II only] Set the SADL TN starting number of the Group; each unit of the spawned group will have a consecutive SADL set.
+--- [Airplane - A10-C II only] Sets the starting SADL TN for the group.
+-- The first unit uses the requested TN. Subsequent units receive the next available TNs.
+-- A warning is logged if the requested TN is already assigned.
+-- Set this before preparing group templates, for example before @{#SPAWN.InitLimit}() with a positive group limit.
 -- @param #SPAWN self
 -- @param #number Octal The octal number (digits 0..7, max 4 digits, i.e. 1..7777, cannot be zero) to set the SADL to. Every SADL needs to be unique!
 -- @return #SPAWN self
@@ -41046,9 +41600,9 @@ function SPAWN:InitSADL(Octal)
     self:E("WARNING - SADL "..tostring(Octal).." is not valid!")
     return self
   end
-  -- FIX: _DATABASE.SADL is keyed by octal, not by decimal num
-  if _DATABASE.SADL[tonumber(Octal)] ~= nil then
-    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(_DATABASE.SADL[tonumber(Octal)]))
+  local UnitName = _DATABASE:IsSADLUsed(Octal)
+  if UnitName then
+    self:E("WARNING - SADL already assigned: "..tostring(Octal).." is used for "..tostring(UnitName))
   end
   return self
 end
@@ -41095,11 +41649,11 @@ end
 
 --- Sets the radio communication on or off. Same as checking/unchecking the COMM box in the mission editor.
 -- @param #SPAWN self
--- @param #number switch If true (or nil), enables the radio communication. If false, disables the radio for the spawned group.
+-- @param #boolean switch If true (or nil), enables the radio communication. If false, disables the radio for the spawned group.
 -- @return #SPAWN self
 function SPAWN:InitRadioCommsOnOff( switch )
   --self:F( { switch = switch } )
-  self.SpawnInitRadio = switch or true
+  self.SpawnInitRadio = switch ~= false
   return self
 end
 
@@ -41189,13 +41743,10 @@ end
 function SPAWN:InitRandomizePosition( RandomizePosition, OuterRadius, InnerRadius )
   --self:F( { self.SpawnTemplatePrefix, RandomizePosition, OuterRadius, InnerRadius } )
 
+  -- The position is randomized when the group spawns.
   self.SpawnRandomizePosition = RandomizePosition or false
   self.SpawnRandomizePositionOuterRadius = OuterRadius or 0
   self.SpawnRandomizePositionInnerRadius = InnerRadius or 0
-
-  for GroupID = 1, self.SpawnMaxGroups do
-    self:_RandomizeRoute( GroupID )
-  end
 
   return self
 end
@@ -41215,13 +41766,10 @@ end
 function SPAWN:InitRandomizeUnits( RandomizeUnits, OuterRadius, InnerRadius )
   --self:F( { self.SpawnTemplatePrefix, RandomizeUnits, OuterRadius, InnerRadius } )
 
+  -- The unit positions are randomized when the group spawns.
   self.SpawnRandomizeUnits = RandomizeUnits or false
   self.SpawnOuterRadius = OuterRadius or 0
   self.SpawnInnerRadius = InnerRadius or 0
-
-  for GroupID = 1, self.SpawnMaxGroups do
-    self:_RandomizeRoute( GroupID )
-  end
 
   return self
 end
@@ -41287,8 +41835,10 @@ end
 -- This method becomes useful when you need to spawn groups with random templates of groups defined within the mission editor,
 -- but they will all follow the same Template route and have the same prefix name.
 -- In other words, this method randomizes between a defined set of groups the template to be used for each new spawn of a group.
+-- Array groups already created by @{#SPAWN.InitArray}() and awaiting activation retain their template, route and spawn zone.
 -- @param #SPAWN self
--- @param #list<#string> SpawnTemplatePrefixTable A table with the names of the groups defined within the mission editor, from which one will be chosen when a new group will be spawned.
+-- @param #list<#string> SpawnTemplatePrefixTable A non-empty list of template group names to choose from.
+-- @param #boolean RandomizePositionInZone (Optional) Used with @{#SPAWN.InitRandomizeZones}(). If true, the position inside the selected random zone is randomized. If false, the center of the zone is used. If nil, the setting is not changed.
 -- @return #SPAWN
 -- @usage
 --
@@ -41303,8 +41853,12 @@ end
 --   Spawn_US_Platoon_Left = SPAWN:New( 'US Tank Platoon Left' ):InitLimit( 12, 150 ):SpawnScheduled( 200, 0.4 ):InitRandomizeTemplate( Spawn_US_Platoon ):InitRandomizeRoute( 3, 3, 2000 )
 --   Spawn_US_Platoon_Middle = SPAWN:New( 'US Tank Platoon Middle' ):InitLimit( 12, 150 ):SpawnScheduled( 200, 0.4 ):InitRandomizeTemplate( Spawn_US_Platoon ):InitRandomizeRoute( 3, 3, 2000 )
 --   Spawn_US_Platoon_Right = SPAWN:New( 'US Tank Platoon Right' ):InitLimit( 12, 150 ):SpawnScheduled( 200, 0.4 ):InitRandomizeTemplate( Spawn_US_Platoon ):InitRandomizeRoute( 3, 3, 2000 )
-function SPAWN:InitRandomizeTemplate( SpawnTemplatePrefixTable )
+function SPAWN:InitRandomizeTemplate( SpawnTemplatePrefixTable, RandomizePositionInZone )
   --self:F( { self.SpawnTemplatePrefix, SpawnTemplatePrefixTable } )
+
+  if RandomizePositionInZone ~= nil then
+    self.SpawnRandomizePositionInZone = RandomizePositionInZone
+  end
   
   local temptable = {}
   for _,_temp in pairs(SpawnTemplatePrefixTable) do
@@ -41315,7 +41869,7 @@ function SPAWN:InitRandomizeTemplate( SpawnTemplatePrefixTable )
   self.SpawnRandomizeTemplate = true
 
   for SpawnGroupID = 1, self.SpawnMaxGroups do
-    self:_RandomizeTemplate( SpawnGroupID, RandomizePositionInZone )
+    self:_RandomizeTemplate( SpawnGroupID )
   end
 
   return self
@@ -41327,7 +41881,7 @@ end
 -- In other words, this method randomizes between a defined set of groups the template to be used for each new spawn of a group.
 -- @param #SPAWN self
 -- @param Core.Set#SET_GROUP SpawnTemplateSet A SET_GROUP object set, that contains the groups that are possible unit representatives of the group to be spawned.
--- @param #boolean RandomizePositionInZone If nil or true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone.
+-- @param #boolean RandomizePositionInZone (Optional) Used with @{#SPAWN.InitRandomizeZones}(). If true, the position inside the selected random zone is randomized. If false, the center of the zone is used. If nil, the setting is not changed.
 -- @return #SPAWN
 -- @usage
 --
@@ -41361,7 +41915,7 @@ end
 -- In other words, this method randomizes between a defined set of groups the template to be used for each new spawn of a group.
 -- @param #SPAWN self
 -- @param #string SpawnTemplatePrefixes A string or a list of string that contains the prefixes of the groups that are possible unit representatives of the group to be spawned.
--- @param #boolean RandomizePositionInZone If nil or true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone. 
+-- @param #boolean RandomizePositionInZone (Optional) Used with @{#SPAWN.InitRandomizeZones}(). If true, the position inside the selected random zone is randomized. If false, the center of the zone is used. If nil, the setting is not changed.
 -- @return #SPAWN
 -- @usage
 --
@@ -41388,22 +41942,37 @@ function SPAWN:InitRandomizeTemplatePrefixes( SpawnTemplatePrefixes, RandomizePo
 end
 
 --- When spawning a new group, make the grouping of the units according the InitGrouping setting.
+-- Groups that are already prepared, e.g. by @{#SPAWN.InitLimit}(), and not spawned yet are prepared again with the new size.
 -- @param #SPAWN self
--- @param #number Grouping Indicates the maximum amount of units in the group.
+-- @param #number Grouping Indicates the amount of units in the group.
 -- @return #SPAWN
 function SPAWN:InitGrouping( Grouping ) -- R2.2
   --self:F( { self.SpawnTemplatePrefix, Grouping } )
 
   self.SpawnGrouping = Grouping
 
+  -- Prepare the groups again that were prepared with the previous size. Groups with a DCS group, e.g. of InitArray(), are kept.
+  local SpawnIndices = {}
+  for SpawnIndex, SpawnGroup in pairs( self.SpawnGroups ) do
+    if not SpawnGroup.Spawned and not SpawnGroup.Group then
+      SpawnIndices[#SpawnIndices + 1] = SpawnIndex
+    end
+  end
+  for _, SpawnIndex in ipairs( SpawnIndices ) do
+    self:_ReleaseTemplateNumbers( self.SpawnGroups[SpawnIndex].SpawnTemplate )
+    self.SpawnGroups[SpawnIndex] = nil
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
+
   return self
 end
 
---- This method provides the functionality to randomize the spawning of the Groups at a given list of zones of different types.
+--- Chooses a spawn zone at random from a list of zones.
+-- The probability set by @{Core.Zone#ZONE_BASE.SetZoneProbability}() is used as a selection weight when positive.
+-- If the list is empty or has no positive weights, the prepared spawn position is kept.
 -- @param #SPAWN self
--- @param #table SpawnZoneTable A table with @{Core.Zone} objects. If nil or empty, the method returns self without effect.
--- @param #table SpawnZoneTable A table with @{Core.Zone} objects. If this table is given, then each spawn will be executed within the given list of @{Core.Zone}s objects.
--- @param #boolean RandomizePositionInZone If nil or true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone.
+-- @param #table SpawnZoneTable A list of @{Core.Zone} objects. If nil, the previous configuration is kept.
+-- @param #boolean RandomizePositionInZone (Optional) If true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone. If nil, an earlier setting is kept. By default, the position is randomized.
 -- @return #SPAWN self
 -- @usage
 --
@@ -41429,9 +41998,12 @@ function SPAWN:InitRandomizeZones( SpawnZoneTable, RandomizePositionInZone )
   
   self.SpawnZoneTable = UTILS.ShuffleTable(temptable)
   self.SpawnRandomizeZones = true
+  if RandomizePositionInZone ~= nil then
+    self.SpawnRandomizePositionInZone = RandomizePositionInZone
+  end
 
   for SpawnGroupID = 1, self.SpawnMaxGroups do
-    self:_RandomizeZones( SpawnGroupID, RandomizePositionInZone )
+    self:_RandomizeZones( SpawnGroupID )
   end
 
   return self
@@ -41582,7 +42154,6 @@ end
 --   -- RU Su-34 - AI Ship Attack
 --   -- Re-SPAWN the Group(s) after each landing and Engine Shut-Down automatically.
 --   SpawnRU_SU34 = SPAWN:New( 'Su-34' )
---                       :SpawnUncontrolled()
 --                       :InitRandomizeRoute( 1, 1, 3000 )
 --                       :InitRepeatOnEngineShutDown()
 --                       :Spawn()
@@ -41612,16 +42183,15 @@ function SPAWN:InitCleanUp( SpawnCleanUpInterval )
   self.SpawnCleanUpInterval = SpawnCleanUpInterval
   self.SpawnCleanUpTimeStamps = {}
 
-  local SpawnGroup, SpawnCursor = self:GetFirstAliveGroup()
-  --self:T2( { "CleanUp Scheduler:", SpawnGroup } )
-
   self.CleanUpScheduler = SCHEDULER:New( self, self._SpawnCleanUpScheduler, {}, 1, SpawnCleanUpInterval, 0.2 )
   return self
 end
 
---- Makes the groups visible before start (like a battalion).
--- The method will take the position of the group as the first position in the array.
--- CAUTION: this directive will NOT work with OnSpawnGroup function.
+--- Creates the prepared groups as a visible, late-activated array.
+-- Call @{#SPAWN.InitLimit}() with a positive group limit first. The template's position anchors the array.
+-- A later spawn activates the existing group. Activation skips the @{#SPAWN.OnSpawnGroup}() callback.
+-- If DCS fails to create an array group, a later spawn at that index creates it directly.
+-- A group created this way starts active by default and respects @{#SPAWN.InitLateActivated}().
 -- @param #SPAWN self
 -- @param #number SpawnAngle The angle in degrees how the groups and each unit of the group will be positioned.
 -- @param #number SpawnWidth The amount of Groups that will be positioned on the X axis.
@@ -41644,6 +42214,19 @@ function SPAWN:InitArray( SpawnAngle, SpawnWidth, SpawnDeltaX, SpawnDeltaY )
   local SpawnY = 0
   local SpawnXIndex = 0
   local SpawnYIndex = 0
+
+  self:HandleEvent( EVENTS.Birth, self._OnBirth )
+  self:HandleEvent( EVENTS.Dead, self._OnDeadOrCrash )
+  self:HandleEvent( EVENTS.Crash, self._OnDeadOrCrash )
+  self:HandleEvent( EVENTS.RemoveUnit, self._OnDeadOrCrash )
+  self:HandleEvent( EVENTS.UnitLost, self._OnDeadOrCrash )
+  if self.Repeat then
+    self:HandleEvent( EVENTS.Takeoff, self._OnTakeOff )
+    self:HandleEvent( EVENTS.Land, self._OnLand )
+  end
+  if self.RepeatOnEngineShutDown then
+    self:HandleEvent( EVENTS.EngineShutdown, self._OnEngineShutDown )
+  end
 
   for SpawnGroupID = 1, self.SpawnMaxGroups do
     --self:T2( { SpawnX, SpawnY, SpawnXIndex, SpawnYIndex } )
@@ -41669,20 +42252,13 @@ function SPAWN:InitArray( SpawnAngle, SpawnWidth, SpawnDeltaX, SpawnDeltaY )
 
     self.SpawnGroups[SpawnGroupID].Visible = true
 
-    self:HandleEvent( EVENTS.Birth, self._OnBirth )
-    self:HandleEvent( EVENTS.Dead, self._OnDeadOrCrash )
-    self:HandleEvent( EVENTS.Crash, self._OnDeadOrCrash )
-    self:HandleEvent( EVENTS.RemoveUnit, self._OnDeadOrCrash )
-    self:HandleEvent( EVENTS.UnitLost, self._OnDeadOrCrash )
-    if self.Repeat then
-      self:HandleEvent( EVENTS.Takeoff, self._OnTakeOff )
-      self:HandleEvent( EVENTS.Land, self._OnLand )
-    end
-    if self.RepeatOnEngineShutDown then
-      self:HandleEvent( EVENTS.EngineShutdown, self._OnEngineShutDown )
-    end
-
     self.SpawnGroups[SpawnGroupID].Group = _DATABASE:Spawn( self.SpawnGroups[SpawnGroupID].SpawnTemplate )
+    if not self.SpawnGroups[SpawnGroupID].Group then
+      -- Without a group, a later spawn of this index must spawn the group active instead of activating it.
+      self:E( string.format( "ERROR: Spawning group %s of the array failed!", tostring( self.SpawnGroups[SpawnGroupID].SpawnTemplate.name ) ) )
+      self.SpawnGroups[SpawnGroupID].Visible = false
+      self.SpawnGroups[SpawnGroupID].SpawnTemplate.lateActivation = self.LateActivated or false
+    end
 
     SpawnX = SpawnXIndex * SpawnDeltaX
     SpawnY = SpawnYIndex * SpawnDeltaY
@@ -41804,7 +42380,7 @@ end
 --- Will spawn a group based on the internal index.
 -- Note: This method uses the global _DATABASE object (an instance of @{Core.Database#DATABASE}), which contains ALL initial and new spawned objects in MOOSE.
 -- @param #SPAWN self
--- @return Wrapper.Group#GROUP The group that was spawned. You can use this group for further actions.
+-- @return Wrapper.Group#GROUP The group that was spawned, or nil if no group was spawned.
 function SPAWN:Spawn()
   --self:F( { self.SpawnTemplatePrefix, self.SpawnIndex, self.AliveUnits } )
 
@@ -41816,11 +42392,12 @@ function SPAWN:Spawn()
 
 end
 
---- Will re-spawn a group based on a given index.
--- Note: This method uses the global _DATABASE object (an instance of @{Core.Database#DATABASE}), which contains ALL initial and new spawned objects in MOOSE.
+--- Respawns a group at the given index.
+-- If the group exists in DCS, it is destroyed before the replacement is attempted.
+-- Settings applied at spawn time, such as @{#SPAWN.InitUnControlled}(), use their current values.
 -- @param #SPAWN self
--- @param #string SpawnIndex The index of the group to be spawned.
--- @return Wrapper.Group#GROUP The group that was spawned. You can use this group for further actions.
+-- @param #number SpawnIndex (optional) The index of the group to respawn. Defaults to 1.
+-- @return Wrapper.Group#GROUP The group that was spawned, or nil if a limit prevents the spawn or DCS cannot create the group.
 function SPAWN:ReSpawn( SpawnIndex )
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex } )
 
@@ -41854,21 +42431,24 @@ function SPAWN:ReSpawn( SpawnIndex )
   return SpawnGroup
 end
 
---- Set the spawn index to a specified index number.
--- This method can be used to "reset" the spawn counter to a specific index number.
--- This will actually enable a respawn of groups from the specific index.
+--- Sets the current spawn index.
+-- The next @{#SPAWN.Spawn}() requests the following index. The spawn count and existing entries are retained.
 -- @param #SPAWN self
--- @param #string SpawnIndex (Optional) The index of the group from where the spawning will start again. The default value would be 0, which means a complete reset of the spawnindex.
+-- @param #number SpawnIndex (optional) The current index. Defaults to 0, so the next spawn requests index 1.
 -- @return #SPAWN self
 function SPAWN:SetSpawnIndex( SpawnIndex )
   self.SpawnIndex = SpawnIndex or 0
+  return self
 end
 
 --- Will spawn a group with a specified index number.
 -- Note: This method uses the global _DATABASE object (an instance of @{Core.Database#DATABASE}), which contains ALL initial and new spawned objects in MOOSE.
+-- If DCS could not spawn a group with a new index, the index is released and does not count for @{#SPAWN.InitLimit}().
+-- A failed spawn of an existing index keeps its previous group.
 -- @param #SPAWN self
--- @param #string SpawnIndex The index of the group to be spawned.
--- @return Wrapper.Group#GROUP The group that was spawned. You can use this group for further actions.
+-- @param #number SpawnIndex The index of the group to be spawned.
+-- @param #boolean NoBirth (Optional) If `true`, skips registering the `Birth` handler for this call. Any existing subscription remains active.
+-- @return Wrapper.Group#GROUP The group that was spawned, or `nil` if a limit prevents the spawn or DCS could not spawn the group.
 function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
   --[[
   local set = SET_GROUP:New():FilterAlive():FilterPrefixes({self.SpawnTemplatePrefix, self.SpawnAliasPrefix}):FilterOnce()
@@ -41891,7 +42471,7 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
   if self:_GetSpawnIndex( SpawnIndex ) then
     
     if self.SpawnFromNewPosition then
-     self:_SetInitialPosition( SpawnIndex )
+      self:_SetInitialPosition( self.SpawnIndex )
     end
       
       
@@ -41989,6 +42569,28 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
           local pivotX = SpawnTemplate.units[1].x -- unit #1 is the pivot point
           local pivotY = SpawnTemplate.units[1].y
 
+          -- Remember the formation before the first rotation. A respawn of this index rotates it from there and not again.
+          local SpawnGroup = self.SpawnGroups[self.SpawnIndex]
+          if not SpawnGroup.GroupHeadingBase then
+            SpawnGroup.GroupHeadingBase = {}
+            for UnitID = 1, #SpawnTemplate.units do
+              local UnitTemplate = SpawnTemplate.units[UnitID]
+              SpawnGroup.GroupHeadingBase[UnitID] = { x = UnitTemplate.x - pivotX, y = UnitTemplate.y - pivotY, heading = UnitTemplate.heading }
+            end
+          else
+            for UnitID = 1, #SpawnTemplate.units do
+              local UnitTemplate = SpawnTemplate.units[UnitID]
+              local Base = SpawnGroup.GroupHeadingBase[UnitID]
+              if Base then
+                if not self.SpawnRandomizeUnits then
+                  UnitTemplate.x = pivotX + Base.x
+                  UnitTemplate.y = pivotY + Base.y
+                end
+                UnitTemplate.heading = Base.heading
+              end
+            end
+          end
+
           local headingRad = math.rad( _RandomInRange( self.SpawnInitGroupHeadingMin or 0, self.SpawnInitGroupHeadingMax ) )
           local cosHeading = math.cos( headingRad )
           local sinHeading = math.sin( headingRad )
@@ -42080,7 +42682,7 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
         end
 
         -- Set radio comms on/off.
-        if self.SpawnInitRadio then
+        if self.SpawnInitRadio ~= nil then
           SpawnTemplate.communication = self.SpawnInitRadio
         end
 
@@ -42118,6 +42720,9 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
         SpawnTemplate.CountryID = self.SpawnInitCountry or SpawnTemplate.CountryID
         SpawnTemplate.CoalitionID = self.SpawnInitCoalition or SpawnTemplate.CoalitionID
 
+        -- Spawn aircraft uncontrolled if requested and possible.
+        self:_ApplyUnControlled( SpawnTemplate )
+
         --        if SpawnTemplate.CategoryID == Group.Category.HELICOPTER or SpawnTemplate.CategoryID == Group.Category.AIRPLANE then
         --          if SpawnTemplate.route.points[1].type == "TakeOffParking" then
         --            SpawnTemplate.uncontrolled = self.SpawnUnControlled
@@ -42126,7 +42731,7 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
 
 
         if self.BeforeTemplateSpawnFunc then
-            self:BeforeTemplateSpawnFunc(SpawnTemplate, SpawnIndex)
+            self:BeforeTemplateSpawnFunc(SpawnTemplate, self.SpawnIndex)
         end
       end
 
@@ -42145,9 +42750,16 @@ function SPAWN:SpawnWithIndex( SpawnIndex, NoBirth )
         self:HandleEvent( EVENTS.EngineShutdown, self._OnEngineShutDown )
       end
 
-      self.SpawnGroups[self.SpawnIndex].Group = _DATABASE:Spawn( SpawnTemplate )
+      local SpawnGroup = _DATABASE:Spawn( SpawnTemplate ) -- Wrapper.Group#GROUP
 
-      local SpawnGroup = self.SpawnGroups[self.SpawnIndex].Group -- Wrapper.Group#GROUP
+      -- DCS did not spawn the group. Keep the group of a previous spawn of this index.
+      if not SpawnGroup then
+        self:E( string.format( "ERROR: Spawning group %s failed!", tostring( SpawnTemplate.name ) ) )
+        self:_ReleaseSpawnIndex()
+        return nil
+      end
+
+      self.SpawnGroups[self.SpawnIndex].Group = SpawnGroup
 
       -- TODO: Need to check if this function doesn't need to be scheduled, as the group may not be immediately there!
       if SpawnGroup then
@@ -42320,10 +42932,12 @@ end
 --
 -- @param #SPAWN self
 -- @param Wrapper.Airbase#AIRBASE SpawnAirbase The @{Wrapper.Airbase} where to spawn the group.
--- @param #SPAWN.Takeoff Takeoff (optional) The location and takeoff method. Default is Hot.
--- @param #number TakeoffAltitude (optional) The altitude above the ground.
+-- @param #SPAWN.Takeoff Takeoff (optional) The takeoff method. Defaults to `Hot`.
+-- A `Cold` parking start uses @{#SPAWN.InitUnControlled}() or the template's uncontrolled setting. `Hot`, `Runway` and `Air` use controlled spawning.
+-- @param #number TakeoffAltitude (optional) The altitude in meters for a requested air start. SPAWN uses the provided altitude directly and defaults to an altitude above the local terrain.
 -- @param Wrapper.Airbase#AIRBASE.TerminalType TerminalType (optional) The terminal type the aircraft should be spawned at. See @{Wrapper.Airbase#AIRBASE.TerminalType}.
--- @param #boolean EmergencyAirSpawn (optional) If true (default), groups are spawned in air if there is no parking spot at the airbase. If false, nothing is spawned if no parking spot is available.
+-- @param #boolean EmergencyAirSpawn (optional) Allows an air start at an airfield when suitable parking is unavailable. Defaults to true.
+-- An explicit @{#SPAWN.InitUnControlled}(true) disables this fallback. A runway start can still be attempted without parking when the fallback is disabled.
 -- @param #table Parkingdata (optional) Table holding the coordinates and terminal ids for all units of the group. Spawning will be forced to happen at exactly these spots!
 -- @return Wrapper.Group#GROUP The group that was spawned or nil when nothing was spawned.
 -- @usage
@@ -42604,15 +43218,14 @@ function SPAWN:SpawnAtAirbase( SpawnAirbase, Takeoff, TakeoffAltitude, TerminalT
 
             Takeoff = GROUP.Takeoff.Air
             spawnonground = false
-          else       
-           if not Takeoff == GROUP.Takeoff.Runway then
+          elseif Takeoff ~= SPAWN.Takeoff.Runway then
             self:E( string.format( "WARNING: Group %s has no parking spots at %s ==> No emergency air start or uncontrolled spawning ==> No spawn!", self.SpawnTemplatePrefix, SpawnAirbase:GetName() ) )
+            -- Nothing is spawned, the reserved index does not count for InitLimit().
+            self:_ReleaseSpawnIndex()
             return nil
-            else
-            Takeoff = GROUP.Takeoff.Runway
+          else
             spawnonground = false
             self:E( string.format( "WARNING: Group %s set to runway spawning at %s, this only works in Single Player!", self.SpawnTemplatePrefix, SpawnAirbase:GetName() ) )
-            end
           end
         end
 
@@ -42695,13 +43308,13 @@ function SPAWN:SpawnAtAirbase( SpawnAirbase, Takeoff, TakeoffAltitude, TerminalT
       SpawnTemplate.x = PointVec3.x
       SpawnTemplate.y = PointVec3.z
 
-      SpawnTemplate.uncontrolled = self.SpawnUnControlled
+      -- SpawnWithIndex applies InitUnControlled() or the template value, if the takeoff type allows it.
 
       -- Spawn group.
       local GroupSpawned = self:SpawnWithIndex( self.SpawnIndex )
 
       -- When spawned in the air, we need to generate a Takeoff Event.
-      if Takeoff == GROUP.Takeoff.Air then
+      if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
         for UnitID, UnitSpawned in pairs( GroupSpawned:GetUnits() ) do
           --SCHEDULER:New( nil, BASE.CreateEventTakeoff, { GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject() }, 5 )  --No need to create a new SCHEDULER instance every time!
           self:ScheduleOnce(5, BASE.CreateEventTakeoff, GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject())
@@ -42785,11 +43398,14 @@ function SPAWN:SpawnAtParkingSpot( Airbase, Spots, Takeoff )
 end
 
 --- Will park a group at an @{Wrapper.Airbase}.
+-- The group is spawned uncontrolled at its parking spots, independent of @{#SPAWN.InitUnControlled}(). Use @{#SPAWN.InitUnControlled}( false ) and @{#SPAWN.ReSpawn}() to spawn it controlled later.
+-- If not enough parking spots are free, a warning is logged and nothing is spawned.
 --
 -- @param #SPAWN self
 -- @param Wrapper.Airbase#AIRBASE SpawnAirbase The @{Wrapper.Airbase} where to spawn the group.
 -- @param Wrapper.Airbase#AIRBASE.TerminalType TerminalType (optional) The terminal type the aircraft should be spawned at. See @{Wrapper.Airbase#AIRBASE.TerminalType}.
--- @param #table Parkingdata (optional) Table holding the coordinates and terminal ids for all units of the group. Spawning will be forced to happen at exactily these spots!
+-- @param #table Parkingdata (optional) Table holding the coordinates and terminal ids for all units of the group. Spawning will be forced to happen at exactly these spots!
+-- @param #number SpawnIndex Index of the group to park. A missing spawn group of this index is prepared again.
 -- @return #nil Nothing is returned!
 function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex )
 
@@ -42801,6 +43417,11 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
 
   -- Set take off type. Default is hot.
   local Takeoff = SPAWN.Takeoff.Cold
+
+  -- Prepare the spawn group again if a failed spawn released this index.
+  if not self.SpawnGroups[SpawnIndex] then
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
 
   -- Get group template.
   local SpawnTemplate = self.SpawnGroups[SpawnIndex].SpawnTemplate
@@ -43038,12 +43659,8 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
 
       -- Not enough spots ==> Prepare airstart.
       if _notenough then
-
-        if not self.SpawnUnControlled then
-        else
-          self:E( string.format( "WARNING: Group %s has no parking spots at %s ==> No emergency air start or uncontrolled spawning ==> No spawn!", self.SpawnTemplatePrefix, SpawnAirbase:GetName() ) )
-          return nil
-        end
+        self:E( string.format( "WARNING: Group %s has no parking spots at %s ==> No spawn!", self.SpawnTemplatePrefix, SpawnAirbase:GetName() ) )
+        return nil
       end
 
     else
@@ -43126,20 +43743,23 @@ function SPAWN:ParkAircraft( SpawnAirbase, TerminalType, Parkingdata, SpawnIndex
     SpawnTemplate.x = PointVec3.x
     SpawnTemplate.y = PointVec3.z
 
+    -- Parked aircraft are always uncontrolled, independent of InitUnControlled(). This applies only to this parking spawn.
     SpawnTemplate.uncontrolled = true
 
     -- Spawn group.
+    self.SpawnParking = true
     local GroupSpawned = self:SpawnWithIndex( SpawnIndex, true )
+    self.SpawnParking = nil
 
     -- When spawned in the air, we need to generate a Takeoff Event.
-    if Takeoff == GROUP.Takeoff.Air then
+    if GroupSpawned and Takeoff == GROUP.Takeoff.Air then
       for UnitID, UnitSpawned in pairs( GroupSpawned:GetUnits() ) do
         SCHEDULER:New( nil, BASE.CreateEventTakeoff, { GroupSpawned, timer.getTime(), UnitSpawned:GetDCSObject() }, 5 )
       end
     end
 
     -- Check if we accidentally spawned on the runway. Needs to be schedules, because group is not immidiately alive.
-    if Takeoff ~= SPAWN.Takeoff.Runway and Takeoff ~= SPAWN.Takeoff.Air and spawnonairport then
+    if GroupSpawned and Takeoff ~= SPAWN.Takeoff.Runway and Takeoff ~= SPAWN.Takeoff.Air and spawnonairport then
       SCHEDULER:New( nil, AIRBASE.CheckOnRunWay, { SpawnAirbase, GroupSpawned, 75, true }, 1.0 )
     end
 
@@ -43463,20 +44083,24 @@ function SPAWN:SpawnInZone( Zone, RandomizeGroup, MinHeight, MaxHeight, SpawnInd
   return nil
 end
 
---- (**AIR**) Will spawn a plane group in UnControlled or Controlled mode...
--- This will be similar to the uncontrolled flag setting in the ME.
--- You can use UnControlled mode to simulate planes startup and ready for take-off but aren't moving (yet).
--- ReSpawn the plane in Controlled mode, and the plane will move...
+--- Sets the uncontrolled mode for an airplane or helicopter group.
+-- SPAWN applies uncontrolled mode to first waypoints of type `TakeOffParking` or `TakeOffGround`.
+-- Other waypoint types use controlled spawning. An explicit true logs a warning if the group or first waypoint type does not support uncontrolled spawning.
+-- The setting is also used by @{#SPAWN.SpawnAtAirbase}() and @{#SPAWN.ReSpawn}(). @{#SPAWN.ParkAircraft}() always parks uncontrolled.
 -- @param #SPAWN self
--- @param #boolean UnControlled true if UnControlled, false if Controlled.
+-- @param #boolean UnControlled True requests uncontrolled spawning. False requests controlled spawning. Nil restores the prepared template's setting.
 -- @return #SPAWN self
 function SPAWN:InitUnControlled( UnControlled )
   self:F2( { self.SpawnTemplatePrefix, UnControlled } )
 
-  self.SpawnUnControlled = (UnControlled == true) and true or nil
+  if UnControlled == nil then
+    self.SpawnUnControlled = nil
+  else
+    self.SpawnUnControlled = UnControlled == true
+  end
 
-  for SpawnGroupID = 1, self.SpawnMaxGroups do
-    self.SpawnGroups[SpawnGroupID].UnControlled = self.SpawnUnControlled
+  for _, SpawnGroup in pairs( self.SpawnGroups ) do
+    SpawnGroup.UnControlled = self.SpawnUnControlled
   end
 
   return self
@@ -43573,6 +44197,7 @@ function SPAWN:GetNextAliveGroup( SpawnIndexStart )
 end
 
 --- Will find the last alive @{Wrapper.Group} object, and will return a reference to the last live @{Wrapper.Group} object and the last Index where the last alive @{Wrapper.Group} object has been found.
+-- The spawn index of the next @{#SPAWN.Spawn}() is not changed.
 -- @param #SPAWN self
 -- @return Wrapper.Group#GROUP, #number The last alive @{Wrapper.Group} object found, the last Index where the last alive @{Wrapper.Group} object was found.
 -- @return #nil, #nil When no alive @{Wrapper.Group} object is found, #nil is returned.
@@ -43590,13 +44215,11 @@ function SPAWN:GetLastAliveGroup()
   for SpawnIndex = self.SpawnCount, 1, -1 do -- Added
     local SpawnGroup = self:GetGroupFromIndex( SpawnIndex )
     if SpawnGroup and SpawnGroup:IsAlive() then
-      self.SpawnIndex = SpawnIndex
-      return SpawnGroup
+      return SpawnGroup, SpawnIndex
     end
   end
 
-  self.SpawnIndex = nil
-  return nil
+  return nil, nil
 end
 
 --- Get the group from an index.
@@ -43663,13 +44286,15 @@ end
 
 --- Get the index from a given group.
 -- The function will search the name of the group for a #, and will return the number behind the #-mark.
+-- @param #SPAWN self
+-- @param Wrapper.Group#GROUP SpawnGroup The spawned group.
+-- @return #number The spawn index, or `nil` if the group name does not end with `#` and a number.
 function SPAWN:GetSpawnIndexFromGroup( SpawnGroup )
   --self:F3( { self.SpawnTemplatePrefix, self.SpawnAliasPrefix, SpawnGroup } )
 
-  local IndexString = string.match( SpawnGroup:GetName(), "#(%d*)$" ):sub( 2 )
-  local Index = tonumber( IndexString )
+  local Index = tonumber( string.match( SpawnGroup:GetName(), "#(%d+)$" ) )
 
-  self:T3( IndexString, Index )
+  self:T3( Index )
   return Index
 
 end
@@ -43695,11 +44320,12 @@ function SPAWN:_InitializeSpawnGroups( SpawnIndex )
 
     self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix = self.SpawnTemplatePrefix
     self.SpawnGroups[SpawnIndex].SpawnTemplate = self:_Prepare( self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix, SpawnIndex )
+    -- Uncontrolled value of the template, used if InitUnControlled() is not set.
+    self.SpawnGroups[SpawnIndex].TemplateUnControlled = self.SpawnGroups[SpawnIndex].SpawnTemplate.uncontrolled
   end
 
+  -- Randomizes the template and the route of the group.
   self:_RandomizeTemplate( SpawnIndex )
-  self:_RandomizeRoute( SpawnIndex )
-  -- self:_TranslateRotate( SpawnIndex )
 
   return self.SpawnGroups[SpawnIndex]
 end
@@ -43771,11 +44397,12 @@ function SPAWN:_GetTemplate( SpawnTemplatePrefix )
   return SpawnTemplate
 end
 
---- Prepares the new Group Template.
+--- Prepares the new group template.
+-- Sets the group and unit names, the STN and SADL numbers of the units and further spawn settings.
 -- @param #SPAWN self
--- @param #string SpawnTemplatePrefix
--- @param #number SpawnIndex
--- @return #SPAWN self
+-- @param #string SpawnTemplatePrefix Prefix of the template group.
+-- @param #number SpawnIndex Index of the group to spawn.
+-- @return #table The prepared group template.
 function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
   --self:F( { self.SpawnTemplatePrefix, self.SpawnAliasPrefix } )
 
@@ -43786,7 +44413,8 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
   local SpawnTemplate
   if self.TweakedTemplate ~= nil and self.TweakedTemplate == true then
     self:T( "WARNING: You are using a tweaked template." ) -- was BASE:I on every spawn
-    SpawnTemplate = self.SpawnTemplate
+    -- Each spawn index needs its own copy, the names and settings of the indices differ.
+    SpawnTemplate = UTILS.DeepCopy( self.SpawnTemplate )
     if self.MooseNameing == true then
       SpawnTemplate.name = self:SpawnGroupName( SpawnIndex )
     else
@@ -43950,8 +44578,7 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           -- 5 digit octal with leading 0
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16
-            -- FIX: _DATABASE.STNS is keyed by octal, not by decimal
-            if _DATABASE.STNS[tonumber(octal)] ~= nil or UnitID > 1 then -- STN taken or next unit
+            if _DATABASE:IsSTNUsed(octal) or UnitID > 1 then -- STN taken or next unit
               octal = _DATABASE:GetNextSTN(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.STN_L16 = string.format("%05d",octal)
@@ -43973,11 +44600,8 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
         else
           if tonumber(SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN) ~= nil then
             local octal = SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN
-            -- We arrived here with self.SpawnInitSADL == nil; set it so GetNextSADL has a start value.
-            -- FIX: store the octal value (as InitSADL does), not the decimal one, and look up by octal.
-            self.SpawnInitSADL = tonumber(octal)
-            if  _DATABASE.SADL[tonumber(octal)] ~= nil or UnitID > 1 then -- SADL taken or next unit
-              octal = _DATABASE:GetNextSADL(self.SpawnInitSADL,SpawnTemplate.units[UnitID].name)
+            if _DATABASE:IsSADLUsed(octal) or UnitID > 1 then -- SADL taken or next unit
+              octal = _DATABASE:GetNextSADL(octal,SpawnTemplate.units[UnitID].name)
             end
             SpawnTemplate.units[UnitID].AddPropAircraft.SADL_TN = string.format("%04d",octal)
           else -- ED bug - chars in here
@@ -44076,9 +44700,21 @@ end
 function SPAWN:_RandomizeTemplate( SpawnIndex )
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex, self.SpawnRandomizeTemplate } )
 
+  -- A group of InitArray() already exists in DCS with its template and is only activated later.
+  -- Its template, route and zone are kept.
+  local SpawnGroup = self.SpawnGroups[SpawnIndex]
+  if SpawnGroup.Group ~= nil and not SpawnGroup.Spawned then
+    return self
+  end
+
   if self.SpawnRandomizeTemplate then
+    -- The template prepared before is replaced. Release its STNs and SADL TNs if it was not spawned.
+    if not SpawnGroup.Spawned then
+      self:_ReleaseTemplateNumbers( self.SpawnGroups[SpawnIndex].SpawnTemplate )
+    end
     self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix = self.SpawnTemplatePrefixTable[math.random( 1, #self.SpawnTemplatePrefixTable )]
     self.SpawnGroups[SpawnIndex].SpawnTemplate = self:_Prepare( self.SpawnGroups[SpawnIndex].SpawnTemplatePrefix, SpawnIndex )
+    self.SpawnGroups[SpawnIndex].TemplateUnControlled = self.SpawnGroups[SpawnIndex].SpawnTemplate.uncontrolled
     self.SpawnGroups[SpawnIndex].SpawnTemplate.route = UTILS.DeepCopy( self.SpawnTemplate.route )
     self.SpawnGroups[SpawnIndex].SpawnTemplate.x = self.SpawnTemplate.x
     self.SpawnGroups[SpawnIndex].SpawnTemplate.y = self.SpawnTemplate.y
@@ -44152,18 +44788,38 @@ end
 --- Private method that randomizes the @{Core.Zone}s where the Group will be spawned.
 -- @param #SPAWN self
 -- @param #number SpawnIndex
--- @param #boolean RandomizePositionInZone If nil or true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone.
+-- @param #boolean RandomizePositionInZone (Optional) If true, also the position inside the selected random zone will be randomized. Set to false to use the center of the zone. Default is the setting of @{#SPAWN.InitRandomizeZones}().
 -- @return #SPAWN self
 function SPAWN:_RandomizeZones( SpawnIndex,  RandomizePositionInZone)
   --self:F( { self.SpawnTemplatePrefix, SpawnIndex, self.SpawnRandomizeZones } )
 
   if self.SpawnRandomizeZones then
+
+    if RandomizePositionInZone == nil then
+      RandomizePositionInZone = self.SpawnRandomizePositionInZone
+    end
+
+    -- Choose a zone weighted by its zone probability (see ZONE_BASE.SetZoneProbability).
+    local TotalProbability = 0
+    for _, Zone in ipairs( self.SpawnZoneTable ) do
+      TotalProbability = TotalProbability + math.max( Zone:GetZoneProbability() or 0, 0 )
+    end
+    if TotalProbability <= 0 then
+      self:E( string.format( "WARNING: No zone of %s has a zone probability above 0 to randomize the spawn position of index %s!", tostring( self.SpawnTemplatePrefix ), tostring( SpawnIndex ) ) )
+      return self
+    end
+
     local SpawnZone = nil -- Core.Zone#ZONE_BASE
-    while not SpawnZone do
-      --self:T2( { SpawnZoneTableCount = #self.SpawnZoneTable, self.SpawnZoneTable } )
-      local ZoneID = math.random( #self.SpawnZoneTable )
-      --self:T2( ZoneID )
-      SpawnZone = self.SpawnZoneTable[ZoneID]:GetZoneMaybe()
+    local Random = math.random() * TotalProbability
+    for _, Zone in ipairs( self.SpawnZoneTable ) do
+      local ZoneProbability = math.max( Zone:GetZoneProbability() or 0, 0 )
+      if ZoneProbability > 0 then
+        SpawnZone = Zone
+        Random = Random - ZoneProbability
+        if Random < 0 then
+          break
+        end
+      end
     end
 
     --self:T2( "Preparing Spawn in Zone", SpawnZone:GetName() )
@@ -44245,31 +44901,115 @@ function SPAWN:_TranslateRotate( SpawnIndex, SpawnRootX, SpawnRootY, SpawnX, Spa
 end
 
 --- Get the next index of the groups to be spawned. This method is complicated, as it is used at several spaces.
+-- The unit limit of @{#SPAWN.InitLimit}() counts the units of the prepared group of the index, i.e. after grouping and template randomization.
 -- @param #SPAWN self
--- @param #number SpawnIndex Spawn index.
--- @return #number self.SpawnIndex
+-- @param #number SpawnIndex Spawn index. An index after the last spawned index is replaced by the next new index.
+-- @return #number The spawn index, or `nil` if a limit prevents the spawn.
 function SPAWN:_GetSpawnIndex( SpawnIndex )
-  --self:T2( { template=self.SpawnTemplatePrefix, SpawnIndex=SpawnIndex, SpawnMaxGroups=self.SpawnMaxGroups, SpawnMaxUnitsAlive=self.SpawnMaxUnitsAlive, AliveUnits=self.AliveUnits, TemplateUnits=#self.SpawnTemplate.units } )
+  --self:T2( { template=self.SpawnTemplatePrefix, SpawnIndex=SpawnIndex, SpawnMaxGroups=self.SpawnMaxGroups, SpawnMaxUnitsAlive=self.SpawnMaxUnitsAlive, AliveUnits=self.AliveUnits } )
 
-  if (self.SpawnMaxGroups == 0) or (SpawnIndex <= self.SpawnMaxGroups) then
-    if (self.SpawnMaxUnitsAlive == 0) or (self.AliveUnits + #self.SpawnTemplate.units <= self.SpawnMaxUnitsAlive) or self.UnControlled == true then
-      --self:T2( { SpawnCount = self.SpawnCount, SpawnIndex = SpawnIndex } )
-      if SpawnIndex and SpawnIndex >= self.SpawnCount + 1 then
-        self.SpawnCount = self.SpawnCount + 1
-        SpawnIndex = self.SpawnCount
-      end
-      self.SpawnIndex = SpawnIndex
-      if not self.SpawnGroups[self.SpawnIndex] then
-        self:_InitializeSpawnGroups( self.SpawnIndex )
-      end
-    else
-      return nil
-    end
-  else
+  if (self.SpawnMaxGroups ~= 0) and (SpawnIndex > self.SpawnMaxGroups) then
     return nil
   end
 
+  -- A new group gets the next new index.
+  if SpawnIndex >= self.SpawnCount + 1 then
+    SpawnIndex = self.SpawnCount + 1
+  end
+
+  -- Prepare the group first, so the unit limit counts the units that will actually spawn.
+  if not self.SpawnGroups[SpawnIndex] then
+    self:_InitializeSpawnGroups( SpawnIndex )
+  end
+
+  local SpawnUnits = #self.SpawnGroups[SpawnIndex].SpawnTemplate.units
+  if (self.SpawnMaxUnitsAlive ~= 0) and (self.AliveUnits + SpawnUnits > self.SpawnMaxUnitsAlive) then
+    -- The prepared group of a new index is kept for the next attempt. The index is not used up.
+    return nil
+  end
+
+  if SpawnIndex > self.SpawnCount then
+    self.SpawnCount = SpawnIndex
+  end
+  self.SpawnIndex = SpawnIndex
+
   return self.SpawnIndex
+end
+
+--- Releases the current spawn index after a failed spawn, if the spawn attempt reserved a new index.
+-- The failed attempt then does not count for @{#SPAWN.InitLimit}(). An index that already has a spawned group is kept.
+-- @param #SPAWN self
+function SPAWN:_ReleaseSpawnIndex()
+  if self.SpawnIndex == self.SpawnCount and self.SpawnGroups[self.SpawnIndex] and not self.SpawnGroups[self.SpawnIndex].Spawned then
+    self:_ReleaseTemplateNumbers( self.SpawnGroups[self.SpawnIndex].SpawnTemplate )
+    self.SpawnGroups[self.SpawnIndex] = nil
+    self.SpawnCount = self.SpawnCount - 1
+    self.SpawnIndex = self.SpawnCount
+  end
+end
+
+--- Releases the STNs and SADL TNs that the DATABASE holds for the units of a prepared group template that is discarded.
+-- Only numbers registered for the unit names of the template are released.
+-- @param #SPAWN self
+-- @param #table SpawnTemplate The discarded group template.
+function SPAWN:_ReleaseTemplateNumbers( SpawnTemplate )
+
+  if not SpawnTemplate then
+    return
+  end
+
+  for _, UnitTemplate in pairs( SpawnTemplate.units or {} ) do
+    local AddProps = UnitTemplate.AddPropAircraft
+    if AddProps then
+      local stn = AddProps.STN_L16 and UTILS.OctalToDecimal( AddProps.STN_L16 )
+      if stn and _DATABASE.STNS[stn] == UnitTemplate.name then
+        _DATABASE.STNS[stn] = nil
+      end
+      local sadl = AddProps.SADL_TN and UTILS.OctalToDecimal( AddProps.SADL_TN )
+      if sadl and _DATABASE.SADL[sadl] == UnitTemplate.name then
+        _DATABASE.SADL[sadl] = nil
+      end
+    end
+  end
+end
+
+--- Applies the setting of @{#SPAWN.InitUnControlled}() to a group template.
+-- Without InitUnControlled() or with nil, the uncontrolled value of the prepared template is used again, also for a respawn.
+-- SPAWN allows uncontrolled aircraft when the first waypoint type is `TakeOffParking` or `TakeOffGround`.
+-- Other groups and waypoint types use controlled spawning. An explicit @{#SPAWN.InitUnControlled}(true) logs a warning in that case.
+-- During @{#SPAWN.ParkAircraft}(), the template is not changed, parked aircraft are always uncontrolled.
+-- @param #SPAWN self
+-- @param #table SpawnTemplate The group template.
+function SPAWN:_ApplyUnControlled( SpawnTemplate )
+
+  if self.SpawnParking then
+    return
+  end
+
+  -- Requested value: InitUnControlled() or the value of the prepared template.
+  local UnControlled = self.SpawnUnControlled
+  if UnControlled == nil then
+    local SpawnGroup = self.SpawnGroups[self.SpawnIndex]
+    UnControlled = SpawnGroup and SpawnGroup.TemplateUnControlled
+  end
+
+  if not UnControlled then
+    SpawnTemplate.uncontrolled = UnControlled
+    return
+  end
+
+  local IsAircraft = SpawnTemplate.CategoryID == Group.Category.AIRPLANE or SpawnTemplate.CategoryID == Group.Category.HELICOPTER
+  local SpawnPoint = SpawnTemplate.route and SpawnTemplate.route.points and SpawnTemplate.route.points[1]
+  local PointType = SpawnPoint and SpawnPoint.type
+
+  if IsAircraft and (PointType == "TakeOffParking" or PointType == "TakeOffGround") then
+    SpawnTemplate.uncontrolled = true
+  else
+    SpawnTemplate.uncontrolled = false
+    if self.SpawnUnControlled then
+      self:E( string.format( "WARNING: Group %s cannot spawn uncontrolled. This needs an aircraft with first waypoint TakeOffParking or TakeOffGround, not %s.", tostring( SpawnTemplate.name ), tostring( PointType ) ) )
+    end
+  end
 end
 
 -- TODO Need to delete this... _DATABASE does this now ...
@@ -44347,7 +45087,7 @@ function SPAWN:_OnDeadOrCrash( EventData )
    
     if EventPrefix then -- EventPrefix can be nil if no # is found, which means, no spawnable group!
       --self:I(string.format("EventPrefix = %s | SpawnAliasPrefix = %s  | Old AliveUnits = %d",EventPrefix or "",self.SpawnAliasPrefix or "",self.AliveUnits or 0))
-      if EventPrefix == self.SpawnTemplatePrefix or ( self.SpawnAliasPrefix and EventPrefix == self.SpawnAliasPrefix ) and self.AliveUnits > 0 then
+      if EventPrefix == self.SpawnTemplatePrefix or ( self.SpawnAliasPrefix and EventPrefix == self.SpawnAliasPrefix ) then
        --self:I( { "Dead event: " .. EventPrefix } )
        --self.AliveUnits = self.AliveUnits - 1
        self:ScheduleOnce(1,self._CountAliveUnits,self)   
@@ -44399,7 +45139,9 @@ function SPAWN:_OnLand( EventData )
           -- self:ReSpawn( SpawnGroupIndex )
           -- Delay respawn by three seconds due to DCS 2.5.4.26368 OB bug https://github.com/FlightControl-Master/MOOSE/issues/1076
           -- Bug was initially only for engine shutdown event but after ED "fixed" it, it now happens on landing events.
-          SCHEDULER:New( nil, self.ReSpawn, { self, SpawnGroupIndex }, self.RepeatOnLandingTime or 3 )
+          if SpawnGroupIndex then
+            SCHEDULER:New( nil, self.ReSpawn, { self, SpawnGroupIndex }, self.RepeatOnLandingTime or 3 )
+          end
         end
       end
     end
@@ -44427,7 +45169,9 @@ function SPAWN:_OnEngineShutDown( EventData )
           --self:T2( { "EngineShutDown: ", "ReSpawn:", SpawnGroup:GetName(), SpawnGroupIndex } )
           -- self:ReSpawn( SpawnGroupIndex )
           -- Delay respawn by three seconds due to DCS 2.5.4 OB bug https://github.com/FlightControl-Master/MOOSE/issues/1076
-          SCHEDULER:New( nil, self.ReSpawn, { self, SpawnGroupIndex }, 3 )
+          if SpawnGroupIndex then
+            SCHEDULER:New( nil, self.ReSpawn, { self, SpawnGroupIndex }, 3 )
+          end
         end
       end
     end
@@ -45802,16 +46546,19 @@ do -- Goal
   --
   -- # 4. Goal achievement.
   --
-  -- Once the goal is achieved, the mission designer will need to trigger the goal achievement using the **Achieved** event.
-  -- The underlying 2 examples will achieve the goals for the `Goal` object:
+  -- Trigger the **Achieved** event when the goal's objective has been met. Use either form below.
   --
-  --       Goal:Achieved() -- Achieve the goal immediately.
-  --       Goal:__Achieved( 30 ) -- Achieve the goal within 30 seconds.
+  --       Goal:Achieved() -- Trigger the event immediately.
+  --       Goal:__Achieved( 30 ) -- Schedule the event for 30 seconds later.
+  --
+  -- An accepted **Achieved** event runs the completion callbacks even if the goal is already in the **Achieved** state.
+  -- For example, @{Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION} triggers it on every capture of the same zone.
+  -- Player contributions are not reset by the **Achieved** event. They add up over all achievements and coalitions.
   --
   -- # 5. Check goal achievement.
   --
-  -- The method @{#GOAL.IsAchieved}() will return true if the goal is achieved (the trigger **Achieved** was executed).
-  -- You can use this method to check asynchronously if a goal has been achieved, for example using a scheduler.
+  -- @{#GOAL.IsAchieved}() reports whether the goal is currently in the **Achieved** state.
+  -- If a callback rejects the first **Achieved** event, the goal stays **Pending**.
   --
   -- @field #GOAL
   GOAL = {
@@ -45853,13 +46600,13 @@ do -- Goal
     self:SetStartState( "Pending" )
     self:AddTransition( "*", "Achieved", "Achieved" )
 
-    --- Achieved Handler OnBefore for GOAL
+    --- Runs before the Achieved transition.
     -- @function [parent=#GOAL] OnBeforeAchieved
     -- @param #GOAL self
     -- @param #string From
     -- @param #string Event
     -- @param #string To
-    -- @return #boolean
+    -- @return #boolean Return false to cancel the transition.
 
     --- Achieved Handler OnAfter for GOAL
     -- @function [parent=#GOAL] OnAfterAchieved
@@ -45872,10 +46619,10 @@ do -- Goal
     -- @function [parent=#GOAL] Achieved
     -- @param #GOAL self
 
-    --- Achieved Asynchronous Trigger for GOAL
+    --- Schedules the Achieved event for a later time.
     -- @function [parent=#GOAL] __Achieved
     -- @param #GOAL self
-    -- @param #number Delay
+    -- @param #number Delay Delay in seconds, following the asynchronous event conventions of @{Core.Fsm#FSM}.
 
     self:SetEventPriority( 5 )
 
@@ -45883,27 +46630,42 @@ do -- Goal
   end
 
   --- Add a new contribution by a player.
+  -- A missing player name is logged and not counted.
   -- @param #GOAL self
   -- @param #string PlayerName The name of the player.
   function GOAL:AddPlayerContribution( PlayerName )
     self:F( { PlayerName } )
+
+    if PlayerName == nil then
+      self:E( "GOAL:AddPlayerContribution() called without a player name. The contribution is not counted." )
+      return
+    end
+
     self.Players[PlayerName] = self.Players[PlayerName] or 0
     self.Players[PlayerName] = self.Players[PlayerName] + 1
     self.TotalContributions = self.TotalContributions + 1
   end
 
+  --- Get the number of contributions of a player.
   -- @param #GOAL self
-  -- @param #number Player contribution.
+  -- @param #string PlayerName The name of the player.
+  -- @return #number The number of contributions of the player. 0 is returned if the player did not contribute (yet).
   function GOAL:GetPlayerContribution( PlayerName )
     return self.Players[PlayerName] or 0
   end
 
   --- Get the players who contributed to achieve the goal.
-  -- The result is a list of players, sorted by the name of the players.
+  -- The result is a copy. Changing it does not change the contributions of the goal.
   -- @param #GOAL self
-  -- @return #list The list of players, indexed by the player name.
+  -- @return #table Unsorted table of the number of contributions, indexed by the player name. The table is empty if there were no contributions (yet).
   function GOAL:GetPlayerContributions()
-    return self.Players or {}
+
+    local Contributions = {}
+    for PlayerName, Count in pairs( self.Players ) do
+      Contributions[PlayerName] = Count
+    end
+
+    return Contributions
   end
 
   --- Gets the total contributions that happened to achieve the goal.
@@ -45914,43 +46676,44 @@ do -- Goal
     return self.TotalContributions or 0
   end
 
-  --- Validates if the goal is achieved.
+  --- Checks the current goal state.
   -- @param #GOAL self
-  -- @return #boolean true if the goal is achieved.
+  -- @return #boolean True if the current state is Achieved, otherwise false.
   function GOAL:IsAchieved()
     return self:Is( "Achieved" )
   end
 
 end
---- **Core** - Management of spotting logistics, that can be activated and deactivated upon command.
+--- **Core** - Laser and infrared marking of units and coordinates, which can be switched on and off on command.
 --
 -- ===
--- 
--- SPOT implements the DCS Spot class functionality, but adds additional luxury to be able to:
--- 
---   * Spot for a defined duration.
---   * Updates of laser spot position every 0.2 seconds for moving targets.
---   * Wiggle the spot at the target.
---   * Provide a @{Wrapper.Unit} as a target, instead of a point.
---   * Implement a status machine, LaseOn, LaseOff.
+--
+-- SPOT wraps the DCS Spot class and adds:
+--
+--   * Lasing for a defined duration.
+--   * Periodic position updates and checks for loss of the source or target.
+--   * A slight wiggle of the infrared spot at the target.
+--   * A @{Wrapper.Unit} or @{Wrapper.Static} as target, or a @{Core.Point#COORDINATE}.
+--   * Automatic switch off when the target or the lasing unit is destroyed or removed.
+--   * A state machine with the events LaseOn, LaseOnCoordinate, LaseOff and Destroyed.
 --
 -- ===
--- 
+--
 -- # Demo Missions
 --
 -- ### [Demo Missions on GitHub](https://github.com/FlightControl-Master/MOOSE_MISSIONS)
--- 
+--
 -- ===
--- 
+--
 -- ### Author: **FlightControl**
--- ### Contributions: 
--- 
+-- ### Contributions:
+--
 --   * **Ciribob**: Showing the way how to lase targets + how laser codes work!!! Explained the autolase script.
 --   * **EasyEB**: Ideas and Beta Testing
 --   * **Wingthor**: Beta Testing
--- 
+--
 -- ===
--- 
+--
 -- @module Core.Spot
 -- @image Core_Spot.JPG
 
@@ -45959,42 +46722,81 @@ do
 
   ---
   -- @type SPOT
+  -- @field #string ClassName Name of the class.
+  -- @field Wrapper.Positionable#POSITIONABLE Recce The unit, client or static that is lasing.
+  -- @field #string RecceName Name of the lasing object.
+  -- @field Wrapper.Positionable#POSITIONABLE Target The unit or static being lased, or nil when lasing a coordinate or when off.
+  -- @field #string TargetName Name of the target unit or static, or nil.
+  -- @field Core.Point#COORDINATE TargetCoord The coordinate being lased, or nil when lasing a unit or static or when off.
+  -- @field #number LaserCode Laser code assigned when creating the spots.
+  -- @field DCS#Spot SpotIR The DCS infrared spot while lasing.
+  -- @field DCS#Spot SpotLaser The DCS laser spot while lasing.
+  -- @field #boolean LasingActive True after both spots have been created and until lasing stops. Use @{#SPOT.IsLasing}().
+  -- @field DCS#Vec3 relstartpos Start position of the spots relative to the lasing object, set by @{#SPOT.SetRelativeStartPosition}().
   -- @extends Core.Fsm#FSM
 
 
-  --- Implements the target spotting or marking functionality, but adds additional luxury to be able to:
-  -- 
-  --   * Mark targets for a defined duration.
-  --   * Updates of laser spot position every 0.25 seconds for moving targets.
-  --   * Wiggle the spot at the target.
-  --   * Provide a @{Wrapper.Unit} as a target, instead of a point.
-  --   * Implement a status machine, LaseOn, LaseOff.
-  -- 
+  --- Laser and infrared marking of a unit, static or coordinate by a lasing unit.
+  --
+  -- A SPOT creates two DCS spots from the lasing unit (the "recce") to the target: an infrared spot, visible with night vision
+  -- and slightly wiggling around the target, and a laser spot with a laser code for laser guided weapons and laser trackers.
+  -- For a unit or static target, the laser aims 1 m above the target and the infrared spot moves around that point.
+  -- For a coordinate target, the laser aims at the supplied point.
+  -- SPOT schedules the first update after 1 second and subsequent updates every 0.2 seconds.
+  --
   -- ## 1. SPOT constructor
-  --   
-  --   * @{#SPOT.New}(): Creates a new SPOT object.
-  -- 
+  --
+  --   * @{#SPOT.New}(Recce): Creates a new SPOT object for the lasing unit. The SPOT starts in state **Off**.
+  --
+  -- Instead of using SPOT directly, a @{Wrapper.Positionable#POSITIONABLE} can lase with
+  -- @{Wrapper.Positionable#POSITIONABLE.LaseUnit}(), @{Wrapper.Positionable#POSITIONABLE.LaseCoordinate}() and @{Wrapper.Positionable#POSITIONABLE.LaseOff}().
+  --
   -- ## 2. SPOT is a FSM
-  -- 
-  -- ![Process]()
-  -- 
+  --
   -- ### 2.1 SPOT States
-  -- 
-  --   * **Off**: Lasing is switched off.
+  --
+  --   * **Off**: Lasing is switched off. This is the start state.
   --   * **On**: Lasing is switched on.
-  --   * **Destroyed**: Target is destroyed.
-  -- 
+  --   * **Destroyed**: The state entered when SPOT signals target loss.
+  --
   -- ### 2.2 SPOT Events
-  -- 
-  --   * **@{#SPOT.LaseOn}(Target, LaserCode, Duration)**: Lase to a target.
-  --   * **@{#SPOT.LaseOff}()**: Stop lasing the target.
-  --   * **@{#SPOT.Lasing}()**: Target is being lased.
-  --   * **@{#SPOT.Destroyed}()**: Triggered when target is destroyed.
-  -- 
-  -- ## 3. Check if a Target is being lased
-  -- 
-  -- The method @{#SPOT.IsLasing}() indicates whether lasing is on or off.
-  -- 
+  --
+  --   * **@{#SPOT.LaseOn}(Target, LaserCode, Duration)**: Lase a unit or static. Off -> On.
+  --   * **@{#SPOT.LaseOnCoordinate}(Coordinate, LaserCode, Duration)**: Lase a coordinate. Off -> On.
+  --   * **@{#SPOT.LaseOff}()**: Stop lasing and destroy the spots. On or Destroyed -> Off.
+  --   * **@{#SPOT.Lasing}()**: Updates the spots and checks whether the source and target are still available. On -> On.
+  --   * **@{#SPOT.Destroyed}()**: Signals the loss of a unit or static target. When SPOT detects that loss, it requests `LaseOff` after this event.
+  --
+  -- Both start events require a numeric laser code, such as 1688. The optional duration in seconds sets the time limit.
+  -- A start requires a live source and either a live unit or static target or a coordinate, depending on the event.
+  -- A running SPOT must be switched off before it can start again.
+  --
+  -- SPOT requests `LaseOff` when the duration expires or when the source or a unit or static target dies or is removed.
+  -- When a stop succeeds, SPOT destroys both spots, cancels the pending duration and update calls, and unsubscribes from `Dead`.
+  -- A mission callback can veto the stop by returning false from @{#SPOT.OnBeforeLaseOff}().
+  --
+  -- ## 3. Start position of the spots
+  --
+  -- By default, the spots start 2 m above the source's origin for unit or static targets and 1 m above it for coordinates.
+  -- @{#SPOT.SetRelativeStartPosition}() sets another start position, e.g. the position of the optics, for both kinds of targets.
+  --
+  -- ## 4. Check if a Target is being lased
+  --
+  -- Use @{#SPOT.IsLasing}() to check whether lasing has started and is still active.
+  --
+  -- @usage
+  --      -- Lase a target unit with code 1688 for 60 seconds.
+  --      local Recce = UNIT:FindByName( "JTAC" )
+  --      local Spot = SPOT:New( Recce )
+  --
+  --      -- React when the target is destroyed or removed.
+  --      function Spot:OnAfterDestroyed( From, Event, To )
+  --        MESSAGE:New( "Target lost", 10 ):ToAll()
+  --      end
+  --
+  --      Spot:LaseOn( UNIT:FindByName( "Target" ), 1688, 60 )
+  --      -- To stop early, call Spot:LaseOff().
+  --
   -- @field #SPOT
   SPOT = {
     ClassName = "SPOT",
@@ -46002,8 +46804,8 @@ do
   
   --- SPOT Constructor.
   -- @param #SPOT self
-  -- @param Wrapper.Unit#UNIT Recce Unit that is lasing
-  -- @return #SPOT
+  -- @param Wrapper.Positionable#POSITIONABLE Recce Unit, client or static that is lasing.
+  -- @return #SPOT The new SPOT object in state **Off**.
   function SPOT:New( Recce )
   
     local self = BASE:Inherit( self, FSM:New() ) -- #SPOT
@@ -46012,122 +46814,144 @@ do
     self:SetStartState( "Off" )
     self:AddTransition( "Off", "LaseOn", "On" )
     
-    --- LaseOn Handler OnBefore for SPOT
+    --- LaseOn Handler OnBefore for SPOT. Return false to cancel the start.
     -- @function [parent=#SPOT] OnBeforeLaseOn
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
-    -- @return #boolean
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
+    -- @param #number LaserCode Laser code.
+    -- @param #number Duration (Optional) Duration of lasing in seconds.
+    -- @return #boolean If false, the transition is cancelled.
     
-    --- LaseOn Handler OnAfter for SPOT
+    --- Runs after the LaseOn transition is accepted. Use @{#SPOT.IsLasing}() to check whether the start succeeded.
     -- @function [parent=#SPOT] OnAfterLaseOn
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
+    -- @param #number LaserCode Laser code.
+    -- @param #number Duration (Optional) Duration of lasing in seconds.
     
-    --- LaseOn Trigger for SPOT
+    --- LaseOn Trigger for SPOT. Lase a unit or static.
     -- @function [parent=#SPOT] LaseOn
     -- @param #SPOT self
-    -- @param Wrapper.Positionable#POSITIONABLE Target
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
     
-    --- LaseOn Asynchronous Trigger for SPOT
+    --- LaseOn Asynchronous Trigger for SPOT. Lase a unit or static.
     -- @function [parent=#SPOT] __LaseOn
     -- @param #SPOT self
-    -- @param #number Delay
-    -- @param Wrapper.Positionable#POSITIONABLE Target
+    -- @param #number Delay Delay in seconds.
+    -- @param Wrapper.Positionable#POSITIONABLE Target The unit or static to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
 
     self:AddTransition( "Off", "LaseOnCoordinate", "On" )
     
-    --- LaseOnCoordinate Handler OnBefore for SPOT.
+    --- LaseOnCoordinate Handler OnBefore for SPOT. Return false to cancel the start.
     -- @function [parent=#SPOT] OnBeforeLaseOnCoordinate
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
-    -- @return #boolean
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
+    -- @param #number LaserCode Laser code.
+    -- @param #number Duration (Optional) Duration of lasing in seconds.
+    -- @return #boolean If false, the transition is cancelled.
     
-    --- LaseOnCoordinate Handler OnAfter for SPOT.
+    --- Runs after the LaseOnCoordinate transition is accepted. Use @{#SPOT.IsLasing}() to check whether the start succeeded.
     -- @function [parent=#SPOT] OnAfterLaseOnCoordinate
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
+    -- @param #number LaserCode Laser code.
+    -- @param #number Duration (Optional) Duration of lasing in seconds.
     
-    --- LaseOnCoordinate Trigger for SPOT.
+    --- LaseOnCoordinate Trigger for SPOT. Lase a coordinate.
     -- @function [parent=#SPOT] LaseOnCoordinate
     -- @param #SPOT self
     -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
     
-    --- LaseOn Asynchronous Trigger for SPOT
-    -- @function [parent=#SPOT] __LaseOn
+    --- LaseOnCoordinate Asynchronous Trigger for SPOT. Lase a coordinate.
+    -- @function [parent=#SPOT] __LaseOnCoordinate
     -- @param #SPOT self
-    -- @param #number Delay
-    -- @param Wrapper.Positionable#POSITIONABLE Target
+    -- @param #number Delay Delay in seconds.
+    -- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
     -- @param #number LaserCode Laser code.
-    -- @param #number Duration Duration of lasing in seconds.
+    -- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
 
-    
-    
     self:AddTransition( "On",  "Lasing", "On" )
+
+    --- Runs after a Lasing event, including one that detects a lost source or target and stops the run.
+    -- @function [parent=#SPOT] OnAfterLasing
+    -- @param #SPOT self
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+
+    --- Updates the spot position and schedules the next update in 0.2 seconds while lasing is active.
+    -- @function [parent=#SPOT] Lasing
+    -- @param #SPOT self
+
     self:AddTransition( { "On", "Destroyed" } , "LaseOff", "Off" )
     
-    --- LaseOff Handler OnBefore for SPOT
+    --- Runs before a manual or automatic LaseOff transition. Return false to veto the stop.
     -- @function [parent=#SPOT] OnBeforeLaseOff
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
-    -- @return #boolean
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @return #boolean If false, the transition is cancelled.
     
-    --- LaseOff Handler OnAfter for SPOT
+    --- LaseOff Handler OnAfter for SPOT. Called when lasing has stopped and the spots are destroyed.
     -- @function [parent=#SPOT] OnAfterLaseOff
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
     
-    --- LaseOff Trigger for SPOT
+    --- LaseOff Trigger for SPOT. Stop lasing and destroy the spots.
     -- @function [parent=#SPOT] LaseOff
     -- @param #SPOT self
-    
-    --- LaseOff Asynchronous Trigger for SPOT
+
+    --- LaseOff Asynchronous Trigger for SPOT. Stop lasing and destroy the spots.
     -- @function [parent=#SPOT] __LaseOff
     -- @param #SPOT self
-    -- @param #number Delay
+    -- @param #number Delay Delay in seconds.
     
     self:AddTransition( "*" , "Destroyed", "Destroyed" )
     
-    --- Destroyed Handler OnBefore for SPOT
+    --- Destroyed Handler OnBefore for SPOT.
     -- @function [parent=#SPOT] OnBeforeDestroyed
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
-    -- @return #boolean
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
+    -- @return #boolean If false, the transition is cancelled.
     
-    --- Destroyed Handler OnAfter for SPOT
+    --- Runs after the Destroyed transition. When SPOT detects target loss, it requests LaseOff after this callback.
     -- @function [parent=#SPOT] OnAfterDestroyed
     -- @param #SPOT self
-    -- @param #string From
-    -- @param #string Event
-    -- @param #string To
+    -- @param #string From From state.
+    -- @param #string Event Event.
+    -- @param #string To To state.
     
-    --- Destroyed Trigger for SPOT
+    --- Destroyed Trigger for SPOT. Used internally when the target was destroyed or removed.
     -- @function [parent=#SPOT] Destroyed
     -- @param #SPOT self
-    
-    --- Destroyed Asynchronous Trigger for SPOT
+
+    --- Destroyed Asynchronous Trigger for SPOT.
     -- @function [parent=#SPOT] __Destroyed
     -- @param #SPOT self
-    -- @param #number Delay
+    -- @param #number Delay Delay in seconds.
     
     
   
@@ -46139,180 +46963,319 @@ do
   
     self:SetEventPriority( 5 )
     
-    self.Lasing = false
+    -- Lasing state. Not named "Lasing", which is the trigger of the Lasing event.
+    self.LasingActive = false
   
     return self
   end
   
+  --- On before LaseOn event. Rejects lasing if the lasing unit or the target is not alive, or if the laser code is not a number.
+  -- @param #SPOT self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Wrapper.Positionable#POSITIONABLE Target Unit or static that is being lased.
+  -- @param #number LaserCode Laser code.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #boolean If false, lasing is not started.
+  function SPOT:onbeforeLaseOn( From, Event, To, Target, LaserCode, Duration )
+
+    if not self:_IsRecceAlive() then
+      self:E( { "Cannot lase, lasing unit is not alive", Recce = self.RecceName } )
+      return false
+    end
+
+    if not ( Target and Target:IsAlive() ) then
+      self:E( { "Cannot lase, target is not alive", Recce = self.RecceName, Target = Target and Target:GetName() } )
+      return false
+    end
+
+    if type( LaserCode ) ~= "number" then
+      self:E( { "Cannot lase, laser code is not a number", Recce = self.RecceName, LaserCode = LaserCode } )
+      return false
+    end
+
+    return true
+  end
+
   --- On after LaseOn event. Activates the laser spot.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
-  -- @param Wrapper.Positionable#POSITIONABLE Target Unit that is being lased.
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Wrapper.Positionable#POSITIONABLE Target Unit or static that is being lased.
   -- @param #number LaserCode Laser code.
-  -- @param #number Duration Duration of lasing in seconds.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #SPOT self
   function SPOT:onafterLaseOn( From, Event, To, Target, LaserCode, Duration )
     self:T({From, Event, To})
     self:T2( { "LaseOn", Target, LaserCode, Duration } )
 
-    local function StopLase( self )
-      self:LaseOff()
-    end
-    
     self.Target = Target
-    
     self.TargetName = Target:GetName()
-    
-    self.LaserCode = LaserCode
-    
-    self.Lasing = true
-    
-    local RecceDcsUnit = self.Recce:GetDCSObject()
-    
-    local relativespot = self.relstartpos or { x = 0, y = 2, z = 0 }
-    
-    self.SpotIR = Spot.createInfraRed( RecceDcsUnit, relativespot, Target:GetPointVec3():AddY(1):GetVec3() )
-    self.SpotLaser = Spot.createLaser( RecceDcsUnit, relativespot, Target:GetPointVec3():AddY(1):GetVec3(), LaserCode )
+    self.TargetCoord = nil
 
-    if Duration then
-      self.ScheduleID = self.LaseScheduler:Schedule( self, StopLase, {self}, Duration )
-    end
-    
-    self:HandleEvent( EVENTS.Dead )
-    
-    self:__Lasing( -1 )
-    
+    -- Resolve the target position again, a mission callback (OnBeforeLaseOn) may have removed the target after onbeforeLaseOn.
+    local TargetCoordinate = Target:IsAlive() and Target:GetPointVec3()
+    local TargetVec3 = TargetCoordinate and TargetCoordinate:AddY( 1 ):GetVec3()
+
+    local RelativePosition = self.relstartpos or { x = 0, y = 2, z = 0 }
+    self:_StartLasing( TargetVec3, RelativePosition, LaserCode, Duration )
+
     return self
   end
-  
-  
-  --- On after LaseOnCoordinate event. Activates the laser spot.
+
+  --- On before LaseOnCoordinate event. Rejects lasing if the lasing unit is not alive, no coordinate is given, or the laser code is not a number.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
   -- @param Core.Point#COORDINATE Coordinate The coordinate at which the laser is pointing.
   -- @param #number LaserCode Laser code.
-  -- @param #number Duration Duration of lasing in seconds.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #boolean If false, lasing is not started.
+  function SPOT:onbeforeLaseOnCoordinate( From, Event, To, Coordinate, LaserCode, Duration )
+
+    if not self:_IsRecceAlive() then
+      self:E( { "Cannot lase coordinate, lasing unit is not alive", Recce = self.RecceName } )
+      return false
+    end
+
+    if not Coordinate then
+      self:E( { "Cannot lase coordinate, no coordinate given", Recce = self.RecceName } )
+      return false
+    end
+
+    if type( LaserCode ) ~= "number" then
+      self:E( { "Cannot lase coordinate, laser code is not a number", Recce = self.RecceName, LaserCode = LaserCode } )
+      return false
+    end
+
+    return true
+  end
+
+  --- On after LaseOnCoordinate event. Activates the laser spot.
+  -- @param #SPOT self
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @param Core.Point#COORDINATE Coordinate The coordinate at which the laser is pointing.
+  -- @param #number LaserCode Laser code.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  -- @return #SPOT self
   function SPOT:onafterLaseOnCoordinate(From, Event, To, Coordinate, LaserCode, Duration)
     self:T2( { "LaseOnCoordinate", Coordinate, LaserCode, Duration } )
 
+    self.Target = nil
+    self.TargetName = nil
+    self.TargetCoord = Coordinate
+
+    -- Without a set start position, keep the previous default of 1 m above the lasing unit.
+    local RelativePosition = self.relstartpos or { x = 0, y = 1, z = 0 }
+    self:_StartLasing( Coordinate:GetVec3(), RelativePosition, LaserCode, Duration )
+
+    return self
+  end
+
+  --- Create the IR and laser spots and start the updates of their position.
+  -- If the lasing unit or the target point is not available anymore, lasing is switched off again.
+  -- @param #SPOT self
+  -- @param DCS#Vec3 Vec3 Point the spots are pointing at, or nil if the target is not available anymore.
+  -- @param DCS#Vec3 RelativePosition Start position of the spots relative to the lasing unit.
+  -- @param #number LaserCode Laser code.
+  -- @param #number Duration (Optional) Duration of lasing in seconds.
+  function SPOT:_StartLasing( Vec3, RelativePosition, LaserCode, Duration )
+
     local function StopLase( self )
       self:LaseOff()
     end
-    
-    self.Target = nil
-    self.TargetCoord=Coordinate
+
+    -- Resolve the lasing unit again, a mission callback may have removed it after the onbefore check.
+    local RecceDcsUnit = self:_IsRecceAlive() and self.Recce:GetDCSObject()
+
+    if not ( RecceDcsUnit and Vec3 ) then
+      self:E( { "Cannot lase, lasing unit or target not available anymore", Recce = self.RecceName, Target = self.TargetName } )
+      self:LaseOff()
+      return
+    end
+
     self.LaserCode = LaserCode
-    
-    self.Lasing = true
-    
-    local RecceDcsUnit = self.Recce:GetDCSObject()
-    
-    self.SpotIR = Spot.createInfraRed( RecceDcsUnit, { x = 0, y = 1, z = 0 }, Coordinate:GetVec3() )
-    self.SpotLaser = Spot.createLaser( RecceDcsUnit, { x = 0, y = 1, z = 0 }, Coordinate:GetVec3(), LaserCode )
+
+    self.SpotIR = Spot.createInfraRed( RecceDcsUnit, RelativePosition, Vec3 )
+    self.SpotLaser = Spot.createLaser( RecceDcsUnit, RelativePosition, Vec3, LaserCode )
+
+    -- Lasing is active only once both spots exist.
+    self.LasingActive = true
 
     if Duration then
       self.ScheduleID = self.LaseScheduler:Schedule( self, StopLase, {self}, Duration )
     end
-    
-    self:__Lasing(-1)
-    return self
-  end  
-  
-  ---
+
+    -- Switch off when the target or the lasing unit dies.
+    self:HandleEvent( EVENTS.Dead )
+
+    self:_ScheduleLasing( 1 )
+  end
+
+  --- Schedule the next position update (Lasing event). Replaces an update that is still scheduled, so that only one update loop runs.
   -- @param #SPOT self
-  -- @param Core.Event#EVENTDATA EventData
+  -- @param #number Delay Delay in seconds.
+  function SPOT:_ScheduleLasing( Delay )
+
+    local function Update( self )
+      -- This update is running now, so there is no pending one to remove anymore.
+      self.LasingScheduleID = nil
+      self:Lasing()
+    end
+
+    if self.LasingScheduleID then
+      self.LaseScheduler:Remove( self.LasingScheduleID )
+    end
+
+    self.LasingScheduleID = self.LaseScheduler:Schedule( self, Update, {}, Delay )
+  end
+
+  --- Check if the lasing unit is alive.
+  -- @param #SPOT self
+  -- @return #boolean If true, the lasing unit is alive.
+  function SPOT:_IsRecceAlive()
+    return self.Recce ~= nil and self.Recce:IsAlive() == true
+  end
+
+  --- Handle the Dead event of the target or the lasing unit. A dead target triggers Destroyed and LaseOff, a dead lasing unit triggers LaseOff.
+  -- @param #SPOT self
+  -- @param Core.Event#EVENTDATA EventData Event data.
+  -- @return #SPOT self
   function SPOT:OnEventDead(EventData)
-    self:T2( { Dead = EventData.IniDCSUnitName, Target = self.Target } )
-    if self.Target then
-      if EventData.IniDCSUnitName == self.TargetName then
-        self:F( {"Target dead ", self.TargetName } )
-        self:Destroyed()
-        self:LaseOff()
-      end
+    self:T2( { Dead = EventData.IniDCSUnitName, Target = self.TargetName } )
+
+    if not self:Is( "On" ) then
+      return self
     end
-    if self.Recce then
-      if EventData.IniDCSUnitName == self.RecceName then
-        self:F( {"Recce dead ", self.RecceName } )
-        self:LaseOff()
-      end
+
+    if self.TargetName and EventData.IniDCSUnitName == self.TargetName then
+      self:F( {"Target dead ", self.TargetName } )
+      self:Destroyed()
+      self:LaseOff()
+    elseif EventData.IniDCSUnitName == self.RecceName then
+      self:F( {"Recce dead ", self.RecceName } )
+      self:LaseOff()
     end
+
     return self
   end
-  
-  ---
+
+  --- Updates the spot positions and schedules the next update.
+  -- Requests LaseOff if the source or a unit or static target is no longer available.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
+  -- @return #SPOT self
   function SPOT:onafterLasing( From, Event, To )
     self:T({From, Event, To})
-    
-    if self.Lasing then
-      if self.Target and self.Target:IsAlive() then
-        
-        self.SpotIR:setPoint( self.Target:GetPointVec3():AddY(1):AddY(math.random(-100,100)/200):AddX(math.random(-100,100)/200):GetVec3() )
-        self.SpotLaser:setPoint( self.Target:GetPointVec3():AddY(1):GetVec3() )
-        
-        self:__Lasing(0.2)
-      elseif self.TargetCoord then
-      
-        -- Wiggle the IR spot a bit.  
-        local irvec3={x=self.TargetCoord.x+math.random(-100,100)/200, y=self.TargetCoord.y+math.random(-100,100)/200, z=self.TargetCoord.z} --#DCS.Vec3
-        local lsvec3={x=self.TargetCoord.x, y=self.TargetCoord.y, z=self.TargetCoord.z} --#DCS.Vec3
-        
-        self.SpotIR:setPoint(irvec3)
-        self.SpotLaser:setPoint(lsvec3)
-        
-        self:__Lasing(0.2)    
-      else
-        self:F( { "Target is not alive", self.Target:IsAlive() } )
-      end
+
+    if not self.LasingActive then
+      return self
     end
+
+    -- Lasing unit removed without a Dead event, e.g. a player left the slot.
+    if not self:_IsRecceAlive() then
+      self:F( { "Recce not alive, stop lasing", self.RecceName } )
+      self:LaseOff()
+      return self
+    end
+
+    if self.Target then
+
+      -- Target removed or dead without a Dead event for this SPOT.
+      if not self.Target:IsAlive() then
+        self:F( { "Target not alive, stop lasing", self.TargetName } )
+        self:Destroyed()
+        self:LaseOff()
+        return self
+      end
+
+      -- Wiggle the IR spot a bit.
+      local TargetVec3 = self.Target:GetPointVec3():AddY( 1 ):GetVec3()
+      local irvec3 = { x = TargetVec3.x + math.random( -100, 100 ) / 200, y = TargetVec3.y + math.random( -100, 100 ) / 200, z = TargetVec3.z } -- DCS#Vec3
+
+      self.SpotIR:setPoint( irvec3 )
+      self.SpotLaser:setPoint( TargetVec3 )
+
+    elseif self.TargetCoord then
+
+      -- Wiggle the IR spot a bit.
+      local irvec3={x=self.TargetCoord.x+math.random(-100,100)/200, y=self.TargetCoord.y+math.random(-100,100)/200, z=self.TargetCoord.z} --#DCS.Vec3
+      local lsvec3={x=self.TargetCoord.x, y=self.TargetCoord.y, z=self.TargetCoord.z} --#DCS.Vec3
+
+      self.SpotIR:setPoint(irvec3)
+      self.SpotLaser:setPoint(lsvec3)
+
+    end
+
+    self:_ScheduleLasing( 0.2 )
+
     return self
   end
-  
-  ---
+
+  --- Destroys the spots, removes pending calls and the Dead subscription, and clears the target.
   -- @param #SPOT self
-  -- @param From
-  -- @param Event
-  -- @param To
+  -- @param #string From From state.
+  -- @param #string Event Event.
+  -- @param #string To To state.
   -- @return #SPOT
   function SPOT:onafterLaseOff( From, Event, To )
     self:T({From, Event, To})
-    
-    self:T2( {"Stopped lasing for ", self.Target and self.Target:GetName() or "coord", SpotIR = self.SportIR, SpotLaser = self.SpotLaser } )
-    
-    self.Lasing = false
-    
-    self.SpotIR:destroy()
-    self.SpotLaser:destroy()
+
+    self:T2( {"Stopped lasing for ", self.TargetName or "coord", SpotIR = self.SpotIR, SpotLaser = self.SpotLaser } )
+
+    self.LasingActive = false
+
+    if self.SpotIR then
+      self.SpotIR:destroy()
+    end
+    if self.SpotLaser then
+      self.SpotLaser:destroy()
+    end
 
     self.SpotIR = nil
     self.SpotLaser = nil
-    
+
+    -- Remove the scheduled stop of a given duration.
     if self.ScheduleID then
-      self.LaseScheduler:Stop(self.ScheduleID)
+      self.LaseScheduler:Remove(self.ScheduleID)
     end
     self.ScheduleID = nil
-    
+
+    -- Remove the pending position update and the Dead subscription of this run.
+    if self.LasingScheduleID then
+      self.LaseScheduler:Remove(self.LasingScheduleID)
+    end
+    self.LasingScheduleID = nil
+
+    self:UnHandleEvent( EVENTS.Dead )
+
     self.Target = nil
-    
+    self.TargetName = nil
+    self.TargetCoord = nil
+
     return self
   end
   
-  --- Check if the SPOT is lasing
+  --- Check if the SPOT is lasing.
   -- @param #SPOT self
-  -- @return #boolean true if it is lasing
+  -- @return #boolean True after both spots have been created and until lasing stops.
   function SPOT:IsLasing()
-    return self.Lasing
+    return self.LasingActive
   end
   
-  --- Set laser start position relative to the lasing unit.
+  --- Sets the start position of both spots for subsequent calls to @{#SPOT.LaseOn}() and @{#SPOT.LaseOnCoordinate}().
+  -- If this method has never been called, the defaults are `{ x = 0, y = 2, z = 0 }` for unit or static targets and
+  -- `{ x = 0, y = 1, z = 0 }` for coordinates.
   -- @param #SPOT self
-  -- @param #table position (Optional) Start position of the laser relative to the lasing unit. Default is { x = 0, y = 2, z = 0 }
+  -- @param DCS#Vec3 position (Optional) Offset in meters in the source's body frame with x forward, y up and z right.
+  -- Passing nil sets `{ x = 0, y = 2, z = 0 }` for both target types.
   -- @return #SPOT self
   -- @usage
   --      -- Set lasing position to be the position of the optics of the Gazelle M:
@@ -50137,9 +51100,9 @@ end
 --
 -- ## Get the current speed
 --
--- There are 3 methods that can be used to determine the speed.
--- Use @{#POSITIONABLE.GetVelocityKMH}() to retrieve the current speed in km/h. Use @{#POSITIONABLE.GetVelocityMPS}() to retrieve the speed in meters per second.
--- The method @{#POSITIONABLE.GetVelocity}() returns the speed vector (a Vec3).
+-- Use @{#POSITIONABLE.GetVelocityMPS}(), @{#POSITIONABLE.GetVelocityKMH}() or @{#POSITIONABLE.GetVelocityKNOTS}() to retrieve the current speed in meters per second, km/h or knots.
+-- The method @{#POSITIONABLE.GetVelocityVec3}() returns the velocity vector (a Vec3).
+-- The method @{#POSITIONABLE.GetVelocity}() returns a @{Core.Velocity#VELOCITY_POSITIONABLE} object, which also creates a speed text according to the settings.
 --
 -- ## Get the current altitude
 --
@@ -51027,17 +51990,19 @@ function POSITIONABLE:InAir()
   return nil
 end
 
---- Returns the @{Core.Velocity} object from the POSITIONABLE.
+--- Returns a @{Core.Velocity#VELOCITY_POSITIONABLE} that reads the object's current speed.
+-- Use @{Core.Velocity#VELOCITY_POSITIONABLE.Get}() for meters per second or
+-- @{Core.Velocity#VELOCITY_POSITIONABLE.ToString}() for formatted speed.
+-- A previously returned velocity object reports 0 if the DCS object becomes unavailable.
 -- @param #POSITIONABLE self
--- @return Core.Velocity#VELOCITY Velocity The Velocity object.
--- @return #nil The POSITIONABLE is not existing or alive.
+-- @return Core.Velocity#VELOCITY_POSITIONABLE The velocity object, or nil if no DCS object is available when this method is called.
 function POSITIONABLE:GetVelocity()
   self:F2( self.PositionableName )
 
   local DCSPositionable = self:GetDCSObject()
 
   if DCSPositionable then
-    local Velocity = VELOCITY:New( self )
+    local Velocity = VELOCITY_POSITIONABLE:New( self )
     return Velocity
   end
 
@@ -51775,19 +52740,26 @@ function POSITIONABLE:GetBeacon()
   return BEACON:New( self )
 end
 
---- Start Lasing a POSITIONABLE.
+--- Starts lasing a unit or static with a new @{Core.Spot#SPOT}.
+-- Stops the previous spot before attempting the new start. If the stop is rejected, the previous spot is retained.
 -- @param #POSITIONABLE self
--- @param #POSITIONABLE Target The target to lase.
--- @param #number LaserCode Laser code or random number in [1000, 9999].
--- @param #number Duration Duration of lasing in seconds.
--- @return Core.Spot#SPOT
+-- @param #POSITIONABLE Target The unit or static to lase.
+-- @param #number LaserCode (Optional) Laser code. Defaults to a random integer from 1000 to 9999.
+-- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
+-- @return Core.Spot#SPOT The new spot, or nil if the previous spot could not be stopped.
+-- Use @{Core.Spot#SPOT.IsLasing}() on the returned spot to check whether the start succeeded.
 function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
 
-  local RecceDcsUnit = self:GetDCSObject()
-  local TargetVec3 = Target:GetVec3()
+  -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  -- If a mission callback rejects this, keep the running spot and do not start a second one.
+  self:LaseOff()
+  if self.Spot then
+    self:E( { "Cannot start lasing, the running spot was not switched off", Positionable = self:GetName() } )
+    return nil
+  end
 
   self:F( "building spot" )
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
@@ -51798,16 +52770,26 @@ function POSITIONABLE:LaseUnit( Target, LaserCode, Duration )
 
 end
 
---- Start Lasing a COORDINATE.
+--- Starts lasing a coordinate with a new @{Core.Spot#SPOT}.
+-- Stops the previous spot before attempting the new start. If the stop is rejected, the previous spot is retained.
 -- @param #POSITIONABLE self
--- @param Core.Point#COORDINATE Coordinate The coordinate where the lase is pointing at.
--- @param #number LaserCode Laser code or random number in [1000, 9999].
--- @param #number Duration Duration of lasing in seconds.
--- @return Core.Spot#SPOT
+-- @param Core.Point#COORDINATE Coordinate The coordinate to lase.
+-- @param #number LaserCode (Optional) Laser code. Defaults to a random integer from 1000 to 9999.
+-- @param #number Duration (Optional) Time limit in seconds. Omit for no time limit.
+-- @return Core.Spot#SPOT The new spot, or nil if the previous spot could not be stopped.
+-- Use @{Core.Spot#SPOT.IsLasing}() on the returned spot to check whether the start succeeded.
 function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   self:F2()
 
   LaserCode = LaserCode or math.random( 1000, 9999 )
+
+  -- Switch off a running spot, which would otherwise keep lasing without being reachable.
+  -- If a mission callback rejects this, keep the running spot and do not start a second one.
+  self:LaseOff()
+  if self.Spot then
+    self:E( { "Cannot start lasing, the running spot was not switched off", Positionable = self:GetName() } )
+    return nil
+  end
 
   self.Spot = SPOT:New( self ) -- Core.Spot#SPOT
   self.Spot:LaseOnCoordinate( Coordinate, LaserCode, Duration )
@@ -51816,15 +52798,18 @@ function POSITIONABLE:LaseCoordinate( Coordinate, LaserCode, Duration )
   return self.Spot
 end
 
---- Stop Lasing a POSITIONABLE.
+--- Stops the tracked spot, if any.
+-- Clears the reference when the spot is in the Off state. A mission callback can reject the stop, in which case the spot is retained.
 -- @param #POSITIONABLE self
--- @return #POSITIONABLE
+-- @return #POSITIONABLE self
 function POSITIONABLE:LaseOff()
   self:F2()
 
   if self.Spot then
     self.Spot:LaseOff()
-    self.Spot = nil
+    if self.Spot:Is( "Off" ) then
+      self.Spot = nil
+    end
   end
 
   return self
@@ -78893,7 +79878,7 @@ function ATC_GROUND:_AirbaseMonitor()
                 if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
-                                  Velocity:ToString() , 20, "ATC" )
+                                  Velocity:ToString( Client ) , 20, "ATC" )
                   Client:SetState( self, "Taxi", true )
                 end
   
@@ -79354,7 +80339,7 @@ function ATC_GROUND_UNIVERSAL:_AirbaseMonitor()
                 if Taxi ~= true then
                   local Velocity = VELOCITY:New( AirbaseMeta.KickSpeed or self.KickSpeed )
                   Client:Message( "Welcome to " .. AirbaseID .. ". The maximum taxiing speed is " .. 
-                                  Velocity:ToString() , 20, "ATC" )
+                                  Velocity:ToString( Client ) , 20, "ATC" )
                   Client:SetState( self, "Taxi", true )
                   Client:SetState( self, "Speeding", false )
                   Client:SetState( self, "Warnings", 0 )
@@ -85094,7 +86079,7 @@ do -- DESIGNATE
                           -- OK. We have assigned for the Recce a TargetUnit. We can exit the function.
                           MarkingCount = MarkingCount + 1
                           local TargetUnitType = TargetUnit:GetTypeName()
-                          RecceUnit:MessageToSetGroup( "Marking " .. TargetUnitType .. " with laser " .. RecceUnit:GetSpot().LaserCode .. " for " .. Duration .. "s.", 
+                          RecceUnit:MessageToSetGroup( "Marking " .. TargetUnitType .. " with laser " .. LaserCode .. " for " .. Duration .. "s.",
                                                      10, self.AttackSet, DesignateName )
                           if not MarkedTypes[TargetUnitType] then
                             MarkedTypes[TargetUnitType] = true
@@ -85115,7 +86100,7 @@ do -- DESIGNATE
     
                         if Recce then
                           Recce:LaseOff()
-                          Recce:MessageToSetGroup( "Target " .. TargetUnit:GetTypeName() "out of LOS. Cancelling lase!", 10, self.AttackSet, self.DesignateName )
+                          Recce:MessageToSetGroup( "Target " .. TargetUnit:GetTypeName() .. " out of LOS. Cancelling lase!", 10, self.AttackSet, self.DesignateName )
                         end
                       else
                         --MarkingCount = MarkingCount + 1
@@ -85177,7 +86162,12 @@ do -- DESIGNATE
     
     for TargetID, RecceData in pairs( Recces ) do
       local Recce = RecceData -- Wrapper.Unit#UNIT
-      Recce:MessageToSetGroup( "Stopped lasing " .. Recce:GetSpot().Target:GetTypeName() .. ".", 5, self.AttackSet, self.DesignateName )
+      -- The spot has no target anymore if it was switched off already, e.g. after the target died.
+      local Spot = Recce:GetSpot() -- Core.Spot#SPOT
+      local TargetTypeName = Spot and Spot.Target and Spot.Target:GetTypeName()
+      if TargetTypeName then
+        Recce:MessageToSetGroup( "Stopped lasing " .. TargetTypeName .. ".", 5, self.AttackSet, self.DesignateName )
+      end
       Recce:LaseOff()
     end
     
@@ -130693,9 +131683,9 @@ end
 -- ### Author: **Applevangelist**
 --
 -- ===
--- @module Functional.REDGCI_KERNEL
+-- @module Functional.RedGCIKernel
 -- @image Func_RedGCI.png
--- @version 1.0.0
+-- @version 1.0.1
 
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -130704,146 +131694,23 @@ end
 
 
 ---
--- # RedGCI — Soviet GCI Doctrine & Player Guide
+-- # REDGCI_KERNEL — geometry and radio token functions for RedGCI
 --
--- ## Philosophy: Централизованное управление (Centralized Control)
--- 
--- The fundamental difference between Soviet and NATO GCI is **who makes the tactical decision**.
--- 
--- In NATO doctrine, the GCI controller provides situational awareness — bearing, range, altitude, aspect — and the pilot decides how to prosecute the intercept. The pilot is an autonomous tactician. GCI is an advisor.
--- 
--- In Soviet doctrine, the GCI controller **directs**. The pilot executes. The controller selects the intercept geometry, assigns the heading, manages the radar, calls weapons free, and coordinates multi-ship tactics. The pilot's job is to fly the numbers and shoot when told. This is not a flaw — it is the system working as designed. Soviet fighter pilots were trained to be precise executors of GCI instructions, not independent tacticians. The ground radar network (PVO) was the brain; the aircraft was the weapon.
--- 
--- RedGCI models this philosophy faithfully.
--- 
--- ---
--- 
--- ## What to Expect as a Player
--- 
--- ### You will not be asked what you want to do.
--- 
--- There are no "recommend a vector" calls, no "at your discretion" callouts. The controller tells you your heading, your altitude, and your task. Your acknowledgement is assumed.
--- 
--- ### The controller manages your radar.
--- 
--- You do not decide when to turn your radar on. The GCI will tell you when to switch on (`локатор` / `Radar on`). Before that call, you fly cold and silent. This preserves your emissions discipline and prevents the target from getting an early RWR spike.
--- 
--- ### Weapons free is a controlled event.
--- 
--- You do not engage until the controller clears you (`цель разрешена` / `WEAPONS FREE`). The controller determines when geometry, range, and aspect are favorable. Shooting early breaks the coordinated intercept and may compromise your wingman's attack.
--- 
--- ### Radio calls are short and military.
--- 
--- Soviet GCI brevity is terse by design. Expect calls like:
--- 
--- - `"Сокол, курс 170, высота 4500."` — vector, altitude
--- - `"Сокол, цель, пара, истребитель. Локатор."` — picture call on commit: count, type, radar on
--- - `"Сокол, захват. Дальность 20. Цель разрешена."` — lock confirmed, range, weapons free
--- - `"Сокол, молодец. Домой."` — good kill, RTB
--- 
--- There are no "BOGEY DOPE" requests, no "BRAA" calls, no "DECLARE" queries. The controller has already done that work. You fly the vector.
--- 
--- ---
--- 
--- ## State Flow — What the GCI is Doing Behind the Scenes
--- 
--- RedGCI manages a state machine that progresses through six phases. Understanding these phases helps you anticipate what call is coming next.
--- 
--- ```
--- VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → (SPLASH / ABORT / RTB)
--- ```
--- 
--- ### VECTOR
--- The controller has a track. You are being vectored onto an intercept geometry. Your radar is off. The controller is solving a collision course and updating your heading every tick. Altitude calls reflect the intercept geometry — you may be sent below the target (classic Soviet shoot-up doctrine for radar-limited types) or level/above (MiG-29/Su-27 lookdown geometry). Expect heading updates every 10–15 seconds.
--- 
--- **What you should do:** Fly the heading. Don't deviate. Don't turn your radar on yet. Speed is expected at 900kph TAS (depending on airframe)
--- 
--- ### COMMIT
--- Range has closed to approximately 30km. The controller calls the picture: count and type. Your radar comes on. You are now committed to the intercept — turning away is no longer the default option. The controller is building your radar geometry toward a lock.
--- 
--- **What you should do:** Activate your radar. Acquire the target. Do not fire yet.
--- 
--- ### RADAR_CONTACT
--- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable, weapons free follows immediately. If not — for example if aspect angle is unfavorable for a stern conversion — the controller holds fire and waits for better geometry.
--- 
--- **What you should do:** Maintain lock. Track the target. Wait for the weapons free call.
--- 
--- ### VISUAL
--- Range has closed to approximately 5km — visual conditions. Weapons free is automatic at this point. You are now in the merge envelope.
--- 
--- **What you should do:** Engage.
--- 
--- ### MERGE
--- Inside 2km. The GCI transitions to merge control: bearing to target, overshoot calls, separation instructions, reattack vectors. At this range the controller cannot see fine-grained geometry — merge calls are based on relative bearing and closure.
--- 
--- **What you should do:** Fight. Listen for overshoot, separation, and reattack calls.
--- 
--- ### SPLASH / ABORT / RTB
--- - `SPLASH` — kill confirmed, RTB
--- - `ABORT (THREAT)` — your RWR is spiked or a threat geometry has developed; break off immediately on the given heading
--- - `ABORT (BINGO)` — fuel state critical; break off and return
--- 
--- ---
--- 
--- ## Multi-Ship (2v2) Tactics (REDGCI2v2)
--- 
--- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied at COMMIT — until then, both fighters are vectored together toward the intercept midpoint.
--- 
---           | Tactic       | Description                                                                                                                                                    |   
---           |--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|   
---           | **PINCER**   | Classic bracket. F1 and F2 split left and right, attacking from opposite angles simultaneously. Forces the target to choose which threat to react to.          |   
---           | **HIGH-LOW** | Vertical split. One fighter attacks from below (radar up, clean sky background), one from above. Degrades the target's ability to acquire both simultaneously. |  
---           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–13km behind to engage a maneuvering or defending target.                                         |  
---           | **TRAIL**    | Close trail. F1 is the shooter, F2 is support — ready to engage if F1 overshoots or is defeated.                                                               |   
---           | **GIRAFFE**  | *(Historical — Iraq/Iran War, Mirage F1 vs F-14A)* F1 attacks at normal altitude, binding the AWG-9 radar. F2 flies nap-of-earth                               |    
---           |              |                         (300–600m AGL) using ground clutter to degrade radar detection, then pulls up and fires from close range.                              | 
--- 
--- During a tactic split, you may receive a heading that seems unusual — a large lateral offset or an unexpected altitude change. **Trust the vector.** The controller is positioning you for the tactic geometry. The merge point will bring you back onto the target.
--- 
--- ---
--- 
--- ## Dispatcher & CAP Flow (REDGCI_DISPATCHER)
--- 
--- When using the dispatcher layer, the full operational flow is:
--- 
--- ```
--- Spawn at homeplate
---     → Taxi and takeoff (template-controlled)   
---     → Transit to CAP zone   
---     → Orbit in assigned zone (radar cold, weapons safe)   
---         ↓ INTEL detects threat cluster   
---     → "Attention, radar contact. Pair, fighter, 45 kilometers." (all CAP fighters)   
---         ↓ Dispatcher assigns pair   
---     → "101 102, intercept. Pair, fighter." (dispatched pair)   
---     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH   
---         ↓ Engagement complete   
---     → AI: RTB waypoint → land → despawn → respawn after delay   
---     → Human: "101, mission complete. RTB, refuel and rearm."   
---         ↓ After RespawnDelay   
---     → New AI pair spawns into same CAP zone   
--- ```
--- 
--- Human players are dispatched first when available. If a human and AI are both in the CAP pool, the human is always assigned to the next intercept. AI fills gaps. The dispatcher does not send a single fighter if a pair is available — pairing is always preferred.
--- 
--- ---
--- 
--- ## Key Differences from NATO GCI at a Glance
--- 
---           |                    | Soviet (RedGCI)                      |  NATO                              |   
---           |--------------------|--------------------------------------|------------------------------------|   
---           | Tactical decision  | Controller                           | Pilot                              |   
---           | Radar management   | Controller-commanded                 | Pilot-initiated                    |  
---           | Weapons free       | Controller-called                    | Pilot-discretion (after WF)        |   
---           | Heading calls      | Prescriptive                         | Advisory                           |   
---           | Brevity style      | Terse, military, positional          | Standardized (BRAA, DECLARE, etc.) |   
---           | Multi-ship tactics | Centrally planned, applied at COMMIT | Mutually briefed, pilot-executed   |   
---           | Pilot autonomy     | Low (by design)                      | High                               |   
--- 
--- **The Soviet system is not inferior** — it is optimized for a different kind of pilot and a different operational context. Mass interception of large NATO strike packages over defended Soviet airspace demanded centralized, efficient, high-throughput GCI control. RedGCI brings that experience to DCS.
--- 
+-- Stateless functions used by @{Functional.RedGCI#REDGCI} and @{Functional.RedGCI2v2#REDGCI2v2}:
+--
+--    * Intercept solution (collision course, lead pursuit fallback), aspect angle and closure rate.
+--    * Weapons free geometry (front or rear quarter, no beam shots).
+--    * 2v2 split geometry for the tactics.
+--    * Radio token strings for the intercept and merge state machines, e.g. "VECTOR|hdg=165|alt=4500|rng=40|delay=3.2".
+--
+-- Internally the kernel uses GCI coordinates (x = East, z = North); the *DCS() wrappers convert from and to
+-- DCS coordinates (x = North, z = East).
+--
+-- For the doctrine, the state flow, the tactics and the player guide see @{Functional.RedGCI}.
+--
 -- @field #REDGCI_KERNEL
 REDGCI_KERNEL = {}
-REDGCI_KERNEL.version = "1.0.0"
+REDGCI_KERNEL.version = "1.0.1"
 
 -- ─────────────────────────────────────────────────────────────
 --  Konstanten (aus gci_types.h)
@@ -130859,7 +131726,8 @@ REDGCI_KERNEL.C = {
     ALT_OFFSET_LOOKDOWN =    0.0,
     ASPECT_NOTCH_MIN    =   80.0,
     ASPECT_NOTCH_MAX    =  100.0,
-    ASPECT_REAR_ATTACK  =  120.0,
+    ASPECT_FRONT_MAX    =   60.0,  -- WF: front quarter (head-on shot) up to this aspect
+    ASPECT_REAR_ATTACK  =  120.0,  -- WF: rear quarter from this aspect; in between (beam) = hold fire
     MAX_TTI             =  600.0,
     TICK_INTERVAL       =   15.0,
     FUEL_BINGO          =    0.25,
@@ -130899,6 +131767,16 @@ end
 
 function REDGCI_KERNEL.randDelay(lo, hi)
     return lo + UTILS.LCGRandom() * (hi - lo)
+end
+
+--- Weapons free geometry: front quarter (head-on) or rear quarter. Beam aspect = hold fire
+-- (poor Pk, target in the Doppler notch / crossing).
+-- @param #number aspect Aspect angle in degrees (0 = nose-on, 180 = tail)
+-- @return #boolean
+function REDGCI_KERNEL.aspectAllowsWF(aspect)
+    local C = REDGCI_KERNEL.C
+    aspect = aspect or 0
+    return aspect <= C.ASPECT_FRONT_MAX or aspect >= C.ASPECT_REAR_ATTACK
 end
 
 -- ─────────────────────────────────────────────────────────────
@@ -131026,8 +131904,9 @@ function REDGCI_KERNEL.computeIntercept(fighter, target)
     }
     local closure         = REDGCI_KERNEL.closureRate(fighter, target)
     local projected_range = sol.range - closure * C.TICK_INTERVAL
-    sol.weapons_free = (sol.range < C.WF_RANGE_MAX) or
-                       (closure > 0.0 and projected_range < C.WF_RANGE_MAX)
+    sol.weapons_free = ((sol.range < C.WF_RANGE_MAX) or
+                        (closure > 0.0 and projected_range < C.WF_RANGE_MAX))
+                       and REDGCI_KERNEL.aspectAllowsWF(sol.aspect_angle)
     local ok, hdg, tti, ip = REDGCI_KERNEL._solveCollision(fighter, target)
     if ok then
         sol.heading_deg       = hdg
@@ -131103,11 +131982,8 @@ function REDGCI_KERNEL.computeSplit(f1, f2, tgt, tactic, variation)
         if pt.y < 300.0 then pt.y = 300.0 end
     end
     
-    local function clamp_alt_noe(pt)
-      if pt.y < 150.0 then pt.y = 150.0 end
-    end
-    
-    -- GIRAFFE F2 fliegt NOE — separater clamp mit niedrigerer Mindesthöhe
+    -- GIRAFFE F2 fliegt NOE — separater clamp mit niedrigerer Mindesthöhe.
+    -- REDGCI:_PushWaypoint() enforces an additional 300 m terrain clearance.
     local function clamp_alt_noe(pt)
         if pt.y < 150.0 then pt.y = 150.0 end
     end
@@ -131164,8 +132040,9 @@ function REDGCI_KERNEL.computeSplit(f1, f2, tgt, tactic, variation)
         --  Look-Down-Fähigkeit bei sehr tiefen Zielen über unebenen Terrain
         --  (Zagros-Berge, Khuzestan-Ebene) erhöhte Clutter-Probleme.
         --
-        --  Höhen: neutral (0.0) — Lua addiert AltOffset + terrain-awareness.
-        --  Mindesthöhe 300m MSL wird am Ende geclampt.
+        --  Höhen: F2 absolut (absolute_alt=true, kein AltOffset).
+        --  Mindesthöhe 150m MSL wird am Ende geclampt; REDGCI:_PushWaypoint()
+        --  hebt zusätzlich auf mindestens 300m über Grund an.
  
         local noe_alt   = 300.0 + variation * 300.0    -- 300-600m MSL (Nap-of-Earth)
         local side_off  = 8000.0 + variation * 4000.0  -- 8-12km seitlich (aus AWG-9 Sektor)
@@ -131221,9 +132098,10 @@ end
 --
 --  ctx/prev Felder: state, prev_state, ticks_in_state, range,
 --    aspect_angle, closure_rate, altitude_delta, fuel_fraction
+--  prev Felder: state, last_heading, last_alt, weapons_free
 --  sol Felder: heading_deg, time_to_intercept, target_alt,
 --    range, aspect_angle, weapons_free
---  Rückgabe: { token_str, delay_sec, weapons_free, silence }
+--  Rückgabe: { token_str, delay_sec, weapons_free, wf_called, silence, priority }
 -- ─────────────────────────────────────────────────────────────
 
 function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
@@ -131232,7 +132110,10 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
         token_str    = "",
         delay_sec    = REDGCI_KERNEL.clamp(
             REDGCI_KERNEL.randDelay(C.DELAY_MIN, C.DELAY_MAX), 3.0, 8.0),
-        weapons_free = sol.weapons_free,
+        -- WF is only ever given from RADAR_CONTACT/VISUAL on (never during VECTOR/COMMIT),
+        -- and once given it stays (prev.weapons_free).
+        weapons_free = false,
+        wf_called    = false,  -- true if token_str itself contains the WEAPONS FREE call
         silence      = false,
         priority     = 50,
     }
@@ -131262,8 +132143,15 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
                     hdg_i, alt_i, rng_km, delay)
             end
         else
-            local hdg_delta = math.abs((sol.heading_deg or 0) - (ctx.aspect_angle or 0))
-            if hdg_delta < 5.0 and ticks > 3 then
+            -- Only repeat the vector when heading (>=5°) or altitude (>=500 m) changed
+            -- versus the last vector actually sent (prev.last_heading/prev.last_alt),
+            -- plus a periodic refresh every 6 ticks.
+            local hdg_delta = 360.0
+            if prev.last_heading then
+                hdg_delta = math.abs(((sol.heading_deg or 0) - prev.last_heading + 540.0) % 360.0 - 180.0)
+            end
+            local alt_delta = prev.last_alt and math.abs(alt_i - prev.last_alt) or 0
+            if hdg_delta < 5.0 and alt_delta < 500 and ticks % 6 ~= 0 then
                 tx.silence = true
             else
                 emit("VECTOR|hdg=%d|alt=%d|rng=%d|delay=%.1f",
@@ -131292,24 +132180,29 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
                 tx.priority = 100
                 emit("RADAR_LOCK_WF|rng=%d|delay=%.1f", rng_km, delay)
                 tx.weapons_free = true
+                tx.wf_called    = true
             else
                 emit("RADAR_LOCK_HOLD|rng=%d|delay=%.1f", rng_km, delay)
             end
-        elseif not sol.weapons_free
-            and (ctx.range or 0)        < C.WF_RANGE_MAX
-            and (ctx.aspect_angle or 0) > C.ASPECT_REAR_ATTACK
-            and prev_state              == "RADAR_CONTACT" then
-            emit("RADAR_WF_NOW|rng=%d|delay=%.1f", rng_km, delay)
-            tx.priority = 100
+        elseif prev.weapons_free then
+            -- already cleared
             tx.weapons_free = true
+            tx.silence      = true
+        elseif sol.weapons_free then
+            -- held so far, geometry/range now favourable
+            emit("RADAR_WF_NOW|rng=%d|delay=%.1f", rng_km, delay)
+            tx.priority     = 100
+            tx.weapons_free = true
+            tx.wf_called    = true
         else
             tx.silence = true
         end
 
     elseif state == "VISUAL" then
+        tx.weapons_free = true
         if prev_state ~= "VISUAL" then
             emit("VISUAL_CONFIRM|rng=%d|delay=%.1f", rng_km, delay)
-            tx.weapons_free = true
+            tx.wf_called = true
         else
             tx.silence = true
         end
@@ -131325,8 +132218,12 @@ function REDGCI_KERNEL.buildTransmission(ctx, prev, sol)
         end
 
     elseif state == "ABORT" then
+        -- sol.heading_deg is expected to be the egress/RTB heading here (set by REDGCI).
         tx.delay_sec = 1.5
-        if (ctx.fuel_fraction or 1.0) < C.FUEL_BINGO then
+        tx.priority  = 100
+        if prev_state == "ABORT" then
+            tx.silence = true
+        elseif (ctx.fuel_fraction or 1.0) < C.FUEL_BINGO then
             emit("ABORT_BINGO|hdg=%d|delay=1.5", hdg_i)
         else
             emit("ABORT_THREAT|hdg=%d|delay=1.5", hdg_i)
@@ -131356,6 +132253,10 @@ function REDGCI_KERNEL.mergeTransition(ctx, prev)
     local brg = ctx.bearing_to_target or 0
     if brg > 100.0 and brg < 260.0 and (ctx.range or 0) < 5000.0 then
         return "OVERSHOOT"
+    end
+    -- Target back in front (or opened beyond 5 km) after an overshoot → reattack
+    if ctx.phase == "OVERSHOOT" then
+        return "REATTACK"
     end
     if ctx.phase == "SEPARATION" and (ctx.pass_count or 0) < 3 then
         return "REATTACK"
@@ -131397,18 +132298,29 @@ function REDGCI_KERNEL.buildMergeTransmission(ctx, prev)
     end
 
     if phase == "ENTRY" then
-        tx.priority = 100
-        emit("MERGE_ENTRY|brg=%d|dir_rl=%s|delay=%.1f", brg, dir_rl, delay)
+        -- Called once on merge entry, then silent until the phase changes
+        if ticks == 0 then
+            tx.priority = 100
+            emit("MERGE_ENTRY|brg=%d|dir_rl=%s|delay=%.1f", brg, dir_rl, delay)
+        else
+            tx.silence = true
+        end
 
     elseif phase == "OVERSHOOT" then
-        emit("MERGE_OVERSHOOT|brg=%d|dir_rl=%s|alt_rel=%s|delay=%.1f",
-            brg, dir_rl, alt_rel, delay)
+        if ticks % 3 == 0 then
+            emit("MERGE_OVERSHOOT|brg=%d|dir_rl=%s|alt_rel=%s|delay=%.1f",
+                brg, dir_rl, alt_rel, delay)
+        else
+            tx.silence = true
+        end
 
     elseif phase == "SEPARATION" then
         if (ctx.pass_count or 0) < 3 then
             emit("MERGE_REATTACK|brg=%d|rng=%d|delay=%.1f", brg, rng_km, delay)
         else
-            emit("ABORT_THREAT|hdg=%d|delay=%.1f", brg, delay)
+            -- Pass limit reached: disengage ("separate, climb and reset").
+            -- brg is a relative bearing, so it must not be sent as a course.
+            emit("MERGE_SEPARATION|rng=%d|delay=%.1f", rng_km, delay)
         end
 
     elseif phase == "REATTACK" then
@@ -131461,6 +132373,13 @@ end
 -- ===
 -- @module Functional.RedGCI
 -- @image Func_RedGCI.png
+
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+--- REDGCI class
+-- @type REDGCI
+-- @field #string ClassName
+-- @field #string version
+-- @extends Core.Fsm#FSM
 
 ---
 -- # RedGCI — Soviet GCI Doctrine & Player Guide
@@ -131531,8 +132450,9 @@ end
 -- **What you should do:** Activate your radar. Acquire the target. Do not fire yet.
 -- 
 -- ### RADAR_CONTACT
--- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable, weapons free follows immediately. If not — for example 
--- if aspect angle is unfavorable for a stern conversion — the controller holds fire and waits for better geometry.
+-- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable (inside ~25km, target in the front quarter
+-- or rear quarter), weapons free follows immediately. If not — for example the target is beaming (aspect 60–120°) — the controller holds fire and calls weapons free
+-- as soon as the geometry improves.
 -- 
 -- **What you should do:** Maintain lock. Track the target. Wait for the weapons free call.
 -- 
@@ -131551,19 +132471,20 @@ end
 -- - `SPLASH` — kill confirmed, RTB
 -- - `ABORT (THREAT)` — your RWR is spiked or a threat geometry has developed; break off immediately on the given heading
 -- - `ABORT (BINGO)` — fuel state critical; break off and return
--- 
+-- - `TARGET ESCAPED` — the target keeps opening (about 3 minutes) or is out of pursuit range; RTB
+--
 -- ---
 -- 
 -- ## Multi-Ship (2v2) Tactics (REDGCI2v2)
 -- 
--- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied at COMMIT — until then, both 
--- fighters are vectored together toward the intercept midpoint.
+-- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied about 60km out, before COMMIT — until
+-- then, both fighters are vectored toward the intercept.
 -- 
 --           | Tactic       | Description                                                                                                                                                    |   
 --           |--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|   
 --           | **PINCER**   | Classic bracket. F1 and F2 split left and right, attacking from opposite angles simultaneously. Forces the target to choose which threat to react to.          |   
 --           | **HIGH-LOW** | Vertical split. One fighter attacks from below (radar up, clean sky background), one from above. Degrades the target's ability to acquire both simultaneously. |  
---           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–13km behind to engage a maneuvering or defending target.                                         |  
+--           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–11km behind to engage a maneuvering or defending target.                                 |  
 --           | **TRAIL**    | Close trail. F1 is the shooter, F2 is support — ready to engage if F1 overshoots or is defeated.                                                               |   
 --           | **GIRAFFE**  | *(Historical — Iraq/Iran War, Mirage F1 vs F-14A)* F1 attacks at normal altitude, binding the AWG-9 radar. F2 flies nap-of-earth                               |    
 --           |              |                         (300–600m AGL) using ground clutter to degrade radar detection, then pulls up and fires from close range.                              | 
@@ -131573,7 +132494,7 @@ end
 -- 
 -- ---
 -- 
--- ## Dispatcher & CAP Flow (REDGCI_DISPATCHER)
+-- ## Dispatcher & CAP Flow (REDGCIDISPATCHER)
 -- 
 -- When using the dispatcher layer, the full operational flow is:
 -- 
@@ -131585,8 +132506,9 @@ end
 --         ↓ INTEL detects threat cluster   
 --     → "Attention, radar contact. Two, fighter, 45 kilometers." (all CAP fighters)   
 --         ↓ Dispatcher assigns pair   
---     → "101 102, intercept. Pair, fighter." (dispatched pair)   
---     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH   
+--     → "101 102, intercept. Pair, fighter." (dispatched pair)
+--     → "101, switch to channel 1 for GCI." / "102, ... channel 2 ..." (on the dispatcher frequency)
+--     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH (or TARGET ESCAPED / ABORT)
 --         ↓ Engagement complete   
 --     → AI: RTB waypoint → land → despawn → respawn after delay   
 --     → Human: "101, mission complete. RTB, refuel and rearm."   
@@ -131608,12 +132530,29 @@ end
 --           | Weapons free       | Controller-called                    | Pilot-discretion (after WF)        |   
 --           | Heading calls      | Prescriptive                         | Advisory                           |   
 --           | Brevity style      | Terse, military, positional          | Standardized (BRAA, DECLARE, etc.) |   
---           | Multi-ship tactics | Centrally planned, applied at COMMIT | Mutually briefed, pilot-executed   |   
+--           | Multi-ship tactics | Centrally planned, applied pre-COMMIT| Mutually briefed, pilot-executed   |
 --           | Pilot autonomy     | Low (by design)                      | High                               |   
 -- 
 -- **The Soviet system is not inferior** — it is optimized for a different kind of pilot and a different operational context. Mass interception of large NATO strike packages over defended 
 -- Soviet airspace demanded centralized, efficient, high-throughput GCI control. RedGCI brings that experience to DCS.
--- 
+--
+-- ---
+--
+-- ## Usage (single fighter)
+--
+--      local gci = REDGCI:New("MiG-21 Interceptor", "B-52 Strike", "Sokol 1", coalition.side.RED)
+--      gci:SetLocale("en")                          -- "ru" (default), "de", "en"
+--      gci:SetAIMode(true, AIRBASE.Caucasus.Mozdok) -- AI: waypoints, radar and ROE are controlled; home plate for RTB
+--      gci:SetSRS(nil, 125, radio.modulation.AM)    -- GCI frequency
+--      gci:SetAltOffset(-700)                       -- shoot-up from below (MiG-21); 0 for look-down types
+--      gci:Start()
+--
+-- Instead of a fixed target group, an @{Ops.Intel#INTEL} can be the target source (highest threat aircraft contact):
+--
+--      gci:SetIntelSource(myIntel)
+--
+-- See @{Functional.RedGCI2v2} for two-ship flights and @{Functional.RedGCIDispatcher} for the full CAP/dispatch layer.
+--
 -- @field #REDGCI
 REDGCI = {}
 
@@ -131621,7 +132560,7 @@ REDGCI = {}
 REDGCI.ClassName = "REDGCI"
 
 --- Version
-REDGCI.version = "2.0.0"
+REDGCI.version = "2.0.1"
 
 --- Waypoint lookahead: WP is clamped to this factor × speed × tick_interval (minimum 15 km)
 -- @field #number WP_DISTANCE_FACTOR
@@ -131674,6 +132613,7 @@ REDGCI.Messages = {
         MERGE_REATTACK      = "{CALLSIGN}, reattack. Target {DIR_RL}.",
         MERGE_LOST          = "{CALLSIGN}, blind. Heading {HDG}.",
         MERGE_SPLASH        = "{CALLSIGN}, good kill. RTB.",
+        TARGET_ESCAPED      = "{CALLSIGN}, target escaped. RTB.",
         RADAR_ON            = "{CALLSIGN}, radar on.",
         WEAPONS_FREE        = "{CALLSIGN}, WEAPONS FREE.",
         RADIO_SWITCH_CHANNEL = "{CALLSIGN}, switch to channel {CHNL} for GCI.",
@@ -131707,6 +132647,7 @@ REDGCI.Messages = {
         MERGE_REATTACK      = "{CALLSIGN}, neu angreifen. Ziel {DIR_RL}.",
         MERGE_LOST          = "{CALLSIGN}, BLIND. Kurs {HDG}.",
         MERGE_SPLASH        = "{CALLSIGN}, Treffer. Heimkurs.",
+        TARGET_ESCAPED      = "{CALLSIGN}, Ziel entkommen. Heimkurs.",
         RADAR_ON            = "{CALLSIGN}, Radar an.",
         WEAPONS_FREE        = "{CALLSIGN}, Feuer frei.",
         RADIO_SWITCH_CHANNEL = "{CALLSIGN}, umschalten auf Kanal {CHNL} für Anweisungen.",
@@ -131740,6 +132681,7 @@ REDGCI.Messages = {
         MERGE_REATTACK      = "{CALLSIGN}, повтори. Цель {DIR_RL}.",
         MERGE_LOST          = "{CALLSIGN}, потеря. Курс {HDG}.",
         MERGE_SPLASH        = "{CALLSIGN}, молодец. Домой.",
+        TARGET_ESCAPED      = "{CALLSIGN}, цель ушла. Домой.",
         RADAR_ON            = "{CALLSIGN}, локатор.",
         WEAPONS_FREE        = "{CALLSIGN}, цель разрешена.",
         RADIO_SWITCH_CHANNEL = "{CALLSIGN}, переключись на канал {CHNL} для указаний.",
@@ -131830,12 +132772,18 @@ function REDGCI:New(FighterGroupName, TargetGroupName, Callsign, Coalition)
     self.Debug                = false
     self.WFRange              = 20000  -- metres: AI weapons-free range (C kernel wf=false workaround)
     self.AltOffset            = -700   -- metres relative to target altitude for intercept waypoint.
+                                       -- Negative = below target (Shootup geometry, classic Soviet doctrine
+                                       -- for radar-limited types like MiG-21/early MiG-23).
+                                       -- Zero or positive = Lookdown/Shoot-Down geometry (MiG-29, Su-27).
+                                       -- Use SetAltOffset() to override.
+    self.InterceptSpeed       = 900    -- km/h TAS: minimum AI speed during VECTOR/COMMIT. Use SetInterceptSpeed() to override.
     self.ContactLostTimeout   = 3      -- ticks without contact before declaring target gone
-    self._contact_lost_ticks  = 0     -- internal counter
-                                   -- Negative = below target (Shootup geometry, classic Soviet doctrine
-                                   -- for radar-limited types like MiG-21/early MiG-23).
-                                   -- Zero or positive = Lookdown/Shoot-Down geometry (MiG-29, Su-27).
-                                   -- Use SetAltOffset() to override.
+    self._contact_lost_ticks  = 0      -- internal counter
+    self.MaxPursuitRange      = 150000 -- metres: beyond this range with opening closure the target counts as escaped
+    self.EscapeTicks          = 18     -- consecutive ticks with opening closure before the target counts as escaped
+    self._opening_ticks       = 0      -- internal counter
+    self.ChannelCallFreq      = nil    -- MHz: frequency the "switch to channel X" call goes out on (nil = no call)
+    self.ChannelCallMod       = nil    -- modulation for the channel call (nil = SRSMod)
     self._target_count        = 1
     self._target_type         = "FIGHTER"
 
@@ -131864,8 +132812,12 @@ function REDGCI:New(FighterGroupName, TargetGroupName, Callsign, Coalition)
     self._srs_queue   = nil
     self._gettext     = nil
     self._wp_override = nil   -- { x, z, y, ticks } set by REDGCI2v2 for tactic geometry
-    self._missilerangeflag = 2  -- 1, HALF_WAY_RMAX_NEZ = 2, TARGET_THREAT_EST = 3, RANDOM_RANGE = 4. Defaults to 2.
-    
+    self._missilerangeflag = 2  -- MAX_RANGE = 0, NEZ_RANGE = 1, HALF_WAY_RMAX_NEZ = 2, TARGET_THREAT_EST = 3, RANDOM_RANGE = 4. Defaults to 2.
+    self._wf_requested = false  -- weapons free requested by the GCI logic
+    self._wf_applied   = false  -- weapons free actually set on the group (may be blocked by _wf_gate)
+    self._last_vector_hdg = nil -- last VECTOR heading actually transmitted
+    self._last_vector_alt = nil -- last VECTOR altitude actually transmitted
+
     -- FSM state tracking for REDGCI_KERNEL (no C DLL needed)
     self._ticks_in_state    = 0
     self._merge_phase       = "ENTRY"
@@ -132052,9 +133004,10 @@ function REDGCI:SetTxRepeatInterval(Seconds)
 end
 
 --- Set the AI weapons-free range threshold in metres.
--- Weapons free is declared when the C kernel wf flag is true OR (AI mode AND
--- state is RADAR_CONTACT AND range <= WFRange). Set to 0 to disable the
--- Lua-side override and rely solely on the C kernel.
+-- Weapons free is only given from RADAR_CONTACT on, and only outside beam aspect
+-- (aspect <= 60° head-on or >= 120° rear quarter, see REDGCI_KERNEL.aspectAllowsWF).
+-- Range condition: kernel WF range (25 km) OR (AI mode AND range <= WFRange).
+-- Set to 0 to disable the Lua-side override and rely solely on the kernel.
 -- @param #REDGCI self
 -- @param #number Meters  Default 20000
 -- @return #REDGCI self
@@ -132094,6 +133047,43 @@ end
 -- @return #REDGCI self
 function REDGCI:SetAltOffset(Meters)
     self.AltOffset = Meters or -700
+    return self
+end
+
+--- Set the minimum true airspeed the AI is ordered to fly during VECTOR and COMMIT.
+-- If the fighter is already faster, its current speed is kept.
+-- @param #REDGCI self
+-- @param #number Kmph Speed in km/h TAS (default 900).
+-- @return #REDGCI self
+function REDGCI:SetInterceptSpeed(Kmph)
+    self.InterceptSpeed = Kmph or 900
+    return self
+end
+
+--- Set when a target counts as escaped. The GCI then calls "target escaped", sends the AI home and stops.
+-- Escaped = closure has been opening (< -10 m/s) for OpeningTicks consecutive ticks,
+-- or range > MaxRange while opening. Not checked once in MERGE.
+-- @param #REDGCI self
+-- @param #number MaxRange     Metres (default 150000).
+-- @param #number OpeningTicks Ticks (default 18, i.e. 3 minutes at 10 s ticks).
+-- @return #REDGCI self
+function REDGCI:SetEscapeCriteria(MaxRange, OpeningTicks)
+    self.MaxPursuitRange = MaxRange or 150000
+    self.EscapeTicks     = OpeningTicks or 18
+    return self
+end
+
+--- Set the frequency on which the GCI announces its channel ("switch to channel X for GCI") at start.
+-- This must be a frequency the pilot is already monitoring (e.g. the dispatcher frequency) -
+-- announcing it on the GCI frequency itself is pointless. If not set, no channel call is made.
+-- The channel number is looked up in the radio channel list (see SetRadioChannelList).
+-- @param #REDGCI self
+-- @param #number Frequency  MHz, e.g. 251
+-- @param #number Modulation (Optional) radio.modulation.AM or FM, defaults to the GCI modulation.
+-- @return #REDGCI self
+function REDGCI:SetChannelCallFrequency(Frequency, Modulation)
+    self.ChannelCallFreq = Frequency
+    self.ChannelCallMod  = Modulation
     return self
 end
 
@@ -132165,7 +133155,14 @@ function REDGCI:Reset()
     self._last_tx            = { text="", time=0 }
     self._contact_lost_ticks = 0
     self._wp_override = nil   -- { x, z, y, ticks } set by REDGCI2v2 for tactic geometry
-    RedGCI.reset(self.Callsign)
+    self._ticks_in_state     = 0
+    self._opening_ticks      = 0
+    self._merge_phase        = "ENTRY"
+    self._merge_phase_prev   = "ENTRY"
+    self._merge_ticks        = 0
+    self._merge_pass_count   = 0
+    self._last_vector_hdg    = nil
+    self._last_vector_alt    = nil
     self:_SetRadar(false)
     self:_SetWeaponsFree(false)
     self:T(self.lid .. "Reset.")
@@ -132228,7 +133225,7 @@ function REDGCI:_InitSRS()
         if self.SRSProvider then
             self._pilot_msrs:SetProvider(self.SRSProvider)
         end
-        if self.SRSSpeaker then
+        if self.PilotSRSSpeaker then
             self._pilot_msrs:SetSpeakerPiper(self.PilotSRSSpeaker)
         end
         if self.translateEnabled == true then 
@@ -132274,8 +133271,8 @@ end
 -- Output: { key="VECTOR", hdg=165, alt=4500, tti_m=8, wf=false }
 -- @param #REDGCI self
 function REDGCI:_ParseTokens(TokenStr)
-  self:T("_ParseTokens "..TokenStr)
     if not TokenStr or TokenStr == "" then return nil end
+    self:T("_ParseTokens "..TokenStr)
     local parts = {}
     for part in string.gmatch(TokenStr, "[^|]+") do
         parts[#parts + 1] = part
@@ -132291,7 +133288,9 @@ function REDGCI:_ParseTokens(TokenStr)
             end
         end
     end
-    UTILS.PrintTableToLog(result)
+    if self.Debug then
+        UTILS.PrintTableToLog(result)
+    end
     return result
 end
 
@@ -132382,10 +133381,25 @@ function REDGCI:_DirToken(Key)
     return t[Key] or Key
 end
 
---- [INTERNAL] Derive "left"/"right" turn instruction from aspect angle.
+--- [INTERNAL] Relative bearing from the fighter's velocity vector to the target.
+-- DCS coordinates: x = North, z = East. Result is clockwise, 0 = ahead, 90 = right.
 -- @param #REDGCI self
-function REDGCI:_DeriveDirLR(AspectAngle)
-    return (AspectAngle > 5.0) and "right" or "left"
+-- @param #table Fighter  unit data
+-- @param #table Target   unit data
+-- @return #number Relative bearing in degrees [0,360)
+function REDGCI:_RelBearing(Fighter, Target)
+    local f_hdg  = math.atan2(Fighter.vz or 0, Fighter.vx or 0)
+    local to_tgt = math.atan2(Target.z - Fighter.z, Target.x - Fighter.x)
+    return math.deg(to_tgt - f_hdg) % 360
+end
+
+--- [INTERNAL] Derive "left"/"right" turn instruction: turn towards the side the target is on.
+-- @param #REDGCI self
+-- @param #table Fighter  unit data
+-- @param #table Target   unit data
+-- @return #string "left" or "right"
+function REDGCI:_DeriveDirLR(Fighter, Target)
+    return (self:_RelBearing(Fighter, Target) < 180) and "right" or "left"
 end
 
 --- [INTERNAL] Derive target position relative to fighter ("ahead"/"behind"/"left"/"right").
@@ -132394,11 +133408,7 @@ end
 -- @param #table Target   unit data
 -- @return #string
 function REDGCI:_DeriveDirRL(Fighter, Target)
-    local dx     = Target.x - Fighter.x
-    local dz     = Target.z - Fighter.z
-    local f_hdg  = math.atan2(Fighter.vx, Fighter.vz)
-    local to_tgt = math.atan2(dx, dz)
-    local rel    = math.deg(to_tgt - f_hdg) % 360
+    local rel    = self:_RelBearing(Fighter, Target)
     if     rel < 45  or rel > 315 then return "ahead"
     elseif rel < 135              then return "right"
     elseif rel < 225              then return "behind"
@@ -132412,7 +133422,9 @@ end
 -- @param #string DirLR      "left"/"right" for manoeuvre cues
 -- @param #string DirRL      "ahead"/"behind"/"left"/"right" for target position
 -- @param #number Priority
-function REDGCI:_Transmit(TokenStr, DirLR, DirRL, Priority)
+-- @param #number Frequency  (Optional) MHz, transmit on this frequency instead of the GCI frequency
+-- @param #number Modulation (Optional) modulation for Frequency
+function REDGCI:_Transmit(TokenStr, DirLR, DirRL, Priority, Frequency, Modulation)
     local tok = self:_ParseTokens(TokenStr)
     if not tok then
         self:_Log("_Transmit: empty token string")
@@ -132471,10 +133483,11 @@ function REDGCI:_Transmit(TokenStr, DirLR, DirRL, Priority)
             self._msrs,       -- MSRS instance
             delay,            -- start delay
             2,                -- interval
-            {GROUP:FindByName(RedGCI.FIGHTER_GROUP)},            -- Subgroups (Subtitle)
+            {GROUP:FindByName(self.FighterGroupName)},            -- Subgroups (Subtitle)
             text,             -- subtitle
             self.SubtitleTime,-- subtitle duration
-            nil, nil,         -- channel/mod (from msrs)
+            Frequency,        -- frequency (nil = from msrs)
+            Frequency and (Modulation or self.SRSMod) or nil, -- modulation
             nil, nil, nil,    -- gender/culture/voice (from msrs)
             nil,              -- volume
             "GCI",            -- label
@@ -132550,22 +133563,24 @@ end
 -- @param #number wx       DCS x coord (North)
 -- @param #number wz       DCS z coord (East)
 -- @param #number wy       altitude MSL metres
--- @param #number SpeedMps airspeed in m/s
+-- @param #number SpeedMps true airspeed in m/s (measured unit speed is already TAS, so no IAS→TAS conversion)
 -- @param #boolean LandHome  true = set waypoint type to LAND at HomeBase
 function REDGCI:_PushWaypoint(wx, wz, wy, SpeedMps, LandHome)
     if not self.IsAIPlane then return end
 
     local grp = GROUP:FindByName(self.FighterGroupName)
-    if not grp then return end
+    if not grp or not grp:IsAlive() then return end
 
     -- Terrain floor + 300 m minimum clearance
     local terrain_floor = land.getHeight({ x=wx, y=wz }) + 300
     local safe_alt      = math.max(wy, terrain_floor)
     local kmph          = UTILS.MpsToKmph(SpeedMps)
-    local speed_tas = UTILS.IasToTas(kmph,math.max(wy, safe_alt))
-    
+    -- NOTE: SpeedMps comes from unit velocity (TAS). Converting it again via IasToTas
+    -- fed back every tick and made the AI accelerate continuously.
+    local speed_tas     = kmph
+
     local tsk = grp:TaskAerobatics()
-    tsk = grp:TaskAerobaticsStraightFlight(tsk,1,math.max(wy, safe_alt),speed_tas,UseSmoke,StartImmediately,10)
+    tsk = grp:TaskAerobaticsStraightFlight(tsk, 1, safe_alt, speed_tas, false, false, 10)
     
     local startpoint = grp:GetCoordinate()
     local wp0 = startpoint:WaypointAir(
@@ -132590,7 +133605,7 @@ function REDGCI:_PushWaypoint(wx, wz, wy, SpeedMps, LandHome)
             COORDINATE.WaypointAltType.BARO,
             COORDINATE.WaypointType.TurningPoint,
             COORDINATE.WaypointAction.FlyoverPoint,
-            speed_tas, true, nil, tsk, "VECTOR")
+            speed_tas, true, nil, { tsk }, "VECTOR")  -- DCSTasks must be a list of tasks
     end
 
     grp:Route({ wp0, wp1 }, 2)
@@ -132604,8 +133619,10 @@ end
 -- @param #REDGCI self
 -- @param #number ip_x  Normal intercept x (DCS North, AltOffset already applied)
 -- @param #number ip_z  Normal intercept z (DCS East)
--- @param #number ip_y  Normal intercept altitude
+-- @param #number ip_y  Normal intercept altitude (AltOffset already applied)
 -- @return #number tx, tz, ty
+-- @return #boolean absolute_alt (override altitude is absolute, e.g. GIRAFFE NOE)
+-- @return #boolean overridden (true if a tactic override point was returned)
 function REDGCI:_ResolveTarget(ip_x, ip_z, ip_y)
     local ov = self._wp_override
     if ov and ov.ticks > 0 then
@@ -132617,9 +133634,9 @@ function REDGCI:_ResolveTarget(ip_x, ip_z, ip_y)
             self._wp_override = nil
             self:_Log("Override expired — resuming normal intercept")
         end
-        return ov.x, ov.z, ov.y, ov.absolute_alt
+        return ov.x, ov.z, ov.y, ov.absolute_alt, true
     end
-    return ip_x, ip_z, ip_y, false
+    return ip_x, ip_z, ip_y, false, false
 end
 
 --- [INTERNAL] Clamp an intercept point to max_dist from the fighter.
@@ -132689,13 +133706,16 @@ function REDGCI:_SetWeaponsFree(On,Delay)
       self:ScheduleOnce(Delay,REDGCI._SetWeaponsFree,self,On)
       return
     end
-    -- Externer Gate-Check — REDGCI2v2 kann das überschreiben
+    self._wf_requested = (On == true)
+    -- Externer Gate-Check — REDGCI2v2 kann das überschreiben.
+    -- If blocked, onafterStatus retries every tick while _wf_requested is set.
     if On and self._wf_gate and not self._wf_gate(self) then
         self:_Log("WF geblockt — Gate nicht offen")
         return
     end
     local grp = GROUP:FindByName(self.FighterGroupName)
-    if not grp then return end
+    if not grp or not grp:IsAlive() then return end
+    self._wf_applied = (On == true)
     if On == true then
       --grp:SetOptionRadarUsingForContinousSearch()
       grp:OptionROEWeaponFree()
@@ -132716,7 +133736,7 @@ end
 --- [INTERNAL] Register F10 coalition menu entries.
 -- @param #REDGCI self
 function REDGCI:_SetupF10Menu()
-    local root = missionCommands.addSubMenuForCoalition(self.Coalition, "GCI")
+    local root = missionCommands.addSubMenuForCoalition(self.Coalition, "GCI " .. tostring(self.Callsign))
 
     missionCommands.addCommandForCoalition(self.Coalition, "Radar Lock", root,
         function()
@@ -132802,6 +133822,7 @@ end
 -- @param #table FighterData  Fighter unit data (for proximity tie-break).
 -- @return #table or nil
 function REDGCI:_GetTargetFromIntel(FighterData)
+    if not FighterData then return nil end
     if not self.Intel or not self.Intel:Is("Running") then return nil end
 
     local contacts = self.Intel:GetContactTable()
@@ -132812,30 +133833,25 @@ function REDGCI:_GetTargetFromIntel(FighterData)
 
     for _, contact in pairs(contacts) do --#INTEL.Contact
 
-        -- Aircraft contacts only
-        if contact.ctype == INTEL.Ctype.AIRCRAFT then
+        -- Aircraft contacts only, optional name filter, valid position required
+        local passfilter = (not self.IntelTargetFilter) or
+            (string.find(contact.groupname or "", self.IntelTargetFilter, 1, true) ~= nil)
 
-        -- Optional name filter
-        if self.IntelTargetFilter and
-           not string.find(contact.groupname, self.IntelTargetFilter, 1, true) then
-           -- goto continue
+        if contact.ctype == INTEL.Ctype.AIRCRAFT and passfilter and contact.position then
+
+            local pos = contact.position
+            local dx  = pos.x - FighterData.x
+            local dz  = pos.z - FighterData.z
+            local rng = math.sqrt(dx * dx + dz * dz)
+
+            -- Score: threat level primary; range as tie-break (closer = higher)
+            local score = (contact.threatlevel or 0) * 100000 - rng
+
+            if score > bestScore then
+                bestScore = score
+                best = contact
+            end
         end
-
-        if not contact.position then end --goto continue end
-
-        local pos = contact.position
-        local dx  = pos.x - FighterData.x
-        local dz  = pos.z - FighterData.z
-        local rng = math.sqrt(dx * dx + dz * dz)
-
-        -- Score: threat level primary; range as tie-break (closer = higher)
-        local score = (contact.threatlevel or 0) * 100000 - rng
-
-        if score > bestScore then
-            bestScore = score
-            best = contact
-        end
-      end
     end
 
     if not best then return nil end
@@ -132925,50 +133941,77 @@ function REDGCI:onafterStart(From, Event, To)
     self:_InitSRS()
     self:_SetRadar(false)
     self:_SetWeaponsFree(false)
-    
-    RedGCI.getCtxId(self.Callsign)
-    if self.Debug == true and self.Callsign == "101" then
-      self:_SetupF10Menu()
-    end
 
-    local mode_str = self.IsAIPlane and " [AI]" or " [Human]"
-    trigger.action.outTextForCoalition(
-        self.Coalition,
-        "[GCI] Системы готовы. Жду цель." .. mode_str, 5)
+    if self.Debug == true then
+      self:_SetupF10Menu()
+      local mode_str = self.IsAIPlane and " [AI]" or " [Human]"
+      trigger.action.outTextForCoalition(
+          self.Coalition,
+          "[GCI] Системы готовы. Жду цель." .. mode_str, 5)
+    end
 
     self:T(self.lid .. "Ready. Fighter='" .. self.FighterGroupName ..
            "' Target='" .. self.TargetGroupName ..
            "' Mode=" .. (self.IsAIPlane and "AI" or "Human"))
     
-    local function GetChannel(Freq)
-      for key,val in pairs(self.RadioChannels) do
-        if tonumber(val)==tonumber(Freq) then
-          return key
+    -- Channel call: only on a frequency the pilot already monitors (e.g. the dispatcher's).
+    -- Transmitting it on the GCI frequency itself (old behaviour) could never be heard.
+    if self.ChannelCallFreq then
+      local channel = nil
+      for key,val in pairs(self.RadioChannels or {}) do
+        if tonumber(val)==tonumber(self.SRSFreq) then
+          channel = key
+          break
         end
       end
-      return 1
+      if channel then
+        self:_Transmit("RADIO_SWITCH_CHANNEL|channel="..channel,nil,nil,100,self.ChannelCallFreq,self.ChannelCallMod)
+      else
+        self:E(self.lid.."GCI frequency "..tostring(self.SRSFreq).." is not in the radio channel list - no channel call!")
+      end
     end
-    
-    local channel = 1
-    if self.RadioChannels then channel = GetChannel(self.SRSFreq) end
-    
-    self:_Transmit("RADIO_SWITCH_CHANNEL|channel="..channel,nil,nil,100)
-    
+
     -- Schedule first tick after short delay
     self:__Status(-2)
+end
+
+--- [INTERNAL] End the intercept: radar off, optional radio call, AI RTB, stop this GCI.
+-- @param #REDGCI self
+-- @param #table Fighter Fighter unit data (may be nil).
+-- @param #string MessageKey (Optional) Message key to transmit, e.g. "MERGE_SPLASH" or "TARGET_ESCAPED".
+function REDGCI:_EndIntercept(Fighter, MessageKey)
+    if self._prev_radar then
+        self:_SetRadar(false)
+        self._prev_radar = false
+    end
+    if MessageKey then
+        self:_Transmit(MessageKey .. "|delay=1.5", nil, nil, 100)
+    end
+    if self.IsAIPlane and self.HomeBase and Fighter then
+        self:_PushWaypoint(
+            self.HomeBase.x, self.HomeBase.y,
+            1000, Fighter.spd * 0.8, true)
+    end
+    self:Stop()
 end
 
 --- [INTERNAL] Main tick — called every TickInterval seconds while Running.
 -- @param #REDGCI self
 function REDGCI:onafterStatus(From, Event, To)
     local f = self:_GetUnitData(self.FighterGroupName)
-    local t = self.Intel and self:_GetTargetFromIntel(f)
-           or self:_GetUnitData(self.TargetGroupName)
 
     if not f then
         self:T(self.lid .. "Fighter '" .. self.FighterGroupName .. "' not found — stopping.")
         self:Stop()
         return
+    end
+
+    local t = self.Intel and self:_GetTargetFromIntel(f)
+           or self:_GetUnitData(self.TargetGroupName)
+
+    -- Retry weapons free if it was requested but blocked (e.g. by the 2v2 WF gate)
+    if self._wf_requested and not self._wf_applied then
+        self:_SetWeaponsFree(true)
     end
 
     if not t then
@@ -132982,16 +134025,7 @@ function REDGCI:onafterStatus(From, Event, To)
         elseif self._contact_lost_ticks >= self.ContactLostTimeout then
             -- Timeout expired: target is genuinely gone (destroyed or escaped)
             self:T(self.lid .. "Contact timeout — declaring target gone.")
-            if self._prev_radar then
-                self:_SetRadar(false)
-            end
-            self:_Transmit("MERGE_SPLASH|delay=1.5", nil, nil)
-            if self.IsAIPlane and self.HomeBase then
-                self:_PushWaypoint(
-                    self.HomeBase.x, self.HomeBase.y,
-                    1000, f.spd * 0.8, true)
-            end
-            self:Stop()
+            self:_EndIntercept(f, "MERGE_SPLASH")
             return
         end
         -- Ticks 2…(timeout-1): stay silent, hold course
@@ -133016,7 +134050,7 @@ function REDGCI:onafterStatus(From, Event, To)
             hdg, tti, mode, tostring(wf), range, aspect, ip_x, ip_z, ip_y))
     end
 
-    if mode == "NONE" then
+    if mode == REDGCI_KERNEL.C.PURSUIT_NO_SOLUTION then
         self:_Log("No intercept solution (fighter too slow?)")
         self:__Status(-self.TickInterval)
         return
@@ -133029,6 +134063,24 @@ function REDGCI:onafterStatus(From, Event, To)
     local closure = 0
     if dist > 1 then
         closure = -((t.vx - f.vx) * dx/dist + (t.vz - f.vz) * dz/dist)
+    end
+
+    -- ── 2b. Escape check (not in MERGE/ABORT) ────────────────
+    -- Without this, a fleeing (still alive) target was chased forever and a 2v2/dispatcher
+    -- engagement never ended.
+    if self._prev_state ~= "MERGE" and self._prev_state ~= "ABORT" then
+        if closure < -10 then
+            self._opening_ticks = self._opening_ticks + 1
+        else
+            self._opening_ticks = 0
+        end
+        if self._opening_ticks >= self.EscapeTicks or
+           (range > self.MaxPursuitRange and closure < 0) then
+            self:T(self.lid .. string.format("Target escaped (range %.0fm, opening for %d ticks).",
+                range, self._opening_ticks))
+            self:_EndIntercept(f, "TARGET_ESCAPED")
+            return
+        end
     end
 
     -- ── 3. AI radar lock at COMMIT range ─────────────────────
@@ -133064,6 +134116,12 @@ function REDGCI:onafterStatus(From, Event, To)
                 self:_PushWaypoint(
                     self.HomeBase.x, self.HomeBase.y,
                     1000, f.spd * 0.8, true)
+            else
+                -- No home base: egress 30 km directly away from the target
+                local egress = math.atan2(t.z - f.z, t.x - f.x) + math.pi
+                self:_PushWaypoint(f.x + math.cos(egress) * 30000,
+                                   f.z + math.sin(egress) * 30000,
+                                   f.y, f.spd)
             end
             -- Pilot ACK for abort includes RTB heading
             local rtb_hdg = ""
@@ -133077,38 +134135,49 @@ function REDGCI:onafterStatus(From, Event, To)
     end
 
     -- ── 6. Waypoint + radar per state (every tick) ────────────
-    if state == "VECTOR" then
-        self:_SetRadar(false)
-        local cruise_spd    = math.max(f.spd, 200)
-        local tx, tz, ty, abs_alt = self:_ResolveTarget(ip_x, ip_z, ip_y + self.AltOffset)
-        local final_ty = abs_alt and ty or (ty + self.AltOffset)
-        local wx, wz, wy    = self:_ComputeRollingWaypoint(f, tx, tz, final_ty)
+    -- AltOffset is applied exactly once here (it used to be added twice for the AI waypoint,
+    -- so the AI flew 2×AltOffset while the radio call reported 1×AltOffset).
+    local min_spd = UTILS.KmphToMps(self.InterceptSpeed or 900)
+    local vector_alt = ip_y + self.AltOffset  -- altitude flown/reported during VECTOR
+    if state == "VECTOR" or state == "NOTCH" then
+        -- NOTCH: keep vectoring with radar off instead of holding a stale waypoint
+        if self._prev_radar then
+           self:_SetRadar(false)
+           self._prev_radar = false
+        end
+        local cruise_spd = math.max(f.spd, min_spd)
+        local tx, tz, ty, _, overridden = self:_ResolveTarget(ip_x, ip_z, ip_y + self.AltOffset)
+        vector_alt = ty
+        if overridden then
+            -- Report the heading towards the tactic point, not the collision heading
+            hdg = math.deg(math.atan2(tz - f.z, tx - f.x)) % 360
+        end
+        local wx, wz, wy = self:_ComputeRollingWaypoint(f, tx, tz, ty)
         self:_PushWaypoint(wx, wz, wy, cruise_spd)
 
     elseif state == "COMMIT" or state == "RADAR_CONTACT" then
         if self._prev_radar == false then
+           -- Radar only. Weapons free is a separate, controller-called event (WF edge below).
            self:_SetRadar(true,2)
-           self:_SetWeaponsFree(true,2)
-           self._prev_radar = true        
+           self._prev_radar = true
         end
-        local tx, tz, ty, abs_alt = self:_ResolveTarget(ip_x, ip_z, ip_y + self.AltOffset)
-        local final_ty = abs_alt and ty or (ty + self.AltOffset)
-        local wx, wz, wy = self:_ComputeRollingWaypoint(f, tx, tz, final_ty)
-        self:_PushWaypoint(wx, wz, wy, f.spd)
-
-    elseif state == "NOTCH" then
-        if self._prev_radar == true then
-           self:_SetRadar(false)
-           self._prev_radar = false       
-        end
+        local tx, tz, ty = self:_ResolveTarget(ip_x, ip_z, ip_y + self.AltOffset)
+        local wx, wz, wy = self:_ComputeRollingWaypoint(f, tx, tz, ty)
+        self:_PushWaypoint(wx, wz, wy, math.max(f.spd, min_spd))
     end
- 
+
     -- ── 7. Merge phase (Lua kernel) ───────────────────────────
     if state == "MERGE" then
-        local f_hdg   = math.atan2(f.vx, f.vz)
-        local to_tgt  = math.atan2(t.x - f.x, t.z - f.z)
-        local rel_brg = math.deg(to_tgt - f_hdg) % 360
- 
+        local rel_brg = self:_RelBearing(f, t)
+
+        -- Fresh merge: start in ENTRY with tick 0 (ticks are incremented below)
+        if self._prev_state ~= "MERGE" then
+            self._merge_phase      = "ENTRY"
+            self._merge_phase_prev = "ENTRY"
+            self._merge_ticks      = -1
+            self._merge_pass_count = 0
+        end
+
         -- Build merge context
         local merge_ctx = {
             phase             = self._merge_phase,
@@ -133140,7 +134209,7 @@ function REDGCI:onafterStatus(From, Event, To)
         local tx_merge = REDGCI_KERNEL.buildMergeTransmission(merge_ctx, merge_prev)
  
         if not tx_merge.silence then
-            local dir_lr = self:_DeriveDirLR(aspect)
+            local dir_lr = self:_DeriveDirLR(f, t)
             local dir_rl = self:_DeriveDirRL(f, t)
             self:_Transmit(tx_merge.token_str, dir_lr, dir_rl,tx_merge.priority)
         end
@@ -133162,13 +134231,15 @@ function REDGCI:onafterStatus(From, Event, To)
     end
 
     -- ── 8. Build and send transmission ────────────────────────
-    -- Effective WF: C kernel flag OR Lua-side override when AI has lock inside WEZ.
-    -- (C kernel currently always returns wf=false; remove override once fixed.)
+    -- Effective WF: kernel flag (range < WF_RANGE_MAX or projected inside it next tick,
+    -- and no beam aspect) OR Lua-side override when the AI has lock inside WFRange
+    -- (same aspect rule). The kernel only acts on it in RADAR_CONTACT/VISUAL.
     local effective_wf = wf or (
         self.IsAIPlane           and
         self.WFRange > 0         and
         state == "RADAR_CONTACT" and
-        range <= self.WFRange)
+        range <= self.WFRange    and
+        REDGCI_KERNEL.aspectAllowsWF(aspect))
  
     -- ctx/prev for buildTransmission
     local ctx = {
@@ -133179,20 +134250,31 @@ function REDGCI:onafterStatus(From, Event, To)
         ticks_in_state = self._ticks_in_state,
         fuel_fraction  = f.fuel,
     }
-    local prev_ctx = { state = self._prev_state or "VECTOR" }
- 
-    -- sol: VECTOR reports ip_y (intercept geometry), others report t.y (real target alt)
+    local prev_ctx = {
+        state        = self._prev_state or "VECTOR",
+        last_heading = self._last_vector_hdg,
+        last_alt     = self._last_vector_alt,
+        weapons_free = self._prev_wf,
+    }
+
+    -- sol: VECTOR reports the altitude actually flown (intercept geometry or tactic override),
+    -- others report t.y (real target alt)
     local report_alt
     if state == "VECTOR" then
-        local ov = self._wp_override
-        if ov and ov.ticks > 0 then
-            report_alt = ov.y   -- taktische Override-Höhe direkt
-        else
-            report_alt = ip_y + self.AltOffset
-        end
+        report_alt = vector_alt
     else
         report_alt = t.y
     end
+
+    -- ABORT: the course to give is the egress course, not the intercept heading
+    if state == "ABORT" then
+        if self.HomeBase then
+            hdg = math.deg(math.atan2(self.HomeBase.y - f.z, self.HomeBase.x - f.x)) % 360
+        else
+            hdg = (math.deg(math.atan2(t.z - f.z, t.x - f.x)) + 180) % 360
+        end
+    end
+
     local sol = {
         heading_deg       = hdg,
         time_to_intercept = tti,
@@ -133205,9 +134287,14 @@ function REDGCI:onafterStatus(From, Event, To)
     local tx = REDGCI_KERNEL.buildTransmission(ctx, prev_ctx, sol)
  
     if not tx.silence then
-        local dir_lr = self:_DeriveDirLR(aspect)
+        local dir_lr = self:_DeriveDirLR(f, t)
         local dir_rl = self:_DeriveDirRL(f, t)
         self:_Transmit(tx.token_str, dir_lr, dir_rl,tx.priority)
+        if state == "VECTOR" then
+            -- Remember what was actually sent, so the kernel only repeats on change
+            self._last_vector_hdg = hdg
+            self._last_vector_alt = math.floor((report_alt or 0) / 100.0 + 0.5) * 100
+        end
     end
  
     -- Weapons free edge: fire once on first transition
@@ -133215,8 +134302,12 @@ function REDGCI:onafterStatus(From, Event, To)
         if not self._prev_radar == true then
             self:_Transmit("RADAR_ON|delay=1.5", nil, nil)
         end
-        self:_Transmit("WEAPONS_FREE|delay=1.5", nil, nil,75)
-        self:_TransmitPilot("ACK_WEAPONS_FREE", {}, 1.0,100)
+        -- Only a separate WF call if the kernel token did not already contain it
+        -- (RADAR_LOCK_WF / RADAR_WF_NOW / VISUAL_CONFIRM) - avoids a double call.
+        if tx.silence or not tx.wf_called then
+            self:_Transmit("WEAPONS_FREE|delay=1.5", nil, nil,75)
+        end
+        self:_TransmitPilot("ACK_WEAPONS_FREE", {}, 1.0)
         self:_SetRadar(true, 2)
         self:_SetWeaponsFree(true, 2)
         self._prev_radar = true
@@ -133229,8 +134320,17 @@ function REDGCI:onafterStatus(From, Event, To)
         state, math.floor(hdg), math.floor(tti or 0), mode,
         tostring(tx.weapons_free), range, aspect,
         tx.silence and "SILENCE" or tostring(tx.token_str)))
- 
+
     self._prev_state = state
+
+    -- ABORT is terminal: RTB/egress was ordered on the transition. Give the radio calls
+    -- two ticks, then stop this GCI (so 2v2/dispatcher get the fighter back).
+    if state == "ABORT" and self._ticks_in_state >= 2 then
+        self:T(self.lid .. "Abort complete — stopping.")
+        self:Stop()
+        return
+    end
+
     self:__Status(-self.TickInterval)
 end
 
@@ -133273,147 +134373,31 @@ end
 -- @extends Core.Fsm#FSM
 
 ---
--- # RedGCI — Soviet GCI Doctrine & Player Guide
+-- # REDGCI2v2 — Two-ship Soviet-style GCI
 --
--- ## Philosophy: Централизованное управление (Centralized Control)
--- 
--- The fundamental difference between Soviet and NATO GCI is **who makes the tactical decision**.
--- 
--- In NATO doctrine, the GCI controller provides situational awareness — bearing, range, altitude, aspect — and the pilot decides how to prosecute the intercept. The pilot is an autonomous tactician. GCI is an advisor.
--- 
--- In Soviet doctrine, the GCI controller **directs**. The pilot executes. The controller selects the intercept geometry, assigns the heading, manages the radar, calls weapons free, and coordinates multi-ship tactics. The pilot's job is to fly the numbers and shoot when told. This is not a flaw — it is the system working as designed. Soviet fighter pilots were trained to be precise executors of GCI instructions, not independent tacticians. The ground radar network (PVO) was the brain; the aircraft was the weapon.
--- 
--- RedGCI models this philosophy faithfully.
--- 
--- ---
--- 
--- ## What to Expect as a Player
--- 
--- ### You will not be asked what you want to do.
--- 
--- There are no "recommend a vector" calls, no "at your discretion" callouts. The controller tells you your heading, your altitude, and your task. Your acknowledgement is assumed.
--- 
--- ### The controller manages your radar.
--- 
--- You do not decide when to turn your radar on. The GCI will tell you when to switch on (`локатор` / `Radar on`). Before that call, you fly cold and silent. This preserves your emissions discipline and prevents the target from getting an early RWR spike.
--- 
--- ### Weapons free is a controlled event.
--- 
--- You do not engage until the controller clears you (`цель разрешена` / `WEAPONS FREE`). The controller determines when geometry, range, and aspect are favorable. Shooting early breaks the coordinated intercept and may compromise your wingman's attack.
--- 
--- ### Radio calls are short and military.
--- 
--- Soviet GCI brevity is terse by design. Expect calls like:
--- 
--- - `"Сокол, курс 170, высота 4500."` — vector, altitude
--- - `"Сокол, цель, пара, истребитель. Локатор."` — picture call on commit: count, type, radar on
--- - `"Сокол, захват. Дальность 20. Цель разрешена."` — lock confirmed, range, weapons free
--- - `"Сокол, молодец. Домой."` — good kill, RTB
--- 
--- There are no "BOGEY DOPE" requests, no "BRAA" calls, no "DECLARE" queries. The controller has already done that work. You fly the vector.
--- 
--- ---
--- 
--- ## State Flow — What the GCI is Doing Behind the Scenes
--- 
--- RedGCI manages a state machine that progresses through six phases. Understanding these phases helps you anticipate what call is coming next.
--- 
--- ```
--- VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → (SPLASH / ABORT / RTB)
--- ```
--- 
--- ### VECTOR
--- The controller has a track. You are being vectored onto an intercept geometry. Your radar is off. The controller is solving a collision course and updating your heading every tick. Altitude calls reflect the intercept geometry — you may be sent below the target (classic Soviet shoot-up doctrine for radar-limited types) or level/above (MiG-29/Su-27 lookdown geometry). Expect heading updates every 10–15 seconds.
--- 
--- **What you should do:** Fly the heading. Don't deviate. Don't turn your radar on yet. Speed is expected at 900kph TAS (depending on airframe)
--- 
--- ### COMMIT
--- Range has closed to approximately 30km. The controller calls the picture: count and type. Your radar comes on. You are now committed to the intercept — turning away is no longer the default option. The controller is building your radar geometry toward a lock.
--- 
--- **What you should do:** Activate your radar. Acquire the target. Do not fire yet.
--- 
--- ### RADAR_CONTACT
--- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable, weapons free follows immediately. If not — for example if aspect angle is unfavorable for a stern conversion — the controller holds fire and waits for better geometry.
--- 
--- **What you should do:** Maintain lock. Track the target. Wait for the weapons free call.
--- 
--- ### VISUAL
--- Range has closed to approximately 5km — visual conditions. Weapons free is automatic at this point. You are now in the merge envelope.
--- 
--- **What you should do:** Engage.
--- 
--- ### MERGE
--- Inside 2km. The GCI transitions to merge control: bearing to target, overshoot calls, separation instructions, reattack vectors. At this range the controller cannot see fine-grained geometry — merge calls are based on relative bearing and closure.
--- 
--- **What you should do:** Fight. Listen for overshoot, separation, and reattack calls.
--- 
--- ### SPLASH / ABORT / RTB
--- - `SPLASH` — kill confirmed, RTB
--- - `ABORT (THREAT)` — your RWR is spiked or a threat geometry has developed; break off immediately on the given heading
--- - `ABORT (BINGO)` — fuel state critical; break off and return
--- 
--- ---
--- 
--- ## Multi-Ship (2v2) Tactics (REDGCI2v2)
--- 
--- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied at COMMIT — until then, both fighters are vectored together toward the intercept midpoint.
--- 
---           | Tactic       | Description                                                                                                                                                    |   
---           |--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|   
---           | **PINCER**   | Classic bracket. F1 and F2 split left and right, attacking from opposite angles simultaneously. Forces the target to choose which threat to react to.          |   
---           | **HIGH-LOW** | Vertical split. One fighter attacks from below (radar up, clean sky background), one from above. Degrades the target's ability to acquire both simultaneously. |  
---           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–13km behind to engage a maneuvering or defending target.                                         |  
---           | **TRAIL**    | Close trail. F1 is the shooter, F2 is support — ready to engage if F1 overshoots or is defeated.                                                               |   
---           | **GIRAFFE**  | *(Historical — Iraq/Iran War, Mirage F1 vs F-14A)* F1 attacks at normal altitude, binding the AWG-9 radar. F2 flies nap-of-earth                               |    
---           |              |                         (300–600m AGL) using ground clutter to degrade radar detection, then pulls up and fires from close range.                              | 
--- 
--- During a tactic split, you may receive a heading that seems unusual — a large lateral offset or an unexpected altitude change. **Trust the vector.** The controller is positioning you for the tactic geometry. The merge point will bring you back onto the target.
--- 
--- ---
--- 
--- ## Dispatcher & CAP Flow (REDGCI_DISPATCHER)
--- 
--- When using the dispatcher layer, the full operational flow is:
--- 
--- ```
--- Spawn at homeplate
---     → Taxi and takeoff (template-controlled)   
---     → Transit to CAP zone   
---     → Orbit in assigned zone (radar cold, weapons safe)   
---         ↓ INTEL detects threat cluster   
---     → "Attention, radar contact. Pair, fighter, 45 kilometers." (all CAP fighters)   
---         ↓ Dispatcher assigns pair   
---     → "101 102, intercept. Pair, fighter." (dispatched pair)   
---     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH   
---         ↓ Engagement complete   
---     → AI: RTB waypoint → land → despawn → respawn after delay   
---     → Human: "101, mission complete. RTB, refuel and rearm."   
---         ↓ After RespawnDelay   
---     → New AI pair spawns into same CAP zone   
--- ```
--- 
--- Human players are dispatched first when available. If a human and AI are both in the CAP pool, the human is always assigned to the next intercept. AI fills gaps. The dispatcher does not send a single fighter if a pair is available — pairing is always preferred.
--- 
--- ---
--- 
--- ## Key Differences from NATO GCI at a Glance
--- 
---           |                    | Soviet (RedGCI)                      |  NATO                              |   
---           |--------------------|--------------------------------------|------------------------------------|   
---           | Tactical decision  | Controller                           | Pilot                              |   
---           | Radar management   | Controller-commanded                 | Pilot-initiated                    |  
---           | Weapons free       | Controller-called                    | Pilot-discretion (after WF)        |   
---           | Heading calls      | Prescriptive                         | Advisory                           |   
---           | Brevity style      | Terse, military, positional          | Standardized (BRAA, DECLARE, etc.) |   
---           | Multi-ship tactics | Centrally planned, applied at COMMIT | Mutually briefed, pilot-executed   |   
---           | Pilot autonomy     | Low (by design)                      | High                               |   
--- 
--- **The Soviet system is not inferior** — it is optimized for a different kind of pilot and a different operational context. Mass interception of large NATO strike packages over defended Soviet airspace demanded centralized, efficient, high-throughput GCI control. RedGCI brings that experience to DCS.
--- 
+-- Coordinates two fighters (lead and wingman) against one or two target groups. Each fighter is guided by its own
+-- @{Functional.RedGCI#REDGCI} instance on its own frequency (lead on the base frequency, wingman 0.5 MHz above).
+-- REDGCI2v2 adds the flight level logic on top:
+--
+--    * Target assignment (2v2: minimum total range, re-evaluated during VECTOR; reassignment when a target dies).
+--    * Tactic selection by weight (PINCER, HIGH-LOW, STAGGER, TRAIL, GIRAFFE), applied at 60 km before COMMIT.
+--    * Weapons free deconfliction: the wingman is only cleared when he is clear of the lead's shot line (> 30°).
+--    * The flight stops when both fighters' GCIs have stopped (splash, target escaped, abort, fighter lost) or all targets are dead.
+--
+-- For the doctrine, the state flow, the tactics and the player guide see @{Functional.RedGCI}.
+--
+-- ## Usage
+--
+--      local flight = REDGCI2v2:New("MiG-29 Lead", "MiG-29 Wing", "F-15 #1", "F-15 #2", "Sokol", coalition.side.RED)
+--      flight:SetAIMode(true, AIRBASE.Caucasus.Mozdok)
+--      flight:SetSRS(nil, 125, radio.modulation.AM)  -- lead on 125, wingman on 125.5
+--      flight:SetChannelCallFrequency(251)            -- announce "switch to channel X" on 251
+--      flight:Start()
+--
 -- @field #REDGCI2v2
 REDGCI2v2 = {}
 REDGCI2v2.ClassName = "REDGCI2v2"
-REDGCI2v2.version   = "1.0.0"
+REDGCI2v2.version   = "1.0.1"
 
 -- ─────────────────────────────────────────────────────────────
 --  Tactic weights (sum must equal 100)
@@ -133510,11 +134494,13 @@ function REDGCI2v2:New(Fighter1Group, Fighter2Group,
 
     -- Callsigns for each aircraft (appended -1 / -2)
     
-    local Unit1 = GROUP:FindByName(self.Fighter1Group):GetUnit(1)
-    local Unit2 = GROUP:FindByName(self.Fighter2Group):GetUnit(1)
-    
-    local Callsign1 = (Unit1 and Unit1:IsAlive()) and Unit1:GetCallsign() or FlightCallsign .. "-1"
-    local Callsign2 = (Unit2 and Unit2:IsAlive()) and Unit2:GetCallsign() or FlightCallsign .. "-2"
+    local Group1 = GROUP:FindByName(self.Fighter1Group)
+    local Group2 = GROUP:FindByName(self.Fighter2Group)
+    local Unit1 = Group1 and Group1:GetUnit(1) or nil
+    local Unit2 = Group2 and Group2:GetUnit(1) or nil
+
+    local Callsign1 = (Unit1 and Unit1:IsAlive()) and Unit1:GetCallsign() or self.FlightCallsign .. "-1"
+    local Callsign2 = (Unit2 and Unit2:IsAlive()) and Unit2:GetCallsign() or self.FlightCallsign .. "-2"
     
     self.Callsign1 = Callsign1
     self.Callsign2 = Callsign2
@@ -133540,7 +134526,7 @@ function REDGCI2v2:New(Fighter1Group, Fighter2Group,
 
     -- ── Tactic state ──────────────────────────────────────────
     self._tactic          = nil    -- chosen at COMMIT
-    self._variation       = 0.0   -- 0.0–1.0 random variation seed
+    self._variation       = 0.0   -- 0.0–1.0 random variation (kernel clamps to [0,1])
     self._tactic_applied  = false  -- split WPs already pushed?
     self._assignment      = nil    -- { [1]=targetGroupName, [2]=targetGroupName }
 
@@ -133718,6 +134704,29 @@ function REDGCI2v2:SetTxRepeatInterval(Seconds)
     return self
 end
 
+--- Set the frequency on which each GCI announces its channel at start (see REDGCI:SetChannelCallFrequency).
+-- Use a frequency the pilots already monitor, e.g. the dispatcher frequency. Default: no channel call.
+-- @param #REDGCI2v2 self
+-- @param #number Frequency  MHz
+-- @param #number Modulation (Optional) radio.modulation.AM or FM
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetChannelCallFrequency(Frequency, Modulation)
+    self.ChannelCallFreq = Frequency
+    self.ChannelCallMod  = Modulation
+    return self
+end
+
+--- Set when a target counts as escaped (see REDGCI:SetEscapeCriteria).
+-- @param #REDGCI2v2 self
+-- @param #number MaxRange     Metres (default 150000).
+-- @param #number OpeningTicks Ticks (default 18).
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetEscapeCriteria(MaxRange, OpeningTicks)
+    self.MaxPursuitRange = MaxRange
+    self.EscapeTicks     = OpeningTicks
+    return self
+end
+
 --- Set Debug
 --@param #REDGCI2v2 self
 --@param #boolean 
@@ -133735,8 +134744,9 @@ function REDGCI2v2:SetAltOffset(Meters)
 end
 
 --- Override tactic selection weights.
+-- Weights are relative, they do not need to sum up to 100. Missing tactics get weight 0.
 -- @param #REDGCI2v2 self
--- @param #table Weights  { PINCER=N, HIGH_LOW=N, STAGGER=N, TRAIL=N } (sum = 100)
+-- @param #table Weights  { PINCER=N, HIGH_LOW=N, STAGGER=N, TRAIL=N, GIRAFFE=N }
 -- @return #REDGCI2v2 self
 function REDGCI2v2:SetTacticWeights(Weights)
     self.TacticWeights = Weights
@@ -133789,8 +134799,8 @@ function REDGCI2v2:_MakeGCI(FighterGroup, TargetGroup, Callsign, FreqOffSet)
     if self.SRSProvider then
       gci:SetSRSProvider(self.SRSProvider)
     end
-    if self.translateEnabled == true then 
-      self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
+    if self.translateEnabled == true then
+      gci:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
     end
     if self.WFRange then
       gci:SetWFRange(self.WFRange)
@@ -133801,6 +134811,12 @@ function REDGCI2v2:_MakeGCI(FighterGroup, TargetGroup, Callsign, FreqOffSet)
     gci:SetDebug(self.Debug)
     gci:SetMissileFiringFlag(self._missilerangeflag)
     gci:SetRadioChannelList(self.RadioChannels)
+    if self.ChannelCallFreq then
+      gci:SetChannelCallFrequency(self.ChannelCallFreq, self.ChannelCallMod)
+    end
+    if self.MaxPursuitRange or self.EscapeTicks then
+      gci:SetEscapeCriteria(self.MaxPursuitRange, self.EscapeTicks)
+    end
     return gci
 end
 
@@ -133824,14 +134840,20 @@ function REDGCI2v2:_PickTactic()
     if UTILS.lcg == nil then
       UTILS.LCGRandomSeed(timer.getTime()*math.random())
     end
-    --local roll  = UTILS.LCGRandomSeed(timer.getTime())
-    local roll = math.floor(UTILS.LCGRandom()*100)
+    -- Use instance weights (SetTacticWeights) if set, else the class defaults
+    local weights = self.TacticWeights or REDGCI2v2.TacticWeights
+    local total = 0
+    for _,tactic in ipairs(order) do
+      total = total + (weights[tactic] or 0)
+    end
+    if total <= 0 then return "PINCER" end
+    local roll = UTILS.LCGRandom()*total  -- [0,total)
     local accum = 0
     for _,tactic in ipairs(order) do
-      local weight = REDGCI2v2.TacticWeights[tactic] or 0
+      local weight = weights[tactic] or 0
       accum = accum + weight
-      self:T(self.lid.."_PickTactic "..string.format("Roll %d | Tactic %s | Weight %s | Chosen %s",roll,tactic,weight,tostring(roll <= accum)))
-      if roll <= accum then
+      self:T(self.lid.."_PickTactic "..string.format("Roll %.1f | Tactic %s | Weight %s | Chosen %s",roll,tactic,weight,tostring(roll < accum)))
+      if weight > 0 and roll < accum then
           return tactic
       end
     end
@@ -134043,13 +135065,13 @@ function REDGCI2v2:onafterStart(From, Event, To)
 
     -- Create and start the two REDGCI sub-instances.
     -- They manage their own FSM ticks; we drive formation/tactic logic here.
-    self._gci1 = self:_MakeGCI(self.Fighter1Group, self._assignment[1], self.Callsign1) -- Functional.RedGCI#RedGCI
+    self._gci1 = self:_MakeGCI(self.Fighter1Group, self._assignment[1], self.Callsign1) -- Functional.RedGCI#REDGCI
     local FreqOffset = self.FreqOffset or 0.5
     --if self.IsAIPlane == true then FreqOffset = 0.5 end
     self._gci2 = self:_MakeGCI(self.Fighter2Group, self._assignment[2], self.Callsign2, FreqOffset)
     
     if self.PilotOneCallsign then
-      self._gci1:SetPilotSRS(self.Callsign1, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)-- Functional.RedGCI#RedGCI
+      self._gci1:SetPilotSRS(self.Callsign1, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
     end
     
     if self.PilotTwoCallsign then
@@ -134132,6 +135154,13 @@ end
 -- Does NOT push waypoints during VECTOR — sub-instances handle their own WPs.
 -- @param #REDGCI2v2 self
 function REDGCI2v2:onafterStatus(From, Event, To)
+
+    -- ── Both sub-GCIs finished (splash, escape, abort, fighter lost) → flight done ──
+    if self._gci1:Is("Stopped") and self._gci2:Is("Stopped") then
+        self:T(self.lid .. "Both sub-GCIs stopped — stopping.")
+        self:Stop()
+        return
+    end
 
     -- ── Get unit data ─────────────────────────────────────────
     local F1 = self._gci1:_GetUnitData(self.Fighter1Group)
@@ -134237,8 +135266,8 @@ function REDGCI2v2:onafterStatus(From, Event, To)
 
         if min_range <= REDGCI2v2.SPLIT_RANGE then
             self._tactic    = self:_PickTactic()
-            --local roll  = UTILS.LCGRandomSeed(timer.getTime())
-            self._variation = math.ceil(UTILS.LCGRandom()*100)
+            -- Kernel expects 0..1 (values > 1 were clamped, i.e. always max spread)
+            self._variation = UTILS.LCGRandom()
 
             self:T(self.lid .. string.format(
                 "Split at %.0fm — tactic=%s variation=%.2f",
@@ -134280,7 +135309,7 @@ end
 -- ### Author: **Applevangelist**
 --
 -- ===
--- @module Functional.REDGCIDISPATCHER
+-- @module Functional.RedGCIDispatcher
 -- @image Func_RedGCI.png
 
 
@@ -134293,147 +135322,36 @@ end
 
 
 ---
--- # RedGCI — Soviet GCI Doctrine & Player Guide
+-- # REDGCIDISPATCHER — Soviet-style CAP and GCI dispatcher
 --
--- ## Philosophy: Централизованное управление (Centralized Control)
--- 
--- The fundamental difference between Soviet and NATO GCI is **who makes the tactical decision**.
--- 
--- In NATO doctrine, the GCI controller provides situational awareness — bearing, range, altitude, aspect — and the pilot decides how to prosecute the intercept. The pilot is an autonomous tactician. GCI is an advisor.
--- 
--- In Soviet doctrine, the GCI controller **directs**. The pilot executes. The controller selects the intercept geometry, assigns the heading, manages the radar, calls weapons free, and coordinates multi-ship tactics. The pilot's job is to fly the numbers and shoot when told. This is not a flaw — it is the system working as designed. Soviet fighter pilots were trained to be precise executors of GCI instructions, not independent tacticians. The ground radar network (PVO) was the brain; the aircraft was the weapon.
--- 
--- RedGCI models this philosophy faithfully.
--- 
--- ---
--- 
--- ## What to Expect as a Player
--- 
--- ### You will not be asked what you want to do.
--- 
--- There are no "recommend a vector" calls, no "at your discretion" callouts. The controller tells you your heading, your altitude, and your task. Your acknowledgement is assumed.
--- 
--- ### The controller manages your radar.
--- 
--- You do not decide when to turn your radar on. The GCI will tell you when to switch on (`локатор` / `Radar on`). Before that call, you fly cold and silent. This preserves your emissions discipline and prevents the target from getting an early RWR spike.
--- 
--- ### Weapons free is a controlled event.
--- 
--- You do not engage until the controller clears you (`цель разрешена` / `WEAPONS FREE`). The controller determines when geometry, range, and aspect are favorable. Shooting early breaks the coordinated intercept and may compromise your wingman's attack.
--- 
--- ### Radio calls are short and military.
--- 
--- Soviet GCI brevity is terse by design. Expect calls like:
--- 
--- - `"Сокол, курс 170, высота 4500."` — vector, altitude
--- - `"Сокол, цель, пара, истребитель. Локатор."` — picture call on commit: count, type, radar on
--- - `"Сокол, захват. Дальность 20. Цель разрешена."` — lock confirmed, range, weapons free
--- - `"Сокол, молодец. Домой."` — good kill, RTB
--- 
--- There are no "BOGEY DOPE" requests, no "BRAA" calls, no "DECLARE" queries. The controller has already done that work. You fly the vector.
--- 
--- ---
--- 
--- ## State Flow — What the GCI is Doing Behind the Scenes
--- 
--- RedGCI manages a state machine that progresses through six phases. Understanding these phases helps you anticipate what call is coming next.
--- 
--- ```
--- VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → (SPLASH / ABORT / RTB)
--- ```
--- 
--- ### VECTOR
--- The controller has a track. You are being vectored onto an intercept geometry. Your radar is off. The controller is solving a collision course and updating your heading every tick. Altitude calls reflect the intercept geometry — you may be sent below the target (classic Soviet shoot-up doctrine for radar-limited types) or level/above (MiG-29/Su-27 lookdown geometry). Expect heading updates every 10–15 seconds.
--- 
--- **What you should do:** Fly the heading. Don't deviate. Don't turn your radar on yet. Speed is expected at 900kph TAS (depending on airframe)
--- 
--- ### COMMIT
--- Range has closed to approximately 30km. The controller calls the picture: count and type. Your radar comes on. You are now committed to the intercept — turning away is no longer the default option. The controller is building your radar geometry toward a lock.
--- 
--- **What you should do:** Activate your radar. Acquire the target. Do not fire yet.
--- 
--- ### RADAR_CONTACT
--- You have radar lock (or the AI has achieved it). The controller confirms lock and calls range. If geometry and range are favorable, weapons free follows immediately. If not — for example if aspect angle is unfavorable for a stern conversion — the controller holds fire and waits for better geometry.
--- 
--- **What you should do:** Maintain lock. Track the target. Wait for the weapons free call.
--- 
--- ### VISUAL
--- Range has closed to approximately 5km — visual conditions. Weapons free is automatic at this point. You are now in the merge envelope.
--- 
--- **What you should do:** Engage.
--- 
--- ### MERGE
--- Inside 2km. The GCI transitions to merge control: bearing to target, overshoot calls, separation instructions, reattack vectors. At this range the controller cannot see fine-grained geometry — merge calls are based on relative bearing and closure.
--- 
--- **What you should do:** Fight. Listen for overshoot, separation, and reattack calls.
--- 
--- ### SPLASH / ABORT / RTB
--- - `SPLASH` — kill confirmed, RTB
--- - `ABORT (THREAT)` — your RWR is spiked or a threat geometry has developed; break off immediately on the given heading
--- - `ABORT (BINGO)` — fuel state critical; break off and return
--- 
--- ---
--- 
--- ## Multi-Ship (2v2) Tactics (REDGCI2v2)
--- 
--- When two fighters are dispatched against a threat, the GCI selects a tactic automatically based on the tactical situation. The tactic is applied at COMMIT — until then, both fighters are vectored together toward the intercept midpoint.
--- 
---           | Tactic       | Description                                                                                                                                                    |   
---           |--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|   
---           | **PINCER**   | Classic bracket. F1 and F2 split left and right, attacking from opposite angles simultaneously. Forces the target to choose which threat to react to.          |   
---           | **HIGH-LOW** | Vertical split. One fighter attacks from below (radar up, clean sky background), one from above. Degrades the target's ability to acquire both simultaneously. |  
---           | **STAGGER**  | BVR timing offset. F1 fires first at long range, F2 follows 8–13km behind to engage a maneuvering or defending target.                                         |  
---           | **TRAIL**    | Close trail. F1 is the shooter, F2 is support — ready to engage if F1 overshoots or is defeated.                                                               |   
---           | **GIRAFFE**  | *(Historical — Iraq/Iran War, Mirage F1 vs F-14A)* F1 attacks at normal altitude, binding the AWG-9 radar. F2 flies nap-of-earth                               |    
---           |              |                         (300–600m AGL) using ground clutter to degrade radar detection, then pulls up and fires from close range.                              | 
--- 
--- During a tactic split, you may receive a heading that seems unusual — a large lateral offset or an unexpected altitude change. **Trust the vector.** The controller is positioning you for the tactic geometry. The merge point will bring you back onto the target.
--- 
--- ---
--- 
--- ## Dispatcher & CAP Flow (REDGCIDISPATCHER)
--- 
--- When using the dispatcher layer, the full operational flow is:
--- 
--- ```
--- Spawn at homeplate
---     → Taxi and takeoff (template-controlled)   
---     → Transit to CAP zone   
---     → Orbit in assigned zone (radar cold, weapons safe)   
---         ↓ INTEL detects threat cluster   
---     → "Attention, radar contact. Pair, fighter, 45 kilometers." (all CAP fighters)   
---         ↓ Dispatcher assigns pair   
---     → "101 102, intercept. Pair, fighter." (dispatched pair)   
---     → VECTOR → COMMIT → RADAR_CONTACT → VISUAL → MERGE → SPLASH   
---         ↓ Engagement complete   
---     → AI: RTB waypoint → land → despawn → respawn after delay   
---     → Human: "101, mission complete. RTB, refuel and rearm."   
---         ↓ After RespawnDelay   
---     → New AI pair spawns into same CAP zone   
--- ```
--- 
--- Human players are dispatched first when available. If a human and AI are both in the CAP pool, the human is always assigned to the next intercept. AI fills gaps. The dispatcher does not send a single fighter if a pair is available — pairing is always preferred.
--- 
--- ---
--- 
--- ## Key Differences from NATO GCI at a Glance
--- 
---           |                    | Soviet (RedGCI)                      |  NATO                              |   
---           |--------------------|--------------------------------------|------------------------------------|   
---           | Tactical decision  | Controller                           | Pilot                              |   
---           | Radar management   | Controller-commanded                 | Pilot-initiated                    |  
---           | Weapons free       | Controller-called                    | Pilot-discretion (after WF)        |   
---           | Heading calls      | Prescriptive                         | Advisory                           |   
---           | Brevity style      | Terse, military, positional          | Standardized (BRAA, DECLARE, etc.) |   
---           | Multi-ship tactics | Centrally planned, applied at COMMIT | Mutually briefed, pilot-executed   |   
---           | Pilot autonomy     | Low (by design)                      | High                               |   
--- 
--- **The Soviet system is not inferior** — it is optimized for a different kind of pilot and a different operational context. Mass interception of large NATO strike packages over defended Soviet airspace demanded centralized, efficient, high-throughput GCI control. RedGCI brings that experience to DCS.
--- 
+-- Spawns AI fighters from a late-activated template into CAP zones, watches the @{Ops.Intel#INTEL} cluster picture,
+-- announces new contacts on the dispatcher frequency and dispatches pairs (humans first) against each cluster.
+-- Every engagement is run by a @{Functional.RedGCI2v2#REDGCI2v2} (or a single @{Functional.RedGCI#REDGCI} for a lone
+-- fighter) on its own GCI channel; each GCI announces its channel on the dispatcher frequency. After the engagement
+-- AI fighters RTB and are replaced after RespawnDelay, human pilots are released back to the pool.
+--
+-- For the doctrine, the state flow, the tactics and the player guide see @{Functional.RedGCI}.
+--
+-- ## Usage
+--
+--      -- INTEL with cluster analysis is required
+--      local ewr   = SET_GROUP:New():FilterCoalitions("red"):FilterPrefixes("EWR"):FilterStart()
+--      local intel = INTEL:New(ewr, "red", "PVO")
+--      intel:SetClusterAnalysis(true, false, false)
+--      intel:Start()
+--
+--      local capzones   = SET_ZONE:New():FilterPrefixes("CAP"):FilterOnce()
+--      local dispatcher = REDGCIDISPATCHER:New("MiG-29 Template", capzones, intel, coalition.side.RED)
+--      dispatcher:SetHomeBase(AIRBASE.Caucasus.Mozdok)
+--      dispatcher:SetSRS(nil, 251, radio.modulation.AM)  -- dispatcher frequency
+--      dispatcher:SetSRSGCIDetails(125)                   -- GCI channels start at 125 (see SetRadioChannelList)
+--      dispatcher:SetClientSet(SET_CLIENT:New():FilterCoalitions("red"):FilterActive():FilterStart())
+--      dispatcher:Start()
+--
 -- @field #REDGCIDISPATCHER 
 REDGCIDISPATCHER = {
   ClassName = "REDGCIDISPATCHER",
-  version   = "2.0.0",
+  version   = "2.0.1",
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -134523,9 +135441,10 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
     self.HomeBaseName  = nil
     self.HomeBase      = nil
     self.Locale        = "ru"
-    self.Debug         = true
+    self.Debug         = false
     self.AltOffset     = -700
     self.WFRange       = 20000
+    self._missilerangeflag = 2
     self.OrbitAlt      = REDGCIDISPATCHER.ORBIT_ALT_M
     self.OrbitSpeed    = REDGCIDISPATCHER.ORBIT_SPEED_KMPH
     self.AiPerZone     = REDGCIDISPATCHER.AI_PER_ZONE
@@ -134540,6 +135459,9 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
     self.SRSSpeed    = 1
     self.SRSProvider = nil
     self.SRSFreqPilotsStart = self.SRSFreq + 1
+    -- GCI (engagement) radio defaults, see SetSRSGCIDetails()
+    self.SRSGCIFrequency = 125
+    self.SRSGCIVoice     = nil   -- nil = use SRSVoice
 
     self.ClientSet    = nil
 
@@ -134550,6 +135472,7 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
 
     self._pool        = {}
     self._engagements = {}
+    self._engagement_counter = 0  -- unique engagement key suffix
     self._known_clusters = {}   -- clusterKey -> true, tracks known vs. new clusters
     self._callsign_counter = self.StartCallsign
     self._msrs        = nil
@@ -134689,8 +135612,10 @@ end
 
 --- Configure GCI SRS (the one that guides the pilots during the engagement).
 -- @param #REDGCIDISPATCHER self
--- @param #number StartFrequency Single Frequency, e.g. 125 - this is the start frequency for channel 1 of the radio channel list. 
--- @param #string Voice The SRS Voice to be used.
+-- Each engagement uses two consecutive channels (lead on StartFrequency + n MHz, wingman 0.5 MHz above),
+-- so the radio channel list should be spaced 0.5 MHz apart, starting at StartFrequency.
+-- @param #number StartFrequency Single Frequency, e.g. 125 (default) - this is the start frequency for channel 1 of the radio channel list.
+-- @param #string Voice The SRS Voice to be used (default: the dispatcher voice).
 -- @return #REDGCIDISPATCHER self 
 function REDGCIDISPATCHER:SetSRSGCIDetails(StartFrequency,Voice)
   self:T({F=StartFrequency,V=Voice})
@@ -134772,6 +135697,16 @@ function REDGCIDISPATCHER:SetRespawn(Enabled, Delay, Count)
     self.RespawnEnabled = Enabled ~= false
     self.RespawnDelay   = Delay or 300
     self.RespawnCount   = Count or 2
+    return self
+end
+
+--- Set range on which AI will prefer to fire missiles (passed on to the GCI instances).
+-- MAX_RANGE = 0, NEZ_RANGE = 1, HALF_WAY_RMAX_NEZ = 2, TARGET_THREAT_EST = 3, RANDOM_RANGE = 4. Defaults to 2.
+-- @param #REDGCIDISPATCHER self
+-- @param #number Flag The behavior to set.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetMissileFiringFlag(Flag)
+    self._missilerangeflag = Flag or 2
     return self
 end
 
@@ -135207,10 +136142,15 @@ function REDGCIDISPATCHER:_AvailableFighters(Centroid)
 end
 
 --- [INTERNAL] Stable cluster key.
+-- Uses the unique INTEL cluster index. The old position-based key changed whenever the
+-- cluster moved by ~1 km, which re-announced the contact and dispatched new pairs every tick.
 -- @param #REDGCIDISPATCHER self
 -- @param #table Cluster
 -- @return #string
 function REDGCIDISPATCHER:_ClusterKey(Cluster)
+    if Cluster.index then
+        return string.format("C_%d", Cluster.index)
+    end
     local c  = Cluster.coordinate or {}
     local cz = c.z or c.y or 0
     return string.format("C_%.0f_%.0f", (c.x or 0)/1000, cz/1000)
@@ -135349,19 +136289,48 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         F2entry.engagement = ClusterKey
     end
 
-    local gci2v2 = REDGCI2v2:New(-- Functional.RedGCI2v2#REDGCI2v2
-        f1, f2 or f1, t1, t2 or t1, cs1, cs2, self.Coalition)
+    local gcivoice = self.SRSGCIVoice or self.SRSVoice
+    local gcifreq  = self.SRSGCIFrequency + self.dispatchcount
+    local gci2v2 -- Functional.RedGCI2v2#REDGCI2v2 or Functional.RedGCI#REDGCI (solo)
+
+    if f2 then
+        -- Pair: 2v2 / 2v1 controller
+        -- t2 may be nil → REDGCI2v2 runs in 2v1 mode (passing t1 twice double-counted the picture)
+        gci2v2 = REDGCI2v2:New(f1, f2, t1, t2, cs1, self.Coalition)
+        gci2v2:SetAIMode(true, self.HomeBaseName)
+        gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+        if self.PilotOneCallsign then
+            gci2v2:SetPilotOneSRS(self.PilotOneCallsign, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+        end
+        if self.PilotTwoCallsign then
+            gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign, self.PilotTwoSRSCulture, self.PilotTwoSRSVoice, self.PilotTwoSRSSpeaker)
+        end
+    else
+        -- Solo: a single REDGCI. (Previously a REDGCI2v2 with f1 as both fighters,
+        -- i.e. two GCI instances fighting over the waypoints of the same group.)
+        local grp = GROUP:FindByName(f1)
+        local isAI = not (grp and grp:GetPlayerName() ~= nil)
+        gci2v2 = REDGCI:New(f1, t1, cs1, self.Coalition)
+        gci2v2:SetAIMode(isAI, self.HomeBaseName)
+        gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+        if self.PilotOneCallsign then
+            gci2v2:SetPilotSRS(cs1, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+        end
+    end
 
     gci2v2:SetLocale(self.Locale)
-    gci2v2:SetAIMode(true, self.HomeBaseName)
-    gci2v2:SetSRS(self.SRSPath, self.SRSGCIFrequency+self.dispatchcount, self.SRSMod,
-                  self.SRSCulture, self.SRSGCIVoice, self.SRSPort, self.SRSSpeed)
+    gci2v2:SetSRS(self.SRSPath, gcifreq, self.SRSMod,
+                  self.SRSCulture, gcivoice, self.SRSPort, self.SRSSpeed)
     if self.SRSProvider then gci2v2:SetSRSProvider(self.SRSProvider) end
+    if self.translateEnabled == true then
+        gci2v2:EnableSRSAutoTranslate(self.translateLanguage, self.translateProvider)
+    end
     gci2v2:SetAltOffset(self.AltOffset)
     gci2v2:SetWFRange(self.WFRange)
     gci2v2:SetDebug(self.Debug)
-    gci2v2.Coalition = self.Coalition
     gci2v2:SetRadioChannelList(self.RadioChannels)
+    -- The "switch to channel X" call goes out on the dispatcher frequency the CAP pilots monitor
+    gci2v2:SetChannelCallFrequency(self.SRSFreq, self.SRSMod)
 
     -- Stop-Hook: release fighters back to pool
     local dr   = self
@@ -135388,6 +136357,7 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
     local sz = self:_ClusterSize(Cluster)
     if gci2v2._gci1 then gci2v2._gci1._target_count = sz end
     if gci2v2._gci2 then gci2v2._gci2._target_count = sz end
+    if not f2 then gci2v2._target_count = sz end
 
     self._engagements[ClusterKey] = {
         gci2v2     = gci2v2,
@@ -135397,7 +136367,13 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         startTime  = timer.getTime(),
     }
     
-    self.dispatchcount = (self.dispatchcount+1)%11
+    -- Each engagement uses two channels (base and base+0.5 MHz, see REDGCI2v2.FreqOffset),
+    -- so with a 0.5 MHz spaced channel list only #channels/2 engagements fit before
+    -- the announced channel would no longer exist in the list.
+    local nchannels = 0
+    for _ in pairs(self.RadioChannels or {}) do nchannels = nchannels + 1 end
+    local slots = math.max(1, math.floor(nchannels / 2))
+    self.dispatchcount = (self.dispatchcount+1) % slots
     return self
 end
 
@@ -135413,6 +136389,7 @@ function REDGCIDISPATCHER:_OnEngagementEnd(ClusterKey, F1entry, F2entry)
     self._engagements[ClusterKey] = nil
 
     local entries = F2entry and { F1entry, F2entry } or { F1entry }
+    local respawn_zone = nil  -- respawn once per engagement (not once per AI fighter)
     for _, entry in ipairs(entries) do
         entry.pairedWith = nil
         entry.engagement = nil
@@ -135437,18 +136414,24 @@ function REDGCIDISPATCHER:_OnEngagementEnd(ClusterKey, F1entry, F2entry)
                 self._pool[name] = nil
                 self:T(self.lid .. name .. " [AI] removed from pool")
             end)
-            -- Respawn: spawn new AI into same zone after delay
-            if self.RespawnEnabled and entry.zone then
-                local zone = entry.zone
-                self:ScheduleOnce(self.RespawnDelay, function()
-                    self:T(self.lid .. "Respawn: " .. self.RespawnCount ..
-                           "× AI → " .. zone:GetName())
-                    for i = 1, self.RespawnCount do
-                        self:_SpawnAI(zone)
-                    end
-                end)
+            if entry.zone and not respawn_zone then
+                respawn_zone = entry.zone
             end
         end
+    end
+
+    -- Respawn: spawn new AI into the same zone after delay.
+    -- Previously this ran per AI entry, so an AI pair respawned 2×RespawnCount fighters.
+    if self.RespawnEnabled and respawn_zone then
+        local zone = respawn_zone
+        self:ScheduleOnce(self.RespawnDelay, function()
+            if self:Is("Stopped") then return end
+            self:T(self.lid .. "Respawn: " .. self.RespawnCount ..
+                   "× AI → " .. zone:GetName())
+            for i = 1, self.RespawnCount do
+                self:_SpawnAI(zone)
+            end
+        end)
     end
 end
 
@@ -135567,9 +136550,11 @@ function REDGCIDISPATCHER:onafterStatus(From, Event, To)
                 self:T(self.lid .. "Neuer Cluster " .. key ..
                        " → INTEL_CONTACT gesendet")
             end
+            -- Count active engagements on this cluster (prefix match, so "C_1_P" does not match "C_12_P3")
             local active = 0
+            local prefix = key .. "_P"
             for ek in pairs(self._engagements) do
-                if string.find(ek, key, 1, true) then active = active + 1 end
+                if string.sub(ek, 1, #prefix) == prefix then active = active + 1 end
             end
 
             local needed  = math.ceil(size / REDGCIDISPATCHER.UNITS_PER_PAIR)
@@ -135585,17 +136570,21 @@ function REDGCIDISPATCHER:onafterStatus(From, Event, To)
 
                 if #available > 0 then
                     local idx, dispatched = 1, 0
+                    -- Engagement keys use a running counter: "active + n" could re-use the key of a
+                    -- still running engagement after an earlier one on the same cluster had ended.
                     while dispatched < to_send and idx + 1 <= #available do
+                        self._engagement_counter = self._engagement_counter + 1
                         self:_DispatchPair(
                             available[idx], available[idx+1],
-                            cluster, key .. "_P" .. (active + dispatched + 1))
+                            cluster, prefix .. self._engagement_counter)
                         idx        = idx + 2
                         dispatched = dispatched + 1
                     end
 
                     if dispatched == 0 and #available >= 1 and size <= 1 then
+                        self._engagement_counter = self._engagement_counter + 1
                         self:_DispatchPair(available[1], nil, cluster,
-                            key .. "_P" .. (active + 1))
+                            prefix .. self._engagement_counter)
                     end
                 end
             end
@@ -191709,7 +192698,7 @@ end
 -- ===
 --
 -- ### Author: **applevangelist**
--- @date Last Update Feb 2026
+-- @date Last Update Dec 2026
 -- @module Ops.AWACS
 -- @image OPS_AWACS.jpg
 
@@ -191786,9 +192775,9 @@ do
 -- @field #boolean callsignshort if true use short (group) callsigns, e.g. "Ghost 1", else "Ghost 1 1"
 -- @field #boolean keepnumber if true, use the full string after # for a player custom callsign
 -- @field #table callsignTranslations optional translations for callsigns
--- @field #number MeldDistance 25nm - distance for "Meld" Call , usually shortly before the actual engagement 
--- @field #number TacDistance 30nm - distance for "TAC" Call
--- @field #number ThreatDistance 15nm - distance to declare untargeted (new) threats
+-- @field #number MeldDistance 35nm (default) - distance for "Meld" Call , usually shortly before the actual engagement
+-- @field #number TacDistance 45nm (default) - distance for "TAC" Call
+-- @field #number ThreatDistance 25nm (default) - distance to declare untargeted (new) threats
 -- @field #string AOName name of the FEZ, e.g. Rock
 -- @field Core.Point#COORDINATE AOCoordinate Coordinate of bulls eye
 -- @field Utilities.FiFo#FIFO clientmenus
@@ -191894,7 +192883,7 @@ do
 --            Squad_Three:SetFuelLowThreshold(0.3)
 --            Squad_Three:SetTurnoverTime(10,20)
 --            Squad_Three:SetTakeoffAir()
---            Squad_Two:SetRadio(255,radio.modulation.AM)
+--            Squad_Three:SetRadio(255,radio.modulation.AM)
 --            AwacsAW:AddSquadron(Squad_Three)
 --            AwacsAW:NewPayload("Aerial-1-2",-1,{AUFTRAG.Type.ALERT5,AUFTRAG.Type.CAP, AUFTRAG.Type.GCICAP, AUFTRAG.Type.INTERCEPT},100)
 -- 
@@ -192201,7 +193190,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.74", -- #string
+  version = "0.2.75", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -192899,7 +193888,7 @@ function AWACS:New(Name,AirWing,Coalition,AirbaseName,AwacsOrbit,OpsZone,Station
   self.TacticalBaseFreq = 130
   self.TacticalIncrFreq = 0.5
   self.TacticalModulation = radio.modulation.AM
-  self.acticalFrequencies = {}
+  self.TacticalFrequencies = {}
   self.TacticalSubscribers = {}
   self.TacticalInterval = 120
   
@@ -193170,9 +194159,10 @@ function AWACS:_RefreshMenuNonSubscribed()
       gname = Group:GetName()
       self:T(gname)
     end
-    local menustr = self.clientmenus:ReadByID(gname)
-    local menu = menustr.tactical -- Core.Menu#MENU_GROUP
-    if not self.TacticalSubscribers[gname] and menu then
+    -- groups without a menu entry (not alive or not checked in) have no tactical sub-menu
+    local menustr = gname and self.clientmenus:ReadByID(gname) or nil
+    local menu = menustr and menustr.tactical or nil -- Core.Menu#MENU_GROUP
+    if gname and menu and not self.TacticalSubscribers[gname] then
       menu:RemoveSubMenus()
       for _,_freq in UTILS.spairs(self.TacticalFrequencies) do
         local modu = UTILS.GetModulationName(self.TacticalModulation)
@@ -193235,7 +194225,7 @@ function AWACS:_SubScribeTactRadio(Group,Frequency)
     text = string.format("%s, %s, switch to %.3f %s for tactical information!",gcallsign,self.callsigntxt,Frequency,modu)
     self:_NewRadioEntry(text,text,GID,true,true,true,false,true)
     local menustr = self.clientmenus:ReadByID(gname)
-    local menu = menustr.tactical -- Core.Menu#MENU_GROUP
+    local menu = menustr and menustr.tactical or nil -- Core.Menu#MENU_GROUP
     if menu then
       menu:RemoveSubMenus()
       local text = string.format("Unsubscribe %.3f %s",Frequency,modu)
@@ -193255,7 +194245,7 @@ end
 -- @param #AWACS self
 -- @return #AWACS self
 function AWACS:_CheckSubscribers()
-   self:T(self.lid.."_InitLocalization")
+   self:T(self.lid.."_CheckSubscribers")
    
    for _name,_freq in pairs(self.TacticalSubscribers or {}) do
     local grp = GROUP:FindByName(_name)
@@ -193333,12 +194323,11 @@ end
 
 --- [User] Set this instance to act as GCI TACS Theater Air Control System
 -- @param #AWACS self
--- @param Wrapper.Group#GROUP EWR The **main** Early Warning Radar (EWR) GROUP object for GCI.
--- @param #number Delay (option) Start after this many seconds (optional).
+-- @param Wrapper.Group#GROUP EWR The **main** Early Warning Radar (EWR) GROUP object for GCI. Can also be passed as #string group name. Needs to be a GROUND or SHIP group.
+-- @param #number Delay (Optional) Currently not used, kept for backwards compatibility. Start the AWACS with `:__Start(delay)` instead.
 -- @return #AWACS self
 function AWACS:SetAsGCI(EWR,Delay)
   self:T(self.lid.."SetGCI")
-  local delay = Delay or -5
   if type(EWR) == "string" then
     self.GCIGroup = GROUP:FindByName(EWR)
   else
@@ -193449,8 +194438,9 @@ end
 --              Enfield = 'Victory',
 --              Uzi = 'Evil Eye'
 --            })
-function AWACS:SetCustomCallsigns(translationTable) 
+function AWACS:SetCustomCallsigns(translationTable)
   self.callsignTranslations = translationTable
+  return self
 end
 
 --- [Internal] Event handler
@@ -193507,9 +194497,8 @@ function AWACS:_EventHandler(EventData)
   
   if Event.id == EVENTS.PlayerLeaveUnit and Event.IniGroupName then --player left unit
     -- check known player?
-    self:T("Player group left  unit: " .. Event.IniGroupName)
-    self:T("Player name left: " .. Event.IniPlayerName)
-    self:T("Coalition = " .. UTILS.GetCoalitionName(Event.IniCoalition))
+    self:T("Player group left  unit: " .. tostring(Event.IniGroupName))
+    self:T("Player name left: " .. tostring(Event.IniPlayerName))
     if Event.IniCoalition == self.coalition then
       local Outcome, GID, CallSign = self:_GetGIDFromGroupOrName(Event.IniGroupName)
       if Outcome and GID > 0 then
@@ -193527,31 +194516,50 @@ function AWACS:_EventHandler(EventData)
       --self:T("Coalition = " .. UTILS.GetCoalitionName(Event.IniCoalition))
       local Outcome, GID, CallSign = self:_GetGIDFromGroupOrName(Event.IniGroupName)
       if Outcome and GID > 0 then
-        self:_TaskAbort(Event.IniGroupName)
-        self:_CheckOut(nil,GID,true)
+        local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
+        if managedgroup and managedgroup.IsAI then
+          -- AI flights can have more than one plane - only check out once the whole group is gone.
+          -- The dying unit might still count as alive at event time, so check again a bit later.
+          local groupname = Event.IniGroupName
+          TIMER:New(
+            function()
+              local grp = GROUP:FindByName(groupname)
+              if (not grp) or (not grp:IsAlive()) then
+                local found, gid = self:_GetGIDFromGroupOrName(groupname)
+                if found and gid == GID then
+                  self:_TaskAbort(groupname)
+                  self:_CheckOut(nil,GID,true)
+                end
+              end
+            end
+          ):Start(5)
+        else
+          self:_TaskAbort(Event.IniGroupName)
+          self:_CheckOut(nil,GID,true)
+        end
       end
     end
   end
-  
+
   if Event.id == EVENTS.Shot and self.PlayerGuidance and not self.NoMissileCalls then
-    if Event.IniCoalition ~= self.coalition then
-      self:T("Shot from: " .. Event.IniGroupName)
-      
+    if Event.IniCoalition ~= self.coalition and Event.IniGroup and EventData.Weapon then
+      self:T("Shot from: " .. tostring(Event.IniGroupName))
+
       local position = Event.IniGroup:GetCoordinate()
       if not position then return self end
-      
+
       -- Check missile type
-      local Category = Event.WeaponCategory
       local WeaponDesc = EventData.Weapon:getDesc() -- https://wiki.hoggitworld.com/view/DCS_enum_weapon
       self:T({WeaponDesc})
-      
-      if WeaponDesc.category == 1 and (WeaponDesc.missileCategory == 1 or WeaponDesc.missileCategory == 2) then
+
+      -- category 1 = missile; missileCategory 1 = AAM, 2 = SAM
+      if WeaponDesc and WeaponDesc.category == 1 and (WeaponDesc.missileCategory == 1 or WeaponDesc.missileCategory == 2) then
         self:T("AAM or SAM Missile fired")
         -- Missile fired
         -- WIP Missile Callouts
         local warndist = 25
         local Type = "SAM"
-        if WeaponDesc.category == 1 then
+        if WeaponDesc.missileCategory == 1 then
           Type = "Missile"
           -- AAM  
           local guidance = WeaponDesc.guidance or 4 -- IR=2, Radar Active=3, Radar Semi Active=4, Radar Passive = 5
@@ -193614,7 +194622,7 @@ function AWACS:SetRadarBlur(Percent)
   local percent = Percent or 15
   if percent < 0  then percent = 0 end
   if percent > 100 then percent = 100 end
-  self.RadarBlur = Percent
+  self.RadarBlur = percent
   return self
 end
 
@@ -193908,7 +194916,7 @@ function AWACS:SetSRS(PathToSRS,Gender,Culture,Port,Voice,Volume,PathToGoogleKey
   self.AwacsSRS:SetCulture(self.Culture)
   self.AwacsSRS:SetPort(self.Port)
   self.AwacsSRS:SetLabel("AWACS")
-  self.AwacsSRS:SetVolume(Volume)
+  self.AwacsSRS:SetVolume(self.Volume)
   if Speaker then
     self.AwacsSRS:SetSpeakerPiper(Speaker)
   end
@@ -194051,8 +195059,8 @@ function AWACS:_StartEscorts(Shiftchange)
     --local escort = AUFTRAG:NewESCORT(group,self.OffsetVec,self.EscortEngageMaxDistance,{"Air"})
     --escort:SetRequiredAssets(self.EscortNumber)
     escort:SetTime(nil,timeonstation)
-    if self.Escortformation then
-      escort:SetFormation(self.Escortformation)
+    if self.EscortFormation then
+      escort:SetFormation(self.EscortFormation)
     end
     escort:SetMissionRange(self.MaxMissionRange)
     
@@ -194256,8 +195264,10 @@ function AWACS:_GetCallSign(Group,GID, IsPlayer)
   
   if GID and type(GID) == "number" and GID > 0 then
     local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
-    self:T("Saved Callsign for TTS = " .. tostring(managedgroup.CallSign))
-    return managedgroup.CallSign
+    if managedgroup and managedgroup.CallSign then
+      self:T("Saved Callsign for TTS = " .. tostring(managedgroup.CallSign))
+      return managedgroup.CallSign
+    end
   end
   
   local callsign = "Ghost 1"
@@ -194297,6 +195307,7 @@ function AWACS:_UpdateContactFromCluster(CID)
   self:T(self.lid.."_UpdateContactFromCluster CID="..CID)
   
   local existingcontact = self.Contacts:PullByID(CID) -- #AWACS.ManagedContact
+  if not existingcontact then return self end
   local ContactTable = existingcontact.Cluster.Contacts or {}
   
   local function GetFirstAliveContact(table)
@@ -194310,55 +195321,106 @@ function AWACS:_UpdateContactFromCluster(CID)
   end
   
   local NewContact = GetFirstAliveContact(ContactTable)
-  
+
   if NewContact then
     existingcontact.Contact = NewContact
     self.Contacts:Push(existingcontact,existingcontact.CID)
+  else
+    -- contact dropped - stop its TARGET (status loop and event handlers) unless still in use
+    self:_StopContactTarget(existingcontact)
   end
-  
+
   return self
 end
 
---- [Internal] Check merges for Players
+--- [Internal] Stop the TARGET object of a managed contact which is removed from the contact list, so its status loop
+-- and event handlers do not run on forever. Not done if an open task or a running mission still uses this TARGET.
+-- @param #AWACS self
+-- @param #AWACS.ManagedContact Contact
+-- @return #AWACS self
+function AWACS:_StopContactTarget(Contact)
+  self:T(self.lid.."_StopContactTarget")
+  local target = Contact and Contact.Target -- Ops.Target#TARGET
+  if (not target) or target:Is("Stopped") then return self end
+  -- used by an open task?
+  for _,_entry in pairs(self.ManagedTasks:GetPointerStack() or {}) do
+    local task = _entry.data -- #AWACS.ManagedTask
+    if task and task.Target == target then
+      return self
+    end
+  end
+  -- used by a running mission, e.g. an AI INTERCEPT?
+  for _,_mission in pairs(self.CatchAllMissions or {}) do
+    local mission = _mission -- Ops.Auftrag#AUFTRAG
+    if mission and mission:IsNotOver() and mission:GetTargetData() == target then
+      return self
+    end
+  end
+  target:Stop()
+  return self
+end
+
+--- [Internal] Check merges for Players. Gives the intercept timeline calls TAC -> Meld -> Threat -> Merged.
+-- Each call is made only **once** per pilot and contact, when the pilot gets into the next (closer) range band.
+-- If the contact opens beyond TAC distance again, the next approach gets a fresh set of calls.
 -- @param #AWACS self
 -- @return #AWACS self
 function AWACS:_CheckMerges()
-  self:T(self.lid.."_CheckMerges") 
+  self:T(self.lid.."_CheckMerges")
+  -- range band already called per pilot/contact pair: 4 = TAC, 3 = Meld, 2 = Threat, 1 = Merged
+  local lastcalls = self.RangeCallsDone or {}
+  -- rebuilt every run, so pairs of checked-out pilots or removed contacts drop out automatically
+  local newcalls = {}
   for _id,_pilot in pairs (self.ManagedGrps) do
     local pilot = _pilot -- #AWACS.ManagedGroup
-    if pilot.Group and pilot.Group:IsAlive() then
+    if (pilot.IsPlayer or self.debug) and pilot.Group and pilot.Group:IsAlive() then
       local ppos = pilot.Group:GetCoordinate()
-      local pcallsign = pilot.CallSign
+      local pcallsign = pilot.CallSign or "Ghost 1"
       self:T(self.lid.."Checking for "..pcallsign)
       if ppos then
         self.Contacts:ForEach(
           function (Contact)
             local contact = Contact -- #AWACS.ManagedContact
             local cpos = contact.Cluster.coordinate or contact.Contact.position or contact.Contact.group:GetCoordinate()
+            if not cpos then return end
             local dist = ppos:Get2DDistance(cpos)
             local distnm = UTILS.Round(UTILS.MetersToNM(dist),0)
-            if (pilot.IsPlayer or self.debug) and distnm <= 5 then --and ((not contact.MergeCallDone) or (timer.getTime() - contact.MergeCallDone > 30)) then
-              --local label = contact.EngagementTag or ""
-              --if not contact.MergeCallDone or not string.find(label,pcallsign) then
-                self:T(self.lid.."Merged")
-                self:_MergedCall(_id)
-                --contact.MergeCallDone = true
-              --end
+            -- which range band are we in?
+            local band = 0
+            if distnm <= 5 then
+              band = 1
+            elseif distnm <= self.ThreatDistance then
+              band = 2
+            elseif distnm <= self.MeldDistance then
+              band = 3
+            elseif distnm <= self.TacDistance then
+              band = 4
             end
-            if (pilot.IsPlayer or self.debug) and distnm >5 and distnm <= self.ThreatDistance then 
-              self:_ThreatRangeCall(_id,Contact)
-            end
-            if (pilot.IsPlayer or self.debug) and distnm > self.ThreatDistance and distnm <= self.MeldDistance then 
-              self:_MeldRangeCall(_id,Contact)
-            end
-            if (pilot.IsPlayer or self.debug) and distnm > self.MeldDistance and distnm <= self.TacDistance then 
-              self:_TACRangeCall(_id,Contact)
+            if band > 0 then
+              local key = string.format("%d-%d",_id,contact.CID or 0)
+              local last = lastcalls[key]
+              if (not last) or band < last then
+                -- closer than before, make the call for this band
+                if band == 1 then
+                  self:T(self.lid.."Merged")
+                  self:_MergedCall(_id)
+                elseif band == 2 then
+                  self:_ThreatRangeCall(_id,Contact)
+                elseif band == 3 then
+                  self:_MeldRangeCall(_id,Contact)
+                else
+                  self:_TACRangeCall(_id,Contact)
+                end
+                last = band
+              end
+              newcalls[key] = last
             end
           end
-        )      
+        )
       end
     end
-  end  
+  end
+  self.RangeCallsDone = newcalls
   return self
 end
 
@@ -194373,30 +195435,44 @@ function AWACS:_CleanUpContacts()
     self.Contacts:ForEach(
       function (Contact)
         local contact = Contact -- #AWACS.ManagedContact
-        if not contact.Contact.group:IsAlive() or contact.Target:IsDead() or contact.Target:IsDestroyed() or contact.Target:CountTargets() == 0 then
+        -- lead group dead - is any other group of the cluster still alive? Then _UpdateContactFromCluster() below
+        -- will switch to that one; the contact is not dead yet.
+        local leaddead = not contact.Contact.group:IsAlive()
+        if leaddead and contact.Cluster and contact.Cluster.Contacts then
+          for _,_other in pairs(contact.Cluster.Contacts) do
+            if _other and _other.group and _other.group:IsAlive() then
+              leaddead = false
+              break
+            end
+          end
+        end
+        if leaddead or contact.Target:IsDead() or contact.Target:IsDestroyed() or contact.Target:CountTargets() == 0 then
           deadcontacts:Push(contact,contact.CID)
           self:T("DEAD contact CID="..contact.CID)
         end
       end
     )
 
-    -- announce VANISHED
-    if deadcontacts:Count() > 0 and (not self.NoGroupTags) then
-    
+    -- remove dead contacts, announce VANISHED unless group tags are switched off
+    if deadcontacts:Count() > 0 then
+
       self:T("DEAD count="..deadcontacts:Count())
       deadcontacts:ForEach(
-      function (Contact) 
+      function (Contact)
         local contact = Contact -- #AWACS.ManagedContact
+        if not self.NoGroupTags then
           local vanished = self.gettext:GetEntry("VANISHED",self.locale)
           local vanishedtts = self.gettext:GetEntry("VANISHEDTTS",self.locale)
           local text = string.format(vanishedtts,self.callsigntxt, contact.TargetGroupNaming)
           local textScreen = string.format(vanished, self.callsigntxt, contact.TargetGroupNaming)
           self:_NewRadioEntry(text,textScreen,0,false,self.debug,true,false,true)
-          self.Contacts:PullByID(contact.CID)
-       -- end        
+        end
+        -- always remove the dead contact, also when NoGroupTags is set
+        self.Contacts:PullByID(contact.CID)
+        self:_StopContactTarget(contact)
       end
       )
-      
+
     end
     
     if self.Contacts:Count() > 0 then
@@ -194758,7 +195834,7 @@ function AWACS:_CreateBogeyDope(Callsign,GID,Tactical)
     counter = counter + 1
     local contact = fifo:PullByID(sortedIDs[counter]) -- #AWACS.ManagedContact
     self:T({contact})
-    local position = contact.Cluster.coordinate or contact.Contact.position
+    local position = contact and (contact.Cluster.coordinate or contact.Contact.position) or nil
     if contact and position then
       local tag =  contact.TargetGroupNaming
       local reportingname = contact.ReportingName
@@ -194822,7 +195898,8 @@ function AWACS:_Picture(Group,IsGeneral)
       elseif self.OrbitZone and self.OrbitZone:IsVec2InZone(coordVec2) then
         self.PictureAO:Push(contact)
       elseif self.ControlZone:IsVec2InZone(coordVec2) then
-        local distance = math.floor((contact.Contact.position:Get2DDistance(self.ControlZone:GetCoordinate()) / 1000) + 1) -- km
+        -- distance in meters is used as (sortable) unique ID - rounded km values could collide and overwrite each other
+        local distance = contact.Contact.position:Get2DDistance(self.ControlZone:GetCoordinate()) + 1 -- m
         self.PictureEWR:Push(contact,distance)
       end
       
@@ -194842,7 +195919,9 @@ function AWACS:_Picture(Group,IsGeneral)
         weneed = clustersEWR
       end
       for i=1,weneed do
-        self.PictureAO:Push(IDstack[i])
+        if IDstack[i] then
+          self.PictureAO:Push(IDstack[i])
+        end
       end
     end
     
@@ -194974,8 +196053,8 @@ function AWACS:_BogeyDope(Group,Tactical)
   elseif self.AwacsFG then
     -- no, unknown
     local nocheckin = self.gettext:GetEntry("NOTCHECKEDIN",self.locale)
-    text = string.format(nocheckin,self:_GetCallSign(Group,GID) or "Ghost 1", self.callsigntxt) 
-    self:_NewRadioEntry(text,text,GID,Outcome,true,true,false,Tactical)
+    text = string.format(nocheckin,self:_GetCallSign(Group,GID) or "Ghost 1", self.callsigntxt)
+    self:_NewRadioEntry(text,text,GID,Outcome,true,true,false,false,Tactical)
 
   end
   return self
@@ -195031,8 +196110,8 @@ function AWACS:_VID(Group,Declaration)
     local TID = managedgroup.CurrentTask or 0
     if TID > 0 then
       local task = self.ManagedTasks:ReadByID(TID) -- #AWACS.ManagedTask
-      -- correct task?
-      if task.ToDo ~= AWACS.TaskDescription.VID then
+      -- task still there and correct task?
+      if (not task) or task.ToDo ~= AWACS.TaskDescription.VID then
         return self
       end
       -- already done?
@@ -195132,7 +196211,7 @@ function AWACS:_Declare(Group)
         local ffspades = self.gettext:GetEntry("FFSPADES",self.locale)
         
         local friendorfoe = ffneutral
-        if self.self.ModernEra then
+        if self.ModernEra then
           if ccoalition == self.coalition then
             friendorfoe = fffriend
           elseif ccoalition == coalition.side.NEUTRAL then
@@ -195181,17 +196260,17 @@ function AWACS:_Commit(Group)
   if Outcome then 
     local Pilot = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     -- Get current task from the group
-    local currtaskid = Pilot.CurrentTask
+    local currtaskid = Pilot.CurrentTask or 0
     local managedtask = self.ManagedTasks:ReadByID(currtaskid) -- #AWACS.ManagedTask
-    self:T(string.format("TID %d(%d) | ToDo %s | Status %s",currtaskid,managedtask.TID,managedtask.ToDo,managedtask.Status))
     if managedtask then
+      self:T(string.format("TID %d(%d) | ToDo %s | Status %s",currtaskid,managedtask.TID,managedtask.ToDo,managedtask.Status))
       -- got a task, status?
       if managedtask.Status == AWACS.TaskStatus.REQUESTED then
         -- ok let's commit this one
         managedtask = self.ManagedTasks:PullByID(currtaskid)
         managedtask.Status = AWACS.TaskStatus.ASSIGNED
         self.ManagedTasks:Push(managedtask,currtaskid)
-        self:T(string.format("COMMITTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,GID,managedtask.TID,managedtask.ToDo,managedtask.Status))
+        self:T(string.format("COMMITTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,managedtask.TID,GID,managedtask.ToDo,managedtask.Status))
         -- link to Pilot
         Pilot.HasAssignedTask = true
         Pilot.CurrentTask = currtaskid
@@ -195228,7 +196307,7 @@ function AWACS:_Judy(Group)
   if Outcome then 
     local Pilot = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     -- Get current task from the group
-    local currtaskid = Pilot.CurrentTask
+    local currtaskid = Pilot.CurrentTask or 0
     local managedtask = self.ManagedTasks:ReadByID(currtaskid) -- #AWACS.ManagedTask
     if managedtask then
       -- got a task, status?
@@ -195269,10 +196348,10 @@ function AWACS:_Unable(Group)
   if Outcome then 
     local Pilot = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     -- Get current task from the group
-    local currtaskid = Pilot.CurrentTask
+    local currtaskid = Pilot.CurrentTask or 0
     local managedtask = self.ManagedTasks:ReadByID(currtaskid) -- #AWACS.ManagedTask
-    self:T(string.format("UNABLE for TID %d(%d) | ToDo %s | Status %s",currtaskid,managedtask.TID,managedtask.ToDo,managedtask.Status))
     if managedtask then
+      self:T(string.format("UNABLE for TID %d(%d) | ToDo %s | Status %s",currtaskid,managedtask.TID,managedtask.ToDo,managedtask.Status))
       -- got a task, status?
       if managedtask.Status == AWACS.TaskStatus.REQUESTED then
         -- ok let's commit this one
@@ -195280,7 +196359,7 @@ function AWACS:_Unable(Group)
         managedtask.IsUnassigned = true
         managedtask.Status = AWACS.TaskStatus.FAILED
         self.ManagedTasks:Push(managedtask,currtaskid)
-        self:T(string.format("REJECTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,GID,managedtask.TID,managedtask.ToDo,managedtask.Status))
+        self:T(string.format("REJECTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,managedtask.TID,GID,managedtask.ToDo,managedtask.Status))
         -- unlink group from task
         Pilot.HasAssignedTask = false
         Pilot.CurrentTask = 0
@@ -195318,7 +196397,7 @@ function AWACS:_TaskAbort(Group)
     local Pilot = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     self:T({Pilot})
     -- Get current task from the group
-    local currtaskid = Pilot.CurrentTask
+    local currtaskid = Pilot.CurrentTask or 0
     local managedtask = self.ManagedTasks:ReadByID(currtaskid) -- #AWACS.ManagedTask
     if managedtask then
       -- got a task, status?
@@ -195330,7 +196409,7 @@ function AWACS:_TaskAbort(Group)
         managedtask.IsUnassigned = true
         self.ManagedTasks:Push(managedtask,currtaskid)
         -- unlink group
-        self:T(string.format("ABORTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,GID,managedtask.TID,managedtask.ToDo,managedtask.Status))
+        self:T(string.format("ABORTED - TID %d(%d) for GID %d | ToDo %s | Status %s",currtaskid,managedtask.TID,GID,managedtask.ToDo,managedtask.Status))
         -- unlink group from task
         Pilot.HasAssignedTask = false
         Pilot.CurrentTask = 0
@@ -195409,15 +196488,17 @@ function AWACS:_Showtask(Group)
           end
         elseif currenttask.ToDo == AWACS.TaskDescription.ANCHOR or currenttask.ToDo == AWACS.TaskDescription.REANCHOR then
           local targetpos = currenttask.Target:GetCoordinate()
-          local direction, direcTTS = self:_ToStringBR(pposition,targetpos)
-          description = description .. "\nBR "..direction
-          descTTS = descTTS .. ";BR "..direcTTS
+          if pposition and targetpos then
+            local direction, direcTTS = self:_ToStringBR(pposition,targetpos)
+            description = description .. "\nBR "..direction
+            descTTS = descTTS .. ";BR "..direcTTS
+          end
         end
         local statustxt = self.gettext:GetEntry("STATUS",self.locale)  
         --MESSAGE:New(string.format("%s\n%s %s",description,statustxt,status),30,"AWACS",true):ToGroup(Group)
         local text = string.format("%s\n%s %s",description,statustxt,status)
         local ttstext = string.format("%s. %s. %s",managedgroup.CallSign,self.callsigntxt,descTTS)
-        ttstext = string.gsub(ttstext,"\\n",";")
+        ttstext = string.gsub(ttstext,"\n",";") -- real line breaks, not the literal "\n"
         ttstext = string.gsub(ttstext,"VID","V I D")
         self:_NewRadioEntry(ttstext,text,GID,true,true,false,false,true)
       end
@@ -195510,7 +196591,8 @@ function AWACS:_CheckInAI(FlightGroup,Group,AuftragsNr)
       if self.callsignTranslations and self.callsignTranslations[callsignstring] then
         callsignstring = self.callsignTranslations[callsignstring]
       end
-      local callsignmajor = math.fmod(self.AICAPCAllNumber,9)
+      -- same number as set in _SetAIROE(), 1..9 - DCS has no flight number 0
+      local callsignmajor = math.fmod(math.max(self.AICAPCAllNumber,1)-1,9)+1
       local callsign = string.format("%s %d 1",callsignstring,callsignmajor)
       if self.callsignshort then
         callsign = string.format("%s %d",callsignstring,callsignmajor)
@@ -195571,15 +196653,26 @@ end
 
 --- [Internal] AWACS Menu for Check Out
 -- @param #AWACS self
--- @param Wrapper.Group#GROUP Group Group to use
--- @param #number GID GroupID
+-- @param Wrapper.Group#GROUP Group Group to use. Can be nil if the GID is given (e.g. group is dead or the player left).
+-- @param #number GID (Optional) Managed group ID, used if the Group is nil or not alive any longer.
 -- @param #boolean dead If true, group is dead crashed or otherwise n/a
 -- @return #AWACS self
 function AWACS:_CheckOut(Group,GID,dead)
   self:T(self.lid.."_CheckOut")
 
-  -- check if already known
-  local GID, Outcome = self:_GetManagedGrpID(Group)
+  -- check if already known - by (alive) group first, then by the given GID
+  local Outcome = false
+  if Group then
+    local gid, outcome = self:_GetManagedGrpID(Group)
+    if outcome then
+      GID = gid
+      Outcome = true
+    end
+  end
+  if (not Outcome) and type(GID) == "number" and GID > 0 and self.ManagedGrps[GID] then
+    Outcome = true
+  end
+  GID = GID or 0
   local text = ""
   if Outcome then
     -- yes, known
@@ -195590,6 +196683,7 @@ function AWACS:_CheckOut(Group,GID,dead)
     local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
     local Stack = managedgroup.AnchorStackNo
     local Angels = managedgroup.AnchorStackAngels
+    local StationName = managedgroup.AnchorStackName
     local GroupName = managedgroup.GroupName
     -- remove menus
     if managedgroup.IsPlayer then
@@ -195609,7 +196703,7 @@ function AWACS:_CheckOut(Group,GID,dead)
       self:_UpdateContactEngagementTag(managedgroup.ContactCID,"",false,false)
     end
     self.ManagedGrps[GID] = nil
-    self:__CheckedOut(1,GID,Stack,Angels)
+    self:__CheckedOut(1,GID,Stack,Angels,StationName)
   else
     -- no, unknown
     if not dead then
@@ -195652,9 +196746,9 @@ function AWACS:_SetClientMenus()
           -- full menu minus checkin
           clientcheckedin = clientcheckedin + 1
           local hasclientmenu = self.clientmenus:ReadByID(cgrpname) -- #AWACS.MenuStructure
-          local basemenu = hasclientmenu.basemenu -- Core.Menu#MENU_GROUP
-          
-          if hasclientmenu and (not hasclientmenu.menuset) then
+          local basemenu = hasclientmenu and hasclientmenu.basemenu or nil -- Core.Menu#MENU_GROUP
+
+          if hasclientmenu and basemenu and (not hasclientmenu.menuset) then
           
             self:T(self.lid.."Setting Menus for "..cgrpname)
           
@@ -195873,12 +196967,12 @@ function AWACS:_CreateAnchorStackFromMarker(Name,Coord)
   --push to AnchorStacks
   if self.debug then
     AnchorStackOne.StationZone:DrawZone(self.coalition,{0,0,1},1,{0,0,1},0.2,5,true)
-    local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+    local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
     if self.AllowMarkers then
       AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
     end
   else
-    local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+    local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
     if self.AllowMarkers then
       AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
     end
@@ -195923,12 +197017,12 @@ function AWACS:_CreateAnchorStack()
     if self.debug then
       --self.AnchorStacks:Flush()
       AnchorStackOne.StationZone:DrawZone(self.coalition,{0,0,1},1,{0,0,1},0.2,5,true)
-      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
       if self.AllowMarkers then
         AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
       end
     else
-      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
       if self.AllowMarkers then
         AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
       end
@@ -195954,12 +197048,12 @@ function AWACS:_CreateAnchorStack()
     --push to AnchorStacks
     if self.debug then
       AnchorStackOne.StationZone:DrawZone(self.coalition,{0,0,1},1,{0,0,1},0.2,5,true)
-      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
       if self.AllowMarkers then
         AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
       end
     else
-      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+      local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
       if self.AllowMarkers then
         AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
       end
@@ -195994,11 +197088,29 @@ function AWACS:_GetFreeAnchorStack()
     -- try to create another stack
     local created, number = self:_CreateAnchorStack()
     if created then
-      -- we could create a new one - phew!
-      self:_GetFreeAnchorStack()
+      -- we could create a new one - phew! Hand back the result of the new search.
+      return self:_GetFreeAnchorStack()
     end
   end
   return AnchorStackNo, Free
+end
+
+--- [Internal] AWACS get the anchor stack data of a managed group. Looks up the station by name first, as the pointer
+-- of a stack in the FIFO can change when stacks are deleted or moved.
+-- @param #AWACS self
+-- @param #AWACS.ManagedGroup managedgroup
+-- @return #AWACS.AnchorData Anchor or nil if not found
+function AWACS:_GetAnchorForGroup(managedgroup)
+  self:T(self.lid.."_GetAnchorForGroup")
+  local Anchor = nil -- #AWACS.AnchorData
+  if managedgroup then
+    if managedgroup.AnchorStackName and self.AnchorStacks:HasUniqueID(managedgroup.AnchorStackName) then
+      Anchor = self.AnchorStacks:ReadByID(managedgroup.AnchorStackName)
+    elseif managedgroup.AnchorStackNo then
+      Anchor = self.AnchorStacks:ReadByPointer(managedgroup.AnchorStackNo)
+    end
+  end
+  return Anchor
 end
 
 --- [Internal] AWACS Assign Anchor Position to a Group
@@ -196009,35 +197121,43 @@ end
 -- @return #AWACS self
 function AWACS:_AssignAnchorToID(GID, HasOwnStation, StationName)
   self:T(self.lid.."_AssignAnchorToID")
-  if not HasOwnStation then
+  -- NOTE: The anchor data is changed in place (FIFO data is a table reference). Pulling and re-pushing the stack
+  -- would move it to the end of the FIFO and invalidate the stack pointers stored with other groups.
+  local Anchor = nil -- #AWACS.AnchorData
+  local StackNo = 0
+  local freeangels = nil
+  if HasOwnStation and StationName and self.AnchorStacks:HasUniqueID(StationName) then
+    local ownanchor = self.AnchorStacks:ReadByID(StationName) -- #AWACS.AnchorData
+    if ownanchor.Anchors:IsNotEmpty() then
+      Anchor = ownanchor
+      StackNo = self.AnchorStacks.stackbyid[StationName].pointer
+      -- pull one free angels
+      freeangels = Anchor.Anchors:Pull()
+    else
+      -- station full - the former fallback to angels 25 stacked flights on top of each other and grew the stack on check-out
+      self:T(self.lid .. "Station "..tostring(StationName).." is full for GID ".. GID .. " - using any free stack.")
+    end
+  elseif HasOwnStation then
+    self:E(self.lid .. "Cannot find station "..tostring(StationName).." for GID ".. GID .. " - using any free stack.")
+  end
+  if not Anchor then
     local AnchorStackNo, Free = self:_GetFreeAnchorStack()
     if Free then
-      -- get the Anchor from the stack
-      local Anchor = self.AnchorStacks:PullByPointer(AnchorStackNo) -- #AWACS.AnchorData
+      Anchor = self.AnchorStacks:ReadByPointer(AnchorStackNo)
+      StackNo = AnchorStackNo
       -- pull one free angels
-      local freeangels = Anchor.Anchors:Pull()
-      -- push GID on anchor
-      Anchor.AnchorAssignedID:Push(GID)
-      -- push back to AnchorStacks
-      self.AnchorStacks:Push(Anchor,Anchor.StationName)
-      self:T({Anchor,freeangels})
-      self:__AssignedAnchor(5,GID,Anchor,AnchorStackNo,freeangels)
-    else
-      self:E(self.lid .. "Cannot assign free anchor stack to GID ".. GID .. " Trying again in 10secs.")
-      -- try again ...
-      self:__AssignAnchor(10,GID)
+      freeangels = Anchor and Anchor.Anchors:Pull() or nil
     end
-  else
-    local Anchor = self.AnchorStacks:PullByID(StationName) -- #AWACS.AnchorData
-    -- pull one free angels
-    local freeangels = Anchor.Anchors:Pull() or 25
-    -- push GID on anchor
-    Anchor.AnchorAssignedID:Push(GID)
-    -- push back to AnchorStacks
-    self.AnchorStacks:Push(Anchor,StationName)
+  end
+  if Anchor and freeangels then
+    -- push GID on anchor, use the GID as unique ID so it can be found again when removing it
+    Anchor.AnchorAssignedID:Push(GID,GID)
     self:T({Anchor,freeangels})
-    local StackNo = self.AnchorStacks.stackbyid[StationName].pointer
     self:__AssignedAnchor(5,GID,Anchor,StackNo,freeangels)
+  else
+    self:E(self.lid .. "Cannot assign free anchor stack to GID ".. GID .. " Trying again in 10secs.")
+    -- try again ...
+    self:__AssignAnchor(10,GID,HasOwnStation,StationName)
   end
   return self
 end
@@ -196047,21 +197167,28 @@ end
 -- @param #AWACS.ManagedGroup.GID ID
 -- @param #number AnchorStackNo
 -- @param #number Angels
+-- @param #string StationName (Optional) Name of the station, preferred over the stack number to find the anchor stack.
 -- @return #AWACS self
-function AWACS:_RemoveIDFromAnchor(GID,AnchorStackNo,Angels)
+function AWACS:_RemoveIDFromAnchor(GID,AnchorStackNo,Angels,StationName)
   local gid = GID or 0
   local stack = AnchorStackNo or 0
   local angels = Angels or 0
-  local debugstring = string.format("%s_RemoveIDFromAnchor for GID=%d Stack=%d Angels=%d",self.lid,gid,stack,angels)
+  local debugstring = string.format("%s_RemoveIDFromAnchor for GID=%d Stack=%d Angels=%d Station=%s",self.lid,gid,stack,angels,tostring(StationName))
   self:T(debugstring)
   -- pull correct anchor
-  if stack > 0 and angels > 0 then
-    local AnchorStackNo = AnchorStackNo or 1
-    local Anchor = self.AnchorStacks:ReadByPointer(AnchorStackNo) -- #AWACS.AnchorData
-    -- pull GID from stack
-    local removedID = Anchor.AnchorAssignedID:PullByID(GID)
-    -- push free angels to stack
-    Anchor.Anchors:Push(Angels)
+  if angels > 0 then
+    local Anchor = nil -- #AWACS.AnchorData
+    if StationName and self.AnchorStacks:HasUniqueID(StationName) then
+      Anchor = self.AnchorStacks:ReadByID(StationName)
+    elseif stack > 0 then
+      Anchor = self.AnchorStacks:ReadByPointer(stack)
+    end
+    if Anchor then
+      -- pull GID from stack
+      Anchor.AnchorAssignedID:PullByID(GID)
+      -- push free angels to stack
+      Anchor.Anchors:Push(Angels)
+    end
   end
   return self
 end
@@ -196252,11 +197379,11 @@ function AWACS:_ToStringBRA(FromCoordinate,ToCoordinate,Altitude)
   
   AngleDegText = string.gsub(AngleDegText,"%d","%1 ") -- "0 5 1 "
   AngleDegText = string.gsub(AngleDegText," $","") -- "0 5 1"
-  local AngleDegTextTTS = string.gsub(AngleDegText,"0","zero")
+  local zero = self.gettext:GetEntry("ZERO",self.locale)
+  local AngleDegTextTTS = string.gsub(AngleDegText,"0",zero) -- localized, as in _ToStringBR()
   local Distance = ToCoordinate:Get2DDistance( FromCoordinate ) --meters
   local distancenm = UTILS.Round(UTILS.MetersToNM(Distance),0)
-  
-  local zero = self.gettext:GetEntry("ZERO",self.locale)
+
   local miles = self.gettext:GetEntry("MILES",self.locale)
   local thsd = self.gettext:GetEntry("THOUSAND",self.locale)
   local vlow = self.gettext:GetEntry("VERYLOW",self.locale)
@@ -196322,7 +197449,7 @@ function AWACS:_CreateTaskForGroup(GroupID,Description,ScreenText,Object,TaskSta
    task.Cluster = Cluster
    task.Contact = Contact
    task.IsPlayerTask = managedgroup.IsPlayer
-   task.IsUnassigned = TaskStatus == AWACS.TaskStatus.UNASSIGNED and false or true
+   task.IsUnassigned = (TaskStatus == AWACS.TaskStatus.UNASSIGNED) -- "x and false or true" was always true
   -- task.
    if Object and Object:IsInstanceOf("TARGET") then
     task.Target = Object
@@ -196432,8 +197559,11 @@ function AWACS:_CheckTaskQueue()
     if group.Group and group.Group:IsAlive() then
       local coordinate = group.Group:GetCoordinate()
       if coordinate then
-        local NewCoordinate = COORDINATE:New(0,0,0)
-        group.LastKnownPosition = group.LastKnownPosition:UpdateFromCoordinate(coordinate)
+        if group.LastKnownPosition then
+          group.LastKnownPosition = group.LastKnownPosition:UpdateFromCoordinate(coordinate)
+        else
+          group.LastKnownPosition = coordinate
+        end
         self.ManagedGrps[_id] = group
       end
     end
@@ -196488,19 +197618,17 @@ function AWACS:_CheckTaskQueue()
       ----------------------------------------
       -- INTERCEPT
       ----------------------------------------
-        
+
+      elseif description == AWACS.TaskDescription.INTERCEPT and entry.Status == AWACS.TaskStatus.UNASSIGNED then
+        -- thou shallst not be in this list! Remove and continue with the next task (a "break" here would skip all remaining tasks)
+        self.ManagedTasks:PullByID(entry.TID)
+
       elseif description == AWACS.TaskDescription.INTERCEPT then
         -- DONE
         self:T("Open Tasks INTERCEPT")
         local taskstatus = entry.Status
         local targetstatus = entry.Target:GetState()
-        
-        if taskstatus == AWACS.TaskStatus.UNASSIGNED then
-          -- thou shallst not be in this list!      
-          self.ManagedTasks:PullByID(entry.TID)
-          break
-        end
-        
+
         local managedgroup = self.ManagedGrps[entry.AssignedGroupID] -- #AWACS.ManagedGroup
         
         -- Check ranges for TAC and MELD
@@ -196647,12 +197775,12 @@ function AWACS:_CheckTaskQueue()
           self:T("Open Tasks INTERCEPT REQUESTED for GroupID "..entry.AssignedGroupID)
           local created = entry.RequestedTimestamp or timer.getTime() - 120
           local Tnow = timer.getTime()
-          local Trunning = (Tnow-created) / 60 -- mins
-          local text = string.format("Task TID %s Requested %d minutes ago.",entry.TID,Trunning)
+          local Trunning = Tnow-created -- seconds, ReassignmentPause is in seconds, too
+          local text = string.format("Task TID %s Requested %d seconds ago.",entry.TID,Trunning)
           if Trunning > self.ReassignmentPause then
-            -- reassign if player didn't react within 3 mins
-            entry.Status = AWACS.TaskStatus.UNASSIGNED
-            self.ManagedTasks:PullByID(entry.TID)
+            -- player didn't react within ReassignmentPause (default 3 mins) - mark as FAILED, the FAILED branch
+            -- will release the pilot and the contact on the next run and re-anchor the pilot
+            entry.Status = AWACS.TaskStatus.FAILED
           end
           self:T(text)
         end
@@ -196661,16 +197789,15 @@ function AWACS:_CheckTaskQueue()
       -- VID/POLICE
       ----------------------------------------
         
+      elseif description == AWACS.TaskDescription.VID and not (self.ManagedGrps[entry.AssignedGroupID] and self.ManagedGrps[entry.AssignedGroupID].Group and self.ManagedGrps[entry.AssignedGroupID].Group:IsAlive()) then
+        -- assigned group gone or dead - remove task and continue with the next one (a "return" here would skip all remaining tasks)
+        self.ManagedTasks:PullByID(entry.TID)
+
       elseif description == AWACS.TaskDescription.VID then
        -- TODO - how to do this with AI?
        -- humans only ATM
           local managedgroup = self.ManagedGrps[entry.AssignedGroupID] -- #AWACS.ManagedGroup
-          -- check we're alive
-          if (not managedgroup) or (not managedgroup.Group:IsAlive()) then
-            self.ManagedTasks:PullByID(entry.TID)
-            return self
-          end
-          
+
           -- target dead or out of bounds?
           if entry.Target:IsDead() or entry.Target:IsDestroyed() or entry.Target:CountTargets() == 0 then
             -- success!
@@ -196718,12 +197845,12 @@ function AWACS:_CheckTaskQueue()
             self:T("Open Tasks VID REQUESTED for GroupID "..entry.AssignedGroupID)
             local created = entry.RequestedTimestamp or timer.getTime() - 120
             local Tnow = timer.getTime()
-            local Trunning = (Tnow-created) / 60 -- mins
-            local text = string.format("Task TID %s Requested %d minutes ago.",entry.TID,Trunning)
+            local Trunning = Tnow-created -- seconds, ReassignmentPause is in seconds, too
+            local text = string.format("Task TID %s Requested %d seconds ago.",entry.TID,Trunning)
             if Trunning > self.ReassignmentPause then
-              -- reassign if player didn't react within 3 mins
-              entry.Status = AWACS.TaskStatus.UNASSIGNED
-              self.ManagedTasks:PullByID(entry.TID)
+              -- player didn't react within ReassignmentPause (default 3 mins) - mark as FAILED, the FAILED branch
+              -- will release the pilot and the contact on the next run and re-anchor the pilot
+              entry.Status = AWACS.TaskStatus.FAILED
             end
             self:T(text)
           elseif entry.Status == AWACS.TaskStatus.ASSIGNED then
@@ -196808,7 +197935,7 @@ function AWACS:_CheckTaskQueue()
                   entry.IsPlayerTask = false
                 end
                 self.ManagedGrps[entry.AssignedGroupID] = managedgroup
-                if managedgroup.Group:IsAlive() or managedgroup.FlightGroup:IsAlive() then
+                if managedgroup.Group:IsAlive() or (managedgroup.FlightGroup and managedgroup.FlightGroup:IsAlive()) then
                   self:__ReAnchor(5,managedgroup.GID)
                 end
               end
@@ -196832,7 +197959,7 @@ function AWACS:_CheckTaskQueue()
                 entry.IsPlayerTask = false
               end 
               self.ManagedGrps[entry.AssignedGroupID] = managedgroup
-              if managedgroup.Group:IsAlive() or managedgroup.FlightGroup:IsAlive() then
+              if managedgroup.Group:IsAlive() or (managedgroup.FlightGroup and managedgroup.FlightGroup:IsAlive()) then
                 self:__ReAnchor(5,managedgroup.GID)
               end
             end
@@ -196901,12 +198028,12 @@ function AWACS:AddCAPAirWing(AirWing,Zone)
           --push to AnchorStacks
           if self.debug then
             AnchorStackOne.StationZone:DrawZone(self.coalition,{0,0,1},1,{0,0,1},0.2,5,true)
-            local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+            local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
             if self.AllowMarkers then
               AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
             end
           else
-            local stationtag = string.format("Station: %s\nCoordinate: %s",newname,self.StationZone:GetCoordinate():ToStringLLDDM())
+            local stationtag = string.format("Station: %s\nCoordinate: %s",newname,AnchorStackOne.StationZoneCoordinateText)
             if self.AllowMarkers then
               AnchorStackOne.AnchorMarker=MARKER:New(AnchorStackOne.StationZone:GetCoordinate(),stationtag):ToCoalition(self.coalition)
             end
@@ -197038,14 +198165,14 @@ function AWACS:_AnnounceContact(Contact,IsNew,Group,IsBogeyDope,Tag,IsPopup,Repo
       TextScreen = TextScreen .. " "..ReportingName.."."
     end
     -- High - > 40k feet
-    local height = Contact.Contact.group:GetHeight()
+    local height = Contact.Contact.group:GetHeight() or 0 -- nil if the group died meanwhile
     local height = UTILS.Round(UTILS.MetersToFeet(height)/1000,0) -- e.g, 25
     if height >= 40 then
       BRAText = BRAText .. high
       TextScreen = TextScreen .. high
     end
     -- Fast (>600kn) or Very fast (>900kn)
-    local speed = Contact.Contact.group:GetVelocityKNOTS()
+    local speed = Contact.Contact.group:GetVelocityKNOTS() or 0
     if speed > 900 then
       BRAText = BRAText .. vfast
       TextScreen = TextScreen .. vfast
@@ -197200,13 +198327,15 @@ function AWACS:_CheckAICAPOnStation()
       -- too many, send one home
       self:T(string.format("*** Onstation %d > MaxAIOnCAP %d",onstation,self.MaxAIonCAP))
       local mission = self.AICAPMissions:Pull() -- Ops.Auftrag#AUFTRAG
-      local Groups = mission:GetOpsGroups()
-      local OpsGroup = self:_GetAliveOpsGroupFromTable(Groups)
-      local GID,checkedin = self:_GetManagedGrpID(OpsGroup)
-      mission:__Cancel(30)
-      self.AIRequested = self.AIRequested - 1
-      if checkedin then
-        self:_CheckOut(OpsGroup,GID)
+      if mission then
+        local Groups = mission:GetOpsGroups()
+        local OpsGroup = self:_GetAliveOpsGroupFromTable(Groups)
+        local GID,checkedin = self:_GetManagedGrpID(OpsGroup)
+        mission:__Cancel(30)
+        self.AIRequested = self.AIRequested - 1
+        if checkedin then
+          self:_CheckOut(OpsGroup,GID)
+        end
       end
     end
     
@@ -197282,7 +198411,7 @@ function AWACS:_CheckAICAPOnStation()
           local OpsGroup = self:_GetAliveOpsGroupFromTable(OpsGroups) -- Ops.OpsGroup#OPSGROUP
           if OpsGroup then
             local OpsName = OpsGroup:GetName() or "Unknown"
-            local found,GID,OpsCallSign = self:_GetGIDFromGroupOrName(OpsGroup)
+            local found,GID,OpsCallSign = self:_GetGIDFromGroupOrName(OpsName) -- an OPSGROUP is no GROUP instance, so use the name
             report:Add(string.format("Mission FG %s",OpsName))
             report:Add(string.format("Callsign %s",OpsCallSign))
             report:Add(string.format("Mission FG State %s",OpsGroup:GetState()))
@@ -197320,11 +198449,13 @@ function AWACS:_SetAIROE(FlightGroup,Group)
   Group:OptionRTBBingoFuel(true)
   Group:OptionKeepWeaponsOnThreat()
   local callname = self.AICAPCAllName or CALLSIGN.Aircraft.Colt
-  self.AICAPCAllNumber = self.AICAPCAllNumber + 1 
-  Group:CommandSetCallsign(callname,math.fmod(self.AICAPCAllNumber,9))
+  self.AICAPCAllNumber = self.AICAPCAllNumber + 1
+  -- cycle flight numbers 1..9 (fmod alone would yield 0 for every 9th flight)
+  local callnumber = math.fmod(self.AICAPCAllNumber-1,9)+1
+  Group:CommandSetCallsign(callname,callnumber)
   -- FG level
   FlightGroup:SetDefaultAlarmstate(AI.Option.Ground.val.ALARM_STATE.GREEN)
-  FlightGroup:SetDefaultCallsign(callname,math.fmod(self.AICAPCAllNumber,9))
+  FlightGroup:SetDefaultCallsign(callname,callnumber)
   if ROE == AWACS.ROE.POLICE or ROE == AWACS.ROE.VID then
     FlightGroup:SetDefaultROE(ENUMS.ROE.WeaponHold)
   elseif ROE == AWACS.ROE.IFF then
@@ -197332,10 +198463,12 @@ function AWACS:_SetAIROE(FlightGroup,Group)
   elseif ROE == AWACS.ROE.BVR then
     FlightGroup:SetDefaultROE(ENUMS.ROE.OpenFire)
   end
-  if ROT == AWACS.ROT.BYPASSESCAPE or ROT == AWACS.ROT.PASSIVE then
-    FlightGroup:SetDefaultROT(ENUMS.ROT.PassiveDefense)
-  elseif ROT == AWACS.ROT.OPENFIRE or ROT == AWACS.ROT.RETURNFIRE then
+  -- Map the AWACS ROT to the DCS reaction on threat. "Return Fire" and "Open Fire" (aggressive) mean pressing the attack,
+  -- i.e. countermeasures only and no evasive maneuvers. Before, Bypass/Escape and the aggressive settings were swapped.
+  if ROT == AWACS.ROT.BYPASSESCAPE then
     FlightGroup:SetDefaultROT(ENUMS.ROT.BypassAndEscape)
+  elseif ROT == AWACS.ROT.PASSIVE or ROT == AWACS.ROT.OPENFIRE or ROT == AWACS.ROT.RETURNFIRE then
+    FlightGroup:SetDefaultROT(ENUMS.ROT.PassiveDefense)
   elseif ROT == AWACS.ROT.EVADE then
     FlightGroup:SetDefaultROT(ENUMS.ROT.EvadeFire)
   end
@@ -197355,15 +198488,18 @@ function AWACS:_TACRangeCall(GID,Contact)
   self:T(self.lid.."_TACRangeCall")
   -- AIC: “Enforcer 11, single group, 30 miles.”
   if not Contact then return self end
-  local pilotcallsign = self:_GetCallSign(nil,GID) 
   local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
+  if not managedgroup then return self end
+  local flightpos = managedgroup.Group:GetCoordinate() or managedgroup.LastKnownPosition
+  if not flightpos then return self end
+  local pilotcallsign = self:_GetCallSign(nil,GID)
   local contact = Contact.Contact -- Ops.Intel#INTEL.Contact
-  local contacttag = Contact.TargetGroupNaming
+  local contacttag = Contact.TargetGroupNaming or "Bogey"
   local name = managedgroup.GroupName
   if contact then --and not Contact.TACCallDone then
     local position = contact.position -- Core.Point#COORDINATE
-    if position then     
-      local distance = position:Get2DDistance(managedgroup.Group:GetCoordinate())
+    if position then
+      local distance = position:Get2DDistance(flightpos)
       distance = UTILS.Round(UTILS.MetersToNM(distance)) -- 30nm - hopefully
       local grptxt = self.gettext:GetEntry("GROUP",self.locale)
       local miles = self.gettext:GetEntry("MILES",self.locale)
@@ -197394,9 +198530,11 @@ function AWACS:_MeldRangeCall(GID,Contact)
   self:T(self.lid.."_MeldRangeCall")
   if not Contact then return self end
   -- AIC: “Heat 11, single group, BRAA 089/28, 32 thousand, hot, hostile, crow.”
-  local pilotcallsign = self:_GetCallSign(nil,GID) 
   local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
-  local flightpos = managedgroup.Group:GetCoordinate()
+  if not managedgroup then return self end
+  local flightpos = managedgroup.Group:GetCoordinate() or managedgroup.LastKnownPosition
+  if not flightpos then return self end
+  local pilotcallsign = self:_GetCallSign(nil,GID)
   local contact = Contact.Contact -- Ops.Intel#INTEL.Contact
   local contacttag = Contact.TargetGroupNaming or "Bogey"
   local name = managedgroup.GroupName
@@ -197436,9 +198574,11 @@ function AWACS:_ThreatRangeCall(GID,Contact)
   self:T(self.lid.."_ThreatRangeCall")
   if not Contact then return self end
   -- AIC: “Enforcer 11 12, east group, THREAT, BRAA 260/15, 29 thousand, hot, hostile, robin.”
-  local pilotcallsign = self:_GetCallSign(nil,GID) 
   local managedgroup = self.ManagedGrps[GID] -- #AWACS.ManagedGroup
+  if not managedgroup then return self end
   local flightpos = managedgroup.Group:GetCoordinate() or managedgroup.LastKnownPosition
+  if not flightpos then return self end
+  local pilotcallsign = self:_GetCallSign(nil,GID)
   local contact = Contact.Contact -- Ops.Intel#INTEL.Contact
   local contacttag = Contact.TargetGroupNaming or "Bogey"
   local name = managedgroup.GroupName
@@ -197526,10 +198666,13 @@ function AWACS:_AssignPilotToTarget(Pilots,Targets)
   for _,_target in pairs(targets) do
       -- Check Distance
     local targetgroupcoord = _target.Contact.position
-    -- get closest pilot from target    
+    -- get closest pilot from target
     for _,_Pilot in pairs(Pilots) do
-      local pilotcoord = _Pilot.Group:GetCoordinate()
-      local targetdist = targetgroupcoord:Get2DDistance(pilotcoord)
+      local pilotcoord = _Pilot.Group:GetCoordinate() or _Pilot.LastKnownPosition
+      local targetdist = UTILS.NMToMeters(self.maxassigndistance+1)
+      if pilotcoord and targetgroupcoord then
+        targetdist = targetgroupcoord:Get2DDistance(pilotcoord)
+      end
       if UTILS.MetersToNM(targetdist) < self.maxassigndistance and targetdist < closest then
         self:T(string.format("%sTarget distance %d! Assignment %s!",self.lid,UTILS.Round(UTILS.MetersToNM(targetdist),0),_Pilot.CallSign))
         inreach = true
@@ -197551,10 +198694,13 @@ function AWACS:_AssignPilotToTarget(Pilots,Targets)
     self.ManagedTasks:PullByID(Pilot.CurrentTask)
     
     Pilot.HasAssignedTask = true
-    local TargetPosition = Target.Target:GetCoordinate()
-    local PlayerPositon = Pilot.LastKnownPosition
-    local TargetAlt = Target.Contact.altitude or Target.Cluster.altitude or Target.Contact.group:GetAltitude()
-    local TargetDirections, TargetDirectionsTTS = self:_ToStringBRA(PlayerPositon,TargetPosition,TargetAlt)
+    local TargetPosition = Target.Target:GetCoordinate() or Target.Contact.position
+    local PlayerPositon = Pilot.LastKnownPosition or Pilot.Group:GetCoordinate()
+    local TargetAlt = Target.Contact.altitude or Target.Cluster.altitude or Target.Contact.group:GetAltitude() or 8000
+    local TargetDirections, TargetDirectionsTTS = "", ""
+    if TargetPosition and PlayerPositon then
+      TargetDirections, TargetDirectionsTTS = self:_ToStringBRA(PlayerPositon,TargetPosition,TargetAlt)
+    end
     local ScreenText = ""
     local TaskType = AWACS.TaskDescription.INTERCEPT
     if self.AwacsROE == AWACS.ROE.POLICE or self.AwacsROE == AWACS.ROE.VID then
@@ -197655,8 +198801,10 @@ function AWACS:_AssignPilotToTarget(Pilots,Targets)
     Angels = Angels * 1000
     local AnchorSpeed = self.CapSpeedBase or 270
     AnchorSpeed = UTILS.KnotsToAltKIAS(AnchorSpeed,Angels)
-    local Anchor = self.AnchorStacks:ReadByPointer(Pilot.AnchorStackNo) -- #AWACS.AnchorData
-    local capauftrag = AUFTRAG:NewCAP(Anchor.StationZone,Angels,AnchorSpeed,Anchor.StationZoneCoordinate,0,15,{})
+    local Anchor = self:_GetAnchorForGroup(Pilot) -- #AWACS.AnchorData
+    local StationZone = Anchor and Anchor.StationZone or self.StationZone
+    local StationCoordinate = Anchor and Anchor.StationZoneCoordinate or self.StationZone:GetCoordinate()
+    local capauftrag = AUFTRAG:NewCAP(StationZone,Angels,AnchorSpeed,StationCoordinate,0,15,{})
     capauftrag:SetMissionRange(self.MaxMissionRange)
     capauftrag:SetTime(nil,((self.CAPTimeOnStation*3600)+(15*60)))
     Pilot.FlightGroup:AddMission(capauftrag) 
@@ -197694,9 +198842,13 @@ function AWACS:_AssignPilotToTarget(Pilots,Targets)
     local altitude = Target.Contact.altitude or Target.Contact.group:GetAltitude()
     local position = Target.Cluster.coordinate or Target.Contact.position
     if not position then
-      self.intel:GetClusterCoordinate(Target.Cluster,true)
+      position = self.intel:GetClusterCoordinate(Target.Cluster,true)
     end
-    local bratext, bratexttts = self:_ToStringBRA(Pilot.Group:GetCoordinate(),position,altitude or 8000)
+    local pilotposition = Pilot.Group:GetCoordinate() or Pilot.LastKnownPosition
+    local bratext, bratexttts = "", ""
+    if position and pilotposition then
+      bratext, bratexttts = self:_ToStringBRA(pilotposition,position,altitude or 8000)
+    end
     
     local aicomm = self.gettext:GetEntry("AICOMMIT",self.locale) 
     local text = string.format(aicomm, self.callsigntxt,Target.TargetGroupNaming,bratexttts,Pilot.CallSign)
@@ -197799,10 +198951,16 @@ function AWACS:onafterStart(From, Event, To)
     self.AwacsInZone = false -- not yet arrived or gone again
     self.AwacsReady = false
   else
+    if not self.GCIGroup then
+      self:E(self.lid.."**** No (valid) GCI group set! Check the group name used in SetAsGCI()!")
+      self:Stop()
+      return self
+    end
+
     self.AwacsInZone = true -- for GCI - arrived
     self.AwacsReady = true
     self:_StartIntel(self.GCIGroup)
-    
+
     if self.GCIGroup:IsGround() then
       self.AwacsFG = ARMYGROUP:New(self.GCIGroup)
       self.AwacsFG:SetDefaultRadio(self.Frequency,self.Modulation)
@@ -197908,7 +199066,7 @@ function AWACS:_CheckAwacsStatus()
   local awacs = nil -- Wrapper.Group#GROUP
   if self.AwacsFG then
     awacs = self.AwacsFG:GetGroup() -- Wrapper.Group#GROUP
-    local unit = awacs:GetUnit(1)
+    local unit = awacs and awacs:IsAlive() and awacs:GetUnit(1) or nil
     if unit then
       self.STN = tostring(unit:GetSTN())
     end
@@ -198081,8 +199239,8 @@ function AWACS:_CheckAwacsStatus()
         report:Add("====================")
         
         local RESMission
-        -- Check for replacement mission - if any
-        if self.ShiftChangeEscortsFlag and self.ShiftChangeEscortsRequested then -- Ops.Auftrag#AUFTRAG
+        -- Check for replacement mission - if any (could be swapped already for this escort number)
+        if self.ShiftChangeEscortsFlag and self.ShiftChangeEscortsRequested and self.EscortMissionReplacement[i] then -- Ops.Auftrag#AUFTRAG
           RESMission = self.EscortMissionReplacement[i]
           local esstatus = RESMission:GetState()
           local RESMissiontime = (timer.getTime() - self.EscortsTimeStamp)
@@ -198107,19 +199265,37 @@ function AWACS:_CheckAwacsStatus()
           end
           
           if RESMission and RESMission:IsExecuting() then
-            -- make the actual change in the queue
-            self.ShiftChangeEscortsFlag = false
-            self.ShiftChangeEscortsRequested = false
+            -- make the actual change in the queue - for this escort number only
             -- cancel old mission
             if ESmission and ESmission:IsNotOver() then
               ESmission:__Cancel(1)
             end
             self.EscortMission[i] = self.EscortMissionReplacement[i]
-              self.EscortMissionReplacement[i] = nil
-            self.EscortsTimeStamp = timer.getTime()
+            self.EscortMissionReplacement[i] = nil
             report:Add("*** Replacement DONE ***")
+          elseif RESMission and RESMission:IsOver() then
+            -- replacement failed or got cancelled, drop it - a new shift change will be triggered once the old mission is over
+            self.EscortMissionReplacement[i] = nil
+            report:Add("*** Replacement FAILED ***")
           end
           report:Add("====================")
+        end
+      end
+
+      -- Shift change is complete when ALL escort replacements have been swapped in. Resetting the flags
+      -- after the first one (as before) left the other escorts un-replaced and triggered another full shift change.
+      if self.ShiftChangeEscortsFlag and self.ShiftChangeEscortsRequested then
+        local pending = false
+        for i=1, self.EscortNumber do
+          if self.EscortMissionReplacement[i] then
+            pending = true
+            break
+          end
+        end
+        if not pending then
+          self.ShiftChangeEscortsFlag = false
+          self.ShiftChangeEscortsRequested = false
+          self.EscortsTimeStamp = timer.getTime()
         end
       end
     end
@@ -198151,7 +199327,10 @@ end
 -- @return #AWACS self
 function AWACS:onafterStatus(From, Event, To)
   self:T({From, Event, To})
-  
+
+  -- end the status loop after Stop()
+  if self:Is("Stopped") then return self end
+
   self:_SetClientMenus()
   
   local monitoringdata = self.MonitoringData -- #AWACS.MonitoringData
@@ -198174,7 +199353,7 @@ function AWACS:onafterStatus(From, Event, To)
       
     -- update coord for SRS
     
-    if self.AwacsSRS then
+    if self.AwacsSRS and self.AwacsFG then
       self.AwacsSRS:SetCoordinate(self.AwacsFG:GetCoordinate())
       if self.TacticalSRS then
         self.TacticalSRS:SetCoordinate(self.AwacsFG:GetCoordinate())
@@ -198249,8 +199428,10 @@ end
 function AWACS:onafterStop(From, Event, To)
   self:T({From, Event, To})
   -- unhandle stuff, exit intel
-  
-  self.intel:Stop()
+
+  if self.intel then
+    self.intel:Stop()
+  end
   
   local AWFiFo = self.CAPAirwings -- Utilities.FiFo#FIFO
   local AWStack = AWFiFo:GetPointerStack()
@@ -198301,10 +199482,11 @@ end
 -- @param #AWACS.ManagedGroup.GID Group ID 
 -- @param #number AnchorStackNo
 -- @param #number Angels
+-- @param #string StationName (Optional) Name of the anchor station
 -- @return #AWACS self
-function AWACS:onafterCheckedOut(From, Event, To, GID, AnchorStackNo, Angels)
+function AWACS:onafterCheckedOut(From, Event, To, GID, AnchorStackNo, Angels, StationName)
   self:T({From, Event, To, "GID = " .. GID})
-  self:_RemoveIDFromAnchor(GID,AnchorStackNo,Angels)
+  self:_RemoveIDFromAnchor(GID,AnchorStackNo,Angels,StationName)
   return self
 end
 
@@ -198326,6 +199508,7 @@ function AWACS:onafterAssignedAnchor(From, Event, To, GID, Anchor, AnchorStackNo
     return self
   end
   managedgroup.AnchorStackNo = AnchorStackNo
+  managedgroup.AnchorStackName = Anchor.StationName -- stack pointers can change, names don't
   managedgroup.AnchorStackAngels = AnchorAngels
   managedgroup.Blocked = false
   local isPlayer = managedgroup.IsPlayer
@@ -198432,8 +199615,8 @@ function AWACS:onafterNewCluster(From,Event,To,Cluster)
   managedcontact.LinkedGroup = 0
   managedcontact.LinkedTask = 0
   managedcontact.Status = AWACS.TaskStatus.IDLE
-  local phoneid = math.fmod(self.Countactcounter,27)
-  if phoneid == 0 then phoneid = 1 end
+  -- cycle Alpha..Zulu (fmod 27 yielded "Alpha" twice in a row on wrap-around)
+  local phoneid = math.fmod(self.Countactcounter-1,26)+1
   managedcontact.TargetGroupNaming = AWACS.Phonetic[phoneid]
   managedcontact.ReportingName = Contact.group:GetNatoReportingName() -- e.g. Foxbat. Bogey if unknown
   managedcontact.TACCallDone = false
@@ -198485,20 +199668,32 @@ end
 -- @return #AWACS self 
 function AWACS:onafterNewContact(From,Event,To,Contact)
   self:T({From, Event, To, Contact})
-  local tdist = self.ThreatDistance -- NM 
-  -- is any plane near-by? 
+  local tdist = self.ThreatDistance -- NM
+  -- _ThreatRangeCall() expects an #AWACS.ManagedContact, not the raw INTEL contact - use the managed one if
+  -- we have it already (CID injected in onafterNewCluster), else wrap the INTEL contact.
+  local managedcontact = nil -- #AWACS.ManagedContact
+  if Contact.CID then
+    managedcontact = self.Contacts:ReadByID(Contact.CID)
+  end
+  if not managedcontact then
+    managedcontact = { Contact = Contact, TargetGroupNaming = Contact.TargetGroupNaming }
+  end
+  -- is any plane near-by?
   for _gid,_mgroup in pairs(self.ManagedGrps) do
     local managedgroup = _mgroup -- #AWACS.ManagedGroup
     local group = managedgroup.Group
-    if group and group:IsAlive() and group:IsAirborne() then
+    -- players only (as in _CheckMerges()), AI flights don't need the radio call
+    if (managedgroup.IsPlayer or self.debug) and group and group:IsAlive() and group:IsAirborne() then
        -- contact distance
-       local cpos = Contact.position or Contact.group:GetCoordinate() -- Core.Point#COORDINATE
+       local cpos = Contact.position or (Contact.group and Contact.group:GetCoordinate()) -- Core.Point#COORDINATE
        local mpos = group:GetCoordinate()
-       local dist = cpos:Get2DDistance(mpos) -- meter
-       dist = UTILS.Round(UTILS.MetersToNM(dist),0)
-       if dist <= tdist then
-        -- threat call
-        self:_ThreatRangeCall(_gid,Contact)
+       if cpos and mpos then
+         local dist = cpos:Get2DDistance(mpos) -- meter
+         dist = UTILS.Round(UTILS.MetersToNM(dist),0)
+         if dist <= tdist then
+          -- threat call
+          self:_ThreatRangeCall(_gid,managedcontact)
+         end
        end
     end
   end
@@ -198540,10 +199735,14 @@ function AWACS:onafterCheckTacticalQueue(From,Event,To)
  self:T({From, Event, To})
  -- do we have messages queued?
  
- if self.clientset:CountAlive() ==  0 then 
+ if self.clientset:CountAlive() ==  0 then
   self:T(self.lid.."No player connected.")
-  self:__CheckTacticalQueue(-5)
-  return self 
+  -- nobody to listen, drop stale entries
+  self.TacticalQueue:Clear()
+  if not self:Is("Stopped") then
+    self:__CheckTacticalQueue(-5)
+  end
+  return self
  end
  
  for _name,_freq in pairs(self.TacticalSubscribers) do
@@ -198612,26 +199811,36 @@ function AWACS:onafterCheckRadioQueue(From,Event,To)
  -- do we have messages queued?
  
  local nextcall = 10
+
+ if self.clientset:CountAlive() ==  0 then
+   -- Nobody to listen. Drop what is queued - it would be stale when the first player joins.
+   -- (Before, one entry was pulled and discarded per call, which let a backlog of old calls build up.)
+   self:T(self.lid.."No player connected.")
+   self.RadioQueue:Clear()
+   self.PrioRadioQueue:Clear()
+   if not self:Is("Stopped") then
+     self:__CheckRadioQueue(-5)
+   end
+   return self
+ end
+
  if (self.RadioQueue:IsNotEmpty() or self.PrioRadioQueue:IsNotEmpty()) then
-  
+
   local RadioEntry = nil
-  
+
   if self.PrioRadioQueue:IsNotEmpty() then
     RadioEntry = self.PrioRadioQueue:Pull() -- #AWACS.RadioEntry
   else
     RadioEntry = self.RadioQueue:Pull() -- #AWACS.RadioEntry
   end
   self:T({RadioEntry})
-  
-  if self.clientset:CountAlive() ==  0 then 
-    self:T(self.lid.."No player connected.")
-    self:__CheckRadioQueue(-5)
-    return self 
-  end
-  
+
   if not RadioEntry.FromAI then
     -- AI AWACS Speaking
-    if self.PathToGoogleKey and self.Backend ~= MSRS.Backend.HOUND then
+    if not self.AwacsSRS then
+      -- no SRS set up (SetSRS() not called) - screen output only
+      self:T(self.lid.."No SRS set up, cannot transmit: "..tostring(RadioEntry.TextTTS))
+    elseif self.PathToGoogleKey and self.Backend ~= MSRS.Backend.HOUND then
       local gtext = RadioEntry.TextTTS
       gtext = string.format("<speak><prosody rate='medium'>%s</prosody></speak>",gtext)
       self.AwacsSRS:PlayTextExt(gtext,nil,self.MultiFrequency,self.MultiModulation,self.Gender,self.Culture,self.Voice,self.Volume,"AWACS")
@@ -198791,7 +200000,11 @@ function AWACS:onafterReAnchor(From, Event, To, GID)
           self.AIRequested = self.AIRequested - 1
         else
           -- re-establish anchor task, get anchor zone data
-          local Anchor = self.AnchorStacks:ReadByPointer(managedgroup.AnchorStackNo) -- #AWACS.AnchorData
+          local Anchor = self:_GetAnchorForGroup(managedgroup) -- #AWACS.AnchorData
+          if not Anchor then
+            self:E(self.lid.."**** ReAnchor - cannot find anchor stack for GID "..GID)
+            return self
+          end
           local StationZone = Anchor.StationZone -- Core.Zone#ZONE
           managedgroup.CurrentTask = self:_CreateTaskForGroup(GID,AWACS.TaskDescription.ANCHOR,"Re-Station AI",StationZone)
           managedgroup.HasAssignedTask = true
@@ -198838,15 +200051,20 @@ function AWACS:onafterReAnchor(From, Event, To, GID)
           
           self:_NewRadioEntry(text,textScreen,0,false,self.debug,true,false,true)
         end
-        self.ManagedGrps[GID] = nil
-      end 
+        -- check out properly, so the anchor angels are freed up again (setting ManagedGrps[GID] = nil leaked them)
+        self:_CheckOut(nil,GID,true)
+      end
     elseif managedgroup.IsPlayer then
       -- TODO
       local PLFG = managedgroup.Group -- Wrapper.Group#GROUP
       if PLFG and PLFG:IsAlive() then
           -- re-establish anchor task
           -- get anchor zone data
-          local Anchor = self.AnchorStacks:ReadByPointer(managedgroup.AnchorStackNo) -- #AWACS.AnchorData
+          local Anchor = self:_GetAnchorForGroup(managedgroup) -- #AWACS.AnchorData
+          if not Anchor then
+            self:E(self.lid.."**** ReAnchor - cannot find anchor stack for GID "..GID)
+            return self
+          end
           local AnchorName = Anchor.StationName or "unknown"
           local AnchorCoordTxt = Anchor.StationZoneCoordinateText or "unknown"
           local Angels = managedgroup.AnchorStackAngels or 25
@@ -198889,10 +200107,12 @@ function AWACS:onafterReAnchor(From, Event, To, GID)
         
           self:_NewRadioEntry(text,textScreen,0,false,self.debug,true,false,true)
         end
-        self.ManagedGrps[GID] = nil
-      end 
+        -- check out properly, so the anchor angels and menus are freed up again
+        self:_CheckOut(nil,GID,true)
+      end
     end
   end
+  return self
 end
 
 end -- end do
@@ -217803,6 +219023,7 @@ INTEL = {
 -- @field #number heading [AIR] Heading of the contact, if available.
 -- @field #boolean maneuvering [AIR] Contact has changed direction by >10 deg.
 -- @field #number altitude [AIR] Flight altitude of the contact in meters.
+-- @field #number rcs [AIR] Nominal side-on radar cross section in m² (from #INTEL.RCS_Table, else category default or #INTEL.RCS_Reference).
 
 --- Cluster info.
 -- @type INTEL.Cluster
@@ -217834,7 +219055,7 @@ INTEL.Ctype={
 
 --- INTEL class version.
 -- @field #string version
-INTEL.version="0.3.10"
+INTEL.version="0.3.11"
 
 ---
 -- ══════════════════════════════════════════════════════════════════
@@ -219054,15 +220275,7 @@ function INTEL:_UpdateContact(Contact)
         else
           Contact.maneuvering = false
         end
-        local typename = Contact.group:GetTypeName()
-        local base_rcs = INTEL.RCS_Table[typename]
-    
-        if not base_rcs then
-            -- Fallback: category default
-            local cat = Contact.group:GetCategory()
-            base_rcs = (cat and INTEL.RCS_CategoryDefault[cat]) or INTEL.RCS_Reference
-        end
-        Contact.rcs = base_rcs
+        Contact.rcs = self:_GetBaseRCS(Contact.group)
       end
     end
 
@@ -219106,6 +220319,7 @@ function INTEL:_CreateContact(Positionable, RecceName)
         item.heading = group:GetHeading()
         item.maneuvering = false
         item.altitude = group:GetAltitude()
+        item.rcs = self:_GetBaseRCS(group)  -- set on creation too, not only on the first update
       else
         -- TODO optionally add ground types?
         item.platform="Unknown"
@@ -220482,6 +221696,20 @@ function INTEL:SetTypeRCS(TypeName, RCS_m2)
   self:T(self.lid .. "SetTypeRCS")
     INTEL.RCS_Table[TypeName] = RCS_m2
     return self
+end
+
+--- (Internal) Nominal (side-on) RCS of a group for the contact data.
+-- Lookup by type name in #INTEL.RCS_Table, fallback category default, then #INTEL.RCS_Reference.
+-- @param #INTEL self
+-- @param Wrapper.Group#GROUP Group The contact group.
+-- @return #number RCS in m²
+function INTEL:_GetBaseRCS(Group)
+  local base_rcs = Group and INTEL.RCS_Table[Group:GetTypeName() or ""] or nil
+  if not base_rcs then
+    local cat = Group and Group:GetCategory() or nil
+    base_rcs = (cat and INTEL.RCS_CategoryDefault[cat]) or INTEL.RCS_Reference
+  end
+  return base_rcs
 end
 
 --- (Internal) Compute the aspect-weighted RCS for a target unit as seen
@@ -236292,7 +237520,12 @@ function OPSGROUP:_Spawn(Delay, Template)
     end
 
     -- Spawn new group.
-    self.group=_DATABASE:Spawn(Template)
+    local group=_DATABASE:Spawn(Template)
+    if not group then
+      self:E(self.lid..string.format("ERROR: Spawning group %s failed!", tostring(Template.name)))
+      return self
+    end
+    self.group=group
     self.group:SetValidateAndRepositionGroundUnits(self.ValidateAndRepositionGroundUnits)
     --local countryID=self.group:GetCountry()
     --local categoryID=self.group:GetCategory()
@@ -252458,7 +253691,7 @@ end
 -- @field #table ViewZoneVisual
 -- @field #table ViewZoneLaser
 -- @field #table LaserFOV
--- @field #table LaserTarget
+-- @field #table LaserTarget Table of Wrapper.Unit#UNIT objects currently lased, indexed by player name
 -- @field Core.Set#SET_CLIENT PlayerSet
 -- @field #string Name
 -- @field #number Coalition
@@ -252515,7 +253748,7 @@ PLAYERRECCE = {
   ClassName          =   "PLAYERRECCE",
   verbose            =   true,
   lid                =   nil,
-  version            =   "0.1.26",
+  version            =   "0.1.27",
   ViewZone           =   {},
   ViewZoneVisual     =   {},
   ViewZoneLaser      =   {},
@@ -252641,10 +253874,10 @@ function PLAYERRECCE:New(Name, Coalition, PlayerSet)
   
   self.Name = Name or "Blue FACA"
   self.Coalition = Coalition or coalition.side.BLUE
-  self.CoalitionName = UTILS.GetCoalitionName(Coalition)
+  self.CoalitionName = UTILS.GetCoalitionName(self.Coalition)
   self.PlayerSet = PlayerSet
-  
-  self.lid=string.format("PlayerForwardController %s %s | ", self.Name, self.version)
+
+  self.lid=string.format("PLAYERRECCE %s %s | ", self.Name, self.version)
   
   self:SetLaserCodes( { 1688, 1130, 4785, 6547, 1465, 4578 } ) -- set self.LaserCodes
   self.lasingtime = 60
@@ -252845,8 +254078,13 @@ function PLAYERRECCE:_EventHandler(EventData)
       self:T(self.lid.."Event for player: "..EventData.IniPlayerName)
       if self.ClientMenus[EventData.IniPlayerName] then
         self.ClientMenus[EventData.IniPlayerName]:Remove()
-      end  
+      end
       self.ClientMenus[EventData.IniPlayerName] = nil
+      -- switch off a running laser
+      local laser = self.LaserSpots[EventData.IniPlayerName] -- Core.Spot#SPOT
+      if laser and laser:IsLasing() then
+        laser:LaseOff()
+      end
       self.LaserSpots[EventData.IniPlayerName] = nil
       self.OnStation[EventData.IniPlayerName] = false
       self.LaserFOV[EventData.IniPlayerName] = nil
@@ -252865,7 +254103,6 @@ function PLAYERRECCE:_EventHandler(EventData)
       self.LaserSpots[EventData.IniPlayerName] = nil
       self.OnStation[EventData.IniPlayerName] = false
       self.LaserFOV[EventData.IniPlayerName] = nil
-      self.UnitLaserCodes[EventData.IniPlayerName] = nil
       self.LaserTarget[EventData.IniPlayerName] = nil
       self.AutoLase[EventData.IniPlayerName] = false
       if self.ViewZone[EventData.IniPlayerName] then self.ViewZone[EventData.IniPlayerName]:UndrawZone() end
@@ -253191,7 +254428,7 @@ function PLAYERRECCE:_GetKnownTargets(client)
   local playername = client:GetPlayerName()
   for _,_target in pairs(targets) do
     local targetdata = _target.PlayerRecceDetected -- Ops.PlayerRecce#PLAYERRECCE.PlayerRecceDetected
-    if targetdata.playername == playername then
+    if targetdata and targetdata.playername == playername then
       finaltargets:Add(_target:GetName(),_target)
     end
   end
@@ -253379,20 +254616,21 @@ function PLAYERRECCE:_LaseTarget(client,targetset)
   -- old target
   if self.LaserTarget[playername] then
     -- still looking at target?
-    local target=self.LaserTarget[playername] -- Ops.Target#TARGET
-    local oldtarget = target:GetObject() --or laser.Target
-    self:T("Targetstate: "..target:GetState())
+    -- Note: we keep the UNIT here, not an Ops.Target#TARGET - a TARGET runs its own status loop and event handlers, which would never be stopped for targets that were only lost from sight.
+    local oldtarget = self.LaserTarget[playername] -- Wrapper.Unit#UNIT
+    local isalive = oldtarget:IsAlive() and true or false
+    local life = isalive and (oldtarget:GetLife() or 0) or 0
+    local life0 = oldtarget:GetLife0() or 0
+    local damage = (life0 > 0) and (1 - life/life0)*100 or 100
     self:T("Laser State: "..tostring(laser:IsLasing()))
-    if (not oldtarget) or targetset:IsNotInSet(oldtarget) or target:IsDead() or target:IsDestroyed() then
+    if (not isalive) or targetset:IsNotInSet(oldtarget) or life <= 1 then
       -- lost LOS or dead
       laser:LaseOff()
-      self:T(self.lid.."Target Life Points: "..target:GetLife() or "none")
-      if target:IsDead() or target:IsDestroyed() or target:GetDamage() > 79 or target:GetLife() <= 1 then
+      self:T(self.lid.."Target Life Points: "..tostring(life))
+      if (not isalive) or damage > 79 or life <= 1 then
         self:__Shack(-1,client,oldtarget)
-        --self.LaserTarget[playername] = nil
       else
         self:__TargetLOSLost(-1,client,oldtarget)
-        --self.LaserTarget[playername] = nil
       end
       self.LaserTarget[playername] = nil
       oldtarget = nil
@@ -253417,9 +254655,8 @@ function PLAYERRECCE:_LaseTarget(client,targetset)
     local lasercode = self.UnitLaserCodes[playername] or laser.LaserCode or 1688
     local lasingtime = self.lasingtime or 60
     --local targettype = target:GetTypeName()
-    laser:LaseOn(target,lasercode,lasingtime) 
-    self.LaserTarget[playername] = TARGET:New(target)
-    --self.LaserTarget[playername].TStatus = 9
+    laser:LaseOn(target,lasercode,lasingtime)
+    self.LaserTarget[playername] = target
     self:__TargetLasing(-1,client,target,lasercode,lasingtime)
   end
   return self
@@ -253472,7 +254709,7 @@ end
 -- @param #string playername
 -- @return #PLAYERRECCE self
 function PLAYERRECCE:_SwitchSmoke(client,group,playername)
-  self:T(self.lid.."_SwitchLasing")
+  self:T(self.lid.."_SwitchSmoke")
   if not self.SmokeOwn[playername] then
     self.SmokeOwn[playername] = true
     MESSAGE:New("Smoke self is now ON",10,self.Name or "FACA"):ToClient(client)
@@ -253539,7 +254776,7 @@ function PLAYERRECCE:_SwitchLasingDist(client,group,playername,mindist,maxdist)
     self.LaserFOV[playername].min=mind
     self.LaserFOV[playername].max=maxd
   end
-  MESSAGE:New(string.format("Laser distance set to %d-%dm!",mindist,maxdist),10,"FACA"):ToClient(client)
+  MESSAGE:New(string.format("Laser distance set to %d-%dm!",mind,maxd),10,self.Name or "FACA"):ToClient(client)
   if self.ClientMenus[playername] then
     self.ClientMenus[playername]:Remove()
     self.ClientMenus[playername]=nil
@@ -253569,9 +254806,14 @@ function PLAYERRECCE:_SmokeTargets(client,group,playername)
   self:T(self.lid.."_SmokeTargets")
   local cameraset = self:_GetTargetSet(client,true) -- Core.Set#SET_UNIT
   local visualset = self:_GetTargetSet(client,false) -- Core.Set#SET_UNIT
-  
-  if cameraset:CountAlive() > 0 or visualset:CountAlive() > 0 then
-    self:__TargetsSmoked(-1,client,playername,cameraset)
+  -- smoke the visual targets; if there are none, smoke what we see on camera
+  -- (camera and visual targets can be kilometers apart, so they are not mixed for the average position)
+  if visualset:CountAlive() == 0 then
+    visualset = cameraset
+  end
+
+  if visualset:CountAlive() > 0 then
+    self:__TargetsSmoked(-1,client,playername,visualset)
   else
     return self
   end
@@ -253715,9 +254957,13 @@ end
 function PLAYERRECCE:_ReportLaserTargets(client,group,playername)
 self:T(self.lid.."_ReportLaserTargets")
   local targetset, number = self:_GetTargetSet(client,true,true)
-  if number > 0 and self.AutoLase[playername] then
+  -- the one we're lasing, else the one we would lase next - can be nil if all targets are below the minimum threat level
+  local target = self.LaserTarget[playername] -- Wrapper.Unit#UNIT
+  if not (target and target:IsAlive()) then
+    target = (number > 0) and self:_GetHVTTarget(targetset) or nil
+  end
+  if target and self.AutoLase[playername] then
     local Settings = ( client and _DATABASE:GetPlayerSettings( playername  ) ) or _SETTINGS
-    local target = self:_GetHVTTarget(targetset) -- the one we're lasing
     local ThreatLevel = target:GetThreatLevel() or 1
     local ThreatLevelText = "high"
     if ThreatLevel > 3 and ThreatLevel < 8 then
@@ -253728,7 +254974,7 @@ self:T(self.lid.."_ReportLaserTargets")
     local ThreatGraph = "[" .. string.rep(  "■", ThreatLevel ) .. string.rep(  "□", 10 - ThreatLevel ) .. "]: "..ThreatLevel
     local report = REPORT:New("Lasing Report")
     report:Add(string.rep("-",15))
-    report:Add("Target type: "..target:GetTypeName() or "unknown")
+    report:Add("Target type: "..(target:GetTypeName() or "unknown"))
     report:Add("Threat Level: "..ThreatGraph.." ("..ThreatLevelText..")")
     if not self.ReferencePoint then
       report:Add("Location: "..client:GetCoordinate():ToStringBULLS(self.Coalition,Settings))
@@ -253738,7 +254984,7 @@ self:T(self.lid.."_ReportLaserTargets")
     else
       report:Add("Location: "..client:GetCoordinate():ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings))
     end
-    report:Add("Laser Code: "..self.UnitLaserCodes[playername] or 1688)
+    report:Add("Laser Code: "..tostring(self.UnitLaserCodes[playername] or 1688))
     report:Add(string.rep("-",15))
     local text = report:Text()
     self:__TargetReport(1,client,targetset,target,text)
@@ -253812,11 +255058,12 @@ function PLAYERRECCE:_BuildMenus(Client)
   if Client then clientset = {Client} end
   for _,_client in pairs(clientset) do
     local client = _client -- Wrapper.Client#CLIENT
-    if client and client:IsAlive() then
-      local playername = client:GetPlayerName()
+    local playername = client and client:IsAlive() and client:GetPlayerName() or nil
+    if playername then
       self:T("Menu for "..playername)
       if not self.UnitLaserCodes[playername] then
-        self:_SetClientLaserCode(nil,nil,playername,1688)
+        -- set directly - _SetClientLaserCode() would rebuild all menus from within this loop
+        self.UnitLaserCodes[playername] = 1688
       end
       if self.SmokeOwn[playername] == nil then
         self.SmokeOwn[playername] = self.smokeownposition
@@ -253872,12 +255119,13 @@ function PLAYERRECCE:_BuildMenus(Client)
             local lasecodemenu = MENU_GROUP:New(group,"Set Laser Code",self.ClientMenus[playername])
             local codemenu = {}
             for _,_code in pairs(self.LaserCodes) do
-              --self._SetClientLaserCode,self,client,group,playername)
+              -- keep the code a number - only the menu text gets the (*) marker
+              local codetext = tostring(_code)
               if _code == self.UnitLaserCodes[playername] then
-                _code = tostring(_code).."(*)"
+                codetext = codetext.."(*)"
               end
-              codemenu[playername.._code] = MENU_GROUP_COMMAND:New(group,tostring(_code),lasecodemenu,self._SetClientLaserCode,self,client,group,playername,_code)
-            end 
+              codemenu[playername..tostring(_code)] = MENU_GROUP_COMMAND:New(group,codetext,lasecodemenu,self._SetClientLaserCode,self,client,group,playername,_code)
+            end
           end   
         end
       end
@@ -254028,7 +255276,7 @@ end
 -- @param #string Name The name to use as the top menu designation.
 -- @return #PLAYERRECCE self
 function PLAYERRECCE:SetMenuName(Name)
- self:T(self.lid.."SetMenuName: "..Name)
+ self:T(self.lid.."SetMenuName: "..tostring(Name))
  self.MenuName = Name
  return self
 end
@@ -254070,16 +255318,16 @@ function PLAYERRECCE:DisableSmokeOwnPosition()
   return self
 end
 
---- [User] Enable smoking of average target positions, instead of all targets visible. Loses smoke per threatlevel -- each is med threat. Default is - smoke all positions.
+--- [User] Enable smoking of average target positions, instead of all targets visible. Loses smoke per threatlevel -- each is med threat. This is the default.
 -- @param #PLAYERRECCE self
 -- @return #PLAYERRECCE self
 function PLAYERRECCE:EnableSmokeAverageTargetPosition()
-  self:T(self.lid.."ENableSmokeOwnPosition")
+  self:T(self.lid.."EnableSmokeAverageTargetPosition")
   self.smokeaveragetargetpos = true
   return self
 end
 
---- [User] Disable smoking of average target positions, instead of all targets visible. Default is - smoke all positions.
+--- [User] Disable smoking of average target positions, i.e. smoke all visible targets with a color per threat level. Default is - smoke the average position.
 -- @param #PLAYERRECCE self
 -- @return #PLAYERRECCE 
 function PLAYERRECCE:DisableSmokeAverageTargetPosition()
@@ -254119,7 +255367,10 @@ end
 -- @return #PLAYERRECCE self
 function PLAYERRECCE:onafterStatus(From, Event, To)
   self:T({From, Event, To})
-  
+
+  -- "Status" is allowed from any state - end the loop once stopped
+  if self:Is("Stopped") then return self end
+
   if not self.timestamp then
     self.timestamp = timer.getTime()
   else
@@ -254168,7 +255419,7 @@ function PLAYERRECCE:onafterStatus(From, Event, To)
               if self.ViewZoneLaser[playername] then
                 self.ViewZoneLaser[playername]:UndrawZone()
               end
-              if self.debug and tzone then
+              if self.debug then
                 self.ViewZoneLaser[playername]=lzone:DrawZone(self.Coalition,{0,1,0},nil,nil,nil,1)
               end
             end
@@ -254299,22 +255550,23 @@ end
 function PLAYERRECCE:onafterTargetDetected(From, Event, To, Targetsbyclock, Client, Playername)
   self:T({From, Event, To})
 
-  local dunits = "meters"
   local Settings = Client and _DATABASE:GetPlayerSettings(Playername) or _SETTINGS -- Core.Settings#SETTINGS
   local clientcoord = Client:GetCoordinate()
- 
+
   for i=1,12 do
     local targets = Targetsbyclock[i] --#table
     local targetno = #targets
+    -- reset per clock position, else a "kilometer" from an earlier entry sticks to a short distance
+    local dunits = "meters"
     if targetno == 1 then
       -- only one
       local targetdistance = clientcoord:Get2DDistance(targets[1]:GetCoordinate()) or 100
       local Threatlvl = targets[1]:GetThreatLevel()
       local ThreatTxt = "Low"
       if Threatlvl >=7  then
-        ThreatTxt = "Medium"
-      elseif Threatlvl >=3  then
         ThreatTxt = "High"
+      elseif Threatlvl >=3  then
+        ThreatTxt = "Medium"
       end
       if Settings:IsMetric() then
        targetdistance = UTILS.Round(targetdistance,-2)
@@ -254492,10 +255744,10 @@ function PLAYERRECCE:onafterTargetsFlared(From, Event, To, Client, Playername, T
       local client = _client --Wrapper.Client#CLIENT
       if client and client:IsAlive() then
         local Settings = client and _DATABASE:GetPlayerSettings(client:GetPlayerName())  or _SETTINGS
+        local coordtext = coord:ToStringA2G(client,Settings)
         if self.ReferencePoint then
           coordtext = coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
         end
-        local coordtext = coord:ToStringA2G(client,Settings)
         local text = string.format("All stations, %s flared targets\nat %s!",callsign, coordtext)
         MESSAGE:New(text,15,self.Name or "FACA"):ToClient(client)
       end
@@ -254541,10 +255793,10 @@ function PLAYERRECCE:onafterTargetLasing(From, Event, To, Client, Target, Laserc
       local client = _client --Wrapper.Client#CLIENT
       if client and client:IsAlive() then
         local Settings = client and _DATABASE:GetPlayerSettings(client:GetPlayerName())  or _SETTINGS
+        local coordtext = coord:ToStringA2G(client,Settings)
         if self.ReferencePoint then
           coordtext = coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
         end
-        local coordtext = coord:ToStringA2G(client,Settings)
         local text = string.format("All stations, %s lasing %s\nat %s!\nCode %d, Duration %d plus seconds!",callsign, targettype, coordtext, Lasercode, Lasingtime)
         MESSAGE:New(text,15,self.Name or "FACA"):ToClient(client)
       end
@@ -254588,10 +255840,10 @@ function PLAYERRECCE:onafterShack(From, Event, To, Client, Target)
       local client = _client --Wrapper.Client#CLIENT
       if client and client:IsAlive() then
         local Settings = client and _DATABASE:GetPlayerSettings(client:GetPlayerName())  or _SETTINGS
+        local coordtext = coord:ToStringA2G(client,Settings)
         if self.ReferencePoint then
           coordtext = coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
         end
-        local coordtext = coord:ToStringA2G(client,Settings)
         local text = string.format("All stations, %s good hit on %s\nat %s!",callsign, targettype, coordtext)
         MESSAGE:New(text,15,self.Name or "FACA"):ToClient(client)
       end
@@ -254635,10 +255887,10 @@ function PLAYERRECCE:onafterTargetLOSLost(From, Event, To, Client, Target)
       local client = _client --Wrapper.Client#CLIENT
       if client and client:IsAlive() then
         local Settings = client and _DATABASE:GetPlayerSettings(client:GetPlayerName())  or _SETTINGS
+        local coordtext = coord:ToStringA2G(client,Settings)
         if self.ReferencePoint then
           coordtext = coord:ToStringFromRPShort(self.ReferencePoint,self.RPName,client,Settings)
         end
-        local coordtext = coord:ToStringA2G(client,Settings)
         local text = string.format("All stations, %s lost sight of %s\nat %s!",callsign, targettype, coordtext)
         MESSAGE:New(text,15,self.Name or "FACA"):ToClient(client)
       end
@@ -254723,6 +255975,17 @@ function PLAYERRECCE:onafterStop(From, Event, To)
   self:UnHandleEvent(EVENTS.Crash)
   self:UnHandleEvent(EVENTS.PilotDead)
   self:UnHandleEvent(EVENTS.PlayerEnterAircraft)
+  -- Switch off lasers and remove the menus
+  for _playername,_laser in pairs(self.LaserSpots) do
+    local laser = _laser -- Core.Spot#SPOT
+    if laser and laser:IsLasing() then laser:LaseOff() end
+  end
+  self.LaserSpots = {}
+  self.LaserTarget = {}
+  for _playername,_menu in pairs(self.ClientMenus) do
+    if _menu then _menu:Remove() end
+  end
+  self.ClientMenus = {}
   return self
 end
 
@@ -255208,7 +256471,7 @@ _TARGETID=0
 
 --- TARGET class version.
 -- @field #string version
-TARGET.version="0.7.1"
+TARGET.version="0.7.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -255686,6 +256949,19 @@ function TARGET:onafterStart(From, Event, To)
   return self
 end
 
+--- On after "Stop" event. Removes the event handlers and ends the status loop (on its next run).
+-- @param #TARGET self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+function TARGET:onafterStop(From, Event, To)
+  self:T({From, Event, To})
+  self:UnHandleEvent(EVENTS.Dead)
+  self:UnHandleEvent(EVENTS.UnitLost)
+  self:UnHandleEvent(EVENTS.RemoveUnit)
+  return self
+end
+
 --- On after "Status" event.
 -- @param #TARGET self
 -- @param Wrapper.Group#GROUP Group Flight group.
@@ -255694,7 +256970,10 @@ end
 -- @param #string To To state.
 function TARGET:onafterStatus(From, Event, To)
   --self:T({From, Event, To})
-  
+
+  -- No more status updates after Stop().
+  if self:Is("Stopped") then return self end
+
   -- FSM state.
   local fsmstate=self:GetState()
     
@@ -257234,7 +258513,7 @@ end
 -- 
 -------------------------------------------------------------------------
 -- Date: September 2023
--- Last Update: June 2026
+-- Last Update: December 2026
 -------------------------------------------------------------------------
 --
 --- **Ops** - Easy GCI & CAP Manager
@@ -257501,7 +258780,7 @@ EASYGCICAP = {
 
 --- EASYGCICAP class version.
 -- @field #string version
-EASYGCICAP.version="0.1.39"
+EASYGCICAP.version="0.1.40"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 
@@ -257518,20 +258797,25 @@ EASYGCICAP.version="0.1.39"
 -- @param #EASYGCICAP self
 -- @param #string Alias A Name for this GCICAP
 -- @param #string AirbaseName Name of the Home Airbase
--- @param #string Coalition Coalition, e.g. "blue" or "red"
+-- @param #string Coalition Coalition, e.g. "blue" or "red". Can also be handed as number, e.g. coalition.side.RED. Defaults to "blue".
 -- @param #string EWRName (Partial) group name of the EWR system of the coalition, e.g. "Red EWR", can be handed in as table of names, e.g.{"EWR","Radar","SAM"}
+-- @param #boolean NoStart (Internal) Used by derived classes like EASYA2G: do not schedule the start of this (parent) instance.
+-- The parent stays a separate object after BASE:Inherit(), its scheduled Start would run a second, hidden EASYGCICAP.
 -- @return #EASYGCICAP self
-function EASYGCICAP:New(Alias, AirbaseName, Coalition, EWRName)
+function EASYGCICAP:New(Alias, AirbaseName, Coalition, EWRName, NoStart)
   -- Inherit everything from FSM class.
   local self=BASE:Inherit(self, FSM:New()) -- #EASYGCICAP
-  
+
   -- defaults
-  self.alias = Alias or AirbaseName.." CAP Wing"
-      
+  self.alias = Alias or tostring(AirbaseName).." CAP Wing"
+
   -- Set some string id for output to DCS.log file.
   self.lid=string.format("EASYGCICAP %s | ", self.alias)
-  
-  self.coalitionname = string.lower(Coalition) or "blue"
+
+  if type(Coalition) == "number" then
+    Coalition = Coalition == coalition.side.RED and "red" or "blue"
+  end
+  self.coalitionname = string.lower(Coalition or "blue")
   self.coalition = self.coalitionname == "blue" and coalition.side.BLUE or coalition.side.RED
   self.wings = {}
   if type(EWRName) == "string" then EWRName = {EWRName} end
@@ -257574,10 +258858,15 @@ function EASYGCICAP:New(Alias, AirbaseName, Coalition, EWRName)
   self:AddTransition("Running", "Stop",   "Stopped")
   self:AddTransition("*",       "Status", "*")  
   
+  if NoStart == true then
+    -- derived class sets up and starts itself
+    return self
+  end
+
   self:AddAirwing(self.airbasename,self.alias,self.CapZoneName)
-  
+
   self:I(self.lid.."Created new instance (v"..self.version..")")
-  
+
   self:__Start(math.random(6,12))
   
   --- On Before "Start" event.
@@ -257871,7 +259160,7 @@ end
 -- @return #EASYGCICAP self
 function EASYGCICAP:SetDefaultNumberAlert5Standby(Airframes)
   self:T(self.lid.."SetDefaultNumberAlert5Standby")
-  self.noalert5 = math.abs(Airframes) or 2
+  self.noalert5 = math.abs(Airframes or 2)
   return self
 end
 
@@ -257911,7 +259200,7 @@ end
 -- @param #EASYGCICAP self
 -- @return #EASYGCICAP self
 function EASYGCICAP:SetDefaultDespawnAfterHolding()
-  self:T(self.lid.."SetDefaultDespawnAfterLanding")
+  self:T(self.lid.."SetDefaultDespawnAfterHolding")
   self.DespawnAfterLanding = false
   self.DespawnAfterHolding = true
   return self
@@ -257980,15 +259269,12 @@ end
 function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   self:T(self.lid.."_AddAirwing "..Airbasename)
   
-    -- Gather Some Stats
-  local function counttable(tbl)
-    local count = 0
-    for _,_data in pairs(tbl) do
-      count = count + 1
-    end
-    return count
+  -- Count the patrol points that belong to THIS wing. If an AIRWING is told to fly CAP/Tanker/AWACS/Recon but has no patrol points,
+  -- it creates random ones around its airbase - so a wing must only get the numbers for its own points.
+  local function countpoints(tbl)
+    return self:_CountPoints(tbl,Airbasename)
   end
-  
+
   local CapFormation = self.CapFormation
   local DespawnAfterLanding = self.DespawnAfterLanding
   local DespawnAfterHolding = self.DespawnAfterHolding
@@ -258009,8 +259295,9 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   CAP_Wing:SetRespawnAfterDestroyed()
   
   --- #DONE avoid wings with no CAP points starting CAP anyhow; AirWing uses this to start CAP and creates points when there are none.
-  local nCapPoints = counttable(self.ManagedCP)
-  if nCapPoints >0 then
+  -- Note: EASYA2G uses ManagedCP for its A2G holding points - these are no CAP points.
+  local nCapPoints = countpoints(self.ManagedCP)
+  if nCapPoints >0 and self.ClassName == "EASYGCICAP" then
     CAP_Wing:SetNumberCAP(nCapPoints,self.capgrouping)
   end
   CAP_Wing:SetCapCloseRaceTrack(true)
@@ -258026,14 +259313,11 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   if CapFormation then
     CAP_Wing:SetCAPFormation(CapFormation)
   end
-  if #self.ManagedTK > 0 then
-    CAP_Wing:SetNumberTankerBoom(1)
-    CAP_Wing:SetNumberTankerProbe(1)
-  end
-  if #self.ManagedEWR > 0 then
+  -- Tanker numbers (boom/probe) are set per tanker squadron in _AddTankerSquadron(), depending on its refueling system.
+  if countpoints(self.ManagedEWR) > 0 then
     CAP_Wing:SetNumberAWACS(1)
   end
-  if #self.ManagedREC > 0 then
+  if countpoints(self.ManagedREC) > 0 then
     CAP_Wing:SetNumberRecon(1)
   end
 
@@ -258154,7 +259438,7 @@ end
 -- @param #number LegLength (Optional) Defaults to 15 NM.
 -- @return #EASYGCICAP self
 function EASYGCICAP:AddPatrolPointRecon(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
-  self:T(self.lid.."AddPatrolPointRecon "..Coordinate:ToStringLLDDM())
+  self:T(self.lid.."AddPatrolPointRecon")
   local EntryCAP = {} -- #EASYGCICAP.CapPoint
   EntryCAP.AirbaseName = AirbaseName
   EntryCAP.Coordinate = Coordinate
@@ -258164,7 +259448,7 @@ function EASYGCICAP:AddPatrolPointRecon(AirbaseName,Coordinate,Altitude,Speed,He
   EntryCAP.LegLength = LegLength or 15
   self.ManagedREC[#self.ManagedREC+1] = EntryCAP
   if self.debug then
-    local mark = MARKER:New(Coordinate,self.lid.."Patrol Point Recon"):ToAll()
+    local mark = MARKER:New(self:_GetPointCoordinate(Coordinate),self.lid.."Patrol Point Recon"):ToAll()
   end
   return self
 end
@@ -258179,7 +259463,7 @@ end
 -- @param #number LegLength (Optional) Defaults to 15 NM.
 -- @return #EASYGCICAP self
 function EASYGCICAP:AddPatrolPointTanker(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
-  self:T(self.lid.."AddPatrolPointTanker "..Coordinate:ToStringLLDDM())
+  self:T(self.lid.."AddPatrolPointTanker")
   local EntryCAP = {} -- #EASYGCICAP.CapPoint
   EntryCAP.AirbaseName = AirbaseName
   EntryCAP.Coordinate = Coordinate
@@ -258189,7 +259473,7 @@ function EASYGCICAP:AddPatrolPointTanker(AirbaseName,Coordinate,Altitude,Speed,H
   EntryCAP.LegLength = LegLength or 15
   self.ManagedTK[#self.ManagedTK+1] = EntryCAP
   if self.debug then
-    local mark = MARKER:New(Coordinate,self.lid.."Patrol Point Tanker"):ToAll()
+    local mark = MARKER:New(self:_GetPointCoordinate(Coordinate),self.lid.."Patrol Point Tanker"):ToAll()
   end
   return self
 end
@@ -258204,7 +259488,7 @@ end
 -- @param #number LegLength (Optional) Defaults to 15 NM.
 -- @return #EASYGCICAP self
 function EASYGCICAP:AddPatrolPointAwacs(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
-  self:T(self.lid.."AddPatrolPointAwacs "..Coordinate:ToStringLLDDM())
+  self:T(self.lid.."AddPatrolPointAwacs")
   local EntryCAP = {} -- #EASYGCICAP.CapPoint
   EntryCAP.AirbaseName = AirbaseName
   EntryCAP.Coordinate = Coordinate
@@ -258214,9 +259498,20 @@ function EASYGCICAP:AddPatrolPointAwacs(AirbaseName,Coordinate,Altitude,Speed,He
   EntryCAP.LegLength = LegLength or 15
   self.ManagedEWR[#self.ManagedEWR+1] = EntryCAP
   if self.debug then
-    local mark = MARKER:New(Coordinate,self.lid.."Patrol Point AWACS"):ToAll()
+    local mark = MARKER:New(self:_GetPointCoordinate(Coordinate),self.lid.."Patrol Point AWACS"):ToAll()
   end
   return self
+end
+
+--- (Internal) Get the coordinate of a patrol point that can be handed as COORDINATE or ZONE.
+-- @param #EASYGCICAP self
+-- @param Core.Point#COORDINATE Coordinate Coordinate or Core.Zone#ZONE_BASE object.
+-- @return Core.Point#COORDINATE Coordinate
+function EASYGCICAP:_GetPointCoordinate(Coordinate)
+  if Coordinate and Coordinate.IsInstanceOf and Coordinate:IsInstanceOf("ZONE_BASE") then
+    return Coordinate:GetCoordinate()
+  end
+  return Coordinate
 end
 
 --- (Internal) Set actual Tanker Points from the list
@@ -258226,18 +259521,10 @@ function EASYGCICAP:_SetTankerPatrolPoints()
   self:T(self.lid.."_SetTankerPatrolPoints")
   for _,_data in pairs(self.ManagedTK) do
     local data = _data --#EASYGCICAP.CapPoint
-    self:T("Airbasename = "..data.AirbaseName)
-    if not self.wings[data.AirbaseName] then
-      MESSAGE:New(self.lid.."You are trying to create a TANKER point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-      return
+    local Wing = self:_GetWingForPoint(data,"TANKER point") -- Ops.Airwing#AIRWING
+    if Wing then
+      Wing:AddPatrolPointTANKER(data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
     end
-    local Wing = self.wings[data.AirbaseName][1] -- Ops.Airwing#AIRWING
-    local Coordinate = data.Coordinate
-    local Altitude = data.Altitude
-    local Speed = data.Speed 
-    local Heading = data.Heading
-    local LegLength = data.LegLength
-    Wing:AddPatrolPointTANKER(Coordinate,Altitude,Speed,Heading,LegLength)
   end
   
   return self
@@ -258250,18 +259537,10 @@ function EASYGCICAP:_SetAwacsPatrolPoints()
   self:T(self.lid.."_SetAwacsPatrolPoints")
   for _,_data in pairs(self.ManagedEWR) do
     local data = _data --#EASYGCICAP.CapPoint
-    self:T("Airbasename = "..data.AirbaseName)
-    if not self.wings[data.AirbaseName] then
-      MESSAGE:New(self.lid.."You are trying to create an AWACS point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-      return
+    local Wing = self:_GetWingForPoint(data,"AWACS point") -- Ops.Airwing#AIRWING
+    if Wing then
+      Wing:AddPatrolPointAWACS(data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
     end
-    local Wing = self.wings[data.AirbaseName][1] -- Ops.Airwing#AIRWING
-    local Coordinate = data.Coordinate
-    local Altitude = data.Altitude
-    local Speed = data.Speed 
-    local Heading = data.Heading
-    local LegLength = data.LegLength
-    Wing:AddPatrolPointAWACS(Coordinate,Altitude,Speed,Heading,LegLength)
   end
   
   return self
@@ -258274,22 +259553,10 @@ function EASYGCICAP:_SetCAPPatrolPoints()
   self:T(self.lid.."_SetCAPPatrolPoints")
   for _,_data in pairs(self.ManagedCP) do
     local data = _data --#EASYGCICAP.CapPoint
-    self:T("Airbasename = "..data.AirbaseName)
-    if not self.wings[data.AirbaseName] then
-      MESSAGE:New(self.lid.."You are trying to create a CAP point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-      return
-    end
-    local Wing = self.wings[data.AirbaseName][1] -- Ops.AirWing#AIRWING
-    local Coordinate = data.Coordinate
-    local Altitude = data.Altitude
-    local Speed = data.Speed 
-    local Heading = data.Heading
-    local LegLength = data.LegLength
-    local Zone = _data.Zone
-    if Zone then
-        Wing:AddPatrolPointCAP(Zone,Altitude,Speed,Heading,LegLength)
-    else
-        Wing:AddPatrolPointCAP(Coordinate,Altitude,Speed,Heading,LegLength)
+    local Wing = self:_GetWingForPoint(data,"CAP point") -- Ops.AirWing#AIRWING
+    if Wing then
+      -- hand over the zone if we have one, so the point can move with it
+      Wing:AddPatrolPointCAP(data.Zone or data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
     end
   end
   
@@ -258303,21 +259570,44 @@ function EASYGCICAP:_SetReconPatrolPoints()
   self:T(self.lid.."_SetReconPatrolPoints")
   for _,_data in pairs(self.ManagedREC) do
     local data = _data --#EASYGCICAP.CapPoint
-    self:T("Airbasename = "..data.AirbaseName)
-    if not self.wings[data.AirbaseName] then
-      MESSAGE:New(self.lid.."You are trying to create a RECON point for which there is no wing! "..tostring(data.AirbaseName),30,"CHECK"):ToAllIf(self.debug):ToLog()
-      return
+    local Wing = self:_GetWingForPoint(data,"RECON point") -- Ops.Airwing#AIRWING
+    if Wing then
+      Wing:AddPatrolPointRecon(data.Coordinate,data.Altitude,data.Speed,data.Heading,data.LegLength)
     end
-    local Wing = self.wings[data.AirbaseName][1] -- Ops.Airwing#AIRWING
-    local Coordinate = data.Coordinate
-    local Altitude = data.Altitude
-    local Speed = data.Speed 
-    local Heading = data.Heading
-    local LegLength = data.LegLength
-    Wing:AddPatrolPointRecon(Coordinate,Altitude,Speed,Heading,LegLength)
   end
-  
+
   return self
+end
+
+--- (Internal) Count the patrol points of a list that belong to the wing on a given airbase.
+-- @param #EASYGCICAP self
+-- @param #table List List of #EASYGCICAP.CapPoint entries, e.g. self.ManagedTK.
+-- @param #string Airbasename Name of the wing's airbase.
+-- @return #number Count
+function EASYGCICAP:_CountPoints(List,Airbasename)
+  local count = 0
+  for _,_data in pairs(List or {}) do
+    if _data.AirbaseName == Airbasename then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+--- (Internal) Get the AIRWING a patrol point or squadron belongs to. Logs an error if there is no wing for its airbase.
+-- Points/squadrons without a wing are skipped, the others are still processed.
+-- @param #EASYGCICAP self
+-- @param #table data Patrol point or squadron data with field AirbaseName.
+-- @param #string Type Type for the error message, e.g. "CAP".
+-- @return Ops.AirWing#AIRWING Wing or nil.
+function EASYGCICAP:_GetWingForPoint(data,Type)
+  local name = data and data.AirbaseName
+  self:T("Airbasename = "..tostring(name))
+  if name and self.wings[name] then
+    return self.wings[name][1]
+  end
+  MESSAGE:New(self.lid..string.format("You are trying to create a %s for which there is no wing! Airbase: %s",tostring(Type),tostring(name)),30,"CHECK"):ToAllIf(self.debug):ToLog()
+  return nil
 end
 
 --- (Internal) Create actual Squadrons from the list
@@ -258337,7 +259627,9 @@ function EASYGCICAP:_CreateSquads()
     local Frequeny = squad.Frequency
     local Modulation = squad.Modulation
     local TACAN = squad.TACAN
-    if squad.Tanker then
+    if not self:_GetWingForPoint(squad,"squadron "..tostring(SquadName)) then
+      -- no wing for this airbase, skip the squadron (error logged)
+    elseif squad.Tanker then
       self:_AddTankerSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Skill,Modex,Livery,Frequeny,Modulation,TACAN)
     elseif squad.AWACS then
       self:_AddAWACSSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Skill,Modex,Livery,Frequeny,Modulation)
@@ -258430,7 +259722,7 @@ function EASYGCICAP:AddTankerSquadron(TemplateName, SquadName, AirbaseName, AirF
   EntrySQ.Modex = Modex or 602
   EntrySQ.Livery = Livery
   EntrySQ.Frequency = Frequency
-  EntrySQ.Modulation = Livery
+  EntrySQ.Modulation = Modulation
   EntrySQ.TACAN = TACAN
   EntrySQ.Tanker = true
   
@@ -258463,7 +259755,7 @@ function EASYGCICAP:AddAWACSSquadron(TemplateName, SquadName, AirbaseName, AirFr
   EntrySQ.Modex = Modex or 702
   EntrySQ.Livery = Livery
   EntrySQ.Frequency = Frequency
-  EntrySQ.Modulation = Livery
+  EntrySQ.Modulation = Modulation
   EntrySQ.AWACS = true
   
   self.ManagedSQ[SquadName] = EntrySQ
@@ -258567,10 +259859,25 @@ function EASYGCICAP:_AddTankerSquadron(TemplateName, SquadName, AirbaseName, Air
   end
   
   local wing = self.wings[AirbaseName][1] -- Ops.Airwing#AIRWING
-  
+
   wing:AddSquadron(Squadron_One)
   wing:NewPayload(TemplateName,-1,{AUFTRAG.Type.TANKER},75)
-  
+
+  -- Only ask the wing for the tanker type this squadron can fly. Asking for both boom AND probe left the mission
+  -- for the other type waiting forever if the wing has only one type.
+  if self:_CountPoints(self.ManagedTK,AirbaseName) > 0 then
+    local system = Squadron_One.tankerSystem
+    if system == Unit.RefuelingSystem.BOOM_AND_RECEPTACLE then
+      wing:SetNumberTankerBoom(1)
+    elseif system == Unit.RefuelingSystem.PROBE_AND_DROGUE then
+      wing:SetNumberTankerProbe(1)
+    else
+      self:E(self.lid..string.format("Could not determine the refueling system of tanker template %s - requesting boom and probe tanker!",tostring(TemplateName)))
+      wing:SetNumberTankerBoom(1)
+      wing:SetNumberTankerProbe(1)
+    end
+  end
+
   return self
 end
 
@@ -258696,10 +260003,9 @@ end
 -- @return #boolean assigned
 -- @return #number leftover
 function EASYGCICAP:_TryAssignIntercept(ReadyFlightGroups,InterceptAuftrag,Group,WingSize)
-  self:T("_TryAssignIntercept for size "..WingSize or 1)
+  self:T("_TryAssignIntercept for size "..tostring(WingSize or 1))
   local assigned = false
   local wingsize = WingSize or 1
-  local mindist = 0
   local disttable = {}
   if Group and Group:IsAlive() then
     local gcoord = Group:GetCoordinate() or COORDINATE:New(0,0,0)
@@ -258707,10 +260013,11 @@ function EASYGCICAP:_TryAssignIntercept(ReadyFlightGroups,InterceptAuftrag,Group
     for _name,_FG in pairs(ReadyFlightGroups or {}) do
       local FG = _FG -- Ops.FlightGroup#FLIGHTGROUP
       local fcoord = FG:GetCoordinate()
-      local dist = math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
-      self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
-      disttable[#disttable+1] = { FG=FG, dist=dist}
-      if dist>mindist then mindist=dist end
+      if fcoord then
+        local dist = math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
+        self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
+        disttable[#disttable+1] = { FG=FG, dist=dist, name=_name}
+      end
     end
     
     local function sortDistance(a, b)
@@ -258720,16 +260027,22 @@ function EASYGCICAP:_TryAssignIntercept(ReadyFlightGroups,InterceptAuftrag,Group
     table.sort(disttable, sortDistance)
     
     for _,_entry in ipairs(disttable) do
+      if wingsize <= 0 then
+        assigned = true
+        break
+      end
       local FG = _entry.FG -- Ops.FlightGroup#FLIGHTGROUP
       FG:AddMission(InterceptAuftrag)
       local cm = FG:GetMissionCurrent()
       if cm then cm:Cancel() end
+      -- this group is busy now - do not hand it the next intercept before the ready list is rebuilt
+      if ReadyFlightGroups then ReadyFlightGroups[_entry.name] = nil end
       wingsize = wingsize - 1
       self:T(self.lid..string.format("Assigned to FG %s Distance %dkm",FG:GetName(),_entry.dist))
-      if wingsize == 0 then 
-        assigned = true
-        break 
-      end
+    end
+    if wingsize <= 0 then
+      assigned = true
+      wingsize = 0
     end
   end
   
@@ -258760,6 +260073,7 @@ function EASYGCICAP:_AssignIntercept(Cluster)
   if Cluster.ctype ~= INTEL.Ctype.AIRCRAFT then return end
   -- Threatlevel 0..10
   local contact = self.Intel:GetHighestThreatContact(Cluster)
+  if not (contact and contact.group) then return end
   local name = contact.groupname --#string
   local threat = contact.threatlevel --#number
   local position = self.Intel:CalcClusterFuturePosition(Cluster,300)
@@ -258768,15 +260082,15 @@ function EASYGCICAP:_AssignIntercept(Cluster)
   local targetairwing = nil -- Ops.Airwing#AIRWING
   local targetawname = "" -- #string
   local clustersize = self.Intel:ClusterCountUnits(Cluster) or 1
-  local wingsize = math.abs(overhead * (clustersize+1))
+  -- whole number of planes - a fraction (e.g. 0.75*2=1.5) never counted down to exactly 0 in _TryAssignIntercept,
+  -- so all ready flights got assigned to one intruder
+  local wingsize = math.ceil(math.abs(overhead * (clustersize+1)))
   if wingsize > maxsize then wingsize = maxsize end
   -- existing mission, and if so - done?
-  local retrymission = true
-  if Cluster.mission and (not Cluster.mission:IsOver()) then 
-    retrymission = false
-  end
+  local retrymission = self:_ClusterNeedsMission(Cluster,contact)
   if (retrymission) and (wingsize >= 1) then
-   MESSAGE:New(string.format("**** %s Interceptors need wingsize %d", UTILS.GetCoalitionName(self.coalition), wingsize),15,"CAPGCI"):ToAllIf(self.debug):ToLog()
+   -- this is called every status cycle for known clusters, so log only in debug mode
+   MESSAGE:New(string.format("**** %s Interceptors need wingsize %d", UTILS.GetCoalitionName(self.coalition), wingsize),15,"CAPGCI"):ToAllIf(self.debug):ToLogIf(self.debug)
     for _,_data in pairs (wings) do
       local airwing = _data[1] -- Ops.Airwing#AIRWING
       local zone = _data[2] -- Core.Zone#ZONE
@@ -258805,22 +260119,25 @@ function EASYGCICAP:_AssignIntercept(Cluster)
             -- refresh coordinate in case we have a (moving) zone
             zonecoord = data.Zone:GetCoordinate()
       end
-      local airwing = wings[name][1]
-      local coa = AIRBASE:FindByName(name):GetCoalition()
-      local samecoalitionab = coa == self.coalition and true or false
-      local distance = position:DistanceFromPointVec2(zonecoord)
-      local airframes = airwing:CountAssets(true)
-      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
-        bestdistance = distance
-        targetairwing = airwing -- Ops.Airwing#AIRWING
-        targetawname = name
+      -- skip points whose wing could not be created
+      if wings[name] then
+        local airwing = wings[name][1]
+        local coa = AIRBASE:FindByName(name):GetCoalition()
+        local samecoalitionab = coa == self.coalition and true or false
+        local distance = position:DistanceFromPointVec2(zonecoord)
+        local airframes = airwing:CountAssets(true)
+        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+          bestdistance = distance
+          targetairwing = airwing -- Ops.Airwing#AIRWING
+          targetawname = name
+        end
       end
     end
     local text = string.format("Closest Airwing is %s", targetawname)
-    local m = MESSAGE:New(text,10,"CAPGCI"):ToAllIf(self.debug):ToLog()
+    local m = MESSAGE:New(text,10,"CAPGCI"):ToAllIf(self.debug):ToLogIf(self.debug)
     -- Do we have a matching airwing?
     if targetairwing then
-      local AssetCount = targetairwing:CountAssetsOnMission(MissionTypes,Cohort)
+      local AssetCount = targetairwing:CountAssetsOnMission()
       local missioncount = self:_CountAliveAuftrags()
       -- Enough airframes on mission already?
       self:T(self.lid.." Assets on Mission "..AssetCount)
@@ -258873,11 +260190,54 @@ function EASYGCICAP:_AssignIntercept(Cluster)
           targetairwing:AddMission(InterceptAuftrag)
         end
         Cluster.mission = InterceptAuftrag
+        Cluster.missiongroupname = name
       end
     else
-      MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"CAPGCI"):ToAllIf(self.debug):ToLog()
+      MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"CAPGCI"):ToAllIf(self.debug):ToLogIf(self.debug)
     end
    end
+end
+
+--- (Internal) Check if an INTEL cluster needs a (new) mission. Clusters are checked when they appear and then every status cycle, so
+-- an intruder that could not be served (mission limit, no airframes) or whose mission failed gets another try.
+-- @param #EASYGCICAP self
+-- @param Ops.Intel#INTEL.Cluster Cluster The cluster.
+-- @param Ops.Intel#INTEL.Contact Contact The highest threat contact of the cluster, i.e. the target of a new mission.
+-- @return #boolean NeedsMission
+function EASYGCICAP:_ClusterNeedsMission(Cluster,Contact)
+  local mission = Cluster.mission -- Ops.Auftrag#AUFTRAG
+  -- never had one
+  if mission == nil then return true end
+  -- still running
+  if not mission:IsOver() then return false end
+  -- success against the same target - target dead or left for a no-go zone
+  if mission:IsSuccess() and Cluster.missiongroupname == Contact.groupname then return false end
+  -- failed/cancelled (or a new highest threat in the cluster): only retry while the target is alive and not in a no-go zone (unless that is a conflict zone)
+  local group = Contact.group -- Wrapper.Group#GROUP
+  if not (group and group:IsAlive()) then return false end
+  local coord = group:GetCoordinate()
+  if coord and self.NoGoZoneSet:Count() > 0 and self.NoGoZoneSet:IsCoordinateInZone(coord) then
+    if not (self.ConflictZoneSet:Count() > 0 and self.ConflictZoneSet:IsCoordinateInZone(coord)) then
+      return false
+    end
+  end
+  return true
+end
+
+--- (Internal) Re-check all known INTEL clusters for missing missions.
+-- @param #EASYGCICAP self
+-- @return #EASYGCICAP self
+function EASYGCICAP:_CheckClusters()
+  if self.Intel and self.Intel.Clusters then
+    for _,_cluster in pairs(self.Intel.Clusters) do
+      if self.ClassName == "EASYA2G" then
+        self:_AssignMission(_cluster)
+      else
+        self:_AssignIntercept(_cluster)
+      end
+    end
+  end
+  return self
 end
 
 --- (Internal) Start detection.
@@ -258999,9 +260359,11 @@ function EASYGCICAP:onafterStatus(From,Event,To)
   local reconmission = 0
   local awacsmission = 0
   local tankermission = 0
+  -- update ready groups - rebuilt for ALL wings, so reset once before the loop
+  self.ReadyFlightGroups = {}
   for _,_wing in pairs(self.wings) do
-    local count = _wing[1]:CountAssetsOnMission(MissionTypes,Cohort)
-    local count2 = _wing[1]:CountAssets(true,MissionTypes,Attributes)
+    local count = _wing[1]:CountAssetsOnMission()
+    local count2 = _wing[1]:CountAssets(true)
     capmission = capmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.GCICAP,AUFTRAG.Type.PATROLRACETRACK})
     interceptmission = interceptmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.INTERCEPT})
     reconmission = reconmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.RECON})
@@ -259010,16 +260372,14 @@ function EASYGCICAP:onafterStatus(From,Event,To)
     assets = assets + count
     instock = instock + count2
     local assetsonmission = _wing[1]:GetAssetsOnMission({AUFTRAG.Type.ALERT5, AUFTRAG.Type.GCICAP,AUFTRAG.Type.PATROLRACETRACK})
-    -- update ready groups
-    self.ReadyFlightGroups = nil
-    self.ReadyFlightGroups = {}
     for _,_asset in pairs(assetsonmission or {}) do
       local asset = _asset -- Functional.Warehouse#WAREHOUSE.Assetitem
       local FG = asset.flightgroup -- Ops.FlightGroup#FLIGHTGROUP
       if FG then
         local name = FG:GetName()
         local engage = FG:IsEngaging()
-        local hasmissiles = FG:IsOutOfMissiles() == nil and true or false
+        -- outofMissiles is nil until the first ammo check, then true/false - after a rearm it is false (= has missiles)
+        local hasmissiles = not FG:IsOutOfMissiles()
         local isalert5 = (FG:GetMissionCurrent() ~= nil and FG:GetMissionCurrent().type == AUFTRAG.Type.ALERT5) and true or false 
         local ready = hasmissiles and FG:IsFuelGood() and (FG:IsAirborne() or isalert5)
         --self:T(string.format("Flightgroup %s Engaging = %s Ready = %s",tostring(name),tostring(engage),tostring(ready)))
@@ -259029,6 +260389,8 @@ function EASYGCICAP:onafterStatus(From,Event,To)
       end
     end
   end
+  -- intruders without (successful) mission get another try
+  self:_CheckClusters()
   if self.Monitor then
     local threatcount = #self.Intel.Clusters or 0
     local text =  "GCICAP "..self.alias
@@ -259056,12 +260418,10 @@ end
 -- @return #EASYGCICAP self
 function EASYGCICAP:onafterStop(From,Event,To)
   self:T({From,Event,To})
-  self.Intel:Stop()
+  if self.Intel then self.Intel:Stop() end
   -- self.wings[Airbasename] = { CAP_Wing, AIRBASE:FindByName(Airbasename):GetZone(), Airbasename }
   for _,_wing in pairs(self.wings or {}) do
-    for _,_aw in pairs(_wing) do
-      _wing[1]:Stop()
-    end
+    _wing[1]:Stop()
   end
   return self
 end
@@ -259074,14 +260434,11 @@ end
 -- @return #EASYGCICAP self
 function EASYGCICAP:onafterRestart(From,Event,To)
   self:T({From,Event,To})
-  if self:Is("Stopped") then
-  self.Intel:Start()
+  -- Note: in onafter the state is already "Running" - the transition itself is only allowed from "Stopped"
+  if self.Intel then self.Intel:Start() end
   -- self.wings[Airbasename] = { CAP_Wing, AIRBASE:FindByName(Airbasename):GetZone(), Airbasename }
-    for _,_wing in pairs(self.wings or {}) do
-      for _,_aw in pairs(_wing) do
-        _wing[1]:Restart()
-      end
-    end
+  for _,_wing in pairs(self.wings or {}) do
+    _wing[1]:Restart()
   end
   self:__Status(5)
   return self
@@ -259109,7 +260466,7 @@ end
 -- 
 -------------------------------------------------------------------------
 -- Date: Dec 2025
--- Last Update: Jan 2026
+-- Last Update: Dec 2026
 -------------------------------------------------------------------------
 --
 -- ===
@@ -259381,7 +260738,7 @@ EASYA2G = {
 
 --- EASYA2G class version.
 -- @field #string version
-EASYA2G.version="0.1.4"
+EASYA2G.version="0.1.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -259403,15 +260760,19 @@ EASYA2G.version="0.1.4"
 function EASYA2G:New(Alias, AirbaseName, Coalition, ScoutName)
   -- Inherit everything from FSM class.
   
-  local self=BASE:Inherit(self, EASYGCICAP:New(Alias, AirbaseName, Coalition, ScoutName)) -- #EASYA2G
-  
+  -- NoStart=true: the parent EASYGCICAP must not start itself, else a second (hidden) EASYGCICAP with its own Intel and AIRWING runs alongside.
+  local self=BASE:Inherit(self, EASYGCICAP:New(Alias, AirbaseName, Coalition, ScoutName, true)) -- #EASYA2G
+
   -- defaults
-  self.alias = Alias or AirbaseName.." A2G Wing"
-  
+  self.alias = Alias or tostring(AirbaseName).." A2G Wing"
+
   -- Set some string id for output to DCS.log file.
   self.lid=string.format("EASYA2G %s | ", self.alias)
-  
-  self.coalitionname = string.lower(Coalition) or "blue"
+
+  if type(Coalition) == "number" then
+    Coalition = Coalition == coalition.side.RED and "red" or "blue"
+  end
+  self.coalitionname = string.lower(Coalition or "blue")
   self.coalition = self.coalitionname == "blue" and coalition.side.BLUE or coalition.side.RED
   self.wings = {}
   if type(ScoutName) == "string" then ScoutName = {ScoutName} end
@@ -259659,10 +261020,9 @@ end
 -- @return #boolean assigned
 -- @return #number leftover
 function EASYA2G:_TryAssignMission(ReadyFlightGroups,Auftrag,Group,WingSize)
-  self:T("_TryAssignMission for size "..WingSize or 1)
+  self:T("_TryAssignMission for size "..tostring(WingSize or 1))
   local assigned = false
   local wingsize = WingSize or 1
-  local mindist = 0
   local disttable = {}
   if Group and Group:IsAlive() then
     local gcoord = Group:GetCoordinate() or COORDINATE:New(0,0,0)
@@ -259670,29 +261030,36 @@ function EASYA2G:_TryAssignMission(ReadyFlightGroups,Auftrag,Group,WingSize)
     for _name,_FG in pairs(ReadyFlightGroups or {}) do
       local FG = _FG -- Ops.FlightGroup#FLIGHTGROUP
       local fcoord = FG:GetCoordinate()
-      local dist = math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
-      self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
-      disttable[#disttable+1] = { FG=FG, dist=dist}
-      if dist>mindist then mindist=dist end
+      if fcoord then
+        local dist = math.floor(UTILS.Round(fcoord:Get2DDistance(gcoord)/1000,1))
+        self:T(self.lid..string.format("FG %s Distance %dkm",_name,dist))
+        disttable[#disttable+1] = { FG=FG, dist=dist, name=_name}
+      end
     end
-    
+
     local function sortDistance(a, b)
       return a.dist < b.dist
     end
-    
+
     table.sort(disttable, sortDistance)
-    
+
     for _,_entry in ipairs(disttable) do
+      if wingsize <= 0 then
+        assigned = true
+        break
+      end
       local FG = _entry.FG -- Ops.FlightGroup#FLIGHTGROUP
       FG:AddMission(Auftrag)
       local cm = FG:GetMissionCurrent()
       if cm then cm:Cancel() end
+      -- this group is busy now - do not hand it the next mission before the ready list is rebuilt
+      if ReadyFlightGroups then ReadyFlightGroups[_entry.name] = nil end
       wingsize = wingsize - 1
       self:T(self.lid..string.format("Assigned to FG %s Distance %dkm",FG:GetName(),_entry.dist))
-      if wingsize == 0 then 
-        assigned = true
-        break 
-      end
+    end
+    if wingsize <= 0 then
+      assigned = true
+      wingsize = 0
     end
   end
   
@@ -259705,17 +261072,19 @@ end
 -- @return Core.Point#COORDINATE Point (can be nil!)
 function EASYA2G:_GetClosestHoldingPoint(Group)
   local point = nil
-  local mindist = 0
+  local mindist = math.huge
   if Group and Group:IsAlive() then
     local gcoord = Group:GetCoordinate() or COORDINATE:New(0,0,0)
     for _,_data in pairs(self.ManagedCP or {}) do
-      local data = _data -- #EASYGCICAP.CapPoint 
-      --data.Coordinate
-      local dist = math.floor(UTILS.Round(data.Coordinate:Get2DDistance(gcoord)/1000,1))
+      local data = _data -- #EASYGCICAP.CapPoint
+      -- refresh coordinate in case we have a (moving) zone
+      local coord = data.Zone and data.Zone:GetCoordinate() or data.Coordinate
+      local dist = math.floor(UTILS.Round(coord:Get2DDistance(gcoord)/1000,1))
       self:T(self.lid..string.format("Holding Point Distance %dkm",dist))
-      if dist>mindist then 
+      -- closest point wins (this returned the point FURTHEST away before)
+      if dist<mindist then
         mindist=dist
-        point=data.Coordinate
+        point=coord
       end
     end
   end
@@ -259746,6 +261115,7 @@ function EASYA2G:_AssignMission(Cluster)
   if Cluster.ctype == INTEL.Ctype.AIRCRAFT then return end
   -- Threatlevel 0..10
   local contact = self.Intel:GetHighestThreatContact(Cluster)
+  if not (contact and contact.group) then return end
   local name = contact.groupname --#string
   local threat = contact.threatlevel --#number
   local position = self.Intel:CalcClusterFuturePosition(Cluster,300)
@@ -259754,15 +261124,14 @@ function EASYA2G:_AssignMission(Cluster)
   local targetairwing = nil -- Ops.Airwing#AIRWING
   local targetawname = "" -- #string
   local clustersize = self.Intel:ClusterCountUnits(Cluster) or 1
-  local wingsize = math.abs(overhead * (clustersize+1))
+  -- whole number of planes - a fraction never counted down to exactly 0 in _TryAssignMission
+  local wingsize = math.ceil(math.abs(overhead * (clustersize+1)))
   if wingsize > maxsize then wingsize = maxsize end
-  -- existing mission, and if so - done?
-  local retrymission = true
-  if Cluster.mission and (not Cluster.mission:IsOver()) then 
-    retrymission = false
-  end
+  -- existing mission, and if so - done? (see EASYGCICAP:_ClusterNeedsMission)
+  local retrymission = self:_ClusterNeedsMission(Cluster,contact)
   if (retrymission) and (wingsize >= 1) then
-   MESSAGE:New(string.format("**** %s Attackers need wingsize %d", UTILS.GetCoalitionName(self.coalition), wingsize),15,"A2G"):ToAllIf(self.debug):ToLog()
+   -- this is called every status cycle for known clusters, so log only in debug mode
+   MESSAGE:New(string.format("**** %s Attackers need wingsize %d", UTILS.GetCoalitionName(self.coalition), wingsize),15,"A2G"):ToAllIf(self.debug):ToLogIf(self.debug)
     for _,_data in pairs (wings) do
       local airwing = _data[1] -- Ops.Airwing#AIRWING
       local zone = _data[2] -- Core.Zone#ZONE
@@ -259791,22 +261160,25 @@ function EASYA2G:_AssignMission(Cluster)
             -- refresh coordinate in case we have a (moving) zone
             zonecoord = data.Zone:GetCoordinate()
       end
-      local airwing = wings[name][1]
-      local coa = AIRBASE:FindByName(name):GetCoalition()
-      local samecoalitionab = coa == self.coalition and true or false
-      local distance = position:DistanceFromPointVec2(zonecoord)
-      local airframes = airwing:CountAssets(true)
-      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
-        bestdistance = distance
-        targetairwing = airwing -- Ops.Airwing#AIRWING
-        targetawname = name
+      -- skip points whose wing could not be created
+      if wings[name] then
+        local airwing = wings[name][1]
+        local coa = AIRBASE:FindByName(name):GetCoalition()
+        local samecoalitionab = coa == self.coalition and true or false
+        local distance = position:DistanceFromPointVec2(zonecoord)
+        local airframes = airwing:CountAssets(true)
+        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+          bestdistance = distance
+          targetairwing = airwing -- Ops.Airwing#AIRWING
+          targetawname = name
+        end
       end
     end
     local text = string.format("Closest Airwing is %s", targetawname)
-    local m = MESSAGE:New(text,10,"EasyA2G"):ToAllIf(self.debug):ToLog()
+    local m = MESSAGE:New(text,10,"EasyA2G"):ToAllIf(self.debug):ToLogIf(self.debug)
     -- Do we have a matching airwing?
     if targetairwing then
-      local AssetCount = targetairwing:CountAssetsOnMission(MissionTypes,Cohort)
+      local AssetCount = targetairwing:CountAssetsOnMission()
       local missioncount = self:_CountAliveAuftrags()
       -- Enough airframes on mission already?
       self:T(self.lid.." Assets on Mission "..AssetCount)
@@ -259871,9 +261243,10 @@ function EASYA2G:_AssignMission(Cluster)
           targetairwing:AddMission(InterceptAuftrag)
         end
         Cluster.mission = InterceptAuftrag
+        Cluster.missiongroupname = name
       end
     else
-      MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"EasyA2G"):ToAllIf(self.debug):ToLog()
+      MESSAGE:New("**** Not enough airframes available or max mission limit reached!",15,"EasyA2G"):ToAllIf(self.debug):ToLogIf(self.debug)
     end
    end
 end
@@ -259900,7 +261273,8 @@ function EASYA2G:_StartIntel()
   if self.usecorridors == true then
     BlueIntel:SetCorridorZones(self.corridorzones)
     if self.corridorfloor or self.corridorceiling then
-      BlueIntel:SetCorridorLimitsFeet(self.corridorfloor,self.corridorceiling)
+      -- corridorfloor/-ceiling are stored in METERS (see EASYGCICAP:SetCorridorZoneFloorAndCeiling)
+      BlueIntel:SetCorridorLimits(self.corridorfloor,self.corridorceiling)
     end
   end
   
@@ -259986,9 +261360,11 @@ function EASYA2G:onafterStatus(From,Event,To)
   local awacsmission = 0
   local tankermission = 0
   local alert5mission = 0
+  -- update ready groups - rebuilt for ALL wings, so reset once before the loop
+  self.ReadyFlightGroups = {}
   for _,_wing in pairs(self.wings) do
-    local count = _wing[1]:CountAssetsOnMission(MissionTypes,Cohort)
-    local count2 = _wing[1]:CountAssets(true,MissionTypes,Attributes)
+    local count = _wing[1]:CountAssetsOnMission()
+    local count2 = _wing[1]:CountAssets(true)
     --capmission = capmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.PATROLRACETRACK})
     interceptmission = interceptmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.BAI})
     reconmission = reconmission + _wing[1]:CountMissionsInQueue({AUFTRAG.Type.RECON})
@@ -259998,9 +261374,6 @@ function EASYA2G:onafterStatus(From,Event,To)
     assets = assets + count
     instock = instock + count2
     local assetsonmission = _wing[1]:GetAssetsOnMission({AUFTRAG.Type.BAI,AUFTRAG.Type.ALERT5})
-    -- update ready groups
-    self.ReadyFlightGroups = nil
-    self.ReadyFlightGroups = {}
     for _,_asset in pairs(assetsonmission or {}) do
       local asset = _asset -- Functional.Warehouse#WAREHOUSE.Assetitem
       local FG = asset.flightgroup -- Ops.FlightGroup#FLIGHTGROUP
@@ -260018,6 +261391,8 @@ function EASYA2G:onafterStatus(From,Event,To)
       end
     end
   end
+  -- targets without (successful) mission get another try
+  self:_CheckClusters()
   if self.Monitor then
     local threatcount = #self.Intel.Clusters or 0
     local text =  self.alias
