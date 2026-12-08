@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T10:31:39+01:00-e2400376d760cd6ab3b8a29bb623a7f0d5c6a09e ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T11:01:52+01:00-899e81152ffc9401fb762cbe4ede3332e43290f4 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -265876,6 +265876,8 @@ end
 -- @field #table Points List of 3D points defining the shape, this will be assigned automatically
 -- @field #table Coords List of COORDINATE defining the path, this will be assigned automatically
 -- @field #table MarkIDs List any MARKIDs this class use, this will be assigned automatically
+-- @field #string ColorString Color of the drawing as hex string, e.g. "0xff0000ff" (only for shapes found on the map)
+-- @field #table ColorRGBA Color of the drawing as table {R=, G=, B=, A=} with values 0-255 (only for shapes found on the map)
 -- @extends Core.Base#BASE
 
 --- *I'm in love with the shape of you -- Ed Sheeran
@@ -265914,37 +265916,53 @@ function SHAPE_BASE:New()
     return self
 end
 
---- Finds a shape on the map by its name.
+--- Returns the drawing layers of the mission, or an empty table if the mission has no drawings.
+-- @return #table Layers of env.mission.drawings
+function SHAPE_BASE._GetDrawingLayers()
+    -- Fix: new. FindOnMap/GetAllShapes indexed env.mission.drawings.layers directly and raised an error in missions without drawings.
+    local drawings = env.mission and env.mission.drawings
+    return (drawings and drawings.layers) or {}
+end
+
+--- Finds a shape on the map by its name. Sets name, center and color of the drawing.
 -- @param #string shape_name Name of the shape to find
--- @return #SHAPE_BASE The found shape
+-- @return #SHAPE_BASE The found shape. Note that this returns an (empty) object even if no drawing with this name exists.
 function SHAPE_BASE:FindOnMap(shape_name)
     local self = BASE:Inherit(self, BASE:New())
 
     local found = false
 
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    -- Fix: nil-safe layer access (see _GetDrawingLayers).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == shape_name then
                 self.Name = object["name"]
                 self.CenterVec2 = { x = object["mapX"], y = object["mapY"] }
                 self.ColorString = object["colorString"]
-                self.ColorRGBA = UTILS.HexToRGBA(self.ColorString)
+                -- Fix: only convert if the drawing has a color string. UTILS.HexToRGBA(nil) raised an error.
+                if self.ColorString then
+                    self.ColorRGBA = UTILS.HexToRGBA(self.ColorString)
+                end
                 found = true
             end
         end
     end
     if not found then
-        self:E("Can't find a shape with name " .. shape_name)
+        self:E("Can't find a shape with name " .. tostring(shape_name))
     end
     return self
 end
 
+--- Returns the raw drawing objects of the mission whose name contains a filter string.
+-- @param #string filter (Optional) Plain text the name must contain. Default "" returns all drawings.
+-- @return #table List of drawing object tables as stored in env.mission.drawings (not SHAPE objects).
 function SHAPE_BASE:GetAllShapes(filter)
     filter = filter or ""
     local return_shapes = {}
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if string.contains(object["name"], filter) then
+    -- Fix: nil-safe layer access (see _GetDrawingLayers); drawings without a name are skipped (string.contains(nil) raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
+            if object["name"] and string.contains(object["name"], filter) then
                 table.add(return_shapes, object)
             end
         end
@@ -265953,15 +265971,50 @@ function SHAPE_BASE:GetAllShapes(filter)
     return return_shapes
 end
 
---- Offsets the shape to a new position.
--- @param #table new_vec2 The new position
+--- Offsets (moves) the shape so that its center is at a new position. The points (and for POLYGONs the triangles) are moved by the same offset.
+-- Not supported for CUBE (3D points, no 2D center).
+-- @param #table new_vec2 The new center position
 function SHAPE_BASE:Offset(new_vec2)
+    -- Fix: nil guard. CUBE and shapes without center raised an error in Vec2Subtract.
+    if not self.CenterVec2 or not new_vec2 or self.ClassName == "CUBE" then
+        self:E("SHAPE_BASE:Offset - shape has no 2D center or no new position given")
+        return
+    end
     local offset_vec2 = UTILS.Vec2Subtract(new_vec2, self.CenterVec2)
-    self.CenterVec2 = new_vec2
+    self.CenterVec2 = { x = new_vec2.x, y = new_vec2.y }
+
+    -- Fix: before, only POLYGON points were moved (LINE and TRIANGLE points stayed in place), the Coords and the
+    -- triangles of the POLYGON were not updated. Now all points are moved, each point table only once (points are shared
+    -- between the polygon and its triangles), and Coords/triangle centers are rebuilt.
+    local moved = {}
+    local function move_points(points)
+        for _, point in pairs(points or {}) do
+            if not moved[point] then
+                point.x = point.x + offset_vec2.x
+                point.y = point.y + offset_vec2.y
+                moved[point] = true
+            end
+        end
+    end
+    local function rebuild_coords(shape)
+        shape.Coords = {}
+        for _, point in ipairs(shape.Points or {}) do
+            table.insert(shape.Coords, COORDINATE:NewFromVec2(point))
+        end
+    end
+
+    if self.Points and #self.Points > 0 then
+        move_points(self.Points)
+        rebuild_coords(self)
+    end
+
     if self.ClassName == "POLYGON" then
-        for _, point in pairs(self.Points) do
-            point.x = point.x + offset_vec2.x
-            point.y = point.y + offset_vec2.y
+        for _, triangle in pairs(self.Triangles or {}) do
+            move_points(triangle.Points)
+            if triangle.CenterVec2 then
+                triangle.CenterVec2 = UTILS.Vec2Add(triangle.CenterVec2, offset_vec2)
+            end
+            rebuild_coords(triangle)
         end
     end
 end
@@ -265972,26 +266025,38 @@ function SHAPE_BASE:GetName()
     return self.Name
 end
 
+--- Gets the color of the drawing as hex string (only for shapes found on the map).
+-- @return #string The color string, e.g. "0xff0000ff"
 function SHAPE_BASE:GetColorString()
     return self.ColorString
 end
 
+--- Gets the color of the drawing as RGBA table (only for shapes found on the map).
+-- @return #table Table {R=, G=, B=, A=} with values 0-255
 function SHAPE_BASE:GetColorRGBA()
     return self.ColorRGBA
 end
 
+--- Gets the red component of the drawing color.
+-- @return #number Red, 0-255
 function SHAPE_BASE:GetColorRed()
     return self.ColorRGBA.R
 end
 
+--- Gets the green component of the drawing color.
+-- @return #number Green, 0-255
 function SHAPE_BASE:GetColorGreen()
     return self.ColorRGBA.G
 end
 
+--- Gets the blue component of the drawing color.
+-- @return #number Blue, 0-255
 function SHAPE_BASE:GetColorBlue()
     return self.ColorRGBA.B
 end
 
+--- Gets the alpha component of the drawing color.
+-- @return #number Alpha, 0-255
 function SHAPE_BASE:GetColorAlpha()
     return self.ColorRGBA.A
 end
@@ -266003,27 +266068,27 @@ function SHAPE_BASE:GetCenterVec2()
 end
 
 --- Gets the center coordinate of the shape.
--- @return #COORDINATE The center coordinate
+-- @return Core.Point#COORDINATE The center coordinate
 function SHAPE_BASE:GetCenterCoordinate()
     return COORDINATE:NewFromVec2(self.CenterVec2)
 end
 
 --- Gets the coordinate of the shape.
--- @return #COORDINATE The coordinate
+-- @return Core.Point#COORDINATE The coordinate
 function SHAPE_BASE:GetCoordinate()
     return self:GetCenterCoordinate()
 end
 
 --- Checks if a point is contained within the shape.
 -- @param #table _ The point to check
--- @return #bool True if the point is contained, false otherwise
+-- @return #boolean True if the point is contained, false otherwise
 function SHAPE_BASE:ContainsPoint(_)
     self:E("This needs to be set in the derived class")
 end
 
 --- Checks if a unit is contained within the shape.
 -- @param #string unit_name The name of the unit to check
--- @return #bool True if the unit is contained, false otherwise
+-- @return #boolean True if the unit is contained, false otherwise
 function SHAPE_BASE:ContainsUnit(unit_name)
     local unit = UNIT:FindByName(unit_name)
 
@@ -266039,7 +266104,7 @@ end
 
 --- Checks if any unit of a group is contained within the shape.
 -- @param #string group_name The name of the group to check
--- @return #bool True if any unit of the group is contained, false otherwise
+-- @return #boolean True if any unit of the group is contained, false otherwise
 function SHAPE_BASE:ContainsAnyOfGroup(group_name)
     local group = GROUP:FindByName(group_name)
 
@@ -266057,7 +266122,7 @@ end
 
 --- Checks if all units of a group are contained within the shape.
 -- @param #string group_name The name of the group to check
--- @return #bool True if all units of the group are contained, false otherwise
+-- @return #boolean True if all units of the group are contained, false otherwise
 function SHAPE_BASE:ContainsAllOfGroup(group_name)
     local group = GROUP:FindByName(group_name)
 
@@ -266072,7 +266137,7 @@ function SHAPE_BASE:ContainsAllOfGroup(group_name)
     end
     return true
 end
---
+--- **Shapes** - CIRCLE class, a circle defined by center and radius.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -266084,6 +266149,7 @@ end
 -- @type CIRCLE
 -- @field #string ClassName Name of the class.
 -- @field #number Radius Radius of the circle
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --- *It's NOT hip to be square* -- Someone, somewhere, probably
 --
@@ -266107,9 +266173,12 @@ CIRCLE = {
 -- @return #CIRCLE The found circle, or nil if not found
 function CIRCLE:FindOnMap(shape_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(shape_name))
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if string.find(object["name"], shape_name, 1, true) then
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
+            -- Fix: exact name match like SHAPE_BASE:FindOnMap. Was a substring match, so "Circle-1" also matched "Circle-10"
+            -- and the radius of the last match won, while the center came from the exact match.
+            if object["name"] == shape_name then
                 if object["polygonMode"] == "circle" then
                     self.Radius = object["radius"]
                 end
@@ -266117,14 +266186,20 @@ function CIRCLE:FindOnMap(shape_name)
         end
     end
 
+    -- Fix: return nil if no circle was found, as documented. Before, an object without radius was returned and later calls raised errors.
+    if not self.Radius then
+        return nil
+    end
+
     return self
 end
 
---- Finds a circle by its name in the database.
+--- Finds a circle by its name. The circle must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the circle to find
 -- @return #CIRCLE The found circle, or nil if not found
 function CIRCLE:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return CIRCLE:FindOnMap(shape_name)
 end
 
 --- Creates a new circle from a center point and a radius.
@@ -266154,13 +266229,14 @@ function CIRCLE:ContainsPoint(point)
     return false
 end
 
---- Checks if a point is contained within a sector of the circle. The start and end sector need to be clockwise
+--- Checks if a point is contained within a sector of the circle. The start and end sector need to be clockwise.
+-- The sector is the area going clockwise from sector_start to sector_end and must be smaller than 180 degrees.
 -- @param #table point The point to check
--- @param #table sector_start The start point of the sector
--- @param #table sector_end The end point of the sector
--- @param #table center The center point of the sector
--- @param #number radius The radius of the sector
--- @return #bool True if the point is contained, false otherwise
+-- @param #table sector_start A Vec2 point that defines the start direction of the sector (seen from the center)
+-- @param #table sector_end A Vec2 point that defines the end direction of the sector (seen from the center)
+-- @param #table center (Optional) The center point of the sector, default the circle center
+-- @param #number radius (Optional) The radius of the sector, default the circle radius
+-- @return #boolean True if the point is contained, false otherwise
 function CIRCLE:PointInSector(point, sector_start, sector_end, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
@@ -266199,15 +266275,33 @@ end
 -- @param #table sector_end The end point of the sector
 -- @param #table center The center point of the sector
 -- @param #number radius The radius of the sector
--- @return #bool True if the unit is contained, false otherwise
+-- @return #boolean True if the unit is contained, false otherwise
 function CIRCLE:UnitInSector(unit_name, sector_start, sector_end, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    if self:PointInSector(UNIT:FindByName(unit_name):GetVec2(), sector_start, sector_end, center, radius) then
+    -- Fix: nil guard like SHAPE_BASE:ContainsUnit. A non existing or dead unit raised an error.
+    local unit = UNIT:FindByName(unit_name)
+    if unit == nil or not unit:IsAlive() then
+        return false
+    end
+
+    if self:PointInSector(unit:GetVec2(), sector_start, sector_end, center, radius) then
         return true
     end
     return false
+end
+
+--- Returns the alive units of a group, or an empty table if the group does not exist or is dead.
+-- @param #string group_name The name of the group
+-- @return #table List of UNIT objects
+function CIRCLE:_GetGroupUnits(group_name)
+    -- Fix: new. The group functions below called GROUP:FindByName(group_name):GetUnits() and raised an error for a non existing group.
+    local group = GROUP:FindByName(group_name)
+    if group == nil or not group:IsAlive() then
+        return {}
+    end
+    return group:GetUnits() or {}
 end
 
 --- Checks if any unit of a group is contained within a sector of the circle. The start and end sector need to be clockwise
@@ -266216,12 +266310,13 @@ end
 -- @param #table sector_end The end point of the sector
 -- @param #table center The center point of the sector
 -- @param #number radius The radius of the sector
--- @return #bool True if any unit of the group is contained, false otherwise
+-- @return #boolean True if any unit of the group is contained, false otherwise
 function CIRCLE:AnyOfGroupInSector(group_name, sector_start, sector_end, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    for _, unit in pairs(GROUP:FindByName(group_name):GetUnits()) do
+    -- Fix: nil-safe group access (see _GetGroupUnits).
+    for _, unit in pairs(self:_GetGroupUnits(group_name)) do
         if self:PointInSector(unit:GetVec2(), sector_start, sector_end, center, radius) then
             return true
         end
@@ -266235,12 +266330,17 @@ end
 -- @param #table sector_end The end point of the sector
 -- @param #table center The center point of the sector
 -- @param #number radius The radius of the sector
--- @return #bool True if all units of the group are contained, false otherwise
+-- @return #boolean True if all units of the group are contained, false otherwise
 function CIRCLE:AllOfGroupInSector(group_name, sector_start, sector_end, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    for _, unit in pairs(GROUP:FindByName(group_name):GetUnits()) do
+    -- Fix: nil-safe group access (see _GetGroupUnits). A missing or dead group returns false like SHAPE_BASE:ContainsAllOfGroup.
+    local units = self:_GetGroupUnits(group_name)
+    if #units == 0 then
+        return false
+    end
+    for _, unit in pairs(units) do
         if not self:PointInSector(unit:GetVec2(), sector_start, sector_end, center, radius) then
             return false
         end
@@ -266252,12 +266352,18 @@ end
 -- @param #string unit_name The name of the unit to check
 -- @param #table center The center point of the radius
 -- @param #number radius The radius to check
--- @return #bool True if the unit is contained, false otherwise
+-- @return #boolean True if the unit is contained, false otherwise
 function CIRCLE:UnitInRadius(unit_name, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    if UTILS.IsInRadius(center, UNIT:FindByName(unit_name):GetVec2(), radius) then
+    -- Fix: nil guard like SHAPE_BASE:ContainsUnit. A non existing or dead unit raised an error.
+    local unit = UNIT:FindByName(unit_name)
+    if unit == nil or not unit:IsAlive() then
+        return false
+    end
+
+    if UTILS.IsInRadius(center, unit:GetVec2(), radius) then
         return true
     end
     return false
@@ -266267,12 +266373,13 @@ end
 -- @param #string group_name The name of the group to check
 -- @param #table center The center point of the radius
 -- @param #number radius The radius to check
--- @return #bool True if any unit of the group is contained, false otherwise
+-- @return #boolean True if any unit of the group is contained, false otherwise
 function CIRCLE:AnyOfGroupInRadius(group_name, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    for _, unit in pairs(GROUP:FindByName(group_name):GetUnits()) do
+    -- Fix: nil-safe group access (see _GetGroupUnits).
+    for _, unit in pairs(self:_GetGroupUnits(group_name)) do
         if UTILS.IsInRadius(center, unit:GetVec2(), radius) then
             return true
         end
@@ -266284,12 +266391,17 @@ end
 -- @param #string group_name The name of the group to check
 -- @param #table center The center point of the radius
 -- @param #number radius The radius to check
--- @return #bool True if all units of the group are contained, false otherwise
+-- @return #boolean True if all units of the group are contained, false otherwise
 function CIRCLE:AllOfGroupInRadius(group_name, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    for _, unit in pairs(GROUP:FindByName(group_name):GetUnits()) do
+    -- Fix: nil-safe group access (see _GetGroupUnits). A missing or dead group returns false like SHAPE_BASE:ContainsAllOfGroup.
+    local units = self:_GetGroupUnits(group_name)
+    if #units == 0 then
+        return false
+    end
+    for _, unit in pairs(units) do
         if not UTILS.IsInRadius(center, unit:GetVec2(), radius) then
             return false
         end
@@ -266307,8 +266419,11 @@ function CIRCLE:GetRandomVec2()
     
     local angle = math.random() * 2 * math.pi
 
-    local rx = math.random(0, self.Radius) * math.cos(angle) + self.CenterVec2.x
-    local ry = math.random(0, self.Radius) * math.sin(angle) + self.CenterVec2.y
+    -- Fix: one radius for x and y, uniformly distributed over the area (sqrt). Before, two different integer radii
+    -- math.random(0, Radius) were drawn for x and y, which gave a skewed distribution clumped around the center.
+    local r = self.Radius * math.sqrt(math.random())
+    local rx = r * math.cos(angle) + self.CenterVec2.x
+    local ry = r * math.sin(angle) + self.CenterVec2.y
 
     return {x=rx, y=ry}
 end
@@ -266330,19 +266445,20 @@ function CIRCLE:GetRandomVec2OnBorder()
 end
 
 --- Calculates the bounding box of the circle. The bounding box is the smallest rectangle that contains the circle.
--- @return #table The bounding box of the circle
+-- @return #table The 4 corner Vec2 points of the bounding box
 function CIRCLE:GetBoundingBox()
     local min_x = self.CenterVec2.x - self.Radius
     local min_y = self.CenterVec2.y - self.Radius
     local max_x = self.CenterVec2.x + self.Radius
     local max_y = self.CenterVec2.y + self.Radius
 
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
----
+--- **Shapes** - CUBE class, a 3D box defined by 8 Vec3 points.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -266350,11 +266466,12 @@ end
 -- @module Shapes.CUBE
 -- @image MOOSE.JPG
 
---- LINE class.
+--- CUBE class.
 -- @type CUBE
 -- @field #string ClassName Name of the class.
--- @field #number Points points of the line
--- @field #number Coords coordinates of the line
+-- @field #table Points The 8 Vec3 corner points of the cube
+-- @field #table Coords The 8 COORDINATEs of the corner points
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --
 -- ===
@@ -266367,35 +266484,48 @@ CUBE = {
     Coords = {}
 }
 
---- Points need to be added in the following order:
---- p1 -> p4 make up the front face of the cube
---- p5 -> p8 make up the back face of the cube
----        p1 connects to p5
----        p2 connects to p6
----        p3 connects to p7
----        p4 connects to p8
----
----         8-----------7
----        /|          /|
----       / |         / |
----      4--+--------3  |
----      |  |        |  |
----      |  |        |  |
----      |  |        |  |
----      |  5--------+--6
----      | /         | /
----      |/          |/
----      1-----------2
----
+--- Creates a new cube from 8 Vec3 points ({x=, y=, z=}, y is the altitude).
+-- Points need to be added in the following order:
+--
+--   * p1 -> p4 make up the front face of the cube
+--   * p5 -> p8 make up the back face of the cube
+--   * p1 connects to p5, p2 to p6, p3 to p7, p4 to p8
+--
+--             8-----------7
+--            /|          /|
+--           / |         / |
+--          4--+--------3  |
+--          |  |        |  |
+--          |  |        |  |
+--          |  |        |  |
+--          |  5--------+--6
+--          | /         | /
+--          |/          |/
+--          1-----------2
+--
+-- @param #table p1 Point 1
+-- @param #table p2 Point 2
+-- @param #table p3 Point 3
+-- @param #table p4 Point 4
+-- @param #table p5 Point 5
+-- @param #table p6 Point 6
+-- @param #table p7 Point 7
+-- @param #table p8 Point 8
+-- @return #CUBE The new cube
 function CUBE:New(p1, p2, p3, p4, p5, p6, p7, p8)
-    local self = BASE:Inherit(self, SHAPE_BASE)
+    -- Fix: inherit from a new SHAPE_BASE object (was the SHAPE_BASE class table itself, so all cubes shared MarkIDs etc. with the class).
+    local self = BASE:Inherit(self, SHAPE_BASE:New())
     self.Points = {p1, p2, p3, p4, p5, p6, p7, p8}
-    for _, point in spairs(self.Points) do
+    self.Coords = {}
+    -- Fix: UTILS.spairs (was the global spairs, which does not exist, so CUBE:New always raised an error).
+    for _, point in UTILS.spairs(self.Points) do
         table.insert(self.Coords, COORDINATE:NewFromVec3(point))
     end
     return self
 end
 
+--- Gets the center of the cube, the average of the 8 corner points.
+-- @return #table The center as Vec3
 function CUBE:GetCenter()
     local center = { x=0, y=0, z=0 }
     for _, point in pairs(self.Points) do
@@ -266410,6 +266540,11 @@ function CUBE:GetCenter()
     return center
 end
 
+--- Checks if a Vec3 point is contained within the cube.
+-- Note that this checks the axis-aligned bounding box of the 8 points, so it is only exact for cubes whose faces are aligned with the map axes.
+-- @param #table point The Vec3 point to check
+-- @param #table cube_points (Optional) 8 other Vec3 points if you're just using the CUBE class without an object of it
+-- @return #boolean True if the point is contained, false otherwise
 function CUBE:ContainsPoint(point, cube_points)
     cube_points = cube_points or self.Points
     local min_x, min_y, min_z = math.huge, math.huge, math.huge
@@ -266427,7 +266562,7 @@ function CUBE:ContainsPoint(point, cube_points)
 
     return point.x >= min_x and point.x <= max_x and point.y >= min_y and point.y <= max_y and point.z >= min_z and point.z <= max_z
 end
----
+--- **Shapes** - LINE class, a line made of two or more Vec2 points.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -266438,8 +266573,9 @@ end
 --- LINE class.
 -- @type LINE
 -- @field #string ClassName Name of the class.
--- @field #number Points points of the line
--- @field #number Coords coordinates of the line
+-- @field #table Points Vec2 points of the line
+-- @field #table Coords COORDINATEs of the line
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --
 -- ===
@@ -266458,8 +266594,9 @@ LINE = {
 function LINE:FindOnMap(line_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(line_name))
 
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == line_name then
                 if object["primitiveType"] == "Line" then
                     for _, point in UTILS.spairs(object["points"]) do
@@ -266474,7 +266611,8 @@ function LINE:FindOnMap(line_name)
         end
     end
 
-    self:I(#self.Points)
+    -- Fix: trace instead of info level (logged the point count of every line found).
+    self:T(#self.Points)
     if #self.Points == 0 then
         return nil
     end
@@ -266484,21 +266622,22 @@ function LINE:FindOnMap(line_name)
     return self
 end
 
---- Finds a line by its name in the database.
+--- Finds a line by its name. The line must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the line to find
 -- @return #LINE The found line, or nil if not found
 function LINE:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return LINE:FindOnMap(shape_name)
 end
 
---- Creates a new line from two points.
--- @param #table vec2 The first point of the line
--- @param #number radius The second point of the line
+--- Creates a new line from two or more Vec2 points.
+-- @param #table ... Vec2 points of the line, e.g. LINE:New(vec2a, vec2b)
 -- @return #LINE The new line
 function LINE:New(...)
     local self = BASE:Inherit(self, SHAPE_BASE:New())
     self.Points = {...}
-    self:I(self.Points)
+    -- Fix: trace instead of info level (logged all points of every new line).
+    self:T(self.Points)
     for _, point in UTILS.spairs(self.Points) do
         table.insert(self.Coords, COORDINATE:NewFromVec2(point))
     end
@@ -266576,22 +266715,11 @@ function LINE:GetLength()
     return total_length
 end
 
---- Returns a random point on the line.
+-- Fix: removed the first GetRandomPoint(points) definition. It was dead code, overwritten by GetRandomPoint(start_point, end_point) further below.
+
+--- Gets the heading of the line from the first to the second point.
 -- @param #table points (optional) The points of the line or 2 other points if you're just using the LINE class without an object of it
--- @return #table The random point
-function LINE:GetRandomPoint(points)
-    points = points or self.Points
-    local rand = math.random() -- 0->1
-
-    local random_x = points[1].x + rand * (points[2].x - points[1].x)
-    local random_y = points[1].y + rand * (points[2].y - points[1].y)
-
-    return { x= random_x, y= random_y }
-end
-
---- Gets the heading of the line.
--- @param #table points (optional) The points of the line or 2 other points if you're just using the LINE class without an object of it
--- @return #number The heading of the line
+-- @return #number The heading of the line in degrees (0-360, 0=north, clockwise)
 function LINE:GetHeading(points)
     points = points or self.Points
 
@@ -266606,12 +266734,13 @@ function LINE:GetHeading(points)
 end
 
 
---- Return each part of the line as a new line
--- @return #table The points
+--- Return each segment of the line as a new LINE.
+-- @return #table List of LINE objects, one per segment
 function LINE:GetIndividualParts()
     local parts = {}
     if #self.Points == 2 then
-        parts = {self}
+        -- Fix: return here. Before, the loop below added a second copy of the same segment, so a 2 point line returned 2 parts.
+        return {self}
     end
 
     for i=1, #self.Points -1 do
@@ -266623,11 +266752,11 @@ function LINE:GetIndividualParts()
     return parts
 end
 
---- Gets a number of points in between the start and end points of the line.
--- @param #number amount The number of points to get
+--- Gets a number of evenly spaced points in between the start and end points of the line.
+-- @param #number amount The number of points in between. The result includes start and end point, i.e. it has amount+2 points.
 -- @param #table start_point (Optional) The start point of the line, defaults to the object's start point
 -- @param #table end_point (Optional) The end point of the line, defaults to the object's end point
--- @return #table The points
+-- @return #table The Vec2 points
 function LINE:GetPointsInbetween(amount, start_point, end_point)
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
@@ -266648,11 +266777,11 @@ function LINE:GetPointsInbetween(amount, start_point, end_point)
     return points
 end
 
---- Gets a number of points in between the start and end points of the line.
--- @param #number amount The number of points to get
+--- Gets a number of evenly spaced coordinates in between the start and end points of the line.
+-- @param #number amount The number of points in between. The result includes start and end point, i.e. it has amount+2 coordinates.
 -- @param #table start_point (Optional) The start point of the line, defaults to the object's start point
 -- @param #table end_point (Optional) The end point of the line, defaults to the object's end point
--- @return #table The points
+-- @return #table The COORDINATEs
 function LINE:GetCoordinatesInBetween(amount, start_point, end_point)
     local coords = {}
     for _, pt in pairs(self:GetPointsInbetween(amount, start_point, end_point)) do
@@ -266662,6 +266791,10 @@ function LINE:GetCoordinatesInBetween(amount, start_point, end_point)
 end
 
 
+--- Returns a random point on the line between two points.
+-- @param #table start_point (Optional) The start point, defaults to the object's start point
+-- @param #table end_point (Optional) The end point, defaults to the object's end point
+-- @return #table The random Vec2 point
 function LINE:GetRandomPoint(start_point, end_point)
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
@@ -266676,6 +266809,10 @@ function LINE:GetRandomPoint(start_point, end_point)
 end
 
 
+--- Returns a random coordinate on the line between two points.
+-- @param #table start_point (Optional) The start point, defaults to the object's start point
+-- @param #table end_point (Optional) The end point, defaults to the object's end point
+-- @return Core.Point#COORDINATE The random coordinate
 function LINE:GetRandomCoordinate(start_point, end_point)
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
@@ -266684,44 +266821,51 @@ function LINE:GetRandomCoordinate(start_point, end_point)
 end
 
 
---- Gets a number of points on a sine wave between the start and end points of the line.
--- @param #number amount The number of points to get
+--- Gets a number of points on a sine wave along the line from the start to the end point.
+-- The wave swings perpendicular to the line around it. The first point is at the start, the last point at the end of the line.
+-- @param #number amount (Optional) The number of points to get, default 20
 -- @param #table start_point (Optional) The start point of the line, defaults to the object's start point
 -- @param #table end_point (Optional) The end point of the line, defaults to the object's end point
--- @param #number frequency (Optional) The frequency of the sine wave, default 1
--- @param #number phase (Optional) The phase of the sine wave, default 0
--- @param #number amplitude (Optional) The amplitude of the sine wave, default 100
--- @return #table The points
+-- @param #number frequency (Optional) Number of full sine cycles over the length of the line, default 1
+-- @param #number phase (Optional) The phase of the sine wave in radians, default 0
+-- @param #number amplitude (Optional) The amplitude of the sine wave in meters, default 100
+-- @return #table The Vec2 points
 function LINE:GetPointsBetweenAsSineWave(amount, start_point, end_point, frequency, phase, amplitude)
     amount = amount or 20
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
-    frequency = frequency or 1   -- number of cycles per unit of x
-    phase = phase or 0           -- offset in radians
-    amplitude = amplitude or 100 -- maximum height of the wave
+    frequency = frequency or 1
+    phase = phase or 0
+    amplitude = amplitude or 100
 
     local points = {}
 
-    -- Returns the y-coordinate of the sine wave at x
-    local function sine_wave(x)
-        return amplitude * math.sin(2 * math.pi * frequency * (x - start_point.x) + phase)
+    -- Fix: rewritten. Before, the wave value was used as absolute map y (points ended near y=0 instead of along the line),
+    -- the step was fixed to 1/20 of the x distance regardless of amount, the wave only followed the x axis, and frequency
+    -- was "cycles per meter" (sampled at the step size, which gave arbitrary values). Now the points follow the line from
+    -- start to end and are offset perpendicular to it; frequency is the number of cycles over the whole line.
+    local dx = end_point.x - start_point.x
+    local dy = end_point.y - start_point.y
+    local length = math.sqrt(dx * dx + dy * dy)
+    if length == 0 or amount < 1 then
+        return points
     end
+    -- Unit normal of the line.
+    local nx, ny = -dy / length, dx / length
 
-    -- Plot x-amount of points on the sine wave between point_01 and point_02
-    local x = start_point.x
-    local step = (end_point.x - start_point.x) / 20
-    for _=1, amount do
-        local y = sine_wave(x)
-        x = x + step
-        table.add(points, {x=x, y=y})
+    for i = 1, amount do
+        local t = (amount > 1) and (i - 1) / (amount - 1) or 0
+        local offset = amplitude * math.sin(2 * math.pi * frequency * t + phase)
+        table.add(points, { x = start_point.x + dx * t + nx * offset, y = start_point.y + dy * t + ny * offset })
     end
     return points
 end
 
---- Calculates the bounding box of the line. The bounding box is the smallest rectangle that contains the line.
--- @return #table The bounding box of the line
+--- Calculates the bounding box of the line. The bounding box is the smallest axis-aligned rectangle that contains the line.
+-- @return #table The 4 corner Vec2 points of the bounding box
 function LINE:GetBoundingBox()
-    local min_x, min_y, max_x, max_y = self.Points[1].x, self.Points[1].y, self.Points[2].x, self.Points[2].y
+    -- Fix: max values start at point 1 (were initialised with point 2, so max_x/max_y were wrong if point 2 was smaller than point 1).
+    local min_x, min_y, max_x, max_y = self.Points[1].x, self.Points[1].y, self.Points[1].x, self.Points[1].y
 
     for i = 2, #self.Points do
         local x, y = self.Points[i].x, self.Points[i].y
@@ -266739,13 +266883,13 @@ function LINE:GetBoundingBox()
             max_y = y
         end
     end
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
---- Draws the line on the map.
--- @param #table points The points of the line
+--- Draws the line on the map (all coalitions).
 function LINE:Draw()
     for i=1, #self.Coords -1 do
         local c1 = self.Coords[i]
@@ -266760,7 +266904,7 @@ function LINE:RemoveDraw()
         UTILS.RemoveMark(mark_id)
     end
 end
----
+--- **Shapes** - OVAL class, an ellipse defined by center, two radii and a rotation angle.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -266773,7 +266917,9 @@ end
 -- @field #string ClassName Name of the class.
 -- @field #number MajorAxis The major axis (radius) of the oval
 -- @field #number MinorAxis The minor axis (radius) of the oval
--- @field #number Angle The angle the oval is rotated on
+-- @field #number Angle The angle the oval is rotated by, in degrees
+-- @field Shapes.POLYGON#POLYGON DrawPoly Polygon used to draw the oval
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --- *The little man removed his hat, what an egg shaped head he had* -- Agatha Christie
 --
@@ -266783,12 +266929,11 @@ end
 -- OVALs can be fetched from the drawings in the Mission Editor
 --
 -- The major and minor axes define how elongated the shape of an oval is. This class has some basic functions that the other SHAPE classes have as well.
--- Since it's not possible to draw the shape of an oval while the mission is running, right now the draw function draws 2 cicles. One with the major axis and one with
--- the minor axis. It then draws a diamond shape on an angle where the corners touch the major and minor axes to give an indication of what the oval actually
--- looks like.
+-- Since it's not possible to draw the shape of an oval while the mission is running, the draw function approximates the outline with a polygon of 20 points on the edge.
 --
--- Using ovals can be handy to find an area on the ground that is actually an intersection of a cone and a plane. So imagine you're faking the view cone of
--- a targeting pod and
+-- Using ovals can be handy to find an area on the ground that is actually an intersection of a cone and a plane, e.g. when faking the view cone of a targeting pod.
+--
+-- The angle is in degrees. At angle 0 the major axis points north (map x axis), positive angles rotate clockwise.
 
 --- OVAL class with properties and methods for handling ovals.
 -- @field #OVAL
@@ -266805,34 +266950,42 @@ OVAL = {
 -- @return #OVAL The found oval, or nil if not found
 function OVAL:FindOnMap(shape_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(shape_name))
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if string.find(object["name"], shape_name, 1, true) then
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
+            -- Fix: exact name match like SHAPE_BASE:FindOnMap. Was a substring match, so "Oval-1" also matched "Oval-10" and the last match won.
+            if object["name"] == shape_name then
                 if object["polygonMode"] == "oval" then
                     self.CenterVec2 = { x = object["mapX"], y = object["mapY"] }
                     self.MajorAxis = object["r1"]
                     self.MinorAxis = object["r2"]
-                    self.Angle = object["angle"]
+                    self.Angle = object["angle"] or 0
                 end
             end
         end
     end
 
+    -- Fix: return nil if no oval was found, as documented. Before, an object without axes was returned and later calls raised errors.
+    if not self.MajorAxis then
+        return nil
+    end
+
     return self
 end
 
---- Finds an oval by its name in the database.
+--- Finds an oval by its name. The oval must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the oval to find
 -- @return #OVAL The found oval, or nil if not found
 function OVAL:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return OVAL:FindOnMap(shape_name)
 end
 
 --- Creates a new oval from a center point, major axis, minor axis, and angle.
 -- @param #table vec2 The center point of the oval
--- @param #number major_axis The major axis of the oval
--- @param #number minor_axis The minor axis of the oval
--- @param #number angle The angle of the oval
+-- @param #number major_axis The major axis (radius) of the oval in meters
+-- @param #number minor_axis The minor axis (radius) of the oval in meters
+-- @param #number angle (Optional) The rotation angle of the oval in degrees, default 0
 -- @return #OVAL The new oval
 function OVAL:New(vec2, major_axis, minor_axis, angle)
     local self = BASE:Inherit(self, SHAPE_BASE:New())
@@ -266882,13 +267035,16 @@ end
 
 --- Checks if a point is contained within the oval.
 -- @param #table point The point to check
--- @return #bool True if the point is contained, false otherwise
+-- @return #boolean True if the point is contained, false otherwise
 function OVAL:ContainsPoint(point)
-    local cos, sin = math.cos, math.sin
+    -- Fix: angle converted from degrees to radians. Was used as radians directly, while GetRandomVec2 and the ME use degrees,
+    -- so rotated ovals checked a differently rotated ellipse. Same as ZONE_OVAL:IsVec2InZone.
+    local angle = math.rad(self.Angle or 0)
+    local cos, sin = math.cos(angle), math.sin(angle)
     local dx = point.x - self.CenterVec2.x
     local dy = point.y - self.CenterVec2.y
-    local rx = dx * cos(self.Angle) + dy * sin(self.Angle)
-    local ry = -dx * sin(self.Angle) + dy * cos(self.Angle)
+    local rx = dx * cos + dy * sin
+    local ry = -dx * sin + dy * cos
     return rx * rx / (self.MajorAxis * self.MajorAxis) + ry * ry / (self.MinorAxis * self.MinorAxis) <= 1
 end
 
@@ -266910,28 +267066,31 @@ function OVAL:GetRandomVec2()
     return {x=rx, y=ry}
 end
 
---- Calculates the bounding box of the oval. The bounding box is the smallest rectangle that contains the oval.
--- @return #table The bounding box of the oval
+--- Calculates the bounding box of the oval. The bounding box is the smallest axis-aligned rectangle that contains the rotated oval.
+-- @return #table The 4 corner Vec2 points of the bounding box
 function OVAL:GetBoundingBox()
-    local min_x = self.CenterVec2.x - self.MajorAxis
-    local min_y = self.CenterVec2.y - self.MinorAxis
-    local max_x = self.CenterVec2.x + self.MajorAxis
-    local max_y = self.CenterVec2.y + self.MinorAxis
+    -- Fix: take the rotation into account (the unrotated box was too small for rotated ovals). Same as ZONE_OVAL:GetBoundingSquare.
+    local angle = math.rad(self.Angle or 0)
+    local a, b = self.MajorAxis, self.MinorAxis
+    local half_x = math.sqrt((a * math.cos(angle)) ^ 2 + (b * math.sin(angle)) ^ 2)
+    local half_y = math.sqrt((a * math.sin(angle)) ^ 2 + (b * math.cos(angle)) ^ 2)
+    local min_x = self.CenterVec2.x - half_x
+    local min_y = self.CenterVec2.y - half_y
+    local max_x = self.CenterVec2.x + half_x
+    local max_y = self.CenterVec2.y + half_y
 
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
---- Draws the oval on the map, for debugging
--- @param #number angle (Optional) The angle of the oval. If nil will use self.Angle
+--- Draws the outline of the oval on the map (all coalitions), for debugging. The outline is a polygon with 20 points on the edge.
 function OVAL:Draw()
-    --for pt in pairs(self:PointsOnEdge(20)) do
-    --    COORDINATE:NewFromVec2(pt)
-   --end
-
-    self.DrawPoly = POLYGON:NewFromPoints(self:PointsOnEdge(20))
-    self.DrawPoly:Draw(true)
+    -- Fix: POLYGON:NewFromPoints does not exist, so Draw always raised an error. Now POLYGON:New with the edge points.
+    -- Only the outline is drawn (Draw(true) would also draw the 18 inner triangles of the polygon).
+    self.DrawPoly = POLYGON:New(unpack(self:PointsOnEdge(20)))
+    self.DrawPoly:Draw()
 
 
 
@@ -266953,19 +267112,26 @@ end
 
 --- Removes the drawing of the oval from the map
 function OVAL:RemoveDraw()
-    self.DrawPoly:RemoveDraw()
+    -- Fix: nil guard, RemoveDraw before Draw raised an error.
+    if self.DrawPoly then
+        self.DrawPoly:RemoveDraw()
+    end
 end
 
-
+--- Returns evenly spaced points on the edge of the oval.
+-- @param #number num_points (Optional) Number of points, default 20. More = smoother shape.
+-- @return #table List of Vec2 points
 function OVAL:PointsOnEdge(num_points)
     num_points = num_points or 20
     local points = {}
     local dtheta = 2 * math.pi / num_points
+    -- Fix: angle converted from degrees to radians (was used as radians directly, see ContainsPoint).
+    local angle = math.rad(self.Angle or 0)
 
     for i = 0, num_points - 1 do
         local theta = i * dtheta
-        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(self.Angle) - self.MinorAxis * math.sin(theta) * math.sin(self.Angle)
-        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(self.Angle) + self.MinorAxis * math.sin(theta) * math.cos(self.Angle)
+        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(angle) - self.MinorAxis * math.sin(theta) * math.sin(angle)
+        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(angle) + self.MinorAxis * math.sin(theta) * math.cos(angle)
         table.insert(points, {x = x, y = y})
     end
 
@@ -266973,7 +267139,7 @@ function OVAL:PointsOnEdge(num_points)
 end
 
 
----
+--- **Shapes** - POLYGON class, a closed shape made of Vec2 points.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -266984,11 +267150,15 @@ end
 --- POLYGON class.
 -- @type POLYGON
 -- @field #string ClassName Name of the class.
--- @field #table Points List of 3D points defining the shape, this will be assigned automatically if you're passing in a drawing from the Mission Editor
+-- @field #table Points List of Vec2 points defining the shape, this will be assigned automatically if you're passing in a drawing from the Mission Editor
 -- @field #table Coords List of COORDINATE defining the path, this will be assigned automatically if you're passing in a drawing from the Mission Editor
--- @field #table MarkIDs List any MARKIDs this class use, this will be assigned automatically if you're passing in a drawing from the Mission Editor
 -- @field #table Triangles List of TRIANGLEs that make up the shape of the POLYGON after being triangulated
--- @extends Core.Base#BASE
+-- @field #number SurfaceArea Surface area of the polygon in square meters (sum of the triangle areas)
+-- @field #table TriangleMarkIDs Mark IDs of the drawn triangles
+-- @field #table OutlineMarkIDs Mark IDs of the drawn outline
+-- @field #number Angle Angle of an arrow drawing (only for arrows found on the map)
+-- @field #number Heading Heading of an arrow drawing (only for arrows found on the map)
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --- *Polygons are fashionable at the moment* -- Trip Hawkins
 --
@@ -267033,8 +267203,9 @@ POLYGON = {
 function POLYGON:FindOnMap(shape_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(shape_name))
 
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == shape_name then
                 if (object["primitiveType"] == "Line" and object["closed"] == true) or (object["polygonMode"] == "free") then
                     for _, point in UTILS.spairs(object["points"]) do
@@ -267092,16 +267263,21 @@ end
 function POLYGON:FromZone(zone_name)
     for _, zone in pairs(env.mission.triggers.zones) do
         if zone["name"] == zone_name then
-            return POLYGON:New(unpack(zone["verticies"] or {}))
+            -- Fix: return nil for zones without vertices (circular zones). Before, an empty polygon was returned.
+            if zone["verticies"] == nil or #zone["verticies"] < 3 then
+                return nil
+            end
+            return POLYGON:New(unpack(zone["verticies"]))
         end
     end
 end
 
---- Finds a polygon by its name in the database.
+--- Finds a polygon by its name. The polygon must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the polygon to find
 -- @return #POLYGON The found polygon, or nil if not found
 function POLYGON:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return POLYGON:FindOnMap(shape_name)
 end
 
 --- Creates a new polygon from a list of points. Each point is a table with 'x' and 'y' fields.
@@ -267114,6 +267290,10 @@ function POLYGON:New(...)
     self.Coords = {}
     for _, point in UTILS.spairs(self.Points) do
         table.insert(self.Coords, COORDINATE:NewFromVec2(point))
+    end
+    -- Fix: set the center like FindOnMap does. Before, CenterVec2 stayed nil, so GetCenterVec2/GetCenterCoordinate/Offset failed.
+    if #self.Points > 0 then
+        self.CenterVec2 = self:GetCentroid()
     end
     self.Triangles = self:Triangulate()
     self.SurfaceArea = self:__CalculateSurfaceArea()
@@ -267192,8 +267372,8 @@ function POLYGON:GetSurfaceArea()
     return self.SurfaceArea
 end
 
---- Calculates the bounding box of the polygon. The bounding box is the smallest rectangle that contains the polygon.
--- @return #table The bounding box of the polygon
+--- Calculates the bounding box of the polygon. The bounding box is the smallest axis-aligned rectangle that contains the polygon.
+-- @return #table The 4 corner Vec2 points of the bounding box
 function POLYGON:GetBoundingBox()
     local min_x, min_y, max_x, max_y = self.Points[1].x, self.Points[1].y, self.Points[1].x, self.Points[1].y
 
@@ -267213,12 +267393,14 @@ function POLYGON:GetBoundingBox()
             max_y = y
         end
     end
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
---- Triangulates the polygon. The polygon is divided into triangles.
+--- Triangulates the polygon (ear clipping). The polygon is divided into triangles.
+-- Note: for self-intersecting polygons or polygons with collinear points no ear may be found; the triangulation then stops early and covers only part of the polygon.
 -- @param #table points (optional) Points of the polygon or other points if you're just using the POLYGON class without an object of it
 -- @return #table The triangles of the polygon
 function POLYGON:Triangulate(points)
@@ -267303,20 +267485,34 @@ function POLYGON:Triangulate(points)
     return triangles
 end
 
+--- Calculates the covariance matrix of the polygon points.
+-- @return #number covXX
+-- @return #number covYY
+-- @return #number covXY
 function POLYGON:CovarianceMatrix()
-    local cx, cy = self:GetCentroid()
+    -- Fix: GetCentroid returns a table (was assigned to cx, cy, so cx was a table and cy nil), and the field is self.Points
+    -- (was self.points, which does not exist). Both raised errors, so this function and Direction never worked.
+    local centroid = self:GetCentroid()
+    local cx, cy = centroid.x, centroid.y
     local covXX, covYY, covXY = 0, 0, 0
-    for _, p in ipairs(self.points) do
+    local n = #self.Points
+    for _, p in ipairs(self.Points) do
         covXX = covXX + (p.x - cx)^2
         covYY = covYY + (p.y - cy)^2
         covXY = covXY + (p.x - cx) * (p.y - cy)
     end
-    covXX = covXX / (#self.points - 1)
-    covYY = covYY / (#self.points - 1)
-    covXY = covXY / (#self.points - 1)
+    -- Fix: guard for less than 2 points (division by zero).
+    if n > 1 then
+        covXX = covXX / (n - 1)
+        covYY = covYY / (n - 1)
+        covXY = covXY / (n - 1)
+    end
     return covXX, covYY, covXY
 end
 
+--- Calculates the main direction of the polygon points (direction of the largest eigenvector of the covariance matrix).
+-- @return #number x component of the unit direction vector
+-- @return #number y component of the unit direction vector
 function POLYGON:Direction()
     local covXX, covYY, covXY = self:CovarianceMatrix()
     -- Simplified calculation for the largest eigenvector's direction
@@ -267328,31 +267524,39 @@ end
 -- @return #table The random Vec2
 function POLYGON:GetRandomVec2()
 
-    local weights = {}
-    for _, triangle in pairs(self.Triangles) do
-        weights[triangle] = triangle.SurfaceArea / self.SurfaceArea
+    -- Fix: no triangles (e.g. less than 3 points) returns nil instead of failing.
+    local n = #self.Triangles
+    if n == 0 then
+        return nil
     end
 
-    local random_weight = math.random()
-    local accumulated_weight = 0
-    for triangle, weight in pairs(weights) do
-        accumulated_weight = accumulated_weight + weight
-        if accumulated_weight >= random_weight then
+    -- Fix: pick by accumulated area in triangle order. Before, the summed weights (area/total area) could stay slightly
+    -- below the random value due to rounding, then nil was returned; with a total area of 0 all weights were NaN.
+    local random_area = math.random() * self.SurfaceArea
+    local accumulated_area = 0
+    for _, triangle in ipairs(self.Triangles) do
+        accumulated_area = accumulated_area + triangle.SurfaceArea
+        if accumulated_area >= random_area then
             return triangle:GetRandomVec2()
         end
     end
+    return self.Triangles[n]:GetRandomVec2()
 end
 
 --- Returns a random non-weighted Vec2 within the polygon. The Vec2 is chosen from one of the triangles that make up the polygon.
--- @return #table The random non-weighted Vec2
+-- @return #table The random non-weighted Vec2, or nil if the polygon has no triangles
 function POLYGON:GetRandomNonWeightedVec2()
+    -- Fix: no triangles returns nil (math.random(1, 0) raised an error).
+    if #self.Triangles == 0 then
+        return nil
+    end
     return self.Triangles[math.random(1, #self.Triangles)]:GetRandomVec2()
 end
 
 --- Checks if a point is contained within the polygon. The point is a table with 'x' and 'y' fields.
 -- @param #table point The point to check
--- @param #table points (optional) Points of the polygon or other points if you're just using the POLYGON class without an object of it
--- @return #bool True if the point is contained, false otherwise
+-- @param #table polygon_points (optional) Points of the polygon or other points if you're just using the POLYGON class without an object of it
+-- @return #boolean True if the point is contained, false otherwise
 function POLYGON:ContainsPoint(point, polygon_points)
     local x = point.x
     local y = point.y
@@ -267372,8 +267576,8 @@ function POLYGON:ContainsPoint(point, polygon_points)
     return counter % 2 == 1
 end
 
---- Draws the polygon on the map. The polygon can be drawn with or without inner triangles. This is just for debugging
--- @param #bool include_inner_triangles Whether to include inner triangles in the drawing
+--- Draws the polygon on the map (all coalitions). The polygon can be drawn with or without inner triangles. This is just for debugging
+-- @param #boolean include_inner_triangles Whether to include inner triangles in the drawing
 function POLYGON:Draw(include_inner_triangles)
     include_inner_triangles = include_inner_triangles or false
     for i=1, #self.Coords do
@@ -267432,7 +267636,7 @@ end
 
 
 
---- TRIANGLE class with properties and methods for handling triangles. This class is mostly used by the POLYGON class, but you can use it on its own as well
+--- **Shapes** - TRIANGLE class with properties and methods for handling triangles. This class is mostly used by the POLYGON class, but you can use it on its own as well
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -267441,11 +267645,13 @@ end
 -- @module Shapes.TRIANGLE
 -- @image MOOSE.JPG
 
---- LINE class.
--- @type CUBE
+--- TRIANGLE class.
+-- @type TRIANGLE
 -- @field #string ClassName Name of the class.
--- @field #number Points points of the line
--- @field #number Coords coordinates of the line
+-- @field #table Points The 3 Vec2 points of the triangle
+-- @field #table Coords The 3 COORDINATEs of the triangle
+-- @field #number SurfaceArea Surface area of the triangle in square meters
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --
 -- ===
@@ -267485,7 +267691,7 @@ end
 --- Checks if a point is contained within the triangle.
 -- @param #table pt The point to check
 -- @param #table points (optional) The points of the triangle, or 3 other points if you're just using the TRIANGLE class without an object of it
--- @return #bool True if the point is contained, false otherwise
+-- @return #boolean True if the point is contained (including the edges), false otherwise
 function TRIANGLE:ContainsPoint(pt, points)
     points = points or self.Points
 
@@ -267493,9 +267699,10 @@ function TRIANGLE:ContainsPoint(pt, points)
         return (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y)
     end
 
-    local d1 = sign(pt, self.Points[1], self.Points[2])
-    local d2 = sign(pt, self.Points[2], self.Points[3])
-    local d3 = sign(pt, self.Points[3], self.Points[1])
+    -- Fix: use the points parameter (was always self.Points, so the documented optional points were ignored).
+    local d1 = sign(pt, points[1], points[2])
+    local d2 = sign(pt, points[2], points[3])
+    local d3 = sign(pt, points[3], points[1])
 
     local has_neg = (d1 < 0) or (d2 < 0) or (d3 < 0)
     local has_pos = (d1 > 0) or (d2 > 0) or (d3 > 0)
@@ -267504,7 +267711,7 @@ function TRIANGLE:ContainsPoint(pt, points)
 end
 
 --- Returns a random Vec2 within the triangle.
--- @param #table points The points of the triangle, or 3 other points if you're just using the TRIANGLE class without an object of it
+-- @param #table points (optional) The points of the triangle, or 3 other points if you're just using the TRIANGLE class without an object of it
 -- @return #table The random Vec2
 function TRIANGLE:GetRandomVec2(points)
 
@@ -267523,7 +267730,7 @@ function TRIANGLE:GetRandomVec2(points)
             y = s * points[1].y + t * points[2].y + u * points[3].y}
 end
 
---- Draws the triangle on the map, just for debugging
+--- Draws the triangle on the map (all coalitions), just for debugging
 function TRIANGLE:Draw()
     for i=1, #self.Coords do
         local c1 = self.Coords[i]
@@ -267544,7 +267751,7 @@ end
 -- 
 -- ## Features:
 -- 
---   * Play sounds wihtin running missions.
+--   * Play sounds within running missions.
 -- 
 -- ===
 -- 
@@ -267561,7 +267768,7 @@ end
 
 do -- UserSound
 
-  -- @type USERSOUND
+  --- @type USERSOUND
   -- @extends Core.Base#BASE
 
 
@@ -267669,9 +267876,13 @@ do -- UserSound
   
     Delay=Delay or 0
     if Delay>0 then
-      SCHEDULER:New(nil, USERSOUND.ToGroup,{self, Group}, Delay)      
+      SCHEDULER:New(nil, USERSOUND.ToGroup,{self, Group}, Delay)
     else
-      trigger.action.outSoundForGroup( Group:GetID(), self.UserSoundFileName )
+      -- Fix: nil guard. A group that is dead (e.g. after the delay) has no ID, outSoundForGroup(nil) raised an error.
+      local GroupID = Group and Group:GetID()
+      if GroupID then
+        trigger.action.outSoundForGroup( GroupID, self.UserSoundFileName )
+      end
     end
     
     return self
@@ -267691,9 +267902,13 @@ do -- UserSound
   
     Delay=Delay or 0
     if Delay>0 then
-      SCHEDULER:New(nil, USERSOUND.ToUnit,{self, Unit}, Delay)      
+      SCHEDULER:New(nil, USERSOUND.ToUnit,{self, Unit}, Delay)
     else
-      trigger.action.outSoundForUnit( Unit:GetID(), self.UserSoundFileName )
+      -- Fix: nil guard, see ToGroup.
+      local UnitID = Unit and Unit:GetID()
+      if UnitID then
+        trigger.action.outSoundForUnit( UnitID, self.UserSoundFileName )
+      end
     end
     
     return self
@@ -267702,7 +267917,7 @@ do -- UserSound
 
   --- Play the usersound to the given @{Wrapper.Client}.
   -- @param #USERSOUND self
-  -- @param Wrapper.Client#CLIENT The @{Wrapper.Client} to play the usersound to.
+  -- @param Wrapper.Client#CLIENT Client The @{Wrapper.Client} to play the usersound to.
   -- @param #number Delay (Optional) Delay in seconds, before the sound is played. Default 0.
   -- @return #USERSOUND The usersound instance.
   -- @usage
@@ -267713,9 +267928,13 @@ do -- UserSound
   function USERSOUND:ToClient( Client, Delay ) 
     Delay=Delay or 0
     if Delay>0 then
-      SCHEDULER:New(nil, USERSOUND.ToClient,{self, Client}, Delay)      
+      SCHEDULER:New(nil, USERSOUND.ToClient,{self, Client}, Delay)
     else
-      trigger.action.outSoundForUnit( Client:GetID(), self.UserSoundFileName )
+      -- Fix: nil guard, see ToGroup.
+      local UnitID = Client and Client:GetID()
+      if UnitID then
+        trigger.action.outSoundForUnit( UnitID, self.UserSoundFileName )
+      end
     end
     return self
   end 
@@ -267781,9 +268000,10 @@ do -- Sound Base
   -- 
   -- * (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min
   -- 
-  -- @param #string Text The text string to analyze.
-  -- @param #number Speed (Optional) Speed factor. Default 1.
+  -- @param #number length Length of the text (number of characters). Can also be the text #string itself.
+  -- @param #number speed (Optional) Speed factor. Default 1.
   -- @param #boolean isGoogle If true, google text-to-speech is used.
+  -- @return #number Estimated speech time in seconds.
   function SOUNDBASE:GetSpeechTime(length,speed,isGoogle)
   
     local maxRateRatio = 3 
@@ -267807,13 +268027,14 @@ do -- Sound Base
     local wpm = math.ceil(100 * speedFactor)
     
     -- Characters per second.
-    local cps = math.floor((wpm * 5)/60)
-  
+    -- Fix: at least 1. A low (Google) speed gave cps=0 and a division by zero (infinite speech time).
+    local cps = math.max(math.floor((wpm * 5)/60), 1)
+
     if type(length) == "string" then
         length = string.len(length)
     end
-  
-    return math.ceil(length/cps)
+
+    return math.ceil((length or 0)/cps)
   end  
   
 end
@@ -267825,7 +268046,7 @@ do -- Sound File
   -- @field #string ClassName Name of the class
   -- @field #string filename Name of the flag.
   -- @field #string path Directory path, where the sound file is located. This includes the final slash "/".
-  -- @field #string duration Duration of the sound file in seconds.
+  -- @field #number duration Duration of the sound file in seconds.
   -- @field #string subtitle Subtitle of the transmission.
   -- @field #number subduration Duration in seconds how long the subtitle is displayed.
   -- @field #boolean useSRS If true, sound file is played via SRS. Sound file needs to be on local disk not inside the miz file!
@@ -267913,9 +268134,13 @@ do -- Sound File
   function SOUNDFILE:SetPath(Path)
     self:F( {Path} )
 
+    -- Fix: remember if the path is a default, so SetPlayWithSRS() can switch it between miz and temp dir.
+    self.pathIsDefault = (Path == nil)
+
     -- Init path.
     if not Path then
-      if self.useSRS then -- use path to mission temp dir
+      -- Fix: lfs guard. Without a desanitized lfs, lfs.tempdir() raised an error.
+      if self.useSRS and lfs then -- use path to mission temp dir
         self.path = lfs.tempdir() .. "Mission\\l10n\\DEFAULT"
       else -- use internal path in miz file
         self.path="l10n/DEFAULT/"
@@ -267967,7 +268192,7 @@ do -- Sound File
 
   --- Set duration how long it takes to play the sound file.
   -- @param #SOUNDFILE self
-  -- @param #string Duration (Optional) Duration in seconds. Default 3 seconds.
+  -- @param #number Duration (Optional) Duration in seconds, can also be a #string. Default 3 seconds.
   -- @return #SOUNDFILE self
   function SOUNDFILE:SetDuration(Duration)
     if Duration and type(Duration)=="string" then
@@ -267995,15 +268220,19 @@ do -- Sound File
   end
   
   --- Set whether sound files should be played via SRS.
+  -- If no explicit path was set, the path is switched to the default for the new mode (mission temp directory for SRS, "l10n/DEFAULT/" in the miz for DCS).
   -- @param #SOUNDFILE self
   -- @param #boolean Switch If true or nil, use SRS. If false, use DCS transmission.
   -- @return #SOUNDFILE self
   function SOUNDFILE:SetPlayWithSRS(Switch)
     self:F( {Switch} )
-    if Switch==true or Switch==nil then
-      self.useSRS=true
-    else
-      self.useSRS=false
+    local useSRS = (Switch==true or Switch==nil)
+    local changed = (useSRS ~= self.useSRS)
+    self.useSRS=useSRS
+    -- Fix: switch a default path to the matching default. SetPlayWithSRS() after New() (the documented way) left the
+    -- miz path "l10n/DEFAULT/", which SRS cannot read from.
+    if changed and self.pathIsDefault then
+      self:SetPath(nil)
     end
     self:T("self.useSRS=".. tostring(self.useSRS))
     return self
@@ -268040,7 +268269,7 @@ do -- Text-To-Speech
   -- 
   -- ## Gender
   -- 
-  -- You can choose a gender ("male" or "femal") with the @{#SOUNDTEXT.SetGender}(*Gender*) function.
+  -- You can choose a gender ("male" or "female") with the @{#SOUNDTEXT.SetGender}(*Gender*) function.
   -- Note that the gender voice needs to be installed on your windows machine for the used culture (see below).
   -- 
   -- ## Culture
@@ -268065,7 +268294,7 @@ do -- Text-To-Speech
   -- * Name: Microsoft Irina Desktop, Culture: ru-RU,  Gender: Female, Age: Adult, Desc: Microsoft Irina Desktop - Russian
   -- * Name: Microsoft Huihui Desktop, Culture: zh-CN,  Gender: Female, Age: Adult, Desc: Microsoft Huihui Desktop - Chinese (Simplified)
   -- 
-  -- Note that this must be installed on your windos machine. Also note that this overrides any culture and gender settings.
+  -- Note that this must be installed on your windows machine. Also note that this overrides any culture and gender settings.
   -- 
   -- @field #SOUNDTEXT
   SOUNDTEXT={
@@ -268083,7 +268312,8 @@ do -- Text-To-Speech
     local self=BASE:Inherit(self, BASE:New()) -- #SOUNDTEXT
 
     self:SetText(Text)
-    self:SetDuration(Duration or MSRS.getSpeechTime(Text))
+    -- Fix: estimate from self.text (with the "Hello World!" default). Was the raw Text, nil gave an arithmetic error.
+    self:SetDuration(Duration or MSRS.getSpeechTime(self.text))
     --self:SetGender()
     --self:SetCulture()
     self:SetSpeed()
@@ -268160,7 +268390,7 @@ do -- Text-To-Speech
     return self
   end
   
-      --- Set to use a specific speaker (PIPER sub-voice).
+  --- Set to use a specific speaker (PIPER sub-voice).
   -- @param #SOUNDTEXT self
   -- @param #string Speaker
   -- @return #SOUNDTEXT self
@@ -268250,14 +268480,15 @@ end--- **Sound** - Radio transmissions.
 --   * Note that if the transmission has a subtitle, it will be readable, regardless of the quality of the transmission.
 --
 -- @type RADIO
--- @field Wrapper.Controllable#CONTROLLABLE Positionable The @{#CONTROLLABLE} that will transmit the radio calls.
+-- @field Wrapper.Positionable#POSITIONABLE Positionable The @{Wrapper.Positionable#POSITIONABLE} that will transmit the radio calls.
 -- @field #string FileName Name of the sound file played.
--- @field #number Frequency Frequency of the transmission in Hz.
+-- @field #number Frequency Frequency of the transmission in MHz.
+-- @field #number HertzFrequency Frequency of the transmission in Hz.
 -- @field #number Modulation Modulation of the transmission (either radio.modulation.AM or radio.modulation.FM).
 -- @field #string Subtitle Subtitle of the transmission.
 -- @field #number SubtitleDuration Duration of the Subtitle in seconds.
 -- @field #number Power Power of the antenna is Watts.
--- @field #boolean Loop Transmission is repeated (default true).
+-- @field #boolean Loop Transmission is repeated (default false).
 -- @field #string alias Name of the radio transmitter.
 -- @extends Core.Base#BASE
 RADIO = {
@@ -268284,7 +268515,8 @@ function RADIO:New(Positionable)
   local self = BASE:Inherit( self, BASE:New() ) -- Sound.Radio#RADIO
   self:F(Positionable)
 
-  if Positionable:GetPointVec2() then -- It's stupid, but the only way I found to make sure positionable is valid
+  -- Fix: nil guard, RADIO:New(nil) raised an error instead of returning nil as documented.
+  if Positionable and Positionable:GetPointVec2() then -- It's stupid, but the only way I found to make sure positionable is valid
     self.Positionable = Positionable
     return self
   end
@@ -268318,8 +268550,9 @@ function RADIO:SetFileName(FileName)
 
   if type(FileName) == "string" then
 
-    if FileName:find(".ogg") or FileName:find(".wav") then
-      if not FileName:find("l10n/DEFAULT/") then
+    -- Fix: plain find. ".ogg" as pattern matched any character before "ogg" (e.g. "Frogg").
+    if FileName:find(".ogg", 1, true) or FileName:find(".wav", 1, true) then
+      if not FileName:find("l10n/DEFAULT/", 1, true) then
         FileName = "l10n/DEFAULT/" .. FileName
       end
 
@@ -268380,8 +268613,11 @@ function RADIO:SetModulation(Modulation)
   self:F2(Modulation)
   if type(Modulation) == "number" then
     if Modulation == radio.modulation.AM or Modulation == radio.modulation.FM then --TODO Maybe make this future proof if ED decides to add an other modulation ?
+      local changed = (Modulation ~= self.Modulation)
       self.Modulation = Modulation
-      if self.moduhasbeenset == false and Modulation == radio.modulation.FM then -- override default
+      -- Fix: re-send the frequency command when the modulation changed and a frequency is set. Was only on the first
+      -- switch to FM, and also when no frequency was set yet, which sent "SetFrequency" with 0 Hz to the unit.
+      if changed and self.Frequency and self.Frequency > 0 then
         self:SetFrequency(self.Frequency)
       end
       self.moduhasbeenset = true
@@ -268434,7 +268670,7 @@ end
 -- local MyUnitRadio = MyUnit:GetRadio()
 --
 -- -- add a subtitle for the next transmission, which will be up for 10s
--- MyUnitRadio:SetSubtitle("My Subtitle, 10)
+-- MyUnitRadio:SetSubtitle("My Subtitle", 10)
 function RADIO:SetSubtitle(Subtitle, SubtitleDuration)
   self:F2({Subtitle, SubtitleDuration})
   if type(Subtitle) == "string" then
@@ -268461,6 +268697,7 @@ end
 -- @param #number Frequency Frequency in MHz.
 -- @param #number Modulation Modulation of frequency, which is either radio.modulation.AM or radio.modulation.FM.
 -- @param #number Power Power in W.
+-- @param #boolean Loop (Optional) If true, loop the transmission.
 -- @return #RADIO self
 function RADIO:NewGenericTransmission(FileName, Frequency, Modulation, Power, Loop)
   self:F({FileName, Frequency, Modulation, Power})
@@ -268549,10 +268786,21 @@ function RADIO:Broadcast(viatrigger)
     -- If the POSITIONABLE is anything else, we revert to the general singleton function
     -- I need to give it a unique name, so that the transmission can be stopped later. I use the class ID
     self:T("Broadcasting from a POSITIONABLE")
-    trigger.action.radioTransmission(self.FileName, self.Positionable:GetPositionVec3(), self.Modulation, self.Loop, self.Frequency, self.Power, tostring(self.ID))
+    -- Fix: frequency in Hz as DCS expects it (as RADIOQUEUE does). Was the MHz value, so 251 MHz went out on 251 Hz.
+    -- Fix: unique transmission name from the ClassID. self.ID does not exist, so all RADIOs used the name "nil" and
+    -- StopBroadcast() of one stopped the transmissions of all.
+    trigger.action.radioTransmission(self.FileName, self.Positionable:GetPositionVec3(), self.Modulation, self.Loop, self.HertzFrequency or self.Frequency*1000000, self.Power, self:_GetTransmissionName())
   end
 
   return self
+end
+
+--- [Internal] Name of the transmission used with trigger.action.radioTransmission() and stopRadioTransmission().
+-- @param #RADIO self
+-- @return #string Unique name of this RADIO's transmission.
+function RADIO:_GetTransmissionName()
+  -- Fix: new. See Broadcast.
+  return "RADIO-" .. tostring(self.ClassID)
 end
 
 
@@ -268570,8 +268818,8 @@ function RADIO:StopBroadcast()
 
     self.Positionable:SetCommand(commandStopTransmission)
   else
-    -- Else, we use the appropriate singleton funciton
-    trigger.action.stopRadioTransmission(tostring(self.ID))
+    -- Else, we use the appropriate singleton function
+    trigger.action.stopRadioTransmission(self:_GetTransmissionName()) -- Fix: same name as in Broadcast (was "nil")
   end
   return self
 end
@@ -268610,7 +268858,7 @@ end
 -- @field #number delay Time delay before starting the radio queue. 
 -- @field #number Tlast Time (abs) when the last transmission finished.
 -- @field Core.Point#COORDINATE sendercoord Coordinate from where transmissions are broadcasted.
--- @field #number sendername Name of the sending unit or static.
+-- @field #string sendername Name of the sending unit or static.
 -- @field #boolean senderinit Set frequency was initialized.
 -- @field #number power Power of radio station in Watts. Default 100 W.
 -- @field #table numbers Table of number transmission parameters.
@@ -268773,7 +269021,7 @@ end
 -- @param #string filename The name of the sound file.
 -- @param #number duration The duration of the sound file in seconds.
 -- @param #string path (Optional) The directory within the miz file where the sound is located. Default "l10n/DEFAULT/".
--- @param #string subtitle Subtitle of the transmission.
+-- @param #string subtitle (Optional) Subtitle of the transmission.
 -- @param #number subduration (Optional) Duration [sec] of the subtitle being displayed. Default 5 sec.
 -- @return #RADIOQUEUE self The RADIOQUEUE object.
 function RADIOQUEUE:SetDigit(digit, filename, duration, path, subtitle, subduration)
@@ -268782,8 +269030,9 @@ function RADIOQUEUE:SetDigit(digit, filename, duration, path, subtitle, subdurat
   transmission.filename=filename
   transmission.duration=duration
   transmission.path=path or "l10n/DEFAULT/"
-  transmission.subtitle=nil
-  transmission.subduration=nil
+  -- Fix: use the documented subtitle parameters (were always set to nil).
+  transmission.subtitle=subtitle
+  transmission.subduration=subtitle and (subduration or 5) or nil
   
   -- Convert digit to string in case it is given as a number.
   if type(digit)=="number" then
@@ -268822,7 +269071,7 @@ end
 -- @param #RADIOQUEUE self
 -- @param #string filename Name of the sound file. Usually an ogg or wav file type.
 -- @param #number duration Duration in seconds the file lasts.
--- @param #number path (Optional) Directory path inside the miz file where the sound file is located. Default "l10n/DEFAULT/".
+-- @param #string path (Optional) Directory path inside the miz file where the sound file is located. Default "l10n/DEFAULT/".
 -- @param #number tstart (Optional) Start time (abs) seconds. Default now.
 -- @param #number interval (Optional) Interval in seconds after the last transmission finished. Defaults to 0.
 -- @param #string subtitle Subtitle of the transmission.
@@ -268878,7 +269127,10 @@ end
 function RADIOQUEUE:AddSoundFile(soundfile, tstart, interval)
   --env.info(string.format("FF add soundfile: name=%s%s", soundfile:GetPath(), soundfile:GetFileName()))
   local transmission=self:NewTransmission(soundfile:GetFileName(), soundfile.duration, soundfile:GetPath(), tstart, interval, soundfile.subtitle, soundfile.subduration)
-  transmission.soundfile=soundfile
+  -- Fix: nil guard. NewTransmission returns nil on invalid input (logged there), indexing it raised an error.
+  if transmission then
+    transmission.soundfile=soundfile
+  end
   return self
 end
 
@@ -268891,7 +269143,10 @@ end
 function RADIOQUEUE:AddSoundText(soundtext, tstart, interval)
 
   local transmission=self:NewTransmission("SoundText.ogg", soundtext.duration, nil, tstart, interval, soundtext.subtitle, soundtext.subduration)
-  transmission.soundtext=soundtext
+  -- Fix: nil guard, see AddSoundFile.
+  if transmission then
+    transmission.soundtext=soundtext
+  end
   return self
 end
 
@@ -268908,25 +269163,35 @@ function RADIOQUEUE:Number2Transmission(number, delay, interval)
   -- Split string into characters.
   local numbers=UTILS.GetCharacters(number)
 
-  local wait=0    
+  local wait=0
+  local first=true
   for i=1,#numbers do
   
     -- Current number
     local n=numbers[i]
-        
-    -- Radio call.
-    local transmission=UTILS.DeepCopy(self.numbers[n]) --#RADIOQUEUE.Transmission
-    
-    transmission.Tplay=timer.getAbsTime()+(delay or 0)
-    
-    if interval and i==1 then
-      transmission.interval=interval
+
+    -- Fix: skip characters without a digit sound file (e.g. "-" or "."). Was an error on indexing nil.
+    if self.numbers[n] then
+
+      -- Radio call.
+      local transmission=UTILS.DeepCopy(self.numbers[n]) --#RADIOQUEUE.Transmission
+
+      transmission.Tplay=timer.getAbsTime()+(delay or 0)
+
+      -- Interval only for the first digit actually queued.
+      if interval and first then
+        transmission.interval=interval
+      end
+      first=false
+
+      self:AddTransmission(transmission)
+
+      -- Add up duration of the number.
+      wait=wait+(transmission.duration or 0)
+
+    else
+      self:E(self.lid..string.format("WARNING: No sound file for character \"%s\" of number \"%s\" (see SetDigit) - skipped!", tostring(n), tostring(number)))
     end
-    
-    self:AddTransmission(transmission)
-    
-    -- Add up duration of the number.
-    wait=wait+transmission.duration
   end
   
   -- Return the total duration of the call.
@@ -269032,7 +269297,7 @@ function RADIOQUEUE:Broadcast(transmission)
       -- Debug message.
       if self.Debugmode then
         local text=string.format("file=%s, freq=%.2f MHz, duration=%.2f sec, subtitle=%s", filename, self.frequency/1000000, transmission.duration, transmission.subtitle or "")
-        MESSAGE:New(string.format(text, filename, transmission.duration, transmission.subtitle or ""), 5, "RADIOQUEUE "..self.alias):ToAll():ToLog()
+        MESSAGE:New(text, 5, "RADIOQUEUE "..self.alias):ToAll():ToLog() -- Fix: text is already formatted (a "%" in it raised an error)
       end
     else
       self:E("ERROR: Could not get vec3 to determine transmission origin! Did you specify a sender and is it still alive?")
@@ -269214,7 +269479,7 @@ function RADIOQUEUE:_GetRadioSenderCoord()
     
   return nil
 end
---- **Core** - Makes the radio talk.
+--- **Sound** - Makes the radio talk.
 --
 -- ===
 --
@@ -269429,9 +269694,14 @@ function RADIOSPEECH:New(frequency, modulation)
   return self
 end
 
-function RADIOSPEECH:SetLanguage( Langauge )
-
-  self.Language = Langauge
+--- Set the default language used by @{#RADIOSPEECH.Speak} when no language is given.
+-- @param #RADIOSPEECH self
+-- @param #string Language Language key of the vocabulary, "EN" or "RU". Default "EN".
+-- @return #RADIOSPEECH self
+function RADIOSPEECH:SetLanguage( Language )
+  -- Fix: returns self; Speak() now uses this language (it always defaulted to "EN").
+  self.Language = Language or "EN"
+  return self
 end
 
 
@@ -269444,10 +269714,10 @@ end
 -- @return #RADIOSPEECH self The RADIOSPEECH object.
 function RADIOSPEECH:AddSentenceToSpeech( RemainingSentence, Speech, Sentence, Data )
 
-  self:I( { RemainingSentence, Speech, Sentence, Data } )
+  self:T( { RemainingSentence, Speech, Sentence, Data } )
 
   local Token, RemainingSentence = RemainingSentence:match( "^ *([^ ]+)(.*)" )
-  self:I( { Token = Token, RemainingSentence = RemainingSentence } )
+  self:T( { Token = Token, RemainingSentence = RemainingSentence } )
 
   -- Is there a Token?
   if Token then
@@ -269481,19 +269751,21 @@ end
 -- @param #RADIOSPEECH self
 -- @return #RADIOSPEECH self The RADIOSPEECH object.
 function RADIOSPEECH:BuildTree()
+  -- Fix: all log calls in this class are trace level (self:T) now. They were self:I, so every RADIOSPEECH logged its
+  -- whole vocabulary tree at creation and every word of every Speak() call.
 
   self.Speech = {}
 
   for Language, Sentences in pairs( self.Vocabulary ) do
-    self:I( { Language = Language, Sentences = Sentences })
+    self:T( { Language = Language, Sentences = Sentences })
     self.Speech[Language] = {}
     for Sentence, Data in pairs( Sentences ) do
-      self:I( { Sentence = Sentence, Data = Data } )
+      self:T( { Sentence = Sentence, Data = Data } )
       self:AddSentenceToSpeech( Sentence, self.Speech[Language], Sentence, Data )
     end
   end
 
-  self:I( { Speech = self.Speech } )
+  self:T( { Speech = self.Speech } )
 
   return self
 end
@@ -269510,7 +269782,7 @@ function RADIOSPEECH:SpeakWords( Sentence, Speech, Language )
   -- and then check if the character can be converted to a number or not.
   local Word, RemainderSentence = Sentence:match( "^[., ]*([^ .,]+)(.*)" )
 
-  self:I( { Word = Word, Speech = Speech[Word], RemainderSentence = RemainderSentence } )
+  self:T( { Word = Word, Speech = Speech[Word], RemainderSentence = RemainderSentence } )
 
 
   if Word then
@@ -269521,7 +269793,7 @@ function RADIOSPEECH:SpeakWords( Sentence, Speech, Language )
       if Speech[Word] then
         -- The end of the sentence has been reached. Now Speech.Next should be nil, otherwise there is an error.
         if Speech[Word].Next == nil then
-          self:I( { Sentence = Speech[Word].Sentence, Data = Speech[Word].Data } )
+          self:T( { Sentence = Speech[Word].Sentence, Data = Speech[Word].Data } )
           self:NewTransmission( Speech[Word].Data[1] .. ".wav", Speech[Word].Data[2], Language .. "/" )
         else
           if RemainderSentence and RemainderSentence ~= "" then
@@ -269550,7 +269822,7 @@ function RADIOSPEECH:SpeakDigits( Sentence, Speech, Langauge )
   -- and then check if the character can be converted to a number or not.
   local Digits, RemainderSentence = Sentence:match( "^[., ]*([^ .,]+)(.*)" )
 
-  self:I( { Digits = Digits, Speech = Speech[Digits], RemainderSentence = RemainderSentence } )
+  self:T( { Digits = Digits, Speech = Speech[Digits], RemainderSentence = RemainderSentence } )
 
   if Digits then
     if Digits ~= "" and tonumber( Digits ) ~= nil then
@@ -269570,7 +269842,7 @@ function RADIOSPEECH:SpeakDigits( Sentence, Speech, Langauge )
         end
         Sentence = tostring( Multiple )
         if Speech[Sentence] then
-          self:I( { Speech = Speech[Sentence].Sentence, Data = Speech[Sentence].Data } )
+          self:T( { Speech = Speech[Sentence].Sentence, Data = Speech[Sentence].Data } )
           self:NewTransmission( Speech[Sentence].Data[1] .. ".wav", Speech[Sentence].Data[2], Langauge .. "/" )
         end
         Number = Number - Multiple
@@ -269592,16 +269864,16 @@ end
 -- @param #string Sentence The sentence to be spoken.
 function RADIOSPEECH:Speak( Sentence, Language )
 
-  self:I( { Sentence, Language } )
+  self:T( { Sentence, Language } )
 
-  local Language = Language or "EN"
+  local Language = Language or self.Language or "EN" -- Fix: SetLanguage() had no effect, the default was always "EN"
 
-  self:I( { Language = Language } )
+  self:T( { Language = Language } )
 
   -- If there is no node for Speech, then we start at the first nodes of the language.
   local Speech = self.Speech[Language]
 
-  self:I( { Speech = Speech, Language = Language } )
+  self:T( { Speech = Speech, Language = Language } )
 
   self:NewTransmission( "_In.wav", 0.52, Language .. "/" )
 
@@ -269609,15 +269881,15 @@ function RADIOSPEECH:Speak( Sentence, Language )
 
     Sentence = self:SpeakWords( Sentence, Speech, Language )
 
-    self:I( { Sentence = Sentence } )
+    self:T( { Sentence = Sentence } )
 
     Sentence = self:SpeakDigits( Sentence, Speech, Language )
 
-    self:I( { Sentence = Sentence } )
+    self:T( { Sentence = Sentence } )
 
 --    Sentence = self:SpeakSymbols( Sentence, Speech )
 --
---    self:I( { Sentence = Sentence } )
+--    self:T( { Sentence = Sentence } )
 
   until not Sentence or Sentence == ""
 
@@ -269910,7 +270182,7 @@ MSRS = {
 
 --- MSRS class version.
 -- @field #string version
-MSRS.version="0.3.7"
+MSRS.version="0.3.8"
 
 --- Voices
 -- @type MSRS.Voices
@@ -270347,7 +270619,7 @@ MSRS.Voices = {
 -- @type MSRS.Backend
 -- @field #string SRSEXE Use `DCS-SR-ExternalAudio.exe`.
 -- @field #string GRPC Use DCS-gRPC.
--- @field #string GRPC Use Hound-TTS.
+-- @field #string HOUND Use Hound-TTS.
 MSRS.Backend = {
   SRSEXE = "srsexe",
   GRPC   = "grpc",
@@ -270793,7 +271065,11 @@ function MSRS:SetVoiceProvider(Voice, Provider)
   self:F( {Voice=Voice, Provider=Provider} )
   self.poptions=self.poptions or {}
 
-  self.poptions[Provider or self:GetProvider()].voice=Voice
+  -- Fix: create the provider options if there are none yet. Without a config file or SetProviderOptions*() call,
+  -- SetVoiceWindows/Google/Piper/... raised an error (indexing nil).
+  local provider = Provider or self:GetProvider()
+  self.poptions[provider] = self.poptions[provider] or MSRS._CreateProviderOptions(provider)
+  self.poptions[provider].voice=Voice
 
   return self
 end
@@ -271211,7 +271487,9 @@ function MSRS:PlaySoundText(SoundText, Delay)
     if self.backend==MSRS.Backend.GRPC then
       self:_DCSgRPCtts(SoundText.text, nil, SoundText.gender, SoundText.culture, SoundText.voice, SoundText.volume, SoundText.label, SoundText.coordinate)
     elseif self.backend == MSRS.Backend.HOUND then
-      self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.Speed,SoundText.gender,SoundText.culture,SoundText.voice,nil,SoundText.speaker)
+      -- Fix: SoundText.speed (was SoundText.Speed, which does not exist, so the SOUNDTEXT speed was ignored).
+      local UseGoogle = (self.provider == MSRS.Provider.GOOGLE) and true or nil
+      self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.speed,SoundText.gender,SoundText.culture,SoundText.voice,UseGoogle,SoundText.speaker)
     else
 
       -- Get command.
@@ -271251,7 +271529,10 @@ function MSRS:PlayText(Text, Delay, Coordinate, Speed, Speaker)
     self:T(self.lid.."Transmitting")
     self:_DCSgRPCtts(Text, nil, nil , nil, nil, nil, nil, Coordinate)
   elseif self.backend==MSRS.Backend.HOUND then
-    self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,speaker)
+    -- Fix: speaker in the Speaker slot (13th parameter). It was passed as 10th parameter = Culture, so the Piper
+    -- speaker was sent as culture and the speaker itself got lost.
+    local UseGoogle = (self.provider == MSRS.Provider.GOOGLE) and true or nil
+    self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,nil,nil,UseGoogle,speaker)
   else
     self:PlayTextExt(Text, Delay, nil, nil, nil, nil, nil, nil, nil, Coordinate, Speed, speaker)
   end
@@ -271289,7 +271570,8 @@ function MSRS:PlayTextExt(Text, Delay, Frequencies, Modulations, Gender, Culture
     if self.backend==MSRS.Backend.SRSEXE then
 
       -- Get command line.
-      local command=self:_GetCommand(UTILS.EnsureTable(Frequencies, false), UTILS.EnsureTable(Modulations, false), nil, Gender, Voice, Culture, Volume, nil, nil, Label, Coordinate)
+      -- Fix: pass Speed to _GetCommand (was nil, so the per-call speed was ignored for the exe backend).
+      local command=self:_GetCommand(UTILS.EnsureTable(Frequencies, false), UTILS.EnsureTable(Modulations, false), nil, Gender, Voice, Culture, Volume, Speed, nil, Label, Coordinate)
 
       -- Append text.
       command=command..string.format(" --text=\"%s\"", tostring(Text))
@@ -271397,7 +271679,7 @@ end
 -- @param #string voice Voice.
 -- @param #string culture Culture.
 -- @param #number volume Volume.
--- @param #number speed Speed.
+-- @param #number speed Speed (speech rate), integer -10 to 10, 1 is normal. Passed as `-s` to the exe.
 -- @param #number port Port.
 -- @param #string label (Optional) Label, defaults to "ROBOT" (displayed sender name in the radio overlay of SRS) - No spaces allowed!
 -- @param Core.Point#COORDINATE coordinate Coordinate.
@@ -271449,6 +271731,14 @@ function MSRS:_GetCommand(freqs, modus, coal, gender, voice, culture, volume, sp
     end
   end
 
+  -- Fix: new. Pass the speech rate to the exe (-s, integer -10..10, 1=normal). Before, the speed was read but never used.
+  -- Only added if not the default 1, so default commands stay unchanged. Rounded since the exe expects an integer.
+  if speed and speed~=1 then
+    local s=math.floor(speed+0.5)
+    command=command..string.format(" -s %d", s)
+    pwsh=pwsh..string.format(" -s %d", s)
+  end
+
   -- Set coordinate.
   if coordinate then
     local lat,lon,alt=self:_GetLatLongAlt(coordinate)
@@ -271459,8 +271749,13 @@ function MSRS:_GetCommand(freqs, modus, coal, gender, voice, culture, volume, sp
   -- Set provider options
   if self.provider==MSRS.Provider.GOOGLE then
     local pops=self:GetProviderOptions()
-    command=command..string.format(' --ssml -G "%s"', pops.credentials)
-    pwsh=pwsh..string.format(' --ssml -G "%s"', pops.credentials)
+    -- Fix: nil guard. Without a credentials file (e.g. only an API key set) string.format raised an error.
+    if pops.credentials then
+      command=command..string.format(' --ssml -G "%s"', pops.credentials)
+      pwsh=pwsh..string.format(' --ssml -G "%s"', pops.credentials)
+    else
+      self:E("ERROR: MSRS Google provider without credentials file! Use SetProviderOptionsGoogle(CredentialsFile) or the config file.")
+    end
   elseif self.provider==MSRS.Provider.WINDOWS then
     -- Nothing to do.
   else
@@ -271503,6 +271798,11 @@ function MSRS:_ExecCommand(command)
   end
   
   local script=io.open(filename, "w+")
+  -- Fix: nil guard. If the temp file cannot be created (no TMP, no write access), script:write raised an error.
+  if not script then
+    self:E("ERROR: MSRS could not create the temporary file "..tostring(filename))
+    return 0
+  end
   script:write(batContent)
   script:close()
 
@@ -271517,6 +271817,12 @@ function MSRS:_ExecCommand(command)
 
     -- VBS script
     local script = io.open(filenvbs, "w+")
+    -- Fix: nil guard, see above.
+    if not script then
+      self:E("ERROR: MSRS could not create the temporary file "..tostring(filenvbs))
+      os.remove(filename)
+      return 0
+    end
     script:write(string.format('Dim WinScriptHost\n'))
     script:write(string.format('Set WinScriptHost = CreateObject("WScript.Shell")\n'))
     script:write(string.format('WinScriptHost.Run Chr(34) & "%s" & Chr(34), 0\n', filename))
@@ -271642,9 +271948,11 @@ function MSRS:_DCSgRPCtts(Text, Frequencies, Gender, Culture, Voice, Volume, Lab
   options.srsClientName = Label or self.Label
 
   -- Set position.
-  if self.coordinate then
+  -- Fix: use the Coordinate parameter if given (was ignored, always self.coordinate).
+  local coordinate = Coordinate or self.coordinate
+  if coordinate then
     options.position = {}
-    options.position.lat, options.position.lon, options.position.alt = self:_GetLatLongAlt(self.coordinate)
+    options.position.lat, options.position.lon, options.position.alt = self:_GetLatLongAlt(coordinate)
   end
 
   -- Coalition (gRPC expects lower case)
@@ -271654,32 +271962,38 @@ function MSRS:_DCSgRPCtts(Text, Frequencies, Gender, Culture, Voice, Volume, Lab
   local provider = self.provider or MSRS.Provider.WINDOWS
 
   -- Provider options: voice, credentials
+  -- Fix: shallow copy. GetProviderOptions returns the stored table, so setting the voice below changed the
+  -- provider voice of this MSRS instance permanently (e.g. a per-transmission voice from MSRSQUEUE).
   options.provider = {}
-  options.provider[provider] = self:GetProviderOptions(provider)
+  options.provider[provider] = {}
+  for key, value in pairs(self:GetProviderOptions(provider)) do
+    options.provider[provider][key] = value
+  end
 
   -- Voice
   Voice=Voice or self:GetVoice(self.provider) or self.voice
-  
+
   if Voice then
     -- We use a specific voice
     options.provider[provider].voice = Voice
   else
-  
-    -- DCS-gRPC doesn't directly support language/gender, but can use SSML
 
-    local preTag, genderProp, langProp, postTag = '', '', '', ''
+    -- DCS-gRPC doesn't directly support language/gender, but can use SSML
+    -- Fix: use the Gender/Culture parameters if given (were ignored, always self.gender/self.culture).
+    local Gender = Gender or self.gender
+    local Culture = Culture or self.culture
 
     local gender=""
-    if self.gender then
-      gender=string.format(' gender=\"%s\"', self.gender)
+    if Gender then
+      gender=string.format(' gender=\"%s\"', Gender)
     end
     local language=""
-    if self.culture then
-      language=string.format(' language=\"%s\"', self.culture)
+    if Culture then
+      language=string.format(' language=\"%s\"', Culture)
     end
 
-    if self.gender or self.culture then
-      ssml=string.format("<voice%s%s>%s</voice>", gender, language, Text)
+    if Gender or Culture then
+      ssml=string.format("<voice%s%s>%s</voice>", gender, language, ssml) -- Fix: ssml (Text may be nil)
     end
   end
   
@@ -271834,17 +272148,19 @@ end
 --  @param #number Coalition The coalition to use.
 function MSRS:_HoundTestTone(Frequencies, Modulations, Coalition)
  self:T(self.lid.."_HoundTestTone")
- 
- Frequencies = UTILS.EnsureTable(Frequencies)
- Modulations = UTILS.EnsureTable(Modulations)
- 
+
+ -- Fix: fall back to the instance frequencies/modulations. EnsureTable(nil) returns {}, so the "or self.frequencies"
+ -- below never applied and nil parameters gave an empty frequency list.
+ Frequencies = UTILS.EnsureTable(Frequencies or self.frequencies)
+ Modulations = UTILS.EnsureTable(Modulations or self.modulations)
+
  local ffs = {}
-  for _,_f in pairs(Frequencies or self.frequencies) do
+  for _,_f in pairs(Frequencies) do
     table.insert(ffs,string.format("%.3f",_f))
   end
-  
+
  local freqs = table.concat(ffs, ",")
- local modus = table.concat(Modulations or self.modulations, ",")
+ local modus = table.concat(Modulations, ",")
  -- Replace modulation
  modus=modus:gsub("0", "AM")
  modus=modus:gsub("1", "FM")
@@ -271911,17 +272227,18 @@ end
 -- @return #number ID The Jammer ID to switch the jamming off again with `MSRS.RadioJammerOff()`
 function MSRS:RadioJammerOn(Frequencies, Modulations, Coalition, Noisetype, Volume, Seconds, Label, Vec3, Encrypt, EncKey)
  self:T(self.lid.."RadioJammerOn")
-  
- Frequencies = UTILS.EnsureTable(Frequencies)
- Modulations = UTILS.EnsureTable(Modulations)
- 
+
+ -- Fix: fall back to the instance frequencies/modulations, see _HoundTestTone.
+ Frequencies = UTILS.EnsureTable(Frequencies or self.frequencies)
+ Modulations = UTILS.EnsureTable(Modulations or self.modulations)
+
  local ffs = {}
-  for _,_f in pairs(Frequencies or self.frequencies) do
+  for _,_f in pairs(Frequencies) do
     table.insert(ffs,string.format("%.3f",_f))
   end
-  
+
  local freqs = table.concat(ffs, ",")
- local modus = table.concat(Modulations or self.modulations, ",")
+ local modus = table.concat(Modulations, ",")
  -- Replace modulation
  modus=modus:gsub("0", "AM")
  modus=modus:gsub("1", "FM")
@@ -272032,7 +272349,7 @@ end
 --  4) Use the config in your code like so, variable names are basically the same as in the config file, but all lower case, examples:
 --
 --         -- Needed once only
---         MESSAGE.SetMSRS(MSRS.path,MSRS.port,nil,127,rado.modulation.FM,nil,nil,nil,nil,nil,"TALK")
+--         MESSAGE.SetMSRS(MSRS.path,MSRS.port,nil,127,radio.modulation.FM,nil,nil,nil,nil,nil,"TALK")
 --
 --         -- later on in your code
 --
@@ -272057,7 +272374,7 @@ function MSRS:LoadConfigFile(Path,Filename)
 
   if filexsists and not MSRS.ConfigLoaded then
 
-    env.info("FF reading config file")
+    env.info("MSRS - reading config file "..pathandfile)
 
     -- Load global MSRS_Config
     assert(loadfile(path..file))()
@@ -272113,9 +272430,14 @@ end
 -- @param #number length can also be passed as #string
 -- @param #number speed (Optional) Defaults to 1.0
 -- @param #boolean isGoogle We're using Google TTS
-function MSRS.getSpeechTime(length,speed,isGoogle)
+-- @param #string Backend (Optional) Backend of the MSRS instance, e.g. `msrs:GetBackend()`. Default is the class default `MSRS.backend`.
+-- @return #number Estimated speech time in seconds.
+function MSRS.getSpeechTime(length,speed,isGoogle,Backend)
 
-  if MSRS.backend == MSRS.Backend.HOUND then
+  -- Fix: optional Backend parameter (an instance can use HOUND while the class default is SRSEXE, see MSRSQUEUE),
+  -- and a HoundTTS guard (raised an error if the backend is set but Hound-TTS is not loaded).
+  local backend = Backend or MSRS.backend
+  if backend == MSRS.Backend.HOUND and HoundTTS then
     local speechtime = HoundTTS.getSpeechTime(length, speed, isGoogle)
     return speechtime
   else
@@ -272138,13 +272460,14 @@ function MSRS.getSpeechTime(length,speed,isGoogle)
     end
   
     local wpm = math.ceil( 100 * speedFactor )
-    local cps = math.floor( (wpm * 5) / 60 )
-  
+    -- Fix: at least 1 character per second. A low (Google) speed gave cps=0 and a division by zero.
+    local cps = math.max( math.floor( (wpm * 5) / 60 ), 1 )
+
     if type( length ) == "string" then
       length = string.len( length )
     end
-  
-    return length/cps --math.ceil(length/cps)
+
+    return (length or 0)/cps --math.ceil(length/cps)
   
   end
 end
@@ -272199,8 +272522,8 @@ MSRSQUEUE = {
 -- @field #string label Label to be used
 -- @field Core.Point#COORDINATE coordinate Coordinate for this transmission
 -- @field #number speed Speed of speech 1=100%
--- @field #string speaker PIPER subvoice "speaker" 
--- @field #number speed Speed to be used
+-- @field #string speaker PIPER subvoice "speaker"
+-- @field #number priority Priority [1..100], higher is taken up earlier from the queue. Default 50.
 
 --- Create a new MSRSQUEUE object for a given radio frequency/modulation.
 -- @param #MSRSQUEUE self
@@ -272307,12 +272630,18 @@ function MSRSQUEUE:NewTransmission(text, duration, msrs, tstart, interval, subgr
     self:E(self.lid.."ERROR: Text specified is NOT a string.")
     return nil
   end
+  -- Fix: sanity check. Without an MSRS object the defaults below (msrs.frequencies, ...) raised an error.
+  if not msrs then
+    self:E(self.lid.."ERROR: No MSRS object specified.")
+    return nil
+  end
 
 
   -- Create a new transmission object.
   local transmission={} --#MSRSQUEUE.Transmission
   transmission.text=text
-  transmission.duration=duration or MSRS.getSpeechTime(text)
+  -- Fix: speech time estimate for the backend of this MSRS instance (was the class default backend).
+  transmission.duration=duration or MSRS.getSpeechTime(text, nil, nil, msrs.backend)
   transmission.msrs=msrs
   transmission.Tplay=tstart or timer.getAbsTime()
   transmission.subtitle=subtitle
@@ -272335,7 +272664,7 @@ function MSRSQUEUE:NewTransmission(text, duration, msrs, tstart, interval, subgr
   if speaker then
     transmission.speaker = speaker
   elseif msrs.Speaker then
-   transmission.speaker = msrs.speaker
+   transmission.speaker = msrs.Speaker -- Fix: field is msrs.Speaker (read msrs.speaker = nil; PlayTextExt fell back to self.Speaker)
   end
   transmission.priority = priority or 50
   -- Add transmission to queue.
