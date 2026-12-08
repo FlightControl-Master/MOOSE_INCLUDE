@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T19:52:00+01:00-cc7196c04fde71b9760056c8c7730b86a093e1fe ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T23:36:33+01:00-82902011c2eec62a346ad89bdb109d0ea753ee43 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -9844,6 +9844,8 @@ local _TraceLevel = 1
 local _TraceAll = false
 local _TraceClass = {}
 local _TraceClassMethod = {}
+local _TraceMaxDepth = 4 -- deepest table level written by trace and log messages
+local _TraceMaxLength = 4000 -- maximum message body in bytes before the truncation marker
 
 local _ClassID = 0
 
@@ -9877,7 +9879,7 @@ local _ClassID = 0
 --     local Array = { 1, nil, "h", { "a","b" }, "x" }
 --     self:E( Array )
 --
--- Results with the text [1]=1,[3]="h",[4]={[1]="a",[2]="b"},[5]="x"} in the dcs.log.
+-- Results with the text { [1] = 1, [3] = "h", [4] = { [1] = "a", [2] = "b" }, [5] = "x" } in the dcs.log.
 --
 --     local Object1 = "Object1"
 --     local Object2 = 3
@@ -9890,7 +9892,20 @@ local _ClassID = 0
 --     local GroupObject = GROUP:FindByName( "Group" )
 --     self:E( { Spawn = SpawnObject, Group = GroupObject } )
 --
--- Results with the text [1]={Spawn={....),Group={...}} in the dcs.log.
+-- Results with the text { Group = <GROUP#12 name="Group">, Spawn = <SPAWN#11> } in the dcs.log.
+--
+-- Plain text retains its spaces and line breaks. Tables are written on one line with sorted keys and a maximum depth of four levels.
+-- The formatter escapes quotes, backslashes and control characters in table strings. MOOSE objects are shown with their class, ID
+-- and, when available, object name. Ordinary tables keep their fields, including fields named `ClassName` and `ClassID`.
+-- The message body is limited to 4000 bytes at a UTF-8 character boundary. The log prefix and the truncation marker ` ...` are outside that limit.
+--
+-- Each log entry starts with the kind and level of the message, the object, the function and the source lines:
+--
+--     [T2] AIRBOSS#12._Status [L1234 <- _Update:L567] | { active = true, case = 3 }
+--
+-- The fields are the method (F, F2, F3, T, T2, T3, E or I), class name and ID of the object, the traced function,
+-- its current line, the caller and its line, and the message. The traced function is shown as `?` when Lua has no name for it.
+-- If the caller has no name, the caller field shows only its line. An unavailable line is shown as `L?`.
 --
 -- Below a more detailed explanation of the different method types for tracing.
 --
@@ -9898,10 +9913,10 @@ local _ClassID = 0
 --
 -- There are basically 4 types of tracing methods available:
 --
---   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The log line is marked with "/F:" after the line numbers.
---   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The log line is marked with "/T:".
---   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry has an `E:` marker.
---   * @{#BASE.I}() logs information independently of the trace settings. The entry has an `I:` marker.
+--   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The entry starts with `[F]`, `[F2]` or `[F3]`.
+--   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The entry starts with `[T]`, `[T2]` or `[T3]`.
+--   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry starts with `[E]`.
+--   * @{#BASE.I}() logs information independently of the trace settings. The entry starts with `[I]`.
 --
 -- ## 2.2 Tracing levels.
 --
@@ -9925,8 +9940,8 @@ local _ClassID = 0
 --   * Select a method of a class through @{#BASE.TraceClassMethod}().
 --   * Set the highest trace level through the @{#BASE.TraceLevel}() method. Level 2 also enables level 1, level 3 enables all levels.
 --
--- F and T methods only write to the log when tracing is switched on **and** @{#BASE.TraceAll}(), @{#BASE.TraceClass}() or
--- @{#BASE.TraceClassMethod}() selects the object. Tracing also needs the Lua debug library (BASE.Debug).
+-- F and T methods write to the log when tracing is switched on, the message level is enabled and at least one filter
+-- selects the class or method. Tracing also needs the Lua debug library (BASE.Debug). Filters are additive.
 -- E and I methods always write to the log.
 --
 --     BASE:TraceOn()
@@ -9935,8 +9950,34 @@ local _ClassID = 0
 --
 -- ## 2.4. Check if tracing is on.
 --
--- @{#BASE.IsTrace}() checks whether tracing is enabled and a filter selects the object's class or one of its methods.
--- Individual F and T calls still follow the method filter and trace level.
+-- @{#BASE.IsTrace}() checks whether tracing is enabled for the object, that is, a filter selects its class or one of its methods.
+-- @{#BASE.IsTrace}( Level ) checks whether a trace message of the given level would be written at this point,
+-- following the trace switch, level and filters. Use it to skip expensive trace arguments in frequently executed code:
+--
+--     if self:IsTrace( 2 ) then
+--       self:T2( string.format( "Event %s delayed by %.3f sec", EventName, DelaySeconds ) )
+--     end
+--
+-- Class and method filters apply to the object's exact class name.
+-- Method filters use the name at a named call site and the function reference for indirect calls such as FSM handlers.
+--
+-- ### Method filter example
+--
+--     local Probe = BASE:Inherit( { ClassName = "TRACEEXAMPLE" }, BASE:New() )
+--     function Probe:Run()
+--       if self:IsTrace( 2 ) then
+--         self:T2( "Running" )
+--       end
+--     end
+--     Probe.Alias = Probe.Run
+--
+--     BASE:TraceOn()
+--     BASE:TraceLevel( 2 )
+--     BASE:TraceClassMethod( "TRACEEXAMPLE", "Run" )
+--     Probe:Run()
+--     Probe:Alias()
+--
+-- With this method filter alone, Run() writes one `[T2]` entry. The filter skips Alias().
 --
 -- ## 2.5. Debug flag of derived classes.
 --
@@ -11021,8 +11062,54 @@ end
             
 -- Trace section
 
--- Log a trace (only shown when trace is on)
--- TODO: Make trace function using variable parameters.
+--- (Internal) Check whether a trace message of the object is selected.
+-- Checks the debug library, the trace switch, the trace level and the class filter without a stack query.
+-- Queries the stack only when the class has a method filter and is not selected as a whole.
+-- @param #BASE self
+-- @param #number Level Trace level of the message.
+-- @param #number StackLevel Stack level of the traced function, as seen from the caller of this function.
+-- @return #boolean `true` when the message is selected.
+local function _TraceSelect( self, Level, StackLevel )
+
+  if not ( BASE.Debug and _TraceOnOff and _TraceLevel >= Level ) then
+    return false
+  end
+
+  local ClassName = self.ClassName
+  if _TraceAll or _TraceClass[ClassName] then
+    return true
+  end
+
+  local ClassMethods = _TraceClassMethod[ClassName]
+  if not ClassMethods then
+    return false
+  end
+
+  local DebugInfo = BASE.Debug.getinfo( StackLevel + 1, "nf" )
+  if not DebugInfo then
+    return false
+  end
+
+  -- A call by method or field name, such as obj:Method() or PARENT.Method( self ), is decided by the name.
+  -- This also selects an explicit call of a parent implementation and keeps two names of the same function apart.
+  local Name = DebugInfo.name
+  local NameWhat = DebugInfo.namewhat
+  if Name and Name ~= "?" and ( NameWhat == "method" or NameWhat == "field" or NameWhat == "global" ) then
+    return ClassMethods.Method[Name] == true
+  end
+
+  -- An indirect call has no usable name, for example an FSM handler called as a tail call or via self[handler]().
+  -- Then compare the function reference.
+  if DebugInfo.func ~= nil then
+    for Method in pairs( ClassMethods.Method ) do
+      if self[Method] == DebugInfo.func then
+        return true
+      end
+    end
+  end
+
+  return false
+end
 
 --- Set trace on.
 -- @param #BASE self
@@ -11043,6 +11130,7 @@ function BASE:TraceOff()
 end
 
 --- Switch F and T tracing on or off. Tracing starts disabled in BASE.
+-- The switch preserves the selected classes, methods and trace level.
 -- @{#BASE.E}() and @{#BASE.I}() log independently of this switch.
 -- @param #BASE self
 -- @param #boolean TraceOnOff (Optional) Use `false` to disable tracing. Defaults to `true`.
@@ -11064,30 +11152,38 @@ function BASE:TraceOnOff( TraceOnOff )
   end
 end
 
---- Check whether tracing is enabled for the object.
+--- Check whether tracing is enabled for the object or for a message at the calling method.
+-- Without `Level`, the check uses the debug library, global switch and class selection, including any method filter for that class.
+-- With `Level`, it applies the same level and method filter as an F or T call at that point. Use it before building expensive trace arguments.
 -- @param #BASE self
--- @return #boolean `true` when the Lua debug library is available, tracing is on, and TraceAll, TraceClass, or TraceClassMethod selects the object.
-function BASE:IsTrace()
+-- @param #number|#string Level (Optional) Trace level 1, 2 or 3 of the message. Numeric strings are accepted.
+-- @return #boolean `true` when tracing is enabled for the object, or with `Level` when the message would be written.
+-- @usage
+--   if self:IsTrace( 2 ) then
+--     self:T2( string.format( "Event %s delayed by %.3f sec", EventName, DelaySeconds ) )
+--   end
+function BASE:IsTrace( Level )
 
-  -- Tracing needs the debug library, the global switch (TraceOn) and a class filter or TraceAll.
-  if BASE.Debug and _TraceOnOff == true and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
-    return true
-  else
-    return false
+  if Level == nil then
+    return ( BASE.Debug and _TraceOnOff and ( _TraceAll or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName] ) ) and true or false
   end
+
+  local Selected = _TraceSelect( self, tonumber( Level ) or 1, 2 )
+  return Selected
 end
 
---- Set the highest trace level. F and T methods up to this level write to the log.
+--- Set the highest trace level. F and T messages up to this level are eligible for logging.
 -- @param #BASE self
--- @param #number Level (Optional) Trace level 1, 2, or 3. Defaults to `1`.
+-- @param #number|#string Level (Optional) Trace level 1, 2 or 3. Numeric strings are accepted. Defaults to `1`.
 function BASE:TraceLevel( Level )
-  _TraceLevel = Level or 1
+  _TraceLevel = tonumber( Level ) or 1
   self:I( "Tracing level " .. _TraceLevel )
 end
 
---- Trace all methods in MOOSE
+--- Select all classes and methods while BASE tracing is enabled.
+-- Turning off this filter leaves the explicit class and method filters in effect.
 -- @param #BASE self
--- @param #boolean TraceAll (Optional) true or nil = trace all methods in MOOSE, false = switch it off.
+-- @param #boolean TraceAll (Optional) Pass false to use only the explicit filters. Defaults to true.
 function BASE:TraceAll( TraceAll )
 
   if TraceAll == false then
@@ -11104,63 +11200,244 @@ function BASE:TraceAll( TraceAll )
 end
 
 --- Set tracing for all methods of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
+-- The filter compares the class name of the object, so objects of derived classes are not included.
 -- @param #BASE self
 -- @param #string Class Class name.
 function BASE:TraceClass( Class )
+  if Class == nil then
+    self:E( "TraceClass needs a class name" )
+    return
+  end
   _TraceClass[Class] = true
-  self:I( "Tracing class " .. Class )
+  self:I( "Tracing class " .. tostring( Class ) )
 end
 
 --- Set tracing for a specific method of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
+-- A named call matches the name used at the call site. This distinguishes aliases and allows an explicit call to a parent implementation.
+-- For an indirect call, such as an FSM handler, the filter compares the running function with `self[Method]`.
+-- Trace calls in local functions within the method are not selected.
 -- @param #BASE self
--- @param #string Class Class name.
--- @param #string Method Method.
+-- @param #string Class Exact class name of the object.
+-- @param #string Method Name of the method to select.
 function BASE:TraceClassMethod( Class, Method )
+  if Class == nil or Method == nil then
+    self:E( "TraceClassMethod needs a class name and a method name" )
+    return
+  end
   _TraceClassMethod[Class] = _TraceClassMethod[Class] or { Method = {} }
   _TraceClassMethod[Class].Method[Method] = true
-  self:I( "Tracing method " .. Method .. " of class " .. Class )
+  self:I( "Tracing method " .. tostring( Method ) .. " of class " .. tostring( Class ) )
 end
 
---- (Internal) Serialize arguments
--- @param #BASE self
--- @param #table Arguments
--- @return #string Text
-function BASE:_Serialize(Arguments)
-  local text = UTILS.PrintTableToLog({Arguments}, 0, true)
-  text = string.gsub(text,"(\n+)","")
-  text = string.gsub(text,"%(%(","%(")
-  text = string.gsub(text,"%)%)","%)")
-  text = string.gsub(text,"(%s+)"," ")
-  return text
-end
-
---- Trace a function call. This function is private.
--- @param #BASE self
--- @param Arguments A #table or any field.
-function BASE:_F( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
-
-  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
-
-    local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
+--- (Internal) Cut a text after at most the given number of bytes, at the start of a UTF-8 character.
+-- A character whose byte sequence would be cut is left out completely.
+-- @param #string Text The text.
+-- @param #number Length Maximum length in bytes.
+-- @return #string The text, cut if it is longer.
+local function _TraceCut( Text, Length )
+  if #Text <= Length then
+    return Text
+  end
+  -- Bytes 0x80 to 0xBF continue a UTF-8 character. Cut before the character they belong to.
+  while Length > 0 do
+    local Byte = string.byte( Text, Length + 1 )
+    if Byte < 0x80 or Byte > 0xBF then
+      break
     end
+    Length = Length - 1
+  end
+  return string.sub( Text, 1, Length )
+end
 
-    if _TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName].Method[Function] then
-      local LineCurrent = 0
-      if DebugInfoCurrent.currentline then
-        LineCurrent = DebugInfoCurrent.currentline
+--- (Internal) Compare two table keys for the trace output. Numbers come first, then strings, then other types.
+-- @param a First key.
+-- @param b Second key.
+-- @return #boolean `true` when `a` comes before `b`.
+local function _TraceKeyLess( a, b )
+  local TypeA, TypeB = type( a ), type( b )
+  if TypeA ~= TypeB then
+    if TypeA == "number" or TypeB == "number" then
+      return TypeA == "number"
+    end
+    return TypeA < TypeB
+  end
+  if TypeA == "number" or TypeA == "string" then
+    return a < b
+  end
+  return tostring( a ) < tostring( b )
+end
+
+--- (Internal) Escape control characters, quotes and backslashes of a string inside a table, so the log entry stays readable and on one line.
+-- @param #string Text The string.
+-- @return #string Escaped string.
+local _TraceEscapes = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ['"'] = '\\"', ["\\"] = "\\\\" }
+local function _TraceEscape( Text )
+  return ( string.gsub( Text, '[%c"\\]', function( Char )
+    return _TraceEscapes[Char] or string.format( "\\%03d", string.byte( Char ) )
+  end ) )
+end
+
+-- Instance fields that hold the name of a MOOSE object, in the order they are checked.
+local _TraceObjectNameFields = { "ObjectName", "GroupName", "UnitName", "ControllableName", "PositionableName", "ZoneName", "AirbaseName", "IdentifiableName" }
+
+--- (Internal) Append a value to the trace output. Stops when the output reaches the maximum length.
+-- @param Value The value.
+-- @param #number Depth Depth of the value. The arguments have depth 1.
+-- @param #table Output Output with the fields Parts (#table), Length (#number), Seen (#table) and Full (#boolean).
+local function _TraceAppend( Value, Depth, Output )
+
+  -- Each part is cut to the remaining length before it is added.
+  local function Add( Text )
+    if not Output.Full then
+      local Remaining = _TraceMaxLength - Output.Length
+      if #Text >= Remaining then
+        Text = _TraceCut( Text, Remaining )
+        Output.Full = true
       end
-      local LineFrom = 0
-      if DebugInfoFrom then
-        LineFrom = DebugInfoFrom.currentline
-      end
-      env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "F", self.ClassName, self.ClassID, Function, BASE:_Serialize(Arguments) ) )
+      Output.Parts[#Output.Parts + 1] = Text
+      Output.Length = Output.Length + #Text
     end
   end
+
+  local ValueType = type( Value )
+
+  if ValueType == "string" then
+    -- Only the part that can still be written is escaped.
+    Add( '"' .. _TraceEscape( _TraceCut( Value, _TraceMaxLength ) ) .. '"' )
+
+  elseif ValueType ~= "table" then
+    Add( tostring( Value ) )
+
+  elseif rawget( Value, "ClassName" ) and type( Value.ClassID ) == "number" and type( Value.GetClassNameAndID ) == "function" then
+    -- MOOSE objects can be large and refer to each other. Show only class name, ID and the name of the object, if it has one.
+    local Text = "<" .. tostring( Value.ClassName ) .. "#" .. Value.ClassID
+    for _, Field in ipairs( _TraceObjectNameFields ) do
+      local Name = rawget( Value, Field )
+      if type( Name ) == "string" then
+        Text = Text .. ' name="' .. _TraceEscape( Name ) .. '"'
+        break
+      end
+    end
+    Add( Text .. ">" )
+
+  elseif Output.Seen[Value] then
+    Add( "<cycle>" )
+
+  elseif Depth > _TraceMaxDepth then
+    Add( "{...}" )
+
+  else
+    Output.Seen[Value] = true
+
+    local Keys = {}
+    for Key in pairs( Value ) do
+      Keys[#Keys + 1] = Key
+    end
+    table.sort( Keys, _TraceKeyLess )
+
+    Add( "{ " )
+    for Index, Key in ipairs( Keys ) do
+      if Output.Full then
+        break
+      end
+      if Index > 1 then
+        Add( ", " )
+      end
+      if type( Key ) == "string" and Key:match( "^[%a_][%w_]*$" ) then
+        Add( Key .. " = " )
+      elseif type( Key ) == "string" then
+        Add( '["' .. _TraceEscape( Key ) .. '"] = ' )
+      else
+        Add( "[" .. tostring( Key ) .. "] = " )
+      end
+      _TraceAppend( Value[Key], Depth + 1, Output )
+    end
+    Add( #Keys > 0 and " }" or "}" )
+
+    -- Only tables in the current path are cycles. A table referenced twice is shown twice.
+    Output.Seen[Value] = nil
+  end
+end
+
+--- (Internal) Serialize the arguments of a trace or log message to one text.
+-- Plain text keeps spaces and line breaks. Tables use sorted keys, escaped strings and a maximum depth of four levels.
+-- MOOSE objects are shown with their class, ID and any available object name.
+-- The body is limited to 4000 bytes at a UTF-8 character boundary. The truncation marker is appended when a table reaches
+-- the limit or plain text exceeds it.
+-- @param #BASE self
+-- @param Arguments A #table or any field.
+-- @return #string Text. Empty for `nil`.
+function BASE:_Serialize( Arguments )
+
+  if Arguments == nil then
+    return ""
+  elseif type( Arguments ) == "string" then
+    if #Arguments > _TraceMaxLength then
+      return _TraceCut( Arguments, _TraceMaxLength ) .. " ..."
+    end
+    return Arguments
+  end
+
+  local Output = { Parts = {}, Length = 0, Seen = {}, Full = false }
+  _TraceAppend( Arguments, 1, Output )
+
+  local Text = table.concat( Output.Parts )
+  if Output.Full then
+    Text = Text .. " ..."
+  end
+
+  return Text
+end
+
+--- (Internal) Write a trace or log message in the format `[T2] CLASS#ID.Function [L123 <- Caller:L45] | Message`.
+-- Unknown names and lines are written as `?`. The caller name is left out when the caller has none.
+-- @param #BASE self
+-- @param #string Kind Kind and level of the message, for example `F`, `T2`, `E` or `I`.
+-- @param Arguments A #table or any field.
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline.
+-- @param #table DebugInfoFrom (Optional) Debug info of its caller with the fields name and currentline.
+local function _TraceWrite( self, Kind, Arguments, DebugInfoCurrent, DebugInfoFrom )
+
+  local function Line( DebugInfo )
+    local LineNumber = DebugInfo and DebugInfo.currentline
+    if LineNumber and LineNumber > 0 then
+      return "L" .. LineNumber
+    end
+    return "L?"
+  end
+
+  local function Name( DebugInfo )
+    local FunctionName = DebugInfo and DebugInfo.name
+    if FunctionName and FunctionName ~= "" then
+      return FunctionName
+    end
+  end
+
+  local Function = Name( DebugInfoCurrent ) or "?"
+  local Caller = Line( DebugInfoFrom )
+  if Name( DebugInfoFrom ) then
+    Caller = Name( DebugInfoFrom ) .. ":" .. Caller
+  end
+
+  env.info( string.format( "[%s] %s#%s.%s [%s <- %s] | %s", Kind, tostring( self.ClassName ), tostring( self.ClassID ), Function, Line( DebugInfoCurrent ), Caller, BASE:_Serialize( Arguments ) ) )
+end
+
+--- (Internal) Write a function call trace. F, F2 and F3 check the trace switch, level and filters before.
+-- @param #BASE self
+-- @param Arguments A #table or any field.
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline. Defaults to the calling function.
+-- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the fields name and currentline.
+-- @param #number Level (Optional) Trace level shown in the message. Defaults to `1`.
+function BASE:_F( Arguments, DebugInfoCurrent, DebugInfoFrom, Level )
+
+  if not BASE.Debug then
+    return
+  end
+
+  DebugInfoCurrent = DebugInfoCurrent or BASE.Debug.getinfo( 2, "nl" )
+  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "nl" )
+
+  _TraceWrite( self, ( Level or 1 ) > 1 and "F" .. Level or "F", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
 --- Trace a function call. Must be at the beginning of the function logic.
@@ -11168,13 +11445,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:F( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    if _TraceLevel >= 1 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 1, 2 ) then
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ) )
   end
 end
 
@@ -11183,11 +11456,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:F2( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 2 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 2, 2 ) then
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 2 )
   end
 end
 
@@ -11196,41 +11467,28 @@ end
 -- @param Arguments A #table or any field.
 function BASE:F3( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 3 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 3, 2 ) then
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 3 )
   end
 end
 
---- Trace a function logic.
+--- (Internal) Write a function logic trace. T, T2 and T3 check the trace switch, level and filters before.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
-function BASE:_T( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline. Defaults to the calling function.
+-- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the fields name and currentline.
+-- @param #number Level (Optional) Trace level shown in the message. Defaults to `1`.
+function BASE:_T( Arguments, DebugInfoCurrent, DebugInfoFrom, Level )
 
-  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
-
-    local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    if _TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName].Method[Function] then
-      local LineCurrent = 0
-      if DebugInfoCurrent.currentline then
-        LineCurrent = DebugInfoCurrent.currentline
-      end
-      local LineFrom = 0
-      if DebugInfoFrom then
-        LineFrom = DebugInfoFrom.currentline
-      end
-      env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s", LineCurrent, LineFrom, "T", self.ClassName, self.ClassID, BASE:_Serialize(Arguments) ) )
-    end
+  if not BASE.Debug then
+    return
   end
+
+  DebugInfoCurrent = DebugInfoCurrent or BASE.Debug.getinfo( 2, "nl" )
+  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "nl" )
+
+  _TraceWrite( self, ( Level or 1 ) > 1 and "T" .. Level or "T", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
 --- Trace a function logic level 1. Can be anywhere within the function logic.
@@ -11238,13 +11496,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:T( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    if _TraceLevel >= 1 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 1, 2 ) then
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ) )
   end
 end
 
@@ -11253,11 +11507,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:T2( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 2 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 2, 2 ) then
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 2 )
   end
 end
 
@@ -11266,66 +11518,40 @@ end
 -- @param Arguments A #table or any field.
 function BASE:T3( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 3 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 3, 2 ) then
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 3 )
   end
 end
 
---- Log an exception which will be traced always. Can be anywhere within the function logic.
+--- Log an error or warning with an `[E]` prefix, independently of BASE tracing.
+-- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:E( Arguments )
 
+  local DebugInfoCurrent, DebugInfoFrom
   if BASE.Debug then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    local LineCurrent = DebugInfoCurrent.currentline
-    local LineFrom = -1
-    if DebugInfoFrom then
-      LineFrom = DebugInfoFrom.currentline
-    end
-
-    env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "E", self.ClassName, self.ClassID, Function, UTILS.BasicSerialize( Arguments ) ) )
-  else
-    env.info( string.format( "%1s:%30s%05d(%s)", "E", self.ClassName, self.ClassID, UTILS.BasicSerialize(Arguments) ) )
+    DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
+    DebugInfoFrom = BASE.Debug.getinfo( 3, "nl" )
   end
 
+  _TraceWrite( self, "E", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
---- Log an information which will be traced always. Can be anywhere within the function logic.
+--- Log an informational message with an `[I]` prefix, independently of BASE tracing.
+-- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:I( Arguments )
 
+  local DebugInfoCurrent, DebugInfoFrom
   if BASE.Debug then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    local LineCurrent = DebugInfoCurrent.currentline
-    local LineFrom = -1
-    if DebugInfoFrom then
-      LineFrom = DebugInfoFrom.currentline
-    end
-
-    env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "I", self.ClassName, self.ClassID, Function, UTILS.BasicSerialize( Arguments ) ) )
-  else
-    env.info( string.format( "%1s:%30s%05d(%s)", "I", self.ClassName, self.ClassID, UTILS.BasicSerialize(Arguments)) )
+    DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
+    DebugInfoFrom = BASE.Debug.getinfo( 3, "nl" )
   end
 
+  _TraceWrite( self, "I", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 --- **Core** - A* Pathfinding.
 --
@@ -13760,7 +13986,8 @@ end
 -- @type SCHEDULER
 -- @field #table Schedules Not used. The schedules are registered in the @{Core.ScheduleDispatcher#SCHEDULEDISPATCHER}.
 -- @field #table MasterObject Not used. Each schedule keeps its own master object given to @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}(), so the SCHEDULER does not keep it after the schedule has ended.
--- @field #boolean ShowTrace If true, each call of a scheduled function is traced. See @{#SCHEDULER.ShowTrace}().
+-- @field #boolean ShowTraceOn Enables additional level 1 messages for scheduled calls, subject to the BASE trace settings.
+-- Set with @{#SCHEDULER.ShowTrace}() and @{#SCHEDULER.NoTrace}(). Defaults to false.
 -- @extends Core.Base#BASE
 
 --- Calls functions after a delay, once or repeatedly, with an optional randomized interval and an optional time limit.
@@ -13876,7 +14103,7 @@ SCHEDULER = {
   ClassName = "SCHEDULER",
   Schedules = {},
   MasterObject = nil,
-  ShowTrace = nil,
+  ShowTraceOn = false,
 }
 
 --- Creates a SCHEDULER and, if a function is given, plans its first schedule.
@@ -13899,7 +14126,8 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
   local ScheduleID = nil
 
   -- The master object is stored with the schedule only, so the scheduler does not keep it after the schedule has ended.
-  self.ShowTrace = false
+  -- The switch has its own name, so it does not hide the method SCHEDULER:ShowTrace().
+  self.ShowTraceOn = false
 
   if SchedulerFunction then
     ScheduleID = self:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, 3 )
@@ -13918,19 +14146,21 @@ end
 -- @param #number Repeat (Optional) Interval in seconds between the calls. Default 0, which calls the function once.
 -- @param #number RandomizeFactor (Optional) Randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2. Default 0.
 -- @param #number Stop (Optional) Time limit in seconds, counted from the start of the schedule. The limit is checked after each call. Default 0, which means no limit.
--- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown by @{#SCHEDULER.ShowTrace}(). Default 3, the caller of this method.
+-- @param #number TraceLevel (Optional) Stack depth used to record the planning location for @{#SCHEDULER.ShowTrace}(). Defaults to 3, the caller of this method.
 -- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
 -- @return #string The ScheduleID of the planned schedule.
 function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, TraceLevel, Fsm )
   self:F2( { Start, Repeat, RandomizeFactor, Stop } )
   self:T3( { SchedulerArguments } )
 
-  -- Debug info.
-  local ObjectName = "-"
-  if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
-    ObjectName = MasterObject.ClassName .. MasterObject.ClassID
+  -- Debug info. Each delayed FSM event passes here, so the text is only built for an active trace.
+  if self:IsTrace( 3 ) then
+    local ObjectName = "-"
+    if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
+      ObjectName = MasterObject.ClassName .. MasterObject.ClassID
+    end
+    self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
   end
-  self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
 
   -- Add schedule. The master object is stored with this schedule only, so the scheduler does not keep it after the schedule has ended.
   local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( self,
@@ -13951,11 +14181,14 @@ end
 --- Restarts stopped schedules.
 -- A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
 -- Released schedules cannot be restarted.
+-- The schedule retains its original planning location for @{#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULER self
--- @param #string ScheduleID (Optional) ScheduleID of the schedule to restart. If nil, all registered schedules of this SCHEDULER are restarted.
+-- @param #string ScheduleID (Optional) ID of a stopped schedule to restart. Omit it to restart all stopped schedules of this SCHEDULER.
 function SCHEDULER:Start( ScheduleID )
   self:F3( { ScheduleID } )
-  self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
+  if self:IsTrace( 1 ) then
+    self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
+  end
   _SCHEDULEDISPATCHER:Start( self, ScheduleID )
 end
 
@@ -13966,7 +14199,9 @@ end
 -- @param #boolean Remove (Optional) If true, the schedule is also released, like with @{#SCHEDULER.Remove}(). With ScheduleID nil, all schedules are released, like with @{#SCHEDULER.Clear}(). Default false.
 function SCHEDULER:Stop( ScheduleID, Remove )
   self:F3( { ScheduleID, Remove } )
-  self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  if self:IsTrace( 1 ) then
+    self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  end
   if Remove then
     if ScheduleID then
       _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
@@ -13983,7 +14218,9 @@ end
 -- @param #string ScheduleID (Optional) ID of a schedule registered with this SCHEDULER. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULER:Remove( ScheduleID )
   self:F3( { ScheduleID } )
-  self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
+  if self:IsTrace( 1 ) then
+    self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
+  end
   _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
 end
 
@@ -14004,14 +14241,23 @@ function SCHEDULER:Clear()
   _SCHEDULEDISPATCHER:Clear( self )
 end
 
---- Traces each call of a scheduled function of this SCHEDULER with the source location where the schedule was planned.
--- The trace is written with the trace level T, so tracing must be enabled for the class of the master object or for SCHEDULEDISPATCHER.
+--- Enable an additional level 1 trace entry for each subsequent scheduled call.
+-- For a MOOSE master object, select its class. For schedules without a master object, select `SCHEDULEDISPATCHER`.
+-- The normal BASE trace switch and filters apply.
+-- The dispatcher records the planning location when the Lua debug library is available, even if tracing is off at that point.
+-- The same location is shown after a stopped schedule is restarted.
 -- @param #SCHEDULER self
+-- @usage
+--   BASE:TraceOn()
+--   BASE:TraceClass( "SCHEDULEDISPATCHER" )
+--   local Scheduler = SCHEDULER:New()
+--   local ScheduleID = Scheduler:Schedule( nil, function() end, {}, 5, 10 )
+--   Scheduler:ShowTrace()
 function SCHEDULER:ShowTrace()
   _SCHEDULEDISPATCHER:ShowTrace( self )
 end
 
---- Stops tracing the calls of the scheduled functions of this SCHEDULER.
+--- Disable the additional per-call trace entries enabled by @{#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULER self
 function SCHEDULER:NoTrace()
   _SCHEDULEDISPATCHER:NoTrace( self )
@@ -14083,6 +14329,7 @@ SCHEDULEDISPATCHER = {
 -- @field #number StartTime Mission time in seconds when the schedule was last started.
 -- @field #number ScheduleID DCS timer ID while the schedule is planned, nil while it is stopped.
 -- @field #function CallHandler Function passed to the DCS timer.scheduleFunction().
+-- @field #table Info Original planning location used by @{Core.Scheduler#SCHEDULER.ShowTrace}(), with name, source and currentline when available.
 
 --- Create a new schedule dispatcher object.
 -- @param #SCHEDULEDISPATCHER self
@@ -14095,7 +14342,7 @@ end
 
 --- Adds a schedule to the dispatcher and plans it immediately.
 -- If a master object is given, the schedule keeps it in memory until the schedule has ended or was removed.
--- Changes to this method need thorough testing, as they affect memory release and all scheduled calls of MOOSE.
+-- When the Lua debug library is available, the dispatcher records the planning location for later tracing.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 -- @param #function ScheduleFunction Function to be called.
@@ -14104,7 +14351,7 @@ end
 -- @param #number Repeat (Optional) Repeat interval in seconds. Default 0, that is the function is called once.
 -- @param #number Randomize (Optional) Randomization factor [0,1]. The repeat interval varies by up to +/- Randomize * Repeat / 2. Default 0.
 -- @param #number Stop (Optional) Time limit in seconds, counted from the start. The schedule ends after the first call later than this. Default no limit.
--- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown in the trace output. Default 2.
+-- @param #number TraceLevel (Optional) Stack depth used to record the planning location. Defaults to 2.
 -- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
 -- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to the ScheduleFunction, and the schedule is bound to it.
 -- @return #string CallID of the new schedule.
@@ -14120,7 +14367,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   -- Create ID.
   local CallID = self.CallID .. "#" .. (MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID() or "") or ""
 
-  self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
+  if self:IsTrace( 2 ) then
+    self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
+  end
 
   -- Initialize PersistentSchedulers
   self.PersistentSchedulers = self.PersistentSchedulers or {}
@@ -14133,7 +14382,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
     self.ObjectSchedulers[CallID] = Scheduler
     self.KeepAlive = self.KeepAlive or {}
     self.KeepAlive[Scheduler] = true
-    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
+    if self:IsTrace( 3 ) then
+      self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
+    end
   else
     --env.info("FF Persistent Scheduler")
     self.PersistentSchedulers[CallID] = Scheduler
@@ -14166,6 +14417,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       Info.name = name_fsm
     end
   end
+
+  -- Keep the planning location with the schedule, so a restart after Stop() can still show it.
+  self.Schedule[Scheduler][CallID].Info = Info
 
   self:T3( self.Schedule[Scheduler][CallID] )
 
@@ -14200,12 +14454,11 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
 
     if Scheduler and Schedule then
 
-      local MasterObject = tostring( Schedule.MasterObject )
-
       -- self:T3( { Schedule = Schedule } )
 
       local SchedulerObject = Schedule.MasterObject -- The master object given to SCHEDULER:Schedule() for this schedule, or nil.
-      local ShowTrace       = Scheduler.ShowTrace
+      local ShowTrace       = Scheduler.ShowTraceOn
+
 
       local ScheduleFunction  = Schedule.Function
       local ScheduleArguments = Schedule.Arguments or {}
@@ -14222,7 +14475,13 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       if SchedulerObject then
         local function Timer()
           if ShowTrace then
-            SchedulerObject:T( Prefix .. Name .. ":" .. Line .. " (" .. Source .. ")" )
+            -- ShowTrace() writes through the master object. A plain Lua table without T() uses the dispatcher instead.
+            -- The master object is only read here, inside the protected call and with ShowTrace() active.
+            local TraceObject = self
+            if type( SchedulerObject ) == "table" and type( SchedulerObject.T ) == "function" then
+              TraceObject = SchedulerObject
+            end
+            TraceObject:T( Prefix .. Name .. ":" .. Line .. " (" .. Source .. ")" )
           end
           -- The master object is passed as first parameter. A few :Schedule() calls in MOOSE expect this currently. But in principle it should be removed.
           return ScheduleFunction( SchedulerObject, unpack( ScheduleArguments ) ) 
@@ -14241,8 +14500,10 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       local CurrentTime = timer.getTime()
       local StartTime = Schedule.StartTime
 
-      -- Debug info.
-      self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = MasterObject, CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
+      -- Debug info. Each scheduled call passes here, so the table is only built for an active trace.
+      if self:IsTrace( 3 ) then
+        self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = tostring( Schedule.MasterObject ), CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
+      end
 
       -- The function may have stopped, removed or restarted its own schedule. Then this timer run must not plan it again.
       if Schedules[CallID] ~= Schedule or Schedule.ScheduleID ~= ScheduleID then
@@ -14292,8 +14553,8 @@ end
 -- The first call follows after the start delay of the schedule, and the time limit is counted from now. Planned schedules are not changed.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are started.
--- @param #table Info (Optional) Trace information from debug.getinfo().
+-- @param #string CallID (Optional) ID of the stopped schedule to start. Omit it to start all stopped schedules of this scheduler.
+-- @param #table Info (Optional) Trace location for this start, with name, source and currentline. Defaults to each schedule's stored planning location.
 function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   self:F2( { Start = CallID, Scheduler = Scheduler } )
 
@@ -14313,9 +14574,11 @@ function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
       Schedule.StartTime = Tnow -- Set the StartTime field to indicate when the scheduler started.
 
       -- Start DCS schedule function https://wiki.hoggitworld.com/view/DCS_func_scheduleFunction
-      Schedule.ScheduleID = timer.scheduleFunction( Schedule.CallHandler, { CallID = CallID, Info = Info }, Tnow + Schedule.Start )
+      Schedule.ScheduleID = timer.scheduleFunction( Schedule.CallHandler, { CallID = CallID, Info = Info or Schedule.Info }, Tnow + Schedule.Start )
 
-      self:T( string.format( "Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      end
     end
 
   else
@@ -14345,7 +14608,9 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
     -- Only stop when there is a ScheduleID defined for the CallID. So, when the scheduler was stopped before, do nothing.
     if Schedule and Schedule.ScheduleID then
 
-      self:T( string.format( "SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      end
 
       -- Remove schedule function https://wiki.hoggitworld.com/view/DCS_func_removeFunction
       timer.removeFunction( Schedule.ScheduleID )
@@ -14353,7 +14618,9 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
       Schedule.ScheduleID = nil
 
     else
-      self:T( string.format( "Error no ScheduleID for CallID=%s", tostring( CallID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "Error no ScheduleID for CallID=%s", tostring( CallID ) ) )
+      end
     end
 
   else
@@ -14392,20 +14659,20 @@ function SCHEDULEDISPATCHER:Clear( Scheduler )
   end
 end
 
---- Shows a trace line for each call of the schedules of a scheduler. See @{Core.Scheduler#SCHEDULER.ShowTrace}().
+--- Enable per-call tracing on a scheduler, subject to the BASE trace settings. See @{Core.Scheduler#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
   self:F2( { Scheduler = Scheduler } )
-  Scheduler.ShowTrace = true
+  Scheduler.ShowTraceOn = true
 end
 
---- Stops the trace lines for the calls of the schedules of a scheduler.
+--- Disable the scheduler's additional per-call trace entries.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:NoTrace( Scheduler )
   self:F2( { Scheduler = Scheduler } )
-  Scheduler.ShowTrace = false
+  Scheduler.ShowTraceOn = false
 end
 
 --- Stops and releases a schedule. If it was the last schedule of the scheduler, the dispatcher no longer keeps the scheduler alive.
@@ -40657,14 +40924,18 @@ do -- FSM
 
       else
 
-        local ClassName = self:GetClassName()
+        -- Each transition passes here, so the text is only built for an active trace.
+        if self:IsTrace( 1 ) then
 
-        if ClassName == "FSM" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To )
-        end
+          local ClassName = self:GetClassName()
 
-        if ClassName == "FSM_CONTROLLABLE" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable.ControllableName ) .. " *** " )
+          if ClassName == "FSM" then
+            self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To )
+          end
+
+          if ClassName == "FSM_CONTROLLABLE" then
+            self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable.ControllableName ) .. " *** " )
+          end
         end
       end
 
@@ -40800,17 +41071,23 @@ do -- FSM
             -- Set call ID.
             self._EventSchedules[EventName] = CallID
 
-            -- Debug output.
-            self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+            -- Debug output. Delayed events are frequent, so the text is only formatted for an active trace.
+            if self:IsTrace( 2 ) then
+              self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+            end
           else
-            self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.", EventName, DelaySeconds))
+            if self:IsTrace( 2 ) then
+              self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.", EventName, DelaySeconds))
+            end
             -- reschedule
           end
         else
 
           CallID = self.CallScheduler:Schedule( self, self._delayed_handler, { EventName, Args }, DelaySeconds or 1, nil, nil, nil, 4, true )
           
-          self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+          if self:IsTrace( 2 ) then
+            self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+          end
         end
       else
         error( "FSM: An asynchronous event trigger requires a DelaySeconds parameter!!! This can be positive or negative! Sorry, but will not process this." )
@@ -41122,8 +41399,10 @@ do -- FSM_CONTROLLABLE
     end
 
     if self[handler] then
-      -- The trace text is built on every call, so it must not require a controllable.
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
+      -- The trace text must not require a controllable. Each handler call passes here, so it is only built for an active trace.
+      if self:IsTrace( 1 ) then
+        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
+      end
       local Result, Value = xpcall( function()
         return self[handler]( self, self.Controllable, unpack( params, 1, params.n or #params ) )
       end, ErrorHandler )
@@ -41193,7 +41472,9 @@ do -- FSM_SET
   function FSM_SET:_call_handler( step, trigger, params, EventName )
     local handler = step .. trigger
     if self[handler] then
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
+      if self:IsTrace( 1 ) then
+        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
+      end
       return self[handler]( self, self.FSMSet, unpack( params, 1, params.n or #params ) )
     end
   end
@@ -52168,7 +52449,7 @@ function POSITIONABLE:GetRandomVec3( Radius )
       self:T3( PositionableRandomVec3 )
       return PositionableRandomVec3
     else
-      self:F( "Radius is nil, returning the PointVec3 of the POSITIONABLE", PositionablePointVec3 )
+      self:F( { "Radius is nil, returning the PointVec3 of the POSITIONABLE", PositionablePointVec3 } )
       return PositionablePointVec3
     end
   end
@@ -162610,7 +162891,7 @@ function ATIS:New(AirbaseName, Frequency, Modulation)
   self.airbase=AIRBASE:FindByName(AirbaseName)
 
   if self.airbase==nil then
-    self:E("ERROR: Airbase %s for ATIS could not be found!", tostring(AirbaseName))
+    self:E(string.format("ERROR: Airbase %s for ATIS could not be found!", tostring(AirbaseName)))
     return nil
   end
 
