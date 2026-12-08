@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T10:34:29+01:00-2f8bb07161a2944d61b2f31a08d6d875f4ad0b23 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T11:04:31+01:00-d63f2c76581480c41a0631d397a3d79a28dcdd83 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -133930,31 +133930,37 @@ function SHAPE_BASE:New()
 local self=BASE:Inherit(self,BASE:New())
 return self
 end
+function SHAPE_BASE._GetDrawingLayers()
+local drawings=env.mission and env.mission.drawings
+return(drawings and drawings.layers)or{}
+end
 function SHAPE_BASE:FindOnMap(shape_name)
 local self=BASE:Inherit(self,BASE:New())
 local found=false
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
 if object["name"]==shape_name then
 self.Name=object["name"]
 self.CenterVec2={x=object["mapX"],y=object["mapY"]}
 self.ColorString=object["colorString"]
+if self.ColorString then
 self.ColorRGBA=UTILS.HexToRGBA(self.ColorString)
+end
 found=true
 end
 end
 end
 if not found then
-self:E("Can't find a shape with name "..shape_name)
+self:E("Can't find a shape with name "..tostring(shape_name))
 end
 return self
 end
 function SHAPE_BASE:GetAllShapes(filter)
 filter=filter or""
 local return_shapes={}
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
-if string.contains(object["name"],filter)then
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
+if object["name"]and string.contains(object["name"],filter)then
 table.add(return_shapes,object)
 end
 end
@@ -133962,12 +133968,39 @@ end
 return return_shapes
 end
 function SHAPE_BASE:Offset(new_vec2)
+if not self.CenterVec2 or not new_vec2 or self.ClassName=="CUBE"then
+self:E("SHAPE_BASE:Offset - shape has no 2D center or no new position given")
+return
+end
 local offset_vec2=UTILS.Vec2Subtract(new_vec2,self.CenterVec2)
-self.CenterVec2=new_vec2
-if self.ClassName=="POLYGON"then
-for _,point in pairs(self.Points)do
+self.CenterVec2={x=new_vec2.x,y=new_vec2.y}
+local moved={}
+local function move_points(points)
+for _,point in pairs(points or{})do
+if not moved[point]then
 point.x=point.x+offset_vec2.x
 point.y=point.y+offset_vec2.y
+moved[point]=true
+end
+end
+end
+local function rebuild_coords(shape)
+shape.Coords={}
+for _,point in ipairs(shape.Points or{})do
+table.insert(shape.Coords,COORDINATE:NewFromVec2(point))
+end
+end
+if self.Points and#self.Points>0 then
+move_points(self.Points)
+rebuild_coords(self)
+end
+if self.ClassName=="POLYGON"then
+for _,triangle in pairs(self.Triangles or{})do
+move_points(triangle.Points)
+if triangle.CenterVec2 then
+triangle.CenterVec2=UTILS.Vec2Add(triangle.CenterVec2,offset_vec2)
+end
+rebuild_coords(triangle)
 end
 end
 end
@@ -134044,19 +134077,22 @@ Radius=nil,
 }
 function CIRCLE:FindOnMap(shape_name)
 local self=BASE:Inherit(self,SHAPE_BASE:FindOnMap(shape_name))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
-if string.find(object["name"],shape_name,1,true)then
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
+if object["name"]==shape_name then
 if object["polygonMode"]=="circle"then
 self.Radius=object["radius"]
 end
 end
 end
 end
+if not self.Radius then
+return nil
+end
 return self
 end
 function CIRCLE:Find(shape_name)
-return _DATABASE:FindShape(shape_name)
+return CIRCLE:FindOnMap(shape_name)
 end
 function CIRCLE:New(vec2,radius)
 local self=BASE:Inherit(self,SHAPE_BASE:New())
@@ -134101,15 +134137,26 @@ end
 function CIRCLE:UnitInSector(unit_name,sector_start,sector_end,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-if self:PointInSector(UNIT:FindByName(unit_name):GetVec2(),sector_start,sector_end,center,radius)then
+local unit=UNIT:FindByName(unit_name)
+if unit==nil or not unit:IsAlive()then
+return false
+end
+if self:PointInSector(unit:GetVec2(),sector_start,sector_end,center,radius)then
 return true
 end
 return false
 end
+function CIRCLE:_GetGroupUnits(group_name)
+local group=GROUP:FindByName(group_name)
+if group==nil or not group:IsAlive()then
+return{}
+end
+return group:GetUnits()or{}
+end
 function CIRCLE:AnyOfGroupInSector(group_name,sector_start,sector_end,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-for _,unit in pairs(GROUP:FindByName(group_name):GetUnits())do
+for _,unit in pairs(self:_GetGroupUnits(group_name))do
 if self:PointInSector(unit:GetVec2(),sector_start,sector_end,center,radius)then
 return true
 end
@@ -134119,7 +134166,11 @@ end
 function CIRCLE:AllOfGroupInSector(group_name,sector_start,sector_end,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-for _,unit in pairs(GROUP:FindByName(group_name):GetUnits())do
+local units=self:_GetGroupUnits(group_name)
+if#units==0 then
+return false
+end
+for _,unit in pairs(units)do
 if not self:PointInSector(unit:GetVec2(),sector_start,sector_end,center,radius)then
 return false
 end
@@ -134129,7 +134180,11 @@ end
 function CIRCLE:UnitInRadius(unit_name,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-if UTILS.IsInRadius(center,UNIT:FindByName(unit_name):GetVec2(),radius)then
+local unit=UNIT:FindByName(unit_name)
+if unit==nil or not unit:IsAlive()then
+return false
+end
+if UTILS.IsInRadius(center,unit:GetVec2(),radius)then
 return true
 end
 return false
@@ -134137,7 +134192,7 @@ end
 function CIRCLE:AnyOfGroupInRadius(group_name,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-for _,unit in pairs(GROUP:FindByName(group_name):GetUnits())do
+for _,unit in pairs(self:_GetGroupUnits(group_name))do
 if UTILS.IsInRadius(center,unit:GetVec2(),radius)then
 return true
 end
@@ -134147,7 +134202,11 @@ end
 function CIRCLE:AllOfGroupInRadius(group_name,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-for _,unit in pairs(GROUP:FindByName(group_name):GetUnits())do
+local units=self:_GetGroupUnits(group_name)
+if#units==0 then
+return false
+end
+for _,unit in pairs(units)do
 if not UTILS.IsInRadius(center,unit:GetVec2(),radius)then
 return false
 end
@@ -134159,8 +134218,9 @@ math.random()
 math.random()
 math.random()
 local angle=math.random()*2*math.pi
-local rx=math.random(0,self.Radius)*math.cos(angle)+self.CenterVec2.x
-local ry=math.random(0,self.Radius)*math.sin(angle)+self.CenterVec2.y
+local r=self.Radius*math.sqrt(math.random())
+local rx=r*math.cos(angle)+self.CenterVec2.x
+local ry=r*math.sin(angle)+self.CenterVec2.y
 return{x=rx,y=ry}
 end
 function CIRCLE:GetRandomVec2OnBorder()
@@ -134178,7 +134238,7 @@ local min_y=self.CenterVec2.y-self.Radius
 local max_x=self.CenterVec2.x+self.Radius
 local max_y=self.CenterVec2.y+self.Radius
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+{x=min_x,y=min_y},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
 }
 end
 CUBE={
@@ -134187,9 +134247,10 @@ Points={},
 Coords={}
 }
 function CUBE:New(p1,p2,p3,p4,p5,p6,p7,p8)
-local self=BASE:Inherit(self,SHAPE_BASE)
+local self=BASE:Inherit(self,SHAPE_BASE:New())
 self.Points={p1,p2,p3,p4,p5,p6,p7,p8}
-for _,point in spairs(self.Points)do
+self.Coords={}
+for _,point in UTILS.spairs(self.Points)do
 table.insert(self.Coords,COORDINATE:NewFromVec3(point))
 end
 return self
@@ -134227,8 +134288,8 @@ Coords={},
 }
 function LINE:FindOnMap(line_name)
 local self=BASE:Inherit(self,SHAPE_BASE:FindOnMap(line_name))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
 if object["name"]==line_name then
 if object["primitiveType"]=="Line"then
 for _,point in UTILS.spairs(object["points"])do
@@ -134242,7 +134303,7 @@ end
 end
 end
 end
-self:I(#self.Points)
+self:T(#self.Points)
 if#self.Points==0 then
 return nil
 end
@@ -134250,12 +134311,12 @@ self.MarkIDs={}
 return self
 end
 function LINE:Find(shape_name)
-return _DATABASE:FindShape(shape_name)
+return LINE:FindOnMap(shape_name)
 end
 function LINE:New(...)
 local self=BASE:Inherit(self,SHAPE_BASE:New())
 self.Points={...}
-self:I(self.Points)
+self:T(self.Points)
 for _,point in UTILS.spairs(self.Points)do
 table.insert(self.Coords,COORDINATE:NewFromVec2(point))
 end
@@ -134304,13 +134365,6 @@ total_length=total_length+segment_length
 end
 return total_length
 end
-function LINE:GetRandomPoint(points)
-points=points or self.Points
-local rand=math.random()
-local random_x=points[1].x+rand*(points[2].x-points[1].x)
-local random_y=points[1].y+rand*(points[2].y-points[1].y)
-return{x=random_x,y=random_y}
-end
 function LINE:GetHeading(points)
 points=points or self.Points
 local angle=math.atan2(points[2].y-points[1].y,points[2].x-points[1].x)
@@ -134323,7 +134377,7 @@ end
 function LINE:GetIndividualParts()
 local parts={}
 if#self.Points==2 then
-parts={self}
+return{self}
 end
 for i=1,#self.Points-1 do
 local p1=self.Points[i]
@@ -134376,20 +134430,22 @@ frequency=frequency or 1
 phase=phase or 0
 amplitude=amplitude or 100
 local points={}
-local function sine_wave(x)
-return amplitude*math.sin(2*math.pi*frequency*(x-start_point.x)+phase)
+local dx=end_point.x-start_point.x
+local dy=end_point.y-start_point.y
+local length=math.sqrt(dx*dx+dy*dy)
+if length==0 or amount<1 then
+return points
 end
-local x=start_point.x
-local step=(end_point.x-start_point.x)/20
-for _=1,amount do
-local y=sine_wave(x)
-x=x+step
-table.add(points,{x=x,y=y})
+local nx,ny=-dy/length,dx/length
+for i=1,amount do
+local t=(amount>1)and(i-1)/(amount-1)or 0
+local offset=amplitude*math.sin(2*math.pi*frequency*t+phase)
+table.add(points,{x=start_point.x+dx*t+nx*offset,y=start_point.y+dy*t+ny*offset})
 end
 return points
 end
 function LINE:GetBoundingBox()
-local min_x,min_y,max_x,max_y=self.Points[1].x,self.Points[1].y,self.Points[2].x,self.Points[2].y
+local min_x,min_y,max_x,max_y=self.Points[1].x,self.Points[1].y,self.Points[1].x,self.Points[1].y
 for i=2,#self.Points do
 local x,y=self.Points[i].x,self.Points[i].y
 if x<min_x then
@@ -134406,7 +134462,7 @@ max_y=y
 end
 end
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+{x=min_x,y=min_y},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
 }
 end
 function LINE:Draw()
@@ -134430,22 +134486,25 @@ DrawPoly=nil
 }
 function OVAL:FindOnMap(shape_name)
 local self=BASE:Inherit(self,SHAPE_BASE:FindOnMap(shape_name))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
-if string.find(object["name"],shape_name,1,true)then
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
+if object["name"]==shape_name then
 if object["polygonMode"]=="oval"then
 self.CenterVec2={x=object["mapX"],y=object["mapY"]}
 self.MajorAxis=object["r1"]
 self.MinorAxis=object["r2"]
-self.Angle=object["angle"]
+self.Angle=object["angle"]or 0
 end
 end
 end
+end
+if not self.MajorAxis then
+return nil
 end
 return self
 end
 function OVAL:Find(shape_name)
-return _DATABASE:FindShape(shape_name)
+return OVAL:FindOnMap(shape_name)
 end
 function OVAL:New(vec2,major_axis,minor_axis,angle)
 local self=BASE:Inherit(self,SHAPE_BASE:New())
@@ -134474,11 +134533,12 @@ function OVAL:SetAngle(value)
 self.Angle=value
 end
 function OVAL:ContainsPoint(point)
-local cos,sin=math.cos,math.sin
+local angle=math.rad(self.Angle or 0)
+local cos,sin=math.cos(angle),math.sin(angle)
 local dx=point.x-self.CenterVec2.x
 local dy=point.y-self.CenterVec2.y
-local rx=dx*cos(self.Angle)+dy*sin(self.Angle)
-local ry=-dx*sin(self.Angle)+dy*cos(self.Angle)
+local rx=dx*cos+dy*sin
+local ry=-dx*sin+dy*cos
 return rx*rx/(self.MajorAxis*self.MajorAxis)+ry*ry/(self.MinorAxis*self.MinorAxis)<=1
 end
 function OVAL:GetRandomVec2()
@@ -134494,29 +134554,36 @@ local ry=(x_e*math.sin(theta)+y_e*math.cos(theta))+self.CenterVec2.y
 return{x=rx,y=ry}
 end
 function OVAL:GetBoundingBox()
-local min_x=self.CenterVec2.x-self.MajorAxis
-local min_y=self.CenterVec2.y-self.MinorAxis
-local max_x=self.CenterVec2.x+self.MajorAxis
-local max_y=self.CenterVec2.y+self.MinorAxis
+local angle=math.rad(self.Angle or 0)
+local a,b=self.MajorAxis,self.MinorAxis
+local half_x=math.sqrt((a*math.cos(angle))^2+(b*math.sin(angle))^2)
+local half_y=math.sqrt((a*math.sin(angle))^2+(b*math.cos(angle))^2)
+local min_x=self.CenterVec2.x-half_x
+local min_y=self.CenterVec2.y-half_y
+local max_x=self.CenterVec2.x+half_x
+local max_y=self.CenterVec2.y+half_y
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+{x=min_x,y=min_y},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
 }
 end
 function OVAL:Draw()
-self.DrawPoly=POLYGON:NewFromPoints(self:PointsOnEdge(20))
-self.DrawPoly:Draw(true)
+self.DrawPoly=POLYGON:New(unpack(self:PointsOnEdge(20)))
+self.DrawPoly:Draw()
 end
 function OVAL:RemoveDraw()
+if self.DrawPoly then
 self.DrawPoly:RemoveDraw()
+end
 end
 function OVAL:PointsOnEdge(num_points)
 num_points=num_points or 20
 local points={}
 local dtheta=2*math.pi/num_points
+local angle=math.rad(self.Angle or 0)
 for i=0,num_points-1 do
 local theta=i*dtheta
-local x=self.CenterVec2.x+self.MajorAxis*math.cos(theta)*math.cos(self.Angle)-self.MinorAxis*math.sin(theta)*math.sin(self.Angle)
-local y=self.CenterVec2.y+self.MajorAxis*math.cos(theta)*math.sin(self.Angle)+self.MinorAxis*math.sin(theta)*math.cos(self.Angle)
+local x=self.CenterVec2.x+self.MajorAxis*math.cos(theta)*math.cos(angle)-self.MinorAxis*math.sin(theta)*math.sin(angle)
+local y=self.CenterVec2.y+self.MajorAxis*math.cos(theta)*math.sin(angle)+self.MinorAxis*math.sin(theta)*math.cos(angle)
 table.insert(points,{x=x,y=y})
 end
 return points
@@ -134534,8 +134601,8 @@ Heading=nil
 }
 function POLYGON:FindOnMap(shape_name)
 local self=BASE:Inherit(self,SHAPE_BASE:FindOnMap(shape_name))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
 if object["name"]==shape_name then
 if(object["primitiveType"]=="Line"and object["closed"]==true)or(object["polygonMode"]=="free")then
 for _,point in UTILS.spairs(object["points"])do
@@ -134584,12 +134651,15 @@ end
 function POLYGON:FromZone(zone_name)
 for _,zone in pairs(env.mission.triggers.zones)do
 if zone["name"]==zone_name then
-return POLYGON:New(unpack(zone["verticies"]or{}))
+if zone["verticies"]==nil or#zone["verticies"]<3 then
+return nil
+end
+return POLYGON:New(unpack(zone["verticies"]))
 end
 end
 end
 function POLYGON:Find(shape_name)
-return _DATABASE:FindShape(shape_name)
+return POLYGON:FindOnMap(shape_name)
 end
 function POLYGON:New(...)
 local self=BASE:Inherit(self,SHAPE_BASE:New())
@@ -134597,6 +134667,9 @@ self.Points={...}
 self.Coords={}
 for _,point in UTILS.spairs(self.Points)do
 table.insert(self.Coords,COORDINATE:NewFromVec2(point))
+end
+if#self.Points>0 then
+self.CenterVec2=self:GetCentroid()
 end
 self.Triangles=self:Triangulate()
 self.SurfaceArea=self:__CalculateSurfaceArea()
@@ -134663,7 +134736,7 @@ max_y=y
 end
 end
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+{x=min_x,y=min_y},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
 }
 end
 function POLYGON:Triangulate(points)
@@ -134739,16 +134812,20 @@ divide_recursively(points)
 return triangles
 end
 function POLYGON:CovarianceMatrix()
-local cx,cy=self:GetCentroid()
+local centroid=self:GetCentroid()
+local cx,cy=centroid.x,centroid.y
 local covXX,covYY,covXY=0,0,0
-for _,p in ipairs(self.points)do
+local n=#self.Points
+for _,p in ipairs(self.Points)do
 covXX=covXX+(p.x-cx)^2
 covYY=covYY+(p.y-cy)^2
 covXY=covXY+(p.x-cx)*(p.y-cy)
 end
-covXX=covXX/(#self.points-1)
-covYY=covYY/(#self.points-1)
-covXY=covXY/(#self.points-1)
+if n>1 then
+covXX=covXX/(n-1)
+covYY=covYY/(n-1)
+covXY=covXY/(n-1)
+end
 return covXX,covYY,covXY
 end
 function POLYGON:Direction()
@@ -134757,20 +134834,24 @@ local theta=0.5*math.atan2(2*covXY,covXX-covYY)
 return math.cos(theta),math.sin(theta)
 end
 function POLYGON:GetRandomVec2()
-local weights={}
-for _,triangle in pairs(self.Triangles)do
-weights[triangle]=triangle.SurfaceArea/self.SurfaceArea
+local n=#self.Triangles
+if n==0 then
+return nil
 end
-local random_weight=math.random()
-local accumulated_weight=0
-for triangle,weight in pairs(weights)do
-accumulated_weight=accumulated_weight+weight
-if accumulated_weight>=random_weight then
+local random_area=math.random()*self.SurfaceArea
+local accumulated_area=0
+for _,triangle in ipairs(self.Triangles)do
+accumulated_area=accumulated_area+triangle.SurfaceArea
+if accumulated_area>=random_area then
 return triangle:GetRandomVec2()
 end
 end
+return self.Triangles[n]:GetRandomVec2()
 end
 function POLYGON:GetRandomNonWeightedVec2()
+if#self.Triangles==0 then
+return nil
+end
 return self.Triangles[math.random(1,#self.Triangles)]:GetRandomVec2()
 end
 function POLYGON:ContainsPoint(point,polygon_points)
@@ -134841,9 +134922,9 @@ points=points or self.Points
 local function sign(p1,p2,p3)
 return(p1.x-p3.x)*(p2.y-p3.y)-(p2.x-p3.x)*(p1.y-p3.y)
 end
-local d1=sign(pt,self.Points[1],self.Points[2])
-local d2=sign(pt,self.Points[2],self.Points[3])
-local d3=sign(pt,self.Points[3],self.Points[1])
+local d1=sign(pt,points[1],points[2])
+local d2=sign(pt,points[2],points[3])
+local d3=sign(pt,points[3],points[1])
 local has_neg=(d1<0)or(d2<0)or(d3<0)
 local has_pos=(d1>0)or(d2>0)or(d3>0)
 return not(has_neg and has_pos)
@@ -134903,7 +134984,10 @@ Delay=Delay or 0
 if Delay>0 then
 SCHEDULER:New(nil,USERSOUND.ToGroup,{self,Group},Delay)
 else
-trigger.action.outSoundForGroup(Group:GetID(),self.UserSoundFileName)
+local GroupID=Group and Group:GetID()
+if GroupID then
+trigger.action.outSoundForGroup(GroupID,self.UserSoundFileName)
+end
 end
 return self
 end
@@ -134912,7 +134996,10 @@ Delay=Delay or 0
 if Delay>0 then
 SCHEDULER:New(nil,USERSOUND.ToUnit,{self,Unit},Delay)
 else
-trigger.action.outSoundForUnit(Unit:GetID(),self.UserSoundFileName)
+local UnitID=Unit and Unit:GetID()
+if UnitID then
+trigger.action.outSoundForUnit(UnitID,self.UserSoundFileName)
+end
 end
 return self
 end
@@ -134921,7 +135008,10 @@ Delay=Delay or 0
 if Delay>0 then
 SCHEDULER:New(nil,USERSOUND.ToClient,{self,Client},Delay)
 else
-trigger.action.outSoundForUnit(Client:GetID(),self.UserSoundFileName)
+local UnitID=Client and Client:GetID()
+if UnitID then
+trigger.action.outSoundForUnit(UnitID,self.UserSoundFileName)
+end
 end
 return self
 end
@@ -134950,11 +135040,11 @@ speedFactor=1/speedFactor
 end
 end
 local wpm=math.ceil(100*speedFactor)
-local cps=math.floor((wpm*5)/60)
+local cps=math.max(math.floor((wpm*5)/60),1)
 if type(length)=="string"then
 length=string.len(length)
 end
-return math.ceil(length/cps)
+return math.ceil((length or 0)/cps)
 end
 end
 do
@@ -134978,8 +135068,9 @@ return self
 end
 function SOUNDFILE:SetPath(Path)
 self:F({Path})
+self.pathIsDefault=(Path==nil)
 if not Path then
-if self.useSRS then
+if self.useSRS and lfs then
 self.path=lfs.tempdir().."Mission\\l10n\\DEFAULT"
 else
 self.path="l10n/DEFAULT/"
@@ -135025,10 +135116,11 @@ return name
 end
 function SOUNDFILE:SetPlayWithSRS(Switch)
 self:F({Switch})
-if Switch==true or Switch==nil then
-self.useSRS=true
-else
-self.useSRS=false
+local useSRS=(Switch==true or Switch==nil)
+local changed=(useSRS~=self.useSRS)
+self.useSRS=useSRS
+if changed and self.pathIsDefault then
+self:SetPath(nil)
 end
 self:T("self.useSRS="..tostring(self.useSRS))
 return self
@@ -135041,7 +135133,7 @@ ClassName="SOUNDTEXT",
 function SOUNDTEXT:New(Text,Duration)
 local self=BASE:Inherit(self,BASE:New())
 self:SetText(Text)
-self:SetDuration(Duration or MSRS.getSpeechTime(Text))
+self:SetDuration(Duration or MSRS.getSpeechTime(self.text))
 self:SetSpeed()
 self:T(string.format("New SOUNDTEXT: text=%s, duration=%.1f sec",self.text,self.duration))
 return self
@@ -135090,7 +135182,7 @@ moduhasbeenset=false,
 function RADIO:New(Positionable)
 local self=BASE:Inherit(self,BASE:New())
 self:F(Positionable)
-if Positionable:GetPointVec2()then
+if Positionable and Positionable:GetPointVec2()then
 self.Positionable=Positionable
 return self
 end
@@ -135107,8 +135199,8 @@ end
 function RADIO:SetFileName(FileName)
 self:F2(FileName)
 if type(FileName)=="string"then
-if FileName:find(".ogg")or FileName:find(".wav")then
-if not FileName:find("l10n/DEFAULT/")then
+if FileName:find(".ogg",1,true)or FileName:find(".wav",1,true)then
+if not FileName:find("l10n/DEFAULT/",1,true)then
 FileName="l10n/DEFAULT/"..FileName
 end
 self.FileName=FileName
@@ -135143,8 +135235,9 @@ function RADIO:SetModulation(Modulation)
 self:F2(Modulation)
 if type(Modulation)=="number"then
 if Modulation==radio.modulation.AM or Modulation==radio.modulation.FM then
+local changed=(Modulation~=self.Modulation)
 self.Modulation=Modulation
-if self.moduhasbeenset==false and Modulation==radio.modulation.FM then
+if changed and self.Frequency and self.Frequency>0 then
 self:SetFrequency(self.Frequency)
 end
 self.moduhasbeenset=true
@@ -135230,9 +135323,12 @@ self:T3(commandTransmitMessage)
 self.Positionable:SetCommand(commandTransmitMessage)
 else
 self:T("Broadcasting from a POSITIONABLE")
-trigger.action.radioTransmission(self.FileName,self.Positionable:GetPositionVec3(),self.Modulation,self.Loop,self.Frequency,self.Power,tostring(self.ID))
+trigger.action.radioTransmission(self.FileName,self.Positionable:GetPositionVec3(),self.Modulation,self.Loop,self.HertzFrequency or self.Frequency*1000000,self.Power,self:_GetTransmissionName())
 end
 return self
+end
+function RADIO:_GetTransmissionName()
+return"RADIO-"..tostring(self.ClassID)
 end
 function RADIO:StopBroadcast()
 self:F()
@@ -135240,7 +135336,7 @@ if self.Positionable.ClassName=="UNIT"or self.Positionable.ClassName=="GROUP"the
 local commandStopTransmission={id="StopTransmission",params={}}
 self.Positionable:SetCommand(commandStopTransmission)
 else
-trigger.action.stopRadioTransmission(tostring(self.ID))
+trigger.action.stopRadioTransmission(self:_GetTransmissionName())
 end
 return self
 end
@@ -135321,8 +135417,8 @@ local transmission={}
 transmission.filename=filename
 transmission.duration=duration
 transmission.path=path or"l10n/DEFAULT/"
-transmission.subtitle=nil
-transmission.subduration=nil
+transmission.subtitle=subtitle
+transmission.subduration=subtitle and(subduration or 5)or nil
 if type(digit)=="number"then
 digit=tostring(digit)
 end
@@ -135373,26 +135469,36 @@ return transmission
 end
 function RADIOQUEUE:AddSoundFile(soundfile,tstart,interval)
 local transmission=self:NewTransmission(soundfile:GetFileName(),soundfile.duration,soundfile:GetPath(),tstart,interval,soundfile.subtitle,soundfile.subduration)
+if transmission then
 transmission.soundfile=soundfile
+end
 return self
 end
 function RADIOQUEUE:AddSoundText(soundtext,tstart,interval)
 local transmission=self:NewTransmission("SoundText.ogg",soundtext.duration,nil,tstart,interval,soundtext.subtitle,soundtext.subduration)
+if transmission then
 transmission.soundtext=soundtext
+end
 return self
 end
 function RADIOQUEUE:Number2Transmission(number,delay,interval)
 local numbers=UTILS.GetCharacters(number)
 local wait=0
+local first=true
 for i=1,#numbers do
 local n=numbers[i]
+if self.numbers[n]then
 local transmission=UTILS.DeepCopy(self.numbers[n])
 transmission.Tplay=timer.getAbsTime()+(delay or 0)
-if interval and i==1 then
+if interval and first then
 transmission.interval=interval
 end
+first=false
 self:AddTransmission(transmission)
-wait=wait+transmission.duration
+wait=wait+(transmission.duration or 0)
+else
+self:E(self.lid..string.format("WARNING: No sound file for character \"%s\" of number \"%s\" (see SetDigit) - skipped!",tostring(n),tostring(number)))
+end
 end
 return wait
 end
@@ -135448,7 +135554,7 @@ self:T({filename=filename,vec3=vec3,modulation=self.modulation,frequency=self.fr
 trigger.action.radioTransmission(filename,vec3,self.modulation,false,self.frequency,self.power)
 if self.Debugmode then
 local text=string.format("file=%s, freq=%.2f MHz, duration=%.2f sec, subtitle=%s",filename,self.frequency/1000000,transmission.duration,transmission.subtitle or"")
-MESSAGE:New(string.format(text,filename,transmission.duration,transmission.subtitle or""),5,"RADIOQUEUE "..self.alias):ToAll():ToLog()
+MESSAGE:New(text,5,"RADIOQUEUE "..self.alias):ToAll():ToLog()
 end
 else
 self:E("ERROR: Could not get vec3 to determine transmission origin! Did you specify a sender and is it still alive?")
@@ -135703,13 +135809,14 @@ self.Language="EN"
 self:BuildTree()
 return self
 end
-function RADIOSPEECH:SetLanguage(Langauge)
-self.Language=Langauge
+function RADIOSPEECH:SetLanguage(Language)
+self.Language=Language or"EN"
+return self
 end
 function RADIOSPEECH:AddSentenceToSpeech(RemainingSentence,Speech,Sentence,Data)
-self:I({RemainingSentence,Speech,Sentence,Data})
+self:T({RemainingSentence,Speech,Sentence,Data})
 local Token,RemainingSentence=RemainingSentence:match("^ *([^ ]+)(.*)")
-self:I({Token=Token,RemainingSentence=RemainingSentence})
+self:T({Token=Token,RemainingSentence=RemainingSentence})
 if Token then
 if not Speech[Token]then
 Speech[Token]={}
@@ -135726,26 +135833,26 @@ end
 function RADIOSPEECH:BuildTree()
 self.Speech={}
 for Language,Sentences in pairs(self.Vocabulary)do
-self:I({Language=Language,Sentences=Sentences})
+self:T({Language=Language,Sentences=Sentences})
 self.Speech[Language]={}
 for Sentence,Data in pairs(Sentences)do
-self:I({Sentence=Sentence,Data=Data})
+self:T({Sentence=Sentence,Data=Data})
 self:AddSentenceToSpeech(Sentence,self.Speech[Language],Sentence,Data)
 end
 end
-self:I({Speech=self.Speech})
+self:T({Speech=self.Speech})
 return self
 end
 function RADIOSPEECH:SpeakWords(Sentence,Speech,Language)
 local OriginalSentence=Sentence
 local Word,RemainderSentence=Sentence:match("^[., ]*([^ .,]+)(.*)")
-self:I({Word=Word,Speech=Speech[Word],RemainderSentence=RemainderSentence})
+self:T({Word=Word,Speech=Speech[Word],RemainderSentence=RemainderSentence})
 if Word then
 if Word~=""and tonumber(Word)==nil then
 Word=Word:lower()
 if Speech[Word]then
 if Speech[Word].Next==nil then
-self:I({Sentence=Speech[Word].Sentence,Data=Speech[Word].Data})
+self:T({Sentence=Speech[Word].Sentence,Data=Speech[Word].Data})
 self:NewTransmission(Speech[Word].Data[1]..".wav",Speech[Word].Data[2],Language.."/")
 else
 if RemainderSentence and RemainderSentence~=""then
@@ -135763,7 +135870,7 @@ end
 function RADIOSPEECH:SpeakDigits(Sentence,Speech,Langauge)
 local OriginalSentence=Sentence
 local Digits,RemainderSentence=Sentence:match("^[., ]*([^ .,]+)(.*)")
-self:I({Digits=Digits,Speech=Speech[Digits],RemainderSentence=RemainderSentence})
+self:T({Digits=Digits,Speech=Speech[Digits],RemainderSentence=RemainderSentence})
 if Digits then
 if Digits~=""and tonumber(Digits)~=nil then
 local Number=tonumber(Digits)
@@ -135780,7 +135887,7 @@ Multiple=Number
 end
 Sentence=tostring(Multiple)
 if Speech[Sentence]then
-self:I({Speech=Speech[Sentence].Sentence,Data=Speech[Sentence].Data})
+self:T({Speech=Speech[Sentence].Sentence,Data=Speech[Sentence].Data})
 self:NewTransmission(Speech[Sentence].Data[1]..".wav",Speech[Sentence].Data[2],Langauge.."/")
 end
 Number=Number-Multiple
@@ -135794,17 +135901,17 @@ return""
 end
 end
 function RADIOSPEECH:Speak(Sentence,Language)
-self:I({Sentence,Language})
-local Language=Language or"EN"
-self:I({Language=Language})
+self:T({Sentence,Language})
+local Language=Language or self.Language or"EN"
+self:T({Language=Language})
 local Speech=self.Speech[Language]
-self:I({Speech=Speech,Language=Language})
+self:T({Speech=Speech,Language=Language})
 self:NewTransmission("_In.wav",0.52,Language.."/")
 repeat
 Sentence=self:SpeakWords(Sentence,Speech,Language)
-self:I({Sentence=Sentence})
+self:T({Sentence=Sentence})
 Sentence=self:SpeakDigits(Sentence,Speech,Language)
-self:I({Sentence=Sentence})
+self:T({Sentence=Sentence})
 until not Sentence or Sentence==""
 self:NewTransmission("_Out.wav",0.28,Language.."/")
 end
@@ -135831,7 +135938,7 @@ ConfigLoaded=false,
 poptions={},
 UsePowerShell=false,
 }
-MSRS.version="0.3.7"
+MSRS.version="0.3.8"
 MSRS.Voices={
 Amazon={
 Generative={
@@ -136431,7 +136538,9 @@ end
 function MSRS:SetVoiceProvider(Voice,Provider)
 self:F({Voice=Voice,Provider=Provider})
 self.poptions=self.poptions or{}
-self.poptions[Provider or self:GetProvider()].voice=Voice
+local provider=Provider or self:GetProvider()
+self.poptions[provider]=self.poptions[provider]or MSRS._CreateProviderOptions(provider)
+self.poptions[provider].voice=Voice
 return self
 end
 function MSRS:SetVoiceWindows(Voice)
@@ -136634,7 +136743,8 @@ else
 if self.backend==MSRS.Backend.GRPC then
 self:_DCSgRPCtts(SoundText.text,nil,SoundText.gender,SoundText.culture,SoundText.voice,SoundText.volume,SoundText.label,SoundText.coordinate)
 elseif self.backend==MSRS.Backend.HOUND then
-self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.Speed,SoundText.gender,SoundText.culture,SoundText.voice,nil,SoundText.speaker)
+local UseGoogle=(self.provider==MSRS.Provider.GOOGLE)and true or nil
+self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.speed,SoundText.gender,SoundText.culture,SoundText.voice,UseGoogle,SoundText.speaker)
 else
 local command=self:_GetCommand(nil,nil,nil,SoundText.gender,SoundText.voice,SoundText.culture,SoundText.volume,SoundText.speed)
 command=command..string.format(" --text=\"%s\"",tostring(SoundText.text))
@@ -136653,7 +136763,8 @@ if self.backend==MSRS.Backend.GRPC then
 self:T(self.lid.."Transmitting")
 self:_DCSgRPCtts(Text,nil,nil,nil,nil,nil,nil,Coordinate)
 elseif self.backend==MSRS.Backend.HOUND then
-self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,speaker)
+local UseGoogle=(self.provider==MSRS.Provider.GOOGLE)and true or nil
+self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,nil,nil,UseGoogle,speaker)
 else
 self:PlayTextExt(Text,Delay,nil,nil,nil,nil,nil,nil,nil,Coordinate,Speed,speaker)
 end
@@ -136668,7 +136779,7 @@ else
 Frequencies=Frequencies or self:GetFrequencies()
 Modulations=Modulations or self:GetModulations()
 if self.backend==MSRS.Backend.SRSEXE then
-local command=self:_GetCommand(UTILS.EnsureTable(Frequencies,false),UTILS.EnsureTable(Modulations,false),nil,Gender,Voice,Culture,Volume,nil,nil,Label,Coordinate)
+local command=self:_GetCommand(UTILS.EnsureTable(Frequencies,false),UTILS.EnsureTable(Modulations,false),nil,Gender,Voice,Culture,Volume,Speed,nil,Label,Coordinate)
 command=command..string.format(" --text=\"%s\"",tostring(Text))
 self:_ExecCommand(command)
 elseif self.backend==MSRS.Backend.GRPC then
@@ -136743,6 +136854,11 @@ command=command..string.format(" -l %s",tostring(culture))
 pwsh=pwsh..string.format(" -l %s",tostring(culture))
 end
 end
+if speed and speed~=1 then
+local s=math.floor(speed+0.5)
+command=command..string.format(" -s %d",s)
+pwsh=pwsh..string.format(" -s %d",s)
+end
 if coordinate then
 local lat,lon,alt=self:_GetLatLongAlt(coordinate)
 command=command..string.format(" -L %.4f -O %.4f -A %d",lat,lon,alt)
@@ -136750,8 +136866,12 @@ pwsh=pwsh..string.format(" -L %.4f -O %.4f -A %d",lat,lon,alt)
 end
 if self.provider==MSRS.Provider.GOOGLE then
 local pops=self:GetProviderOptions()
+if pops.credentials then
 command=command..string.format(' --ssml -G "%s"',pops.credentials)
 pwsh=pwsh..string.format(' --ssml -G "%s"',pops.credentials)
+else
+self:E("ERROR: MSRS Google provider without credentials file! Use SetProviderOptionsGoogle(CredentialsFile) or the config file.")
+end
 elseif self.provider==MSRS.Provider.WINDOWS then
 else
 self:E("ERROR: SRS only supports WINDOWS and GOOGLE as TTS providers! Use DCS-gRPC backend for other providers such as AWS and Azure.")
@@ -136778,6 +136898,10 @@ batContent=command.."\'"
 self:T({batContent=batContent})
 end
 local script=io.open(filename,"w+")
+if not script then
+self:E("ERROR: MSRS could not create the temporary file "..tostring(filename))
+return 0
+end
 script:write(batContent)
 script:close()
 self:T("MSRS batch file created: "..filename)
@@ -136786,6 +136910,11 @@ local res=nil
 if self.UsePowerShell~=true then
 local filenvbs=os.getenv('TMP').."\\MSRS-"..MSRS.uuid()..".vbs"
 local script=io.open(filenvbs,"w+")
+if not script then
+self:E("ERROR: MSRS could not create the temporary file "..tostring(filenvbs))
+os.remove(filename)
+return 0
+end
 script:write(string.format('Dim WinScriptHost\n'))
 script:write(string.format('Set WinScriptHost = CreateObject("WScript.Shell")\n'))
 script:write(string.format('WinScriptHost.Run Chr(34) & "%s" & Chr(34), 0\n',filename))
@@ -136821,29 +136950,34 @@ local ssml=Text or''
 Frequencies=UTILS.EnsureTable(Frequencies,true)or self:GetFrequencies()
 options.plaintext=Text
 options.srsClientName=Label or self.Label
-if self.coordinate then
+local coordinate=Coordinate or self.coordinate
+if coordinate then
 options.position={}
-options.position.lat,options.position.lon,options.position.alt=self:_GetLatLongAlt(self.coordinate)
+options.position.lat,options.position.lon,options.position.alt=self:_GetLatLongAlt(coordinate)
 end
 options.coalition=UTILS.GetCoalitionName(self.coalition):lower()
 local provider=self.provider or MSRS.Provider.WINDOWS
 options.provider={}
-options.provider[provider]=self:GetProviderOptions(provider)
+options.provider[provider]={}
+for key,value in pairs(self:GetProviderOptions(provider))do
+options.provider[provider][key]=value
+end
 Voice=Voice or self:GetVoice(self.provider)or self.voice
 if Voice then
 options.provider[provider].voice=Voice
 else
-local preTag,genderProp,langProp,postTag='','','',''
+local Gender=Gender or self.gender
+local Culture=Culture or self.culture
 local gender=""
-if self.gender then
-gender=string.format(' gender=\"%s\"',self.gender)
+if Gender then
+gender=string.format(' gender=\"%s\"',Gender)
 end
 local language=""
-if self.culture then
-language=string.format(' language=\"%s\"',self.culture)
+if Culture then
+language=string.format(' language=\"%s\"',Culture)
 end
-if self.gender or self.culture then
-ssml=string.format("<voice%s%s>%s</voice>",gender,language,Text)
+if Gender or Culture then
+ssml=string.format("<voice%s%s>%s</voice>",gender,language,ssml)
 end
 end
 for _,freq in pairs(Frequencies)do
@@ -136917,14 +137051,14 @@ return speechtime
 end
 function MSRS:_HoundTestTone(Frequencies,Modulations,Coalition)
 self:T(self.lid.."_HoundTestTone")
-Frequencies=UTILS.EnsureTable(Frequencies)
-Modulations=UTILS.EnsureTable(Modulations)
+Frequencies=UTILS.EnsureTable(Frequencies or self.frequencies)
+Modulations=UTILS.EnsureTable(Modulations or self.modulations)
 local ffs={}
-for _,_f in pairs(Frequencies or self.frequencies)do
+for _,_f in pairs(Frequencies)do
 table.insert(ffs,string.format("%.3f",_f))
 end
 local freqs=table.concat(ffs,",")
-local modus=table.concat(Modulations or self.modulations,",")
+local modus=table.concat(Modulations,",")
 modus=modus:gsub("0","AM")
 modus=modus:gsub("1","FM")
 local coal=Coalition or self.coalition
@@ -136953,14 +137087,14 @@ return
 end
 function MSRS:RadioJammerOn(Frequencies,Modulations,Coalition,Noisetype,Volume,Seconds,Label,Vec3,Encrypt,EncKey)
 self:T(self.lid.."RadioJammerOn")
-Frequencies=UTILS.EnsureTable(Frequencies)
-Modulations=UTILS.EnsureTable(Modulations)
+Frequencies=UTILS.EnsureTable(Frequencies or self.frequencies)
+Modulations=UTILS.EnsureTable(Modulations or self.modulations)
 local ffs={}
-for _,_f in pairs(Frequencies or self.frequencies)do
+for _,_f in pairs(Frequencies)do
 table.insert(ffs,string.format("%.3f",_f))
 end
 local freqs=table.concat(ffs,",")
-local modus=table.concat(Modulations or self.modulations,",")
+local modus=table.concat(Modulations,",")
 modus=modus:gsub("0","AM")
 modus=modus:gsub("1","FM")
 local coal=Coalition or self.coalition or coalition.side.RED
@@ -136995,7 +137129,7 @@ local file=Filename or MSRS.ConfigFileName or"Moose_MSRS.lua"
 local pathandfile=path..file
 local filexsists=UTILS.FileExists(pathandfile)
 if filexsists and not MSRS.ConfigLoaded then
-env.info("FF reading config file")
+env.info("MSRS - reading config file "..pathandfile)
 assert(loadfile(path..file))()
 if MSRS_Config then
 local Self=self or MSRS
@@ -137028,8 +137162,9 @@ return false
 end
 return true
 end
-function MSRS.getSpeechTime(length,speed,isGoogle)
-if MSRS.backend==MSRS.Backend.HOUND then
+function MSRS.getSpeechTime(length,speed,isGoogle,Backend)
+local backend=Backend or MSRS.backend
+if backend==MSRS.Backend.HOUND and HoundTTS then
 local speechtime=HoundTTS.getSpeechTime(length,speed,isGoogle)
 return speechtime
 else
@@ -137048,11 +137183,11 @@ speedFactor=1/speedFactor
 end
 end
 local wpm=math.ceil(100*speedFactor)
-local cps=math.floor((wpm*5)/60)
+local cps=math.max(math.floor((wpm*5)/60),1)
 if type(length)=="string"then
 length=string.len(length)
 end
-return length/cps
+return(length or 0)/cps
 end
 end
 MSRSQUEUE={
@@ -137114,9 +137249,13 @@ if type(text)~="string"then
 self:E(self.lid.."ERROR: Text specified is NOT a string.")
 return nil
 end
+if not msrs then
+self:E(self.lid.."ERROR: No MSRS object specified.")
+return nil
+end
 local transmission={}
 transmission.text=text
-transmission.duration=duration or MSRS.getSpeechTime(text)
+transmission.duration=duration or MSRS.getSpeechTime(text,nil,nil,msrs.backend)
 transmission.msrs=msrs
 transmission.Tplay=tstart or timer.getAbsTime()
 transmission.subtitle=subtitle
@@ -137139,7 +137278,7 @@ transmission.speed=speed or 1.0
 if speaker then
 transmission.speaker=speaker
 elseif msrs.Speaker then
-transmission.speaker=msrs.speaker
+transmission.speaker=msrs.Speaker
 end
 transmission.priority=priority or 50
 self:AddTransmission(transmission)
