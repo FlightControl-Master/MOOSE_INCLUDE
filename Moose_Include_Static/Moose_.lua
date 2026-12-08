@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T13:29:47+01:00-86bf5bb7ffb766c7fc5f3537f6aeb712036cbfbe ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:01:18+01:00-cfd1ad6f9f1de506c1322becd0c2578eda67bb26 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -46850,6 +46850,7 @@ targetprefix=nil,
 Coalition=nil,
 ceilingaltitude=20000,
 ceilingenabled=false,
+timersCheckZone={},
 }
 RANGE.Defaults={
 goodhitrange=25,
@@ -46919,7 +46920,7 @@ IRExitRange={filename="IR-ExitRange.ogg",duration=3.10},
 RANGE.Names={}
 RANGE.MenuF10={}
 RANGE.MenuF10Root=nil
-RANGE.version="2.8.1"
+RANGE.version="2.8.2"
 function RANGE:New(RangeName,Coalition)
 local self=BASE:Inherit(self,FSM:New())
 self.rangename=RangeName or"Practice Range"
@@ -46930,6 +46931,7 @@ self:I(self.lid..text)
 self:SetDefaultPlayerSmokeBomb()
 self:SetStartState("Stopped")
 self:AddTransition("Stopped","Start","Running")
+self:AddTransition("*","Stop","Stopped")
 self:AddTransition("*","Status","*")
 self:AddTransition("*","Impact","*")
 self:AddTransition("*","RollingIn","*")
@@ -46998,6 +47000,7 @@ self.rangecontrol:SetDigit(9,self.Sound.RC9.filename,self.Sound.RC9.duration,sel
 self.rangecontrol:SetSenderCoordinate(self.location)
 self.rangecontrol:SetSenderUnitName(self.rangecontrolrelayname)
 self.rangecontrol:Start(1,0.1)
+end
 if self.instructorfreq and not self.useSRS then
 self.instructor=RADIOQUEUE:New(self.instructorfreq,nil,self.rangename)
 self.instructor.schedonce=true
@@ -47014,6 +47017,12 @@ self.instructor:SetDigit(9,self.Sound.IR9.filename,self.Sound.IR9.duration,self.
 self.instructor:SetSenderCoordinate(self.location)
 self.instructor:SetSenderUnitName(self.instructorrelayname)
 self.instructor:Start(1,0.1)
+end
+for _,_playersettings in pairs(self.PlayerSettings)do
+local playersettings=_playersettings
+local unit=playersettings.unitname and UNIT:FindByName(playersettings.unitname)or nil
+if unit and unit:IsAlive()then
+self:_StartCheckInZoneTimer(unit:GetID(),playersettings.unitname)
 end
 end
 if self.autosave then
@@ -47076,7 +47085,7 @@ self.ndisplayresult=nmax or RANGE.Defaults.ndisplayresult
 return self
 end
 function RANGE:SetRangeRadius(radius)
-self.rangeradius=radius*1000 or RANGE.Defaults.rangeradius
+self.rangeradius=radius and radius*1000 or RANGE.Defaults.rangeradius
 return self
 end
 function RANGE:SetDefaultPlayerSmokeBomb(switch)
@@ -47114,7 +47123,7 @@ return self
 end
 function RANGE:EnableRangeCeiling(enabled)
 self:T(self.lid.."EnableRangeCeiling")
-if enabled and type(enabled)=="boolean"then
+if type(enabled)=="boolean"then
 self.ceilingenabled=enabled
 else
 self:E(self.lid.."Enabled either not provide or is not a boolean, using default setting (false).")
@@ -47350,7 +47359,7 @@ end
 if ntargets==0 then
 local text=string.format("ERROR! No strafe target could be found when calling RANGE:AddStrafePit() for range %s",self.rangename)
 self:E(self.lid..text)
-return
+return self
 end
 local l=boxlength or RANGE.Defaults.boxlength
 local w=(boxwidth or RANGE.Defaults.boxwidth)/2
@@ -47435,6 +47444,10 @@ return self
 end
 function RANGE:AddBombingTargetUnit(unit,goodhitrange,randommove)
 self:F({unit=unit,goodhitrange=goodhitrange,randommove=randommove})
+if unit==nil then
+self:E(self.lid.."ERROR! AddBombingTargetUnit() called with a nil unit. Check the unit/static name in the ME!")
+return self
+end
 local name=unit:GetName()
 local _isstatic=self:_CheckStatic(name)
 goodhitrange=goodhitrange or RANGE.Defaults.goodhitrange
@@ -47480,12 +47493,16 @@ table.insert(self.bombingTargets,target)
 return self
 end
 function RANGE:AddBombingTargetScenery(scenery,goodhitrange)
+if scenery==nil then
+self:E(self.lid.."ERROR! AddBombingTargetScenery() called with a nil scenery object!")
+return self
+end
 local name=scenery:GetName()
 goodhitrange=goodhitrange or RANGE.Defaults.goodhitrange
 if name then
 self:T(self.lid..string.format("Adding SCENERY bombing target %s with good hit range %d",name,goodhitrange))
 else
-self:E(self.lid..string.format("ERROR! No bombing target with name %s could be found!",name))
+self:E(self.lid..string.format("ERROR! No bombing target with name %s could be found!",tostring(name)))
 end
 local target={}
 target.name=name
@@ -47578,10 +47595,7 @@ self.PlayerSettings[_playername].unit=_unit
 self.PlayerSettings[_playername].playername=_playername
 self.PlayerSettings[_playername].airframe=EventData.IniUnit:GetTypeName()
 self.PlayerSettings[_playername].inzone=false
-if self.planes[_uid]~=true then
-self.timerCheckZone=TIMER:New(self._CheckInZone,self,EventData.IniUnitName):Start(1,1)
-self.planes[_uid]=true
-end
+self:_StartCheckInZoneTimer(_uid,_unitName)
 end
 end
 function RANGE:OnEventHit(EventData)
@@ -47592,6 +47606,9 @@ self:T3(self.lid.."HIT: Tgt target = "..tostring(EventData.TgtUnitName))
 local _unitName=EventData.IniUnitName
 local _unit,_playername=self:_GetPlayerUnitAndName(_unitName)
 if _unit==nil or _playername==nil then
+return
+end
+if self.PlayerSettings[_playername]==nil then
 return
 end
 local _unitID=_unit:GetID()
@@ -47718,16 +47735,12 @@ self:Impact(result,playerData)
 elseif insidezone then
 local _message=string.format("%s, weapon impacted too far from nearest range target (>%.1f km). No score!",_callsign,self.scorebombdistance/1000)
 if self.useSRS then
-local ttstext=string.format("%s, weapon impacted too far from nearest range target, mor than %.1f kilometer. No score!",_callsign,self.scorebombdistance/1000)
+local ttstext=string.format("%s, weapon impacted too far from nearest range target, more than %.1f kilometer. No score!",_callsign,self.scorebombdistance/1000)
 self.controlsrsQ:NewTransmission(ttstext,nil,self.controlmsrs,nil,2)
 end
 self:_DisplayMessageToGroup(_unit,_message,nil,false)
-if self.rangecontrol then
-if self.useSRS then
-self.controlsrsQ:NewTransmission(_message,nil,self.controlmsrs,nil,1)
-else
+if self.rangecontrol and not self.useSRS then
 self.rangecontrol:NewTransmission(self.Sound.RCWeaponImpactedTooFar.filename,self.Sound.RCWeaponImpactedTooFar.duration,self.soundpath,nil,nil,_message,self.subduration)
-end
 end
 else
 self:T(self.lid.."Weapon impacted outside range zone.")
@@ -47761,6 +47774,9 @@ weapon:StartTrack(0.1)
 end
 end
 function RANGE:onafterStatus(From,Event,To)
+if self:Is("Stopped")then
+return
+end
 if self.verbose>0 then
 local fsmstate=self:GetState()
 local text=string.format("Range status: %s",fsmstate)
@@ -47789,12 +47805,36 @@ end
 self:_CheckPlayers()
 self:__Status(-10)
 end
+function RANGE:onafterStop(From,Event,To)
+self:I(self.lid.."Stopping RANGE.")
+self:UnHandleEvent(EVENTS.Birth)
+self:UnHandleEvent(EVENTS.Hit)
+self:UnHandleEvent(EVENTS.Shot)
+for _uid,_timer in pairs(self.timersCheckZone)do
+_timer:Stop()
+end
+self.timersCheckZone={}
+self.planes={}
+self.strafeStatus={}
+if type(self.rangecontrol)=="table"and self.rangecontrol.Stop then
+self.rangecontrol:Stop()
+end
+if type(self.instructor)=="table"and self.instructor.Stop then
+self.instructor:Stop()
+end
+if self.controlsrsQ then
+self.controlsrsQ:Clear()
+end
+if self.instructsrsQ then
+self.instructsrsQ:Clear()
+end
+end
 function RANGE:onafterEnterRange(From,Event,To,player)
 if self.instructor and self.rangecontrol then
 if self.useSRS then
 local text=string.format("You entered the bombing range. For hit assessment, contact the range controller at %.3f MHz",self.rangecontrolfreq)
 local ttstext=string.format("You entered the bombing range. For hit assessment, contact the range controller at %.3f mega hertz.",self.rangecontrolfreq)
-local group=player.client:GetGroup()
+local group=self:_GetPlayerGroup(player)
 self.instructsrsQ:NewTransmission(ttstext,nil,self.instructmsrs,nil,1,{group},text,10)
 else
 local RF=UTILS.Split(string.format("%.3f",self.rangecontrolfreq),".")
@@ -47822,9 +47862,9 @@ text=text.."Talk to you soon!"
 elseif r==4 then
 text=text.."See you in two weeks!"
 elseif r==5 then
-text=text.."!"
+text=text.."Goodbye!"
 end
-self.instructsrsQ:NewTransmission(text,nil,self.instructmsrs,nil,1,{player.client:GetGroup()},text,10)
+self.instructsrsQ:NewTransmission(text,nil,self.instructmsrs,nil,1,{self:_GetPlayerGroup(player)},text,10)
 else
 self.instructor:NewTransmission(self.Sound.IRExitRange.filename,self.Sound.IRExitRange.duration,self.soundpath)
 end
@@ -47844,7 +47884,7 @@ end
 text=text..string.format(" %s hit.",result.quality)
 if self.rangecontrol then
 if self.useSRS then
-local group=player.client:GetGroup()
+local group=self:_GetPlayerGroup(player)
 self.controlsrsQ:NewTransmission(text,nil,self.controlmsrs,nil,1,{group},text,10)
 else
 self.rangecontrol:NewTransmission(self.Sound.RCImpact.filename,self.Sound.RCImpact.duration,self.soundpath,nil,nil,text,self.subduration)
@@ -47859,12 +47899,12 @@ elseif result.quality=="INEFFECTIVE"then
 self.rangecontrol:NewTransmission(self.Sound.RCIneffectiveHit.filename,self.Sound.RCIneffectiveHit.duration,self.soundpath,nil,0.5)
 elseif result.quality=="GOOD"then
 self.rangecontrol:NewTransmission(self.Sound.RCGoodHit.filename,self.Sound.RCGoodHit.duration,self.soundpath,nil,0.5)
-elseif result.quality=="EXCELLENT"then
+elseif result.quality=="EXCELLENT"or result.quality=="SHACK"then
 self.rangecontrol:NewTransmission(self.Sound.RCExcellentHit.filename,self.Sound.RCExcellentHit.duration,self.soundpath,nil,0.5)
 end
 end
 end
-if player.unitname and not self.useSRS then
+if player.unitname and not(self.useSRS and self.rangecontrol)then
 local unit=UNIT:FindByName(player.unitname)
 self:_DisplayMessageToGroup(unit,text,nil,true)
 self:T(self.lid..text)
@@ -47900,9 +47940,9 @@ else
 self:E(self.lid..string.format("ERROR: Could not save results to file %s",tostring(filename)))
 end
 end
-local path=self.targetpath or lfs.writedir()..[[Logs\]]
+local path=self:_GetResultsPath()
 local filename=path..string.format("RANGE-%s_BombingResults.csv",self.rangename)
-local scores="Name,Pass,Target,Distance,Radial,Quality,Weapon,Airframe,Mission Time"
+local scores="Name,Pass,Target,Distance,Radial,Quality,Weapon,Airframe,Mission Time,OS Date"
 for playername,results in pairs(self.bombPlayerResults)do
 for i,_result in pairs(results)do
 local result=_result
@@ -47939,7 +47979,7 @@ self:E(self.lid..string.format("WARNING: Could not load player results from file
 return nil
 end
 end
-local path=self.targetpath or lfs.writedir()..[[Logs\]]
+local path=self:_GetResultsPath()
 local filename=path..string.format("RANGE-%s_BombingResults.csv",self.rangename)
 local text=string.format("Loading player bomb results from file %s",filename)
 self:T(self.lid..text)
@@ -47961,8 +48001,10 @@ result.weapon=tostring(resultdata[7])
 result.airframe=tostring(resultdata[8])
 result.time=UTILS.ClockToSeconds(resultdata[9]or"00:00:00")
 result.date=resultdata[10]or"n/a"
+if playername and playername~=""and result.distance and result.radial then
 self.bombPlayerResults[playername]=self.bombPlayerResults[playername]or{}
 table.insert(self.bombPlayerResults[playername],result)
+end
 end
 end
 end
@@ -48135,7 +48177,7 @@ end
 function RANGE:_DisplayRangeInfo(_unitname)
 self:F(_unitname)
 local unit,playername,_multiplayer=self:_GetPlayerUnitAndName(_unitname)
-if unit and playername then
+if unit and playername and self.PlayerSettings[playername]then
 local text=""
 local coord=unit:GetCoordinate()
 if self.location then
@@ -48402,7 +48444,7 @@ local _text=string.format("%s, hits on target %s: %d",self:_myname(_unitName),_r
 local ttstext=string.format("%s, hits on target %s: %d.",self:_myname(_unitName),_result.zone.name,_result.hits)
 if shots and accur then
 _text=_text..string.format("\nTotal rounds fired %d. Accuracy %.1f %%.",shots,accur)
-ttstext=ttstext..string.format(". Total rounds fired %d. Accuracy %.1f percent.",shots,accur)
+ttstext=ttstext..string.format(" Total rounds fired %d. Accuracy %.1f percent.",shots,accur)
 end
 _text=_text..string.format("\n%s",resulttext)
 ttstext=ttstext..string.format(" %s",resulttext)
@@ -48420,7 +48462,7 @@ result.roundsHit=_result.hits
 result.roundsQuality=resulttext
 result.strafeAccuracy=accur
 result.rangename=self.rangename
-result.airframe=playerData.airframe
+result.airframe=playerData and playerData.airframe or _unit:GetTypeName()
 result.invalid=_result.pastfoulline
 self:StrafeResult(playerData,result)
 if playerData and playerData.targeton and self.targetsheet then
@@ -48589,14 +48631,18 @@ function RANGE:_MarkTargetsOnMap(_unitName)
 self:F(_unitName)
 local group=nil
 if _unitName then
-group=UNIT:FindByName(_unitName):GetGroup()
+local unit=UNIT:FindByName(_unitName)
+if unit==nil or not unit:IsAlive()then
+return
+end
+group=unit:GetGroup()
 end
 for _,_bombtarget in pairs(self.bombingTargets)do
 local bombtarget=_bombtarget
 local coord=self:_GetBombTargetCoordinate(_bombtarget)
-if group then
+if coord and group then
 coord:MarkToGroup(string.format("Bomb target %s:\n%s\n%s",bombtarget.name,coord:ToStringLLDMS(),coord:ToStringBULLS(group:GetCoalition())),group)
-else
+elseif coord then
 coord:MarkToAll(string.format("Bomb target %s",bombtarget.name))
 end
 end
@@ -48662,7 +48708,7 @@ if _unit and _playername then
 self.strafePlayerResults[_playername]=nil
 self.bombPlayerResults[_playername]=nil
 local text=string.format("%s, %s, your range stats were cleared.",self.rangename,_playername)
-self:DisplayMessageToGroup(_unit,text,5,false,true)
+self:_DisplayMessageToGroup(_unit,text,5,false,true)
 end
 end
 function RANGE:_DisplayMessageToGroup(_unit,_text,_time,_clear,display,_togroup)
@@ -48680,7 +48726,11 @@ if _unit and _unit:IsAlive()then
 local _gid=_unit:GetGroup():GetID()
 local _grp=_unit:GetGroup()
 local _,playername=self:_GetPlayerUnitAndName(_unit:GetName())
-local playermessage=self.PlayerSettings[playername].messages
+local playersettings=playername and self.PlayerSettings[playername]or nil
+local playermessage=true
+if playersettings then
+playermessage=playersettings.messages
+end
 if _gid and(playermessage==true or display)and(not self.examinerexclusive)then
 if _togroup and _grp then
 local m=MESSAGE:New(_text,_time,nil,_clear):ToGroup(_grp)
@@ -48699,7 +48749,7 @@ end
 function RANGE:_SmokeBombImpactOnOff(unitname)
 self:F(unitname)
 local unit,playername,_multiplayer=self:_GetPlayerUnitAndName(unitname)
-if unit and playername then
+if unit and playername and self.PlayerSettings[playername]then
 local text
 if self.PlayerSettings[playername].smokebombimpact==true then
 self.PlayerSettings[playername].smokebombimpact=false
@@ -48714,7 +48764,7 @@ end
 function RANGE:_SmokeBombDelayOnOff(unitname)
 self:F(unitname)
 local unit,playername,_multiplayer=self:_GetPlayerUnitAndName(unitname)
-if unit and playername then
+if unit and playername and self.PlayerSettings[playername]then
 local text
 if self.PlayerSettings[playername].delaysmoke==true then
 self.PlayerSettings[playername].delaysmoke=false
@@ -48729,7 +48779,7 @@ end
 function RANGE:_MessagesToPlayerOnOff(unitname)
 self:F(unitname)
 local unit,playername,_multiplayer=self:_GetPlayerUnitAndName(unitname)
-if unit and playername then
+if unit and playername and self.PlayerSettings[playername]then
 local text
 if self.PlayerSettings[playername].messages==true then
 text=string.format("%s, %s, display of ALL messages is now OFF.",self.rangename,playername)
@@ -48764,7 +48814,7 @@ end
 function RANGE:_FlareDirectHitsOnOff(unitname)
 self:F(unitname)
 local unit,playername,_multiplayer=self:_GetPlayerUnitAndName(unitname)
-if unit and playername then
+if unit and playername and self.PlayerSettings[playername]then
 local text
 if self.PlayerSettings[playername].flaredirecthits==true then
 self.PlayerSettings[playername].flaredirecthits=false
@@ -48798,7 +48848,7 @@ _target.coordinate:Smoke(self.StrafeSmokeColor)
 end
 if unitname then
 local unit,playername=self:_GetPlayerUnitAndName(unitname)
-local text=string.format("%s, %s, strafing tragets are now marked with %s smoke.",self.rangename,playername,self:_smokecolor2text(self.StrafeSmokeColor))
+local text=string.format("%s, %s, strafing targets are now marked with %s smoke.",self.rangename,playername,self:_smokecolor2text(self.StrafeSmokeColor))
 self:_DisplayMessageToGroup(unit,text,5)
 end
 end
@@ -48820,7 +48870,7 @@ end
 function RANGE:_playersmokecolor(_unitName,color)
 self:F({unitname=_unitName,color=color})
 local _unit,_playername=self:_GetPlayerUnitAndName(_unitName)
-if _unit and _playername then
+if _unit and _playername and self.PlayerSettings[_playername]then
 self.PlayerSettings[_playername].smokecolor=color
 local text=string.format("%s, %s, your bomb impacts are now smoked in %s.",self.rangename,_playername,self:_smokecolor2text(color))
 self:_DisplayMessageToGroup(_unit,text,5)
@@ -48829,7 +48879,7 @@ end
 function RANGE:_playerflarecolor(_unitName,color)
 self:F({unitname=_unitName,color=color})
 local _unit,_playername=self:_GetPlayerUnitAndName(_unitName)
-if _unit and _playername then
+if _unit and _playername and self.PlayerSettings[_playername]then
 self.PlayerSettings[_playername].flarecolor=color
 local text=string.format("%s, %s, your direct hits are now flared in %s.",self.rangename,_playername,self:_flarecolor2text(color))
 self:_DisplayMessageToGroup(_unit,text,5)
@@ -48918,6 +48968,37 @@ end
 end
 end
 return nil,nil,nil
+end
+function RANGE:_StartCheckInZoneTimer(uid,unitname)
+if self.planes[uid]~=true then
+local checktimer=TIMER:New(self._CheckInZone,self,unitname):Start(1,1)
+self.timersCheckZone[uid]=checktimer
+self.timerCheckZone=checktimer
+self.planes[uid]=true
+end
+end
+function RANGE:_GetPlayerGroup(player)
+if player==nil then
+return nil
+end
+if player.client then
+local group=player.client:GetGroup()
+if group then
+return group
+end
+end
+if player.unit and player.unit:IsAlive()then
+return player.unit:GetGroup()
+end
+return nil
+end
+function RANGE:_GetResultsPath()
+local path=self.targetpath or(lfs.writedir()..[[Logs\]])
+local last=string.sub(path,-1)
+if last~="\\"and last~="/"then
+path=path.."\\"
+end
+return path
 end
 function RANGE:_myname(unitname)
 self:F2(unitname)
