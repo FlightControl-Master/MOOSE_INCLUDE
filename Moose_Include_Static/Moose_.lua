@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:12:34+01:00-4c08c21a908bf36edcaa86d77d63974e4cddeb82 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:37:43+01:00-de18982ad61358a7264b59a673d211ae202b161f ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -41725,7 +41725,7 @@ local FoundUnitCategory=FoundDCSUnit:getDesc().category
 local FoundUnitName=FoundDCSUnit:getName()
 local FoundUnitGroupName=FoundDCSUnit:getGroup():getName()
 local EnemyUnitName=DetectedUnit:GetName()
-local FoundUnitInReportSetGroup=ReportSetGroup:FindGroup(FoundUnitGroupName)~=nil
+local FoundUnitInReportSetGroup=(ReportSetGroup~=nil and ReportSetGroup:FindGroup(FoundUnitGroupName)~=nil)or false
 if FoundUnitInReportSetGroup==true then
 for PrefixID,Prefix in pairs(self.FriendlyPrefixes or{})do
 if string.find(FoundUnitName,Prefix:gsub("-","%%-"),1)then
@@ -42663,7 +42663,7 @@ local DetectedItemsCount=DetectedSet:Count()
 local DetectedItemsTypes=DetectedSet:GetTypeNames()
 local Report=REPORT:New()
 Report:Add(DetectedItemID..", "..DetectedItemCoordText)
-Report:Add(string.format("Threat: [%s]",string.rep("■",ThreatLevelA2G),string.rep("□",10-ThreatLevelA2G)))
+Report:Add(string.format("Threat: [%s%s]",string.rep("■",ThreatLevelA2G),string.rep("□",10-ThreatLevelA2G)))
 Report:Add(string.format("Type: %2d of %s",DetectedItemsCount,DetectedItemsTypes))
 Report:Add(string.format("Detected: %s",DetectedItem.IsDetected and"yes"or"no"))
 return Report
@@ -42716,13 +42716,13 @@ self:F(DetectedItem)
 local MT={}
 for ChangeCode,ChangeData in pairs(DetectedItem.Changes)do
 if ChangeCode=="AA"then
-MT[#MT+1]="Detected new area "..ChangeData.ID..". The center target is a "..ChangeData.ItemUnitType.."."
+MT[#MT+1]="Detected new area "..ChangeData.ID..". The center target is a "..tostring(ChangeData.ItemUnitType).."."
 end
 if ChangeCode=="RAU"then
 MT[#MT+1]="Changed area "..ChangeData.ID..". Removed the center target."
 end
 if ChangeCode=="AAU"then
-MT[#MT+1]="Changed area "..ChangeData.ID..". The new center target is a "..ChangeData.ItemUnitType.."."
+MT[#MT+1]="Changed area "..ChangeData.ID..". The new center target is a "..tostring(ChangeData.ItemUnitType).."."
 end
 if ChangeCode=="RA"then
 MT[#MT+1]="Removed old area "..ChangeData.ID..". No more targets in this area."
@@ -42759,17 +42759,28 @@ end
 local DetectedItemSetUnit=self:GetDetectedItemSet(DetectedItem)
 DetectionZone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
 local ZoneUnits=DetectionZone:GetScannedUnits()
+local ScannedNames={}
 for DCSUnitID,DCSUnit in pairs(ZoneUnits)do
 local UnitName=DCSUnit:getName()
 local ZoneUnit=UNIT:FindByName(UnitName)
-local ZoneUnitCoalition=ZoneUnit:GetCoalition()
-if ZoneUnitCoalition==self.DetectionCoalition then
+if ZoneUnit and ZoneUnit:GetCoalition()==self.DetectionCoalition then
+ScannedNames[UnitName]=true
 if DetectedItemSetUnit:FindUnit(UnitName)==nil and DetectedUnits:FindUnit(UnitName)==nil then
 self:F("Adding "..UnitName)
 DetectedItemSetUnit:AddUnit(ZoneUnit)
 DetectedUnits:AddUnit(ZoneUnit)
 end
 end
+end
+local RemoveNames={}
+for UnitName,_ in pairs(DetectedItemSetUnit:GetSet())do
+if not ScannedNames[UnitName]then
+table.insert(RemoveNames,UnitName)
+end
+end
+for _,UnitName in ipairs(RemoveNames)do
+self:F("Removing "..UnitName)
+DetectedItemSetUnit:Remove(UnitName,true)
 end
 end
 for DetectedItemID,DetectedItemData in pairs(self.DetectedItems)do
@@ -42781,7 +42792,7 @@ local DetectedZoneCoord=DetectedZone:GetCoordinate()
 self:SetDetectedItemCoordinate(DetectedItem,DetectedZoneCoord,DetectedFirstUnit)
 self:CalculateIntercept(DetectedItem)
 local OldFriendliesNearbyGround=self:IsFriendliesNearBy(DetectedItem,Unit.Category.GROUND_UNIT)
-self:ReportFriendliesNearBy({DetectedItem=DetectedItem,ReportSetGroup=self.DetectionSetGroup})
+self:ReportFriendliesNearBy({DetectedItem=DetectedItem,ReportSetGroup=nil})
 local NewFriendliesNearbyGround=self:IsFriendliesNearBy(DetectedItem,Unit.Category.GROUND_UNIT)
 if OldFriendliesNearbyGround~=NewFriendliesNearbyGround then
 DetectedItem.Changed=true
@@ -42803,13 +42814,13 @@ end
 end
 )
 if DETECTION_ZONES._FlareDetectedZones or self._FlareDetectedZones then
-DetectedZone:FlareZone(SMOKECOLOR.White,30,math.random(0,90))
+DetectedZone:FlareZone(FLARECOLOR.White,30,math.random(0,90))
 end
 if DETECTION_ZONES._SmokeDetectedZones or self._SmokeDetectedZones then
 DetectedZone:SmokeZone(SMOKECOLOR.White,30)
 end
-if DETECTION_ZONES._BoundDetectedZones or self._BoundDetectedZones then
-self.CountryID=DetectedSet:GetFirst():GetCountry()
+if(DETECTION_ZONES._BoundDetectedZones or self._BoundDetectedZones)and DetectedFirstUnit then
+self.CountryID=DetectedFirstUnit:GetCountry()
 DetectedZone:BoundZone(12,self.CountryID)
 end
 end
@@ -42876,6 +42887,7 @@ return self
 end
 function DESIGNATE:SetFlashStatusMenu(FlashMenu)
 self.FlashStatusMenu={}
+self.FlashStatusMenuDefault=FlashMenu and true or false
 self.AttackSet:ForEachGroupAlive(
 function(AttackGroup)
 self.FlashStatusMenu[AttackGroup]=FlashMenu
@@ -42885,12 +42897,27 @@ return self
 end
 function DESIGNATE:SetFlashDetectionMessages(FlashDetectionMessage)
 self.FlashDetectionMessage={}
+self.FlashDetectionMessageDefault=FlashDetectionMessage and true or false
 self.AttackSet:ForEachGroupAlive(
 function(AttackGroup)
 self.FlashDetectionMessage[AttackGroup]=FlashDetectionMessage
 end
 )
 return self
+end
+function DESIGNATE:_IsFlashStatus(AttackGroup)
+local Flash=self.FlashStatusMenu[AttackGroup]
+if Flash==nil then
+Flash=self.FlashStatusMenuDefault
+end
+return Flash==true
+end
+function DESIGNATE:_IsFlashDetection(AttackGroup)
+local Flash=self.FlashDetectionMessage[AttackGroup]
+if Flash==nil then
+Flash=self.FlashDetectionMessageDefault
+end
+return Flash==true
 end
 function DESIGNATE:SetMaximumDesignations(MaximumDesignations)
 self.MaximumDesignations=MaximumDesignations
@@ -43019,16 +43046,16 @@ else
 self.Designating[DesignateIndex]=nil
 end
 end
-if DetectedItemCount<5 then
+if DetectedItemCount<(self.MaximumDesignations or 5)then
 for DesignateIndex,DetectedItem in pairs(DetectedItems)do
 local IsDetected=self.Detection:IsDetectedItemDetected(DetectedItem)
 if IsDetected==true then
 self:F({DistanceRecce=DetectedItem.DistanceRecce})
-if DetectedItem.DistanceRecce<=self.MaximumDistanceDesignations then
+if DetectedItem.DistanceRecce==nil or DetectedItem.DistanceRecce<=self.MaximumDistanceDesignations then
 if self.Designating[DesignateIndex]==nil then
 self.AttackSet:ForEachGroupAlive(
 function(AttackGroup)
-if self.FlashDetectionMessage[AttackGroup]==true then
+if self:_IsFlashDetection(AttackGroup)then
 local DetectionText=self.Detection:DetectedItemReportSummary(DetectedItem,AttackGroup):Text(", ")
 MESSAGE:New("Targets detected at \n"..DetectionText,10,self.DesignateName):ToGroup(AttackGroup)
 end
@@ -43058,7 +43085,7 @@ end
 function DESIGNATE:SendStatus(MenuAttackGroup)
 self.AttackSet:ForEachGroupAlive(
 function(AttackGroup)
-if self.FlashStatusMenu[AttackGroup]or(MenuAttackGroup and(AttackGroup:GetName()==MenuAttackGroup:GetName()))then
+if self:_IsFlashStatus(AttackGroup)or(MenuAttackGroup and(AttackGroup:GetName()==MenuAttackGroup:GetName()))then
 local DetectedReport=REPORT:New("Targets ready for Designation:")
 local DetectedItems=self.Detection:GetDetectedItemsByIndex()
 for DesignateIndex,Designating in pairs(self.Designating)do
@@ -43082,16 +43109,19 @@ MESSAGE:New(DetectedReport:Text("\n"),15,self.DesignateName):ToGroup(AttackGroup
 local DesignationReport=REPORT:New("Marking Targets:")
 self.RecceSet:ForEachGroupAlive(
 function(RecceGroup)
-local RecceUnits=RecceGroup:GetUnits()
+local RecceUnits=RecceGroup:GetUnits()or{}
 for UnitID,RecceData in pairs(RecceUnits)do
 local Recce=RecceData
 if Recce:IsLasing()then
-DesignationReport:Add(" - "..Recce:GetMessageText("Marking "..Recce:GetSpot().Target:GetTypeName().." with laser "..Recce:GetSpot().LaserCode.."."))
+local Spot=Recce:GetSpot()
+local TargetTypeName=Spot and Spot.Target and Spot.Target:GetTypeName()or"target"
+local LaserCode=Spot and Spot.LaserCode or Recce:GetLaserCode()
+DesignationReport:Add(" - "..Recce:GetMessageText("Marking "..TargetTypeName.." with laser "..tostring(LaserCode).."."))
 end
 end
 end
 )
-CC:MessageTypeToGroup(DesignationReport:Text(),MESSAGE.Type.Information,AttackGroup,self.DesignateName)
+MESSAGE:New(DesignationReport:Text(),15,self.DesignateName):ToGroup(AttackGroup)
 end
 end
 )
@@ -43110,7 +43140,7 @@ MENU_GROUP_COMMAND_DELAYED:New(AttackGroup,"Auto Lase On",MenuDesignate,self.Men
 end
 local StatusMenu=MENU_GROUP_DELAYED:New(AttackGroup,"Status",MenuDesignate):SetTime(MenuTime):SetTag(self.DesignateName)
 MENU_GROUP_COMMAND_DELAYED:New(AttackGroup,"Report Status",StatusMenu,self.MenuStatus,self,AttackGroup):SetTime(MenuTime):SetTag(self.DesignateName)
-if self.FlashStatusMenu[AttackGroup]then
+if self:_IsFlashStatus(AttackGroup)then
 MENU_GROUP_COMMAND_DELAYED:New(AttackGroup,"Flash Status Report Off",StatusMenu,self.MenuFlashStatus,self,AttackGroup,false):SetTime(MenuTime):SetTag(self.DesignateName)
 else
 MENU_GROUP_COMMAND_DELAYED:New(AttackGroup,"Flash Status Report On",StatusMenu,self.MenuFlashStatus,self,AttackGroup,true):SetTime(MenuTime):SetTag(self.DesignateName)
@@ -43187,6 +43217,9 @@ self:SetAutoLase(AutoLase,true)
 end
 function DESIGNATE:MenuSmoke(Index,Color)
 self:F("Designate through Smoke")
+if self.Designating[Index]==nil then
+return
+end
 if string.find(self.Designating[Index],"S")==nil then
 self.Designating[Index]=self.Designating[Index].."S"
 end
@@ -43195,6 +43228,9 @@ self:SetDesignateMenu()
 end
 function DESIGNATE:MenuIlluminate(Index)
 self:F("Designate through Illumination")
+if self.Designating[Index]==nil then
+return
+end
 if string.find(self.Designating[Index],"I",1,true)==nil then
 self.Designating[Index]=self.Designating[Index].."I"
 end
@@ -43213,11 +43249,16 @@ self:SetDesignateMenu()
 end
 function DESIGNATE:MenuLaseOff(Index,Duration)
 self:F("Lasing off")
+if self.Designating[Index]then
 self.Designating[Index]=string.gsub(self.Designating[Index],"L","")
+end
 self:__LaseOff(1,Index)
 self:SetDesignateMenu()
 end
 function DESIGNATE:onafterLaseOn(From,Event,To,Index,Duration,LaserCode)
+if self.Designating[Index]==nil then
+return
+end
 if string.find(self.Designating[Index],"L",1,true)==nil then
 self.Designating[Index]=self.Designating[Index].."L"
 self.LaseStart=timer.getTime()
@@ -43272,19 +43313,20 @@ if RecceUnit:IsLasing()==false then
 if RecceUnit:IsDetected(TargetUnit)and RecceUnit:IsLOS(TargetUnit)then
 local LaserCodeIndex=math.random(1,#self.LaserCodes)
 local LaserCode=self.LaserCodes[LaserCodeIndex]
-if LaserCodeRequested and LaserCodeRequested~=LaserCode then
+if LaserCodeRequested then
 LaserCode=LaserCodeRequested
 LaserCodeRequested=nil
 end
 if not self.LaserCodesUsed[LaserCode]then
-self.LaserCodesUsed[LaserCode]=LaserCodeIndex
 local Spot=RecceUnit:LaseUnit(TargetUnit,LaserCode,Duration)
 local AttackSet=self.AttackSet
 local DesignateName=self.DesignateName
 local typename=TargetUnit:GetTypeName()
+if Spot then
+self.LaserCodesUsed[LaserCode]=LaserCodeIndex
 function Spot:OnAfterDestroyed(From,Event,To)
 self.Recce:MessageToSetGroup("Target "..typename.." destroyed. "..TargetSetUnit:CountAlive().." targets left.",
-5,AttackSet,self.DesignateName)
+5,AttackSet,DesignateName)
 end
 self.Recces[TargetUnit]=RecceUnit
 MarkingCount=MarkingCount+1
@@ -43295,6 +43337,7 @@ if not MarkedTypes[TargetUnitType]then
 MarkedTypes[TargetUnitType]=true
 end
 return
+end
 end
 else
 end
@@ -43349,13 +43392,15 @@ end
 Recces=nil
 self.Recces={}
 self.LaserCodesUsed={}
+if self.Designating[Index]then
 self.Designating[Index]=string.gsub(self.Designating[Index],"L","")
+end
 self:SetDesignateMenu()
 end
 function DESIGNATE:onafterSmoke(From,Event,To,Index,Color)
 local DetectedItem=self.Detection:GetDetectedItemByIndex(Index)
 local TargetSetUnit=self.Detection:GetDetectedItemSet(DetectedItem)
-local TargetSetUnitCount=TargetSetUnit:Count()
+if TargetSetUnit==nil then return end
 local MarkedCount=0
 TargetSetUnit:ForEachUnitPerThreatLevel(10,0,
 function(SmokeUnit)
@@ -43363,7 +43408,7 @@ if MarkedCount<self.MaximumMarkings then
 MarkedCount=MarkedCount+1
 self:F("Smoking ...")
 local RecceGroup=self.RecceSet:FindNearestGroupFromPointVec2(SmokeUnit:GetPointVec2())
-local RecceUnit=RecceGroup:GetUnit(1)
+local RecceUnit=RecceGroup and RecceGroup:GetUnit(1)
 if RecceUnit then
 RecceUnit:MessageToSetGroup("Smoking "..SmokeUnit:GetTypeName()..".",5,self.AttackSet,self.DesignateName)
 if SmokeUnit:IsAlive()then
@@ -43382,10 +43427,11 @@ end
 function DESIGNATE:onafterIlluminate(From,Event,To,Index)
 local DetectedItem=self.Detection:GetDetectedItemByIndex(Index)
 local TargetSetUnit=self.Detection:GetDetectedItemSet(DetectedItem)
+if TargetSetUnit==nil then return end
 local TargetUnit=TargetSetUnit:GetFirst()
 if TargetUnit then
 local RecceGroup=self.RecceSet:FindNearestGroupFromPointVec2(TargetUnit:GetPointVec2())
-local RecceUnit=RecceGroup:GetUnit(1)
+local RecceUnit=RecceGroup and RecceGroup:GetUnit(1)
 if RecceUnit then
 RecceUnit:MessageToSetGroup("Illuminating "..TargetUnit:GetTypeName()..".",5,self.AttackSet,self.DesignateName)
 if TargetUnit:IsAlive()then
@@ -43407,8 +43453,10 @@ self:SetDesignateMenu()
 end
 end
 function DESIGNATE:onafterDoneIlluminating(From,Event,To,Index)
+if self.Designating[Index]~=nil then
 self.Designating[Index]=string.gsub(self.Designating[Index],"I","")
 self:SetDesignateMenu()
+end
 end
 end
 RAT={

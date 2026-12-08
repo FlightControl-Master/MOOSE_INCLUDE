@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:12:34+01:00-4c08c21a908bf36edcaa86d77d63974e4cddeb82 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:37:43+01:00-de18982ad61358a7264b59a673d211ae202b161f ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -83563,7 +83563,8 @@ do -- DETECTION_BASE
           local FoundUnitGroupName = FoundDCSUnit:getGroup():getName()
           local EnemyUnitName = DetectedUnit:GetName()
 
-          local FoundUnitInReportSetGroup = ReportSetGroup:FindGroup( FoundUnitGroupName ) ~= nil
+          -- Fix: nil-safe. DETECTION_ZONES has no recce group set, ReportSetGroup:FindGroup raised an error for every unit found by the search.
+          local FoundUnitInReportSetGroup = ( ReportSetGroup ~= nil and ReportSetGroup:FindGroup( FoundUnitGroupName ) ~= nil ) or false
           -- self:T( { "Friendlies search:", FoundUnitName, FoundUnitCoalition, EnemyUnitName, EnemyCoalition, FoundUnitInReportSetGroup } )
 
           if FoundUnitInReportSetGroup == true then
@@ -85187,16 +85188,17 @@ end
 
 do -- DETECTION_ZONES
 
-  -- @type DETECTION_ZONES
-  -- @field DCS#Distance DetectionZoneRange The range till which targets are grouped upon the first detected target.
+  --- @type DETECTION_ZONES
+  -- @field Core.Set#SET_ZONE DetectionSetZone The set of zones that are scanned.
+  -- @field #number DetectionCoalition Coalition of the units that are detected (the targets) within the zones.
+  -- @field DCS#Distance DetectionZoneRange (Not used) The range till which targets are grouped upon the first detected target.
   -- @field #DETECTION_BASE.DetectedItems DetectedItems A list of areas containing the set of @{Wrapper.Unit}s, @{Core.Zone}s, the center @{Wrapper.Unit} within the zone, and ID of each area that was detected within a DetectionZoneRange.
   -- @extends Functional.Detection#DETECTION_BASE
 
-  --- (old, to be revised ) Detect units within the battle zone for a list of @{Core.Zone}s detecting targets following (a) detection method(s), 
-  -- and will build a list (table) of @{Core.Set#SET_UNIT}s containing the @{Wrapper.Unit#UNIT}s detected.
-  -- The class is group the detected units within zones given a DetectedZoneRange parameter.
-  -- A set with multiple detected zones will be created as there are groups of units detected.
-  -- 
+  --- Detect ground units within a set of @{Core.Zone}s. Unlike the other DETECTION classes, no recce groups are used:
+  -- each zone is scanned for ground units of the given coalition (no line of sight check), and every zone with units becomes one detected item.
+  -- Units that leave a zone or die are removed from the item, a zone without units is removed from the detected items.
+  --
   -- ## 4.1) Retrieve the Detected Unit Sets and Detected Zones
   -- 
   -- The methods to manage the DetectedItems[].Set(s) are implemented in @{Functional.Detection#DECTECTION_BASE} and 
@@ -85210,15 +85212,15 @@ do -- DETECTION_ZONES
   -- 
   -- ## 4.4) Flare or Smoke detected units
   -- 
-  -- Use the methods @{Functional.Detection#DETECTION_ZONES.FlareDetectedUnits}() or @{Functional.Detection#DETECTION_ZONES.SmokeDetectedUnits}() to flare or smoke the detected units when a new detection has taken place.
+  -- Use the methods @{#DETECTION_ZONES.FlareDetectedUnits}() or @{#DETECTION_ZONES.SmokeDetectedUnits}() to flare or smoke the detected units when a new detection has taken place.
   -- 
   -- ## 4.5) Flare or Smoke or Bound detected zones
   -- 
   -- Use the methods:
   -- 
-  --   * @{Functional.Detection#DETECTION_ZONES.FlareDetectedZones}() to flare in a color 
-  --   * @{Functional.Detection#DETECTION_ZONES.SmokeDetectedZones}() to smoke in a color
-  --   * @{Functional.Detection#DETECTION_ZONES.SmokeDetectedZones}() to bound with a tire with a white flag
+  --   * @{#DETECTION_ZONES.FlareDetectedZones}() to flare in a color
+  --   * @{#DETECTION_ZONES.SmokeDetectedZones}() to smoke in a color
+  --   * @{#DETECTION_ZONES.BoundDetectedZones}() to bound with a tire with a white flag
   --   
   -- the detected zones when a new detection has taken place.
   -- 
@@ -85231,9 +85233,14 @@ do -- DETECTION_ZONES
 
   --- DETECTION_ZONES constructor.
   -- @param #DETECTION_ZONES self
-  -- @param Core.Set#SET_ZONE DetectionSetZone The @{Core.Set} of ZONE_RADIUS.
-  -- @param DCS#Coalition.side DetectionCoalition The coalition of the detection.
+  -- @param Core.Set#SET_ZONE DetectionSetZone The @{Core.Set} of zones to scan.
+  -- @param DCS#Coalition.side DetectionCoalition The coalition of the units to detect (the targets) within the zones, e.g. `coalition.side.RED`.
   -- @return #DETECTION_ZONES
+  -- @usage
+  --   -- Detect red ground units in all zones with prefix "Battle".
+  --   local ZoneSet = SET_ZONE:New():FilterPrefixes( "Battle" ):FilterOnce()
+  --   local Detection = DETECTION_ZONES:New( ZoneSet, coalition.side.RED )
+  --   Detection:Start()
   function DETECTION_ZONES:New( DetectionSetZone, DetectionCoalition )
 
     -- Inherits from DETECTION_BASE
@@ -85251,15 +85258,19 @@ do -- DETECTION_ZONES
     return self
   end
 
+  --- Returns the number of "recce", i.e. the number of zones (each zone is scanned like a recce).
   -- @param #DETECTION_ZONES self
-  -- @param #number The amount of alive recce.
+  -- @return #number The number of zones.
   function DETECTION_ZONES:CountAliveRecce()
 
     return self.DetectionSetZone:Count()
 
   end    
   
+  --- Calls the iterator function for each zone (each zone is scanned like a recce).
   -- @param #DETECTION_ZONES self
+  -- @param #function IteratorFunction The function called with each zone.
+  -- @return #DETECTION_ZONES self
   function DETECTION_ZONES:ForEachAliveRecce( IteratorFunction, ... )
     self:F2( arg )
     
@@ -85293,7 +85304,8 @@ do -- DETECTION_ZONES
       
       local Report = REPORT:New()
       Report:Add(DetectedItemID .. ", " .. DetectedItemCoordText)
-      Report:Add( string.format( "Threat: [%s]", string.rep(  "■", ThreatLevelA2G ), string.rep(  "□", 10-ThreatLevelA2G ) ) )
+      -- Fix: the format had only one %s, so the empty part of the threat bar ("□") was dropped.
+      Report:Add( string.format( "Threat: [%s%s]", string.rep(  "■", ThreatLevelA2G ), string.rep(  "□", 10-ThreatLevelA2G ) ) )
       Report:Add( string.format("Type: %2d of %s", DetectedItemsCount, DetectedItemsTypes ) )
       Report:Add( string.format("Detected: %s", DetectedItem.IsDetected and "yes" or "no" ) )
       
@@ -85411,16 +85423,17 @@ do -- DETECTION_ZONES
     
     for ChangeCode, ChangeData in pairs( DetectedItem.Changes ) do
   
+      -- Fix: tostring() for ItemUnitType, zone items have no center unit type and the nil concatenation raised an error.
       if ChangeCode == "AA" then
-        MT[#MT+1] = "Detected new area " .. ChangeData.ID .. ". The center target is a " .. ChangeData.ItemUnitType .. "."
+        MT[#MT+1] = "Detected new area " .. ChangeData.ID .. ". The center target is a " .. tostring( ChangeData.ItemUnitType ) .. "."
       end
-  
+
       if ChangeCode == "RAU" then
         MT[#MT+1] = "Changed area " .. ChangeData.ID .. ". Removed the center target."
       end
-      
+
       if ChangeCode == "AAU" then
-        MT[#MT+1] = "Changed area " .. ChangeData.ID .. ". The new center target is a " .. ChangeData.ItemUnitType .. "."
+        MT[#MT+1] = "Changed area " .. ChangeData.ID .. ". The new center target is a " .. tostring( ChangeData.ItemUnitType ) .. "."
       end
       
       if ChangeCode == "RA" then
@@ -85475,24 +85488,39 @@ do -- DETECTION_ZONES
       end
 
       local DetectedItemSetUnit = self:GetDetectedItemSet( DetectedItem )
-      
+
       -- Scan the zone
       DetectionZone:Scan( { Object.Category.UNIT }, { Unit.Category.GROUND_UNIT } )
-      
+
       -- For all the units in the zone,
       -- check if they are of the same coalition to be included.
       local ZoneUnits = DetectionZone:GetScannedUnits()
+      local ScannedNames = {}
       for DCSUnitID, DCSUnit in pairs( ZoneUnits ) do
         local UnitName = DCSUnit:getName()
         local ZoneUnit = UNIT:FindByName( UnitName )
-        local ZoneUnitCoalition = ZoneUnit:GetCoalition()
-        if ZoneUnitCoalition == self.DetectionCoalition then
+        -- Fix: nil guard. Units not in the MOOSE database (e.g. spawned without registration) returned nil and ZoneUnit:GetCoalition() raised an error.
+        if ZoneUnit and ZoneUnit:GetCoalition() == self.DetectionCoalition then
+          ScannedNames[UnitName] = true
           if DetectedItemSetUnit:FindUnit( UnitName ) == nil and DetectedUnits:FindUnit( UnitName ) == nil then
             self:F( "Adding " .. UnitName )
             DetectedItemSetUnit:AddUnit( ZoneUnit )
             DetectedUnits:AddUnit( ZoneUnit )
           end
         end
+      end
+
+      -- Fix: new. Remove units that left the zone or are dead. Before, units were only added, so a unit that drove out of the zone (or was destroyed
+      -- without being removed elsewhere) stayed in the detected item forever. An item without units is removed by CleanDetectionItem.
+      local RemoveNames = {}
+      for UnitName, _ in pairs( DetectedItemSetUnit:GetSet() ) do
+        if not ScannedNames[UnitName] then
+          table.insert( RemoveNames, UnitName )
+        end
+      end
+      for _, UnitName in ipairs( RemoveNames ) do
+        self:F( "Removing " .. UnitName )
+        DetectedItemSetUnit:Remove( UnitName, true )
       end
     end
             
@@ -85518,7 +85546,9 @@ do -- DETECTION_ZONES
       -- If there were friendlies nearby, and now there aren't any friendlies nearby, we flag the area as "changed".
       -- This is for the A2G dispatcher to detect if there is a change in the tactical situation.
       local OldFriendliesNearbyGround = self:IsFriendliesNearBy( DetectedItem, Unit.Category.GROUND_UNIT )
-      self:ReportFriendliesNearBy( { DetectedItem = DetectedItem, ReportSetGroup = self.DetectionSetGroup } ) -- Fill the Friendlies table
+      -- Fix: self.DetectionSetGroup does not exist (always nil), which made ReportFriendliesNearBy raise an error. Zones have no recce groups
+      -- to exclude, so no ReportSetGroup is passed (handled nil-safe in DETECTION_BASE:ReportFriendliesNearBy).
+      self:ReportFriendliesNearBy( { DetectedItem = DetectedItem, ReportSetGroup = nil } ) -- Fill the Friendlies table
       local NewFriendliesNearbyGround = self:IsFriendliesNearBy( DetectedItem, Unit.Category.GROUND_UNIT  )
       if OldFriendliesNearbyGround ~= NewFriendliesNearbyGround then
         DetectedItem.Changed = true
@@ -85549,25 +85579,28 @@ do -- DETECTION_ZONES
         end
       )
       if DETECTION_ZONES._FlareDetectedZones or self._FlareDetectedZones then
-        DetectedZone:FlareZone( SMOKECOLOR.White, 30, math.random( 0,90 ) )
+        -- Fix: FLARECOLOR instead of SMOKECOLOR (same value 2 for white, so no behaviour change).
+        DetectedZone:FlareZone( FLARECOLOR.White, 30, math.random( 0,90 ) )
       end
       if DETECTION_ZONES._SmokeDetectedZones or self._SmokeDetectedZones then
         DetectedZone:SmokeZone( SMOKECOLOR.White, 30 )
       end
 
-      if DETECTION_ZONES._BoundDetectedZones or self._BoundDetectedZones then
-        self.CountryID = DetectedSet:GetFirst():GetCountry()
+      -- Fix: nil guard. DetectedSet:GetFirst() is nil for an empty item (removed later by CleanDetectionItem), :GetCountry() raised an error.
+      if ( DETECTION_ZONES._BoundDetectedZones or self._BoundDetectedZones ) and DetectedFirstUnit then
+        self.CountryID = DetectedFirstUnit:GetCountry()
         DetectedZone:BoundZone( 12, self.CountryID )
       end
     end
   
   end
 
+  --- On after "Detection" event. Called for each zone, the detected items are created/updated after the last zone of a run.
   -- @param #DETECTION_ZONES self
   -- @param #string From The From State string.
   -- @param #string Event The Event string.
   -- @param #string To The To State string.
-  -- @param Detection The element on which the detection is based.
+  -- @param Core.Zone#ZONE_BASE Detection The zone of this detection call.
   -- @param #number DetectionTimeStamp Time stamp of detection event.
   function DETECTION_ZONES:onafterDetection( From, Event, To, Detection, DetectionTimeStamp  )
 
@@ -86123,6 +86156,8 @@ do -- DESIGNATE
   function DESIGNATE:SetFlashStatusMenu( FlashMenu ) --R2.1
 
     self.FlashStatusMenu = {}
+    -- Fix: new. Default for groups that were not alive when this was called (e.g. players joining later). Before, those never got the flash.
+    self.FlashStatusMenuDefault = FlashMenu and true or false
 
     self.AttackSet:ForEachGroupAlive(
     
@@ -86152,6 +86187,9 @@ do -- DESIGNATE
   function DESIGNATE:SetFlashDetectionMessages( FlashDetectionMessage )
 
     self.FlashDetectionMessage = {}
+    -- Fix: new. Default for groups that were not alive when this was called. Before, players joining after the DESIGNATE was created
+    -- never got detection messages, although the default is on.
+    self.FlashDetectionMessageDefault = FlashDetectionMessage and true or false
 
     self.AttackSet:ForEachGroupAlive(
     
@@ -86164,6 +86202,32 @@ do -- DESIGNATE
     return self
   end
 
+
+  --- [Internal] Returns if the status report is flashed for an attack group (per group setting, otherwise the default).
+  -- @param #DESIGNATE self
+  -- @param Wrapper.Group#GROUP AttackGroup The attack group.
+  -- @return #boolean
+  function DESIGNATE:_IsFlashStatus( AttackGroup )
+    -- Fix: new. See SetFlashStatusMenu.
+    local Flash = self.FlashStatusMenu[AttackGroup]
+    if Flash == nil then
+      Flash = self.FlashStatusMenuDefault
+    end
+    return Flash == true
+  end
+
+  --- [Internal] Returns if detection messages are flashed for an attack group (per group setting, otherwise the default).
+  -- @param #DESIGNATE self
+  -- @param Wrapper.Group#GROUP AttackGroup The attack group.
+  -- @return #boolean
+  function DESIGNATE:_IsFlashDetection( AttackGroup )
+    -- Fix: new. See SetFlashDetectionMessages.
+    local Flash = self.FlashDetectionMessage[AttackGroup]
+    if Flash == nil then
+      Flash = self.FlashDetectionMessageDefault
+    end
+    return Flash == true
+  end
 
   --- Set the maximum amount of designations (target groups). This will put a limit on the amount of designations in scope.
   -- Using the menu system, the player can "forget" a designation, so that gradually a new designation can be put in scope when detected.
@@ -86447,17 +86511,20 @@ do -- DESIGNATE
       end
     end
     
-    if DetectedItemCount < 5 then
+    -- Fix: limit was hard coded to 5, SetMaximumDesignations() had no effect. Now uses self.MaximumDesignations (default 5).
+    if DetectedItemCount < ( self.MaximumDesignations or 5 ) then
       for DesignateIndex, DetectedItem in pairs( DetectedItems ) do
         local IsDetected = self.Detection:IsDetectedItemDetected( DetectedItem )
         if IsDetected == true then
           self:F( { DistanceRecce = DetectedItem.DistanceRecce } )
-          if DetectedItem.DistanceRecce <= self.MaximumDistanceDesignations then
+          -- Fix: nil-safe. DistanceRecce is not set by every detection type (e.g. DETECTION_ZONES), the comparison with nil raised an error. Unknown distance is accepted.
+          if DetectedItem.DistanceRecce == nil or DetectedItem.DistanceRecce <= self.MaximumDistanceDesignations then
             if self.Designating[DesignateIndex] == nil then
               -- ok, we added one item to the designate scope.
               self.AttackSet:ForEachGroupAlive(
                 function( AttackGroup )
-                  if self.FlashDetectionMessage[AttackGroup] == true then
+                  -- Fix: use per group setting or default (see SetFlashDetectionMessages).
+                  if self:_IsFlashDetection( AttackGroup ) then
                     local DetectionText = self.Detection:DetectedItemReportSummary( DetectedItem, AttackGroup ):Text( ", " )
                     --self.CC:GetPositionable():MessageToGroup( "Targets detected at \n" .. DetectionText, 10, AttackGroup, self.DesignateName )
                     MESSAGE:New( "Targets detected at \n" .. DetectionText,10,self.DesignateName):ToGroup(AttackGroup)
@@ -86511,7 +86578,8 @@ do -- DESIGNATE
       -- @param Wrapper.Group#GROUP GroupReport
       function( AttackGroup )
       
-        if self.FlashStatusMenu[AttackGroup] or ( MenuAttackGroup and ( AttackGroup:GetName() == MenuAttackGroup:GetName() ) ) then
+        -- Fix: use per group setting or default (see SetFlashStatusMenu).
+        if self:_IsFlashStatus( AttackGroup ) or ( MenuAttackGroup and ( AttackGroup:GetName() == MenuAttackGroup:GetName() ) ) then
 
           local DetectedReport = REPORT:New( "Targets ready for Designation:" )
           local DetectedItems = self.Detection:GetDetectedItemsByIndex()
@@ -86543,17 +86611,23 @@ do -- DESIGNATE
       
           self.RecceSet:ForEachGroupAlive(
             function( RecceGroup )
-              local RecceUnits = RecceGroup:GetUnits()
+              local RecceUnits = RecceGroup:GetUnits() or {}
               for UnitID, RecceData in pairs( RecceUnits ) do
                 local Recce = RecceData -- Wrapper.Unit#UNIT
                 if Recce:IsLasing() then
-                  DesignationReport:Add( " - " .. Recce:GetMessageText( "Marking " .. Recce:GetSpot().Target:GetTypeName() .. " with laser " .. Recce:GetSpot().LaserCode .. "." ) )
+                  -- Fix: nil-safe spot target. A spot lasing a coordinate (or a target that just died) has no Target, :GetTypeName() raised an error.
+                  local Spot = Recce:GetSpot() -- Core.Spot#SPOT
+                  local TargetTypeName = Spot and Spot.Target and Spot.Target:GetTypeName() or "target"
+                  local LaserCode = Spot and Spot.LaserCode or Recce:GetLaserCode()
+                  DesignationReport:Add( " - " .. Recce:GetMessageText( "Marking " .. TargetTypeName .. " with laser " .. tostring( LaserCode ) .. "." ) )
                 end
               end
             end
           )
-      
-          CC:MessageTypeToGroup( DesignationReport:Text(), MESSAGE.Type.Information, AttackGroup, self.DesignateName )
+
+          -- Fix: CC is not defined (the command center was removed, see the commented code above), so every status report raised an error.
+          -- Now sent as MESSAGE like the detected report.
+          MESSAGE:New( DesignationReport:Text(), 15, self.DesignateName ):ToGroup( AttackGroup )
         end
       end
     )
@@ -86592,7 +86666,8 @@ do -- DESIGNATE
     local StatusMenu = MENU_GROUP_DELAYED:New( AttackGroup, "Status", MenuDesignate ):SetTime( MenuTime ):SetTag( self.DesignateName )
     MENU_GROUP_COMMAND_DELAYED:New( AttackGroup, "Report Status", StatusMenu, self.MenuStatus, self, AttackGroup ):SetTime( MenuTime ):SetTag( self.DesignateName )
     
-    if self.FlashStatusMenu[AttackGroup] then
+    -- Fix: use per group setting or default (see SetFlashStatusMenu).
+    if self:_IsFlashStatus( AttackGroup ) then
       MENU_GROUP_COMMAND_DELAYED:New( AttackGroup, "Flash Status Report Off", StatusMenu, self.MenuFlashStatus, self, AttackGroup, false ):SetTime( MenuTime ):SetTag( self.DesignateName )
     else
        MENU_GROUP_COMMAND_DELAYED:New( AttackGroup, "Flash Status Report On", StatusMenu, self.MenuFlashStatus, self, AttackGroup, true ):SetTime( MenuTime ):SetTag( self.DesignateName )
@@ -86723,6 +86798,11 @@ do -- DESIGNATE
 
     self:F("Designate through Smoke")
 
+    -- Fix: nil guard. The item can be out of scope since the menu was built (menus are refreshed with delay), string.find(nil) raised an error.
+    if self.Designating[Index] == nil then
+      return
+    end
+
     if string.find( self.Designating[Index], "S" ) == nil then
       self.Designating[Index] = self.Designating[Index] .. "S"
     end
@@ -86735,6 +86815,11 @@ do -- DESIGNATE
   function DESIGNATE:MenuIlluminate( Index )
 
     self:F("Designate through Illumination")
+
+    -- Fix: nil guard (see MenuSmoke).
+    if self.Designating[Index] == nil then
+      return
+    end
 
     if string.find( self.Designating[Index], "I", 1, true ) == nil then
       self.Designating[Index] = self.Designating[Index] .. "I"
@@ -86772,15 +86857,23 @@ do -- DESIGNATE
 
     self:F("Lasing off")
 
-    self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
-    self:__LaseOff( 1, Index ) 
+    -- Fix: nil guard (see MenuSmoke). The lase is still switched off.
+    if self.Designating[Index] then
+      self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
+    end
+    self:__LaseOff( 1, Index )
     self:SetDesignateMenu()
   end
 
   --- 
   -- @param #DESIGNATE self
   function DESIGNATE:onafterLaseOn( From, Event, To, Index, Duration, LaserCode )
-  
+
+    -- Fix: nil guard (see MenuSmoke), string.find(nil) raised an error.
+    if self.Designating[Index] == nil then
+      return
+    end
+
     if string.find( self.Designating[Index], "L", 1, true ) == nil then
       self.Designating[Index] = self.Designating[Index] .. "L"
       self.LaseStart = timer.getTime()
@@ -86872,24 +86965,31 @@ do -- DESIGNATE
                         local LaserCode = self.LaserCodes[LaserCodeIndex]
                         --self:F( { LaserCode = LaserCode, LaserCodeUsed = self.LaserCodesUsed[LaserCode] } )
     
-                        if LaserCodeRequested and LaserCodeRequested ~= LaserCode then
+                        -- Fix: the requested code was only consumed if it differed from the random code. If both were equal, LaserCodeRequested stayed set,
+                        -- was passed to the next __Lasing call and every following Lasing run switched off one active lase. Now it is always consumed.
+                        if LaserCodeRequested then
                           LaserCode = LaserCodeRequested
                           LaserCodeRequested = nil
                         end
-    
+
                         if not self.LaserCodesUsed[LaserCode] then
-    
-                          self.LaserCodesUsed[LaserCode] = LaserCodeIndex
+
                           local Spot = RecceUnit:LaseUnit( TargetUnit, LaserCode, Duration )
                           local AttackSet = self.AttackSet
                           local DesignateName = self.DesignateName
                           local typename = TargetUnit:GetTypeName()
-    
+
+                          -- Fix: nil guard. LaseUnit returns nil if the running spot could not be switched off, defining Spot:OnAfterDestroyed raised an error then.
+                          if Spot then
+
+                          self.LaserCodesUsed[LaserCode] = LaserCodeIndex
+
                           function Spot:OnAfterDestroyed( From, Event, To )
-                            self.Recce:MessageToSetGroup( "Target " ..typename .. " destroyed. " .. TargetSetUnit:CountAlive() .. " targets left.", 
-                                                          5, AttackSet, self.DesignateName )
+                            -- Fix: self.DesignateName is a field of DESIGNATE, not of the SPOT (self here), so the message had no sender name. Uses the local copy now.
+                            self.Recce:MessageToSetGroup( "Target " ..typename .. " destroyed. " .. TargetSetUnit:CountAlive() .. " targets left.",
+                                                          5, AttackSet, DesignateName )
                           end
-    
+
                           self.Recces[TargetUnit] = RecceUnit
                           -- OK. We have assigned for the Recce a TargetUnit. We can exit the function.
                           MarkingCount = MarkingCount + 1
@@ -86902,6 +87002,7 @@ do -- DESIGNATE
                           end
                           --ReportLaserCodes:Add(RecceUnit.LaserCode)
                           return
+                          end -- if Spot
                         end
                       else
                         --RecceUnit:MessageToSetGroup( "Can't mark " .. TargetUnit:GetTypeName(), 5, self.AttackSet )
@@ -86990,7 +87091,10 @@ do -- DESIGNATE
     self.Recces = {}
     self.LaserCodesUsed = {}
 
-    self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
+    -- Fix: nil guard, the item can be out of scope already (string.gsub(nil) raised an error).
+    if self.Designating[Index] then
+      self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
+    end
     self:SetDesignateMenu()
   end
 
@@ -87002,8 +87106,9 @@ do -- DESIGNATE
   
     local DetectedItem = self.Detection:GetDetectedItemByIndex( Index )
     local TargetSetUnit = self.Detection:GetDetectedItemSet( DetectedItem )
-    local TargetSetUnitCount = TargetSetUnit:Count()
-  
+    -- Fix: nil guard. The item can be gone between menu selection and the event, TargetSetUnit:Count() raised an error then.
+    if TargetSetUnit == nil then return end
+
     local MarkedCount = 0
   
     TargetSetUnit:ForEachUnitPerThreatLevel( 10, 0,
@@ -87017,7 +87122,8 @@ do -- DESIGNATE
           self:F( "Smoking ..." )
 
           local RecceGroup = self.RecceSet:FindNearestGroupFromPointVec2(SmokeUnit:GetPointVec2())
-          local RecceUnit = RecceGroup:GetUnit( 1 ) -- Wrapper.Unit#UNIT
+          -- Fix: nil-safe. FindNearestGroupFromPointVec2 returns nil if no recce group is alive, RecceGroup:GetUnit raised an error then.
+          local RecceUnit = RecceGroup and RecceGroup:GetUnit( 1 ) -- Wrapper.Unit#UNIT
 
           if RecceUnit then
 
@@ -87047,11 +87153,14 @@ do -- DESIGNATE
   
     local DetectedItem = self.Detection:GetDetectedItemByIndex( Index )
     local TargetSetUnit = self.Detection:GetDetectedItemSet( DetectedItem )
+    -- Fix: nil guard. The item can be gone between menu selection and the event, TargetSetUnit:GetFirst() raised an error then.
+    if TargetSetUnit == nil then return end
     local TargetUnit = TargetSetUnit:GetFirst()
-  
+
     if TargetUnit then
       local RecceGroup = self.RecceSet:FindNearestGroupFromPointVec2(TargetUnit:GetPointVec2())
-      local RecceUnit = RecceGroup:GetUnit( 1 )
+      -- Fix: nil-safe. FindNearestGroupFromPointVec2 returns nil if no recce group is alive, RecceGroup:GetUnit raised an error then.
+      local RecceUnit = RecceGroup and RecceGroup:GetUnit( 1 )
       if RecceUnit then
         RecceUnit:MessageToSetGroup( "Illuminating " .. TargetUnit:GetTypeName() .. ".", 5, self.AttackSet, self.DesignateName )
         if TargetUnit:IsAlive() then
@@ -87083,8 +87192,11 @@ do -- DESIGNATE
   -- @return #DESIGNATE
   function DESIGNATE:onafterDoneIlluminating( From, Event, To, Index )
 
-    self.Designating[Index] = string.gsub( self.Designating[Index], "I", "" )
-    self:SetDesignateMenu()
+    -- Fix: nil guard like onafterDoneSmoking, the item can be out of scope after 60-90 s.
+    if self.Designating[Index] ~= nil then
+      self.Designating[Index] = string.gsub( self.Designating[Index], "I", "" )
+      self:SetDesignateMenu()
+    end
   end
 
 end
