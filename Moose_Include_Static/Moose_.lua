@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-06T17:47:06+01:00-5c49c250947c56b0885e86a6f88341269c0f6948 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T09:22:32+01:00-5e30954afd3d0bc0e6ae64937f65c513e2b71c74 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -65941,7 +65941,7 @@ end
 end
 end
 REDGCI_KERNEL={}
-REDGCI_KERNEL.version="1.0.2"
+REDGCI_KERNEL.version="1.0.5"
 REDGCI_KERNEL.C={
 RANGE_VECTOR_START=60000.0,
 RANGE_COMMIT=30000.0,
@@ -65952,6 +65952,8 @@ WF_RANGE_MAX=25000.0,
 ALT_OFFSET_LOOKDOWN=0.0,
 ASPECT_NOTCH_MIN=80.0,
 ASPECT_NOTCH_MAX=100.0,
+ASPECT_NOTCH_HYST=5.0,
+IP_ALT_LOOKAHEAD=60.0,
 ASPECT_FRONT_MAX=60.0,
 ASPECT_REAR_ATTACK=120.0,
 MAX_TTI=600.0,
@@ -65972,16 +65974,13 @@ PURSUIT_PURE=2,
 PURSUIT_NO_SOLUTION=3,
 }
 function REDGCI_KERNEL.clamp(v,lo,hi)
-if v<lo then return lo end
-if v>hi then return hi end
-return v
+return UTILS.Clamp(v,lo,hi)
 end
 function REDGCI_KERNEL.vec2len(x,z)
 return math.sqrt(x*x+z*z)
 end
 function REDGCI_KERNEL.bearing(dx,dz)
-local b=math.deg(math.atan2(dx,dz))
-return b<0.0 and b+360.0 or b
+return UTILS.VecHdg({x=dz,y=0,z=dx})
 end
 function REDGCI_KERNEL.randDelay(lo,hi)
 return lo+UTILS.LCGRandom()*(hi-lo)
@@ -65996,13 +65995,7 @@ local dx=observer.x-target.x
 local dz=observer.z-target.z
 local range=REDGCI_KERNEL.vec2len(dx,dz)
 if range<1.0 then return 0.0 end
-local nx=dx/range
-local nz=dz/range
-local spd=(target.speed or 1.0)+1e-6
-local tvx=(target.vx or 0.0)/spd
-local tvz=(target.vz or 0.0)/spd
-local dot=REDGCI_KERNEL.clamp(tvx*nx+tvz*nz,-1.0,1.0)
-return math.deg(math.acos(dot))
+return UTILS.VecAngle({x=target.vx or 0.0,y=0,z=target.vz or 0.0},{x=dx,y=0,z=dz})
 end
 function REDGCI_KERNEL.closureRate(f,t)
 local dx=t.x-f.x
@@ -66014,6 +66007,11 @@ local nz=dz/range
 local dvx=(t.vx or 0.0)-(f.vx or 0.0)
 local dvz=(t.vz or 0.0)-(f.vz or 0.0)
 return-(dvx*nx+dvz*nz)
+end
+function REDGCI_KERNEL.interceptAltitude(t,tti)
+local C=REDGCI_KERNEL.C
+local dt=REDGCI_KERNEL.clamp(tti or 0.0,0.0,C.IP_ALT_LOOKAHEAD)
+return math.max((t.y or 0.0)+(t.vy or 0.0)*dt+C.ALT_OFFSET_LOOKDOWN,300.0)
 end
 function REDGCI_KERNEL._solveCollision(f,t)
 local C=REDGCI_KERNEL.C
@@ -66048,7 +66046,7 @@ if sol_t<0.0 or sol_t>C.MAX_TTI then return false end
 local ip={
 x=t.x+vtx*sol_t,
 z=t.z+vtz*sol_t,
-y=math.max(t.y+C.ALT_OFFSET_LOOKDOWN,300.0),
+y=REDGCI_KERNEL.interceptAltitude(t,sol_t),
 }
 local hdg=REDGCI_KERNEL.bearing(ip.x-f.x,ip.z-f.z)
 return true,hdg,sol_t,ip
@@ -66064,6 +66062,8 @@ local aspect_rad=math.rad(REDGCI_KERNEL.aspectAngle(t,f))
 local speed_ratio=(t.speed or 1.0)/((f.speed or 1.0)+1e-6)
 local sin_lead=REDGCI_KERNEL.clamp(speed_ratio*math.sin(aspect_rad),-1.0,1.0)
 local lead_deg=math.deg(math.asin(sin_lead))
+local cross=dx*(t.vz or 0.0)-dz*(t.vx or 0.0)
+if cross>0 then lead_deg=-lead_deg end
 local hdg
 if math.abs(lead_deg)<45.0 then
 hdg=(base_bearing+lead_deg+360.0)%360.0
@@ -66112,7 +66112,7 @@ sol.mode=C.PURSUIT_LEAD
 sol.intercept_point={
 x=target.x+(target.vx or 0.0)*ltti,
 z=target.z+(target.vz or 0.0)*ltti,
-y=math.max(target.y+C.ALT_OFFSET_LOOKDOWN,300.0),
+y=REDGCI_KERNEL.interceptAltitude(target,ltti),
 }
 return sol
 end
@@ -66241,13 +66241,13 @@ wf_called=false,
 silence=false,
 priority=50,
 }
-local hdg_i=math.floor((sol.heading_deg or 0)+0.5)
+local hdg_i=(math.floor((sol.heading_deg or 0)+0.5)-1)%360+1
 local alt_i=math.floor((sol.target_alt or 0)/100.0+0.5)*100
 local rng_km=math.floor((ctx.range or 0)/1000.0+0.5)
 local aspect_i=math.floor((ctx.aspect_angle or 0)+0.5)
 local delay=tx.delay_sec
 local state=ctx.state or"VECTOR"
-local prev_state=prev.state or"VECTOR"
+local prev_state=prev.state or"NONE"
 local ticks=ctx.ticks_in_state or 0
 local function emit(fmt,...)
 tx.token_str=string.format(fmt,...)
@@ -66266,7 +66266,7 @@ end
 else
 local hdg_delta=360.0
 if prev.last_heading then
-hdg_delta=math.abs(((sol.heading_deg or 0)-prev.last_heading+540.0)%360.0-180.0)
+hdg_delta=UTILS.HdgDiff(sol.heading_deg or 0,prev.last_heading)
 end
 local alt_delta=prev.last_alt and math.abs(alt_i-prev.last_alt)or 0
 if hdg_delta<5.0 and alt_delta<500 and ticks%6~=0 then
@@ -66277,7 +66277,10 @@ hdg_i,alt_i,rng_km,delay)
 end
 end
 elseif state=="COMMIT"then
-if prev_state~="COMMIT"then
+if prev_state=="NOTCH"or prev_state=="RADAR_CONTACT"then
+emit("COMMIT_NO_LOCK|hdg=%d|rng=%d|aspect=%d|delay=%.1f",
+hdg_i,rng_km,aspect_i,delay)
+elseif prev_state~="COMMIT"then
 tx.priority=100
 emit("COMMIT_FIRST|hdg=%d|alt=%d|rng=%d|aspect=%d|delay=%.1f",
 hdg_i,alt_i,rng_km,aspect_i,delay)
@@ -66379,8 +66382,8 @@ local ticks=ctx.ticks_in_phase or 0
 local dir_rl=((ctx.bearing_to_target or 0)<180.0)and"right"or"left"
 local alt_d=ctx.altitude_delta or 0
 local alt_rel=""
-if alt_d>400.0 then alt_rel="low"
-elseif alt_d<-400.0 then alt_rel="high"
+if alt_d>400.0 then alt_rel="high"
+elseif alt_d<-400.0 then alt_rel="low"
 end
 local function emit(fmt,...)
 tx.token_str=string.format(fmt,...)
@@ -66401,7 +66404,11 @@ tx.silence=true
 end
 elseif phase=="SEPARATION"then
 if(ctx.pass_count or 0)<3 then
+if ticks%3==0 then
 emit("MERGE_REATTACK|brg=%d|rng=%d|delay=%.1f",brg,rng_km,delay)
+else
+tx.silence=true
+end
 else
 emit("MERGE_SEPARATION|rng=%d|delay=%.1f",rng_km,delay)
 end
@@ -66428,7 +66435,7 @@ return tx
 end
 REDGCI={}
 REDGCI.ClassName="REDGCI"
-REDGCI.version="2.0.3"
+REDGCI.version="2.0.6"
 REDGCI.WP_DISTANCE_FACTOR=5.0
 REDGCI.RadioChannels={
 [1]=125,
@@ -66447,7 +66454,7 @@ en={
 VECTOR="{CALLSIGN}, vector {HDG}, {ALT}.",
 VECTOR_WITH_TTI="{CALLSIGN}, vector {HDG}, {ALT}. Target in {TTI_M}.",
 COMMIT_FIRST="{CALLSIGN}, target, {COUNT}, {TYPE}. Radar on.",
-COMMIT_NO_LOCK="{CALLSIGN}, correction: bearing {ASPECT}, {RNG} kilometers. No lock?",
+COMMIT_NO_LOCK="{CALLSIGN}, correction: vector {HDG}, {RNG} kilometers. No lock?",
 COMMIT_NUDGE="{CALLSIGN}, {DIR_LR} ten degrees.",
 RADAR_LOCK_WF="{CALLSIGN}, lock confirmed. {RNG} kilometers. WEAPONS FREE.",
 RADAR_LOCK_HOLD="{CALLSIGN}, lock confirmed. {RNG} kilometers. Hold fire.",
@@ -66478,7 +66485,7 @@ de={
 VECTOR="{CALLSIGN}, Kurs {HDG}, {ALT}.",
 VECTOR_WITH_TTI="{CALLSIGN}, Kurs {HDG}, {ALT}. Ziel in {TTI_M}.",
 COMMIT_FIRST="{CALLSIGN}, Ziel, {COUNT}, {TYPE}. Radar an.",
-COMMIT_NO_LOCK="{CALLSIGN}, Korrektur: Peilung {ASPECT}, {RNG} Kilometer. Kein Lock?",
+COMMIT_NO_LOCK="{CALLSIGN}, Korrektur: Kurs {HDG}, {RNG} Kilometer. Kein Lock?",
 COMMIT_NUDGE="{CALLSIGN}, {DIR_LR} zehn Grad.",
 RADAR_LOCK_WF="{CALLSIGN}, Lock bestätigt. {RNG} Kilometer. Feuer frei.",
 RADAR_LOCK_HOLD="{CALLSIGN}, Lock bestätigt. {RNG} Kilometer. Warten.",
@@ -66509,7 +66516,7 @@ ru={
 VECTOR="{CALLSIGN}, курс {HDG}, высота {ALT}.",
 VECTOR_WITH_TTI="{CALLSIGN}, курс {HDG}, высота {ALT}. До цели {TTI_M} минут.",
 COMMIT_FIRST="{CALLSIGN}, цель, {COUNT}, {TYPE}. Локатор.",
-COMMIT_NO_LOCK="{CALLSIGN}, поправка: азимут {ASPECT}, дальность {RNG}. Захват?",
+COMMIT_NO_LOCK="{CALLSIGN}, поправка: курс {HDG}, дальность {RNG}. Захват?",
 COMMIT_NUDGE="{CALLSIGN}, довернись {DIR_LR}.",
 RADAR_LOCK_WF="{CALLSIGN}, захват. Дальность {RNG}. Цель разрешена.",
 RADAR_LOCK_HOLD="{CALLSIGN}, захват. Дальность {RNG}. Жди.",
@@ -67232,16 +67239,17 @@ function REDGCI:_FsmTransition(current,range,aspect,has_radar,has_visual,threat,
 local C=REDGCI_KERNEL.C
 if(fuel or 1.0)<C.FUEL_BINGO then return"ABORT"end
 if threat and range>C.RANGE_VISUAL then return"ABORT"end
+local beaming=aspect>C.ASPECT_NOTCH_MIN and aspect<C.ASPECT_NOTCH_MAX
 if current=="VECTOR"then
 if range<=C.RANGE_COMMIT then return"COMMIT"end
-if aspect>C.ASPECT_NOTCH_MIN and
-aspect<C.ASPECT_NOTCH_MAX then return"NOTCH"end
 return"VECTOR"
 elseif current=="COMMIT"then
 if has_radar then return"RADAR_CONTACT"end
 if range<=C.RANGE_VISUAL and not has_radar then return"VISUAL"end
+if beaming then return"NOTCH"end
 return"COMMIT"
 elseif current=="RADAR_CONTACT"then
+if not has_radar and beaming and range>C.RANGE_VISUAL then return"NOTCH"end
 if not has_radar then return"COMMIT"end
 if has_visual or range<=C.RANGE_VISUAL then return"VISUAL"end
 return"RADAR_CONTACT"
@@ -67249,8 +67257,10 @@ elseif current=="VISUAL"then
 if range<=C.RANGE_MERGE then return"MERGE"end
 return"VISUAL"
 elseif current=="NOTCH"then
-if aspect<C.ASPECT_NOTCH_MIN or
-aspect>C.ASPECT_NOTCH_MAX then return"VECTOR"end
+if has_radar then return"RADAR_CONTACT"end
+if range<=C.RANGE_VISUAL then return"VISUAL"end
+if aspect<C.ASPECT_NOTCH_MIN-C.ASPECT_NOTCH_HYST or
+aspect>C.ASPECT_NOTCH_MAX+C.ASPECT_NOTCH_HYST then return"COMMIT"end
 return"NOTCH"
 else
 return current
@@ -67357,13 +67367,7 @@ self:_Log("No intercept solution (fighter too slow?)")
 self:__Status(-self.TickInterval)
 return
 end
-local dx=t.x-f.x
-local dz=t.z-f.z
-local dist=math.sqrt(dx*dx+dz*dz)
-local closure=0
-if dist>1 then
-closure=-((t.vx-f.vx)*dx/dist+(t.vz-f.vz)*dz/dist)
-end
+local closure=REDGCI_KERNEL.closureRate(f,t)
 if self._prev_state~="MERGE"and self._prev_state~="ABORT"then
 if closure<-10 then
 self._opening_ticks=self._opening_ticks+1
@@ -67393,7 +67397,7 @@ self._ticks_in_state=self._ticks_in_state+1
 end
 if state~=self._prev_state then
 self:T(self.lid.."State: "..(self._prev_state or"START").." → "..state)
-if state=="COMMIT"then
+if state=="COMMIT"and self._prev_state~="NOTCH"and self._prev_state~="RADAR_CONTACT"then
 self:_Transmit("RADAR_ON|delay=1.5",nil,nil,75)
 self:_TransmitPilot("ACK_COMMIT",{},1.5)
 elseif state=="ABORT"or state=="RTB"then
@@ -67420,7 +67424,7 @@ end
 end
 local min_spd=UTILS.KmphToMps(self.InterceptSpeed or 900)
 local vector_alt=ip_y+self.AltOffset
-if state=="VECTOR"or state=="NOTCH"then
+if state=="VECTOR"then
 if self._prev_radar then
 self:_SetRadar(false)
 self._prev_radar=false
@@ -67433,7 +67437,7 @@ hdg=math.deg(math.atan2(tz-f.z,tx-f.x))%360
 end
 local wx,wz,wy=self:_ComputeRollingWaypoint(f,tx,tz,ty)
 self:_PushWaypoint(wx,wz,wy,cruise_spd)
-elseif state=="COMMIT"or state=="RADAR_CONTACT"then
+elseif state=="COMMIT"or state=="RADAR_CONTACT"or state=="NOTCH"then
 if self._prev_radar==false then
 self:_SetRadar(true,2)
 self._prev_radar=true
@@ -67443,6 +67447,12 @@ local wx,wz,wy=self:_ComputeRollingWaypoint(f,tx,tz,ty)
 self:_PushWaypoint(wx,wz,wy,math.max(f.spd,min_spd))
 end
 if state=="MERGE"then
+if range>REDGCI_KERNEL.C.RANGE_COMMIT then
+self:T(self.lid..string.format("Merge opened to %.0f m — back to VECTOR.",range))
+self._prev_state=nil
+self:__Status(-self.TickInterval)
+return
+end
 local rel_brg=self:_RelBearing(f,t)
 if self._prev_state~="MERGE"then
 self._merge_phase="ENTRY"
@@ -67482,6 +67492,11 @@ self:_Transmit(tx_merge.token_str,dir_lr,dir_rl,tx_merge.priority)
 end
 self:_Log(string.format("[MERGE] range=%.0fm → %s",
 range,tx_merge.silence and"SILENCE"or tx_merge.token_str))
+if self._merge_phase=="SEPARATION"and self._merge_pass_count>=3 then
+self:T(self.lid.."Merge pass limit reached — ending intercept.")
+self:_EndIntercept(f)
+return
+end
 self._prev_state=state
 if not self._prev_radar or not self._prev_wf then
 self:_SetRadar(true,2)
@@ -67507,7 +67522,7 @@ ticks_in_state=self._ticks_in_state,
 fuel_fraction=f.fuel,
 }
 local prev_ctx={
-state=self._prev_state or"VECTOR",
+state=self._prev_state,
 last_heading=self._last_vector_hdg,
 last_alt=self._last_vector_alt,
 weapons_free=self._prev_wf,
