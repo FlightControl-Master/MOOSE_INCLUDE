@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T11:32:11+01:00-b49ceea94d9baf2c6129a61ae46ce23973d6786b ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T13:29:47+01:00-86bf5bb7ffb766c7fc5f3537f6aeb712036cbfbe ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -10030,12 +10030,20 @@ local _ClassID = 0
 --
 --   * @{#BASE.ScheduleOnce}(): Calls a function once after a delay.
 --   * @{#BASE.ScheduleRepeat}(): Calls a function repeatedly.
---   * @{#BASE.ScheduleStop}(): Stops a schedule of the object.
+--   * @{#BASE.ScheduleStop}(): Stops a schedule of the object, or stops and releases it.
 --
 -- The schedules start immediately. The function is called **without** the object as first argument.
 -- Pass the object explicitly if needed:
 --
 --     self:ScheduleOnce( 5, MYCLASS.Stop, self )
+--
+-- A once schedule is released after its call. A repeating schedule keeps its function and arguments, and thereby usually the object itself, in memory
+-- until it has passed its stop time or is released. Stop it with `self:ScheduleStop( ScheduleID, true )` when it is no longer needed:
+--
+--     self.StatusID = self:ScheduleRepeat( 1, 30, nil, nil, MYCLASS.Status, self )
+--     ...
+--     self:ScheduleStop( self.StatusID, true )
+--     self.StatusID = nil
 --
 -- # 8. Inheritance.
 --
@@ -10921,15 +10929,18 @@ do -- Scheduling
     return ScheduleID
   end
 
-  --- Stops the Schedule.
+  --- Stops a schedule of the object, or all schedules of the object.
+  -- Without Remove, a stopped schedule stays registered and keeps its function and arguments in memory.
+  -- It can be restarted with `self.Scheduler:Start( SchedulerID )`.
+  -- With Remove, the schedule is also released. Use this when the schedule is no longer needed.
   -- @param #BASE self
-  -- @param #string SchedulerID (Optional) Scheduler ID to be stopped. If nil, all pending schedules are stopped.
-  function BASE:ScheduleStop( SchedulerID )  
-    self:F3( { "ScheduleStop:" } )
+  -- @param #string SchedulerID (Optional) Schedule ID returned by @{#BASE.ScheduleOnce}() or @{#BASE.ScheduleRepeat}(). If nil, all schedules of the object are stopped.
+  -- @param #boolean Remove (Optional) If true, the schedule is also released. With SchedulerID nil, all schedules of the object are released. Default false. See @{Core.Scheduler#SCHEDULER.Stop}().
+  function BASE:ScheduleStop( SchedulerID, Remove )
+    self:F3( { "ScheduleStop:", SchedulerID, Remove } )
 
     if self.Scheduler then
-      --_SCHEDULEDISPATCHER:Stop( self.Scheduler, self._.Schedules[SchedulerFunction] )
-      _SCHEDULEDISPATCHER:Stop(self.Scheduler, SchedulerID)
+      self.Scheduler:Stop( SchedulerID, Remove )
     end
   end
 
@@ -13747,152 +13758,118 @@ end
 
 --- The SCHEDULER class
 -- @type SCHEDULER
--- @field #table Schedules Table of schedules.
--- @field #table MasterObject Master object.
--- @field #boolean ShowTrace Trace info if true.
+-- @field #table Schedules Not used. The schedules are registered in the @{Core.ScheduleDispatcher#SCHEDULEDISPATCHER}.
+-- @field #table MasterObject Not used. Each schedule keeps its own master object given to @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}(), so the SCHEDULER does not keep it after the schedule has ended.
+-- @field #boolean ShowTrace If true, each call of a scheduled function is traced. See @{#SCHEDULER.ShowTrace}().
 -- @extends Core.Base#BASE
 
---- Creates and handles schedules over time, which allow to execute code at specific time intervals with randomization.
+--- Calls functions after a delay, once or repeatedly, with an optional randomized interval and an optional time limit.
 --
--- A SCHEDULER can manage **multiple** (repeating) schedules. Each planned or executing schedule has a unique **ScheduleID**.
--- The ScheduleID is returned when the method @{#SCHEDULER.Schedule}() is called.
--- It is recommended to store the ScheduleID in a variable, as it is used in the methods @{#SCHEDULER.Start}() and @{#SCHEDULER.Stop}(),
--- which can start and stop specific repeating schedules respectively within a SCHEDULER object.
+-- A SCHEDULER can manage **multiple** schedules. Each schedule has a unique **ScheduleID**,
+-- returned by @{#SCHEDULER.New}() and @{#SCHEDULER.Schedule}(). Keep the ScheduleID to stop, restart or remove that schedule later.
 --
--- ## SCHEDULER constructor
+-- A schedule is planned as soon as it is created. It does not need a separate call of @{#SCHEDULER.Start}().
+-- The scheduled function runs in a protected call: an error is written to the DCS log and does not stop the mission.
 --
--- The SCHEDULER class is quite easy to use, but note that the New constructor has variable parameters:
+-- ## Create a SCHEDULER
 --
--- The @{#SCHEDULER.New}() method returns 2 variables:
+-- @{#SCHEDULER.New}() returns two values:
 --
---  1. The SCHEDULER object reference.
---  2. The first schedule planned in the SCHEDULER object.
+--  1. The SCHEDULER object.
+--  2. The ScheduleID of the schedule planned by New(), or nil if no function was given.
 --
--- To clarify the different appliances, lets have a look at the following examples: 
+-- ### Without a schedule
 --
--- ### Construct a SCHEDULER object without a persistent schedule.
+--     local MyScheduler = SCHEDULER:New( nil )
+--     local ScheduleID = MyScheduler:Schedule( nil, MyFunction, { "a", "b" }, 10 )
 --
---   * @{#SCHEDULER.New}( nil ): Setup a new SCHEDULER object, which is persistently executed after garbage collection.
+-- New() only creates the SCHEDULER. The schedule is planned later with @{#SCHEDULER.Schedule}().
+-- MyFunction( "a", "b" ) is called after 10 seconds.
 --
---     MasterObject = SCHEDULER:New()
---     SchedulerID = MasterObject:Schedule( nil, ScheduleFunction, {} )
+-- ### With a schedule
 --
--- The above example creates a new MasterObject, but does not schedule anything.
--- A separate schedule is created by using the MasterObject using the method :Schedule..., which returns a ScheduleID
+--     local MyScheduler, ScheduleID = SCHEDULER:New( nil, MyFunction, { "a", "b" }, 10 )
 --
--- ### Construct a SCHEDULER object without a volatile schedule, but volatile to the Object existence...
+-- New() creates the SCHEDULER and plans the first schedule with the same parameters as @{#SCHEDULER.Schedule}().
 --
---   * @{#SCHEDULER.New}( Object ): Setup a new SCHEDULER object, which is linked to the Object. When the Object is set to nil or destroyed, the SCHEDULER object will also be destroyed and stopped after garbage collection.
+-- ## Master object
 --
---     ZoneObject = ZONE:New( "ZoneName" )
---     MasterObject = SCHEDULER:New( ZoneObject )
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {} )
+-- The first parameter of @{#SCHEDULER.New}() and @{#SCHEDULER.Schedule}() is the master object of that schedule.
+-- If it is given, it is passed as first argument to the scheduled function, before the arguments of the argument table.
+-- Each schedule keeps its own master object, so several schedules of one SCHEDULER can have different master objects or none.
+--
+--     local MyZone = ZONE:New( "ZoneName" )
+--     local MyScheduler, ScheduleID = SCHEDULER:New( MyZone, ZONE.GetName, {}, 5 )
+--     -- After 5 seconds: ZONE.GetName( MyZone )
+--
+-- ## Memory
+--
+-- While a schedule is registered, planned or stopped, it keeps its function, its arguments and its master object in memory,
+-- even when the mission no longer references them. A schedule is released when:
+--
+--   * a one-shot finishes its final call, including a call that raises an error,
+--   * a repeating schedule finishes after its time limit,
+--   * it is removed with @{#SCHEDULER.Remove}(), @{#SCHEDULER.Clear}() or `Stop( ScheduleID, true )`.
+--
+-- Releasing a schedule drops its references to the callback, arguments and master object.
+-- Its master object can be collected once any other references are gone, even while other schedules of the same SCHEDULER run.
+-- A pending one-shot can be paused with Stop(). Use Remove() or Stop() with the second parameter set to true to cancel it and release its arguments.
+--
+-- ## Stop and restart
+--
+--  * @{#SCHEDULER.Stop}(): Stops all schedules of the SCHEDULER, or only the schedule with the given ScheduleID.
+--    A stopped schedule stays registered and can be restarted. With the second parameter true, the schedules are also released, like with Remove() or Clear().
+--  * @{#SCHEDULER.Start}(): Restarts all stopped schedules of the SCHEDULER, or only the schedule with the given ScheduleID.
+--    A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
+--  * @{#SCHEDULER.Remove}(): Stops and releases the schedule with the given ScheduleID.
+--  * @{#SCHEDULER.Clear}(): Stops and releases all schedules of the SCHEDULER.
+--  * @{#SCHEDULER.HasSchedule}(): Checks whether a schedule is still registered, including while it is stopped.
+--
+-- Returning any value other than `false`, including `nil`, allows a repeating schedule to continue.
+-- A `false` result or an error stops a repeat that is still within its time limit. It stays registered and can be restarted with @{#SCHEDULER.Start}().
+-- A callback can call these methods on its own schedule. Stop(), Remove() and Clear() affect future calls, and a callback already running continues to completion.
+--
+--     local MyScheduler, ScheduleID = SCHEDULER:New( nil, MyFunction, {}, 10, 10 )
 --     ...
---     ZoneObject = nil
---     garbagecollect()
---
--- The above example creates a new MasterObject, but does not schedule anything, and is bound to the existence of ZoneObject, which is a ZONE.
--- A separate schedule is created by using the MasterObject using the method :Schedule()..., which returns a ScheduleID
--- Later in the logic, the ZoneObject is put to nil, and garbage is collected.
--- As a result, the MasterObject will cancel any planned schedule.
---
--- ### Construct a SCHEDULER object with a persistent schedule.
---
---   * @{#SCHEDULER.New}( nil, Function, FunctionArguments, Start, ... ): Setup a new persistent SCHEDULER object, and start a new schedule for the Function with the defined FunctionArguments according the Start and sequent parameters.
---
---     MasterObject, SchedulerID = SCHEDULER:New( nil, ScheduleFunction, {} )
---
--- The above example creates a new MasterObject, and does schedule the first schedule as part of the call.
--- Note that 2 variables are returned here: MasterObject, ScheduleID...
---
--- ### Construct a SCHEDULER object without a schedule, but volatile to the Object existence...
---
---   * @{#SCHEDULER.New}( Object, Function, FunctionArguments, Start, ... ): Setup a new SCHEDULER object, linked to Object, and start a new schedule for the Function with the defined FunctionArguments according the Start and sequent parameters.
---
---     ZoneObject = ZONE:New( "ZoneName" )
---     MasterObject, SchedulerID = SCHEDULER:New( ZoneObject, ScheduleFunction, {} )
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {} )
+--     MyScheduler:Stop( ScheduleID )
 --     ...
---     ZoneObject = nil
---     garbagecollect()
---
--- The above example creates a new MasterObject, and schedules a method call (ScheduleFunction), 
--- and is bound to the existence of ZoneObject, which is a ZONE object (ZoneObject).
--- Both a MasterObject and a SchedulerID variable are returned.
--- Later in the logic, the ZoneObject is put to nil, and garbage is collected.
--- As a result, the MasterObject will cancel the planned schedule.
---
--- ## SCHEDULER timer stopping and (re-)starting.
---
--- The SCHEDULER can be stopped and restarted with the following methods:
---
---  * @{#SCHEDULER.Start}(): (Re-)Start the schedules within the SCHEDULER object. If a CallID is provided to :Start(), only the schedule referenced by CallID will be (re-)started.
---  * @{#SCHEDULER.Stop}(): Stop the schedules within the SCHEDULER object. If a CallID is provided to :Stop(), then only the schedule referenced by CallID will be stopped.
---
---     ZoneObject = ZONE:New( "ZoneName" )
---     MasterObject, SchedulerID = SCHEDULER:New( ZoneObject, ScheduleFunction, {} )
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10, 10 )
+--     MyScheduler:Start( ScheduleID )  -- First call 10 seconds later, then every 10 seconds.
 --     ...
---     MasterObject:Stop( SchedulerID )
---     ...
---     MasterObject:Start( SchedulerID )
+--     MyScheduler:Stop( ScheduleID, true )  -- Stop and release this schedule.
 --
--- The above example creates a new MasterObject, and does schedule the first schedule as part of the call.
--- Note that 2 variables are returned here: MasterObject, ScheduleID...
--- Later in the logic, the repeating schedule with SchedulerID is stopped.
--- A bit later, the repeating schedule with SchedulerId is (re)-started.
+-- ## Schedule parameters
 --
--- ## Create a new schedule
+-- ### Once, as soon as possible
 --
--- With the method @{#SCHEDULER.Schedule}() a new time event can be scheduled.
--- This method is used by the :New() constructor when a new schedule is planned.
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {} )
 --
--- Consider the following code fragment of the SCHEDULER object creation.
+-- MyFunction is called once at the next possible time, usually within the next simulation frame.
 --
---     ZoneObject = ZONE:New( "ZoneName" )
---     MasterObject = SCHEDULER:New( ZoneObject )
+-- ### Once, after a delay
 --
--- Several parameters can be specified that influence the behavior of a Schedule.
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {}, 10 )
 --
--- ### A single schedule, immediately executed
+-- MyFunction is called once after 10 seconds.
 --
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {} )
+-- ### Repeating
 --
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within milliseconds ...
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {}, 10, 60 )
 --
--- ### A single schedule, planned over time
+-- MyFunction is called after 10 seconds and then every 60 seconds.
 --
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10 )
+-- ### Repeating with randomization
 --
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds ...
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {}, 10, 60, 0.5 )
 --
--- ### A schedule with a repeating time interval, planned over time
+-- MyFunction is called after 10 seconds. The interval to each next call is randomized with the factor **0.5**:
+-- it varies between **60 - ( 60 * 0.5 / 2 )** and **60 + ( 60 * 0.5 / 2 )**, which is between **45** and **75** seconds in this example.
 --
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10, 60 )
+-- ### Repeating with randomization and a time limit
 --
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds,
--- and repeating 60 every seconds ...
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {}, 10, 60, 0.5, 300 )
 --
--- ### A schedule with a repeating time interval, planned over time, with time interval randomization
---
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10, 60, 0.5 )
---
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds,
--- and repeating 60 seconds, with a 50% time interval randomization ...
--- So the repeating time interval will be randomized using the **0.5**,
--- and will calculate between **60 - ( 60 * 0.5 )** and **60 + ( 60 * 0.5 )** for each repeat,
--- which is in this example between **30** and **90** seconds.
---
--- ### A schedule with a repeating time interval, planned over time, with time interval randomization, and stop after a time interval
---
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10, 60, 0.5, 300 )
---
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds,
--- The schedule will repeat every 60 seconds.
--- So the repeating time interval will be randomized using the **0.5**,
--- and will calculate between **60 - ( 60 * 0.5 )** and **60 + ( 60 * 0.5 )** for each repeat,
--- which is in this example between **30** and **90** seconds.
--- The schedule will stop after **300** seconds.
+-- This repeat has a time limit of **300** seconds from its last start.
+-- The dispatcher checks the limit after each call and releases the schedule after the first call past the limit.
 --
 -- @field #SCHEDULER
 SCHEDULER = {
@@ -13902,17 +13879,18 @@ SCHEDULER = {
   ShowTrace = nil,
 }
 
---- SCHEDULER constructor.
+--- Creates a SCHEDULER and, if a function is given, plans its first schedule.
+-- The parameters after MasterObject are the same as for @{#SCHEDULER.Schedule}().
 -- @param #SCHEDULER self
--- @param #table MasterObject Specified for which Moose object the timer is setup. If a value of nil is provided, a scheduler will be setup without an object reference.
--- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
--- @param #table SchedulerArguments Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
--- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
--- @param #number Repeat Specifies the interval in seconds when the scheduler will call the event function.
--- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
--- @param #number Stop Specifies the amount of seconds when the scheduler will be stopped.
--- @return #SCHEDULER self.
--- @return #string The ScheduleID of the planned schedule.
+-- @param #table MasterObject (Optional) Master object of the first schedule. If given, it is passed as first argument to SchedulerFunction.
+-- @param #function SchedulerFunction (Optional) Function to call. Without it, no schedule is planned.
+-- @param #table SchedulerArguments (Optional) Arguments passed to SchedulerFunction, given as a table { Arg1, Arg2, ... }.
+-- @param #number Start (Optional) Delay in seconds before the first call. Default 0.
+-- @param #number Repeat (Optional) Interval in seconds between the calls. Default 0, which calls the function once.
+-- @param #number RandomizeFactor (Optional) Randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2. Default 0.
+-- @param #number Stop (Optional) Time limit in seconds, counted from the start of the schedule. Default 0, which means no limit.
+-- @return #SCHEDULER self
+-- @return #string The ScheduleID of the planned schedule, or nil if no SchedulerFunction was given.
 function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop )
 
   local self = BASE:Inherit( self, BASE:New() ) -- #SCHEDULER
@@ -13920,7 +13898,7 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
 
   local ScheduleID = nil
 
-  self.MasterObject = MasterObject
+  -- The master object is stored with the schedule only, so the scheduler does not keep it after the schedule has ended.
   self.ShowTrace = false
 
   if SchedulerFunction then
@@ -13930,18 +13908,19 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
   return self, ScheduleID
 end
 
---- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+--- Registers and starts a new schedule. The first call runs after the start delay.
+-- Returning `false` or raising an error stops a repeating schedule within its time limit and leaves it registered for @{#SCHEDULER.Start}().
 -- @param #SCHEDULER self
--- @param #table MasterObject Specified for which Moose object the timer is setup. If a value of nil is provided, a scheduler will be setup without an object reference.
--- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
--- @param #table SchedulerArguments Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
--- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
--- @param #number Repeat Specifies the time interval in seconds when the scheduler will call the event function.
--- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
--- @param #number Stop Time interval in seconds after which the scheduler will be stopped.
--- @param #number TraceLevel (Optional) Trace level [0,3]. Default 3.
--- @param Core.Fsm#FSM Fsm Finite state model.
--- @return #string The Schedule ID of the planned schedule.
+-- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to SchedulerFunction, and the schedule keeps the object in memory while it is registered.
+-- @param #function SchedulerFunction Function to call.
+-- @param #table SchedulerArguments (Optional) Arguments passed to SchedulerFunction, given as a table { Arg1, Arg2, ... }.
+-- @param #number Start (Optional) Delay in seconds before the first call. Default 0.
+-- @param #number Repeat (Optional) Interval in seconds between the calls. Default 0, which calls the function once.
+-- @param #number RandomizeFactor (Optional) Randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2. Default 0.
+-- @param #number Stop (Optional) Time limit in seconds, counted from the start of the schedule. The limit is checked after each call. Default 0, which means no limit.
+-- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown by @{#SCHEDULER.ShowTrace}(). Default 3, the caller of this method.
+-- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
+-- @return #string The ScheduleID of the planned schedule.
 function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, TraceLevel, Fsm )
   self:F2( { Start, Repeat, RandomizeFactor, Stop } )
   self:T3( { SchedulerArguments } )
@@ -13953,10 +13932,7 @@ function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments
   end
   self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
 
-  -- Set master object.
-  self.MasterObject = MasterObject
-
-  -- Add schedule.
+  -- Add schedule. The master object is stored with this schedule only, so the scheduler does not keep it after the schedule has ended.
   local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( self,
                                                       SchedulerFunction,
                                                       SchedulerArguments,
@@ -13965,40 +13941,62 @@ function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments
                                                       RandomizeFactor,
                                                       Stop,
                                                       TraceLevel or 3,
-                                                      Fsm
+                                                      Fsm,
+                                                      MasterObject
                                                     )
 
   return ScheduleID
 end
 
---- (Re-)Starts the schedules or a specific schedule if a valid ScheduleID is provided.
+--- Restarts stopped schedules.
+-- A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
+-- Released schedules cannot be restarted.
 -- @param #SCHEDULER self
--- @param #string ScheduleID (Optional) The Schedule ID of the planned (repeating) schedule.
+-- @param #string ScheduleID (Optional) ScheduleID of the schedule to restart. If nil, all registered schedules of this SCHEDULER are restarted.
 function SCHEDULER:Start( ScheduleID )
   self:F3( { ScheduleID } )
   self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
   _SCHEDULEDISPATCHER:Start( self, ScheduleID )
 end
 
---- Stops the schedules or a specific schedule if a valid ScheduleID is provided.
+--- Stops schedules. Without Remove, a stopped schedule stays registered and keeps its function, arguments and master object in memory.
+-- It can be restarted with @{#SCHEDULER.Start}(). With Remove, the schedules are also released and cannot be restarted.
 -- @param #SCHEDULER self
--- @param #string ScheduleID (Optional) The ScheduleID of the planned (repeating) schedule.
-function SCHEDULER:Stop( ScheduleID )
-  self:F3( { ScheduleID } )
-  self:T( string.format( "Stopping scheduler ID=%s", tostring( ScheduleID ) ) )
-  _SCHEDULEDISPATCHER:Stop( self, ScheduleID )
+-- @param #string ScheduleID (Optional) ScheduleID of the schedule to stop. If nil, all schedules of this SCHEDULER are stopped.
+-- @param #boolean Remove (Optional) If true, the schedule is also released, like with @{#SCHEDULER.Remove}(). With ScheduleID nil, all schedules are released, like with @{#SCHEDULER.Clear}(). Default false.
+function SCHEDULER:Stop( ScheduleID, Remove )
+  self:F3( { ScheduleID, Remove } )
+  self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  if Remove then
+    if ScheduleID then
+      _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
+    else
+      _SCHEDULEDISPATCHER:Clear( self )
+    end
+  else
+    _SCHEDULEDISPATCHER:Stop( self, ScheduleID )
+  end
 end
 
---- Removes a specific schedule if a valid ScheduleID is provided.
+--- Stops and releases a schedule. It cannot be restarted afterwards.
 -- @param #SCHEDULER self
--- @param #string ScheduleID (optional) The ScheduleID of the planned (repeating) schedule.
+-- @param #string ScheduleID (Optional) ID of a schedule registered with this SCHEDULER. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULER:Remove( ScheduleID )
   self:F3( { ScheduleID } )
   self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
   _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
 end
 
---- Clears all pending schedules.
+--- Checks whether a schedule is registered, either planned or stopped.
+-- Finished and removed schedules are no longer registered.
+-- @param #SCHEDULER self
+-- @param #string ScheduleID Schedule ID returned by @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}().
+-- @return #boolean True if this SCHEDULER still has the schedule registered.
+function SCHEDULER:HasSchedule( ScheduleID )
+  return _SCHEDULEDISPATCHER:HasSchedule( self, ScheduleID )
+end
+
+--- Stops and releases all schedules of this SCHEDULER. They cannot be restarted afterwards.
 -- @param #SCHEDULER self
 function SCHEDULER:Clear()
   self:F3()
@@ -14006,13 +14004,14 @@ function SCHEDULER:Clear()
   _SCHEDULEDISPATCHER:Clear( self )
 end
 
---- Show tracing for this scheduler.
+--- Traces each call of a scheduled function of this SCHEDULER with the source location where the schedule was planned.
+-- The trace is written with the trace level T, so tracing must be enabled for the class of the master object or for SCHEDULEDISPATCHER.
 -- @param #SCHEDULER self
 function SCHEDULER:ShowTrace()
   _SCHEDULEDISPATCHER:ShowTrace( self )
 end
 
---- No tracing for this scheduler.
+--- Stops tracing the calls of the scheduled functions of this SCHEDULER.
 -- @param #SCHEDULER self
 function SCHEDULER:NoTrace()
   _SCHEDULEDISPATCHER:NoTrace( self )
@@ -14022,28 +14021,27 @@ end
 -- ===
 --
 -- Takes care of the creation and dispatching of scheduled functions for SCHEDULER objects.
+-- Mission code normally uses @{Core.Scheduler#SCHEDULER} or the BASE schedule methods and does not call this class directly.
 --
--- This class is tricky and needs some thorough explanation.
--- SCHEDULE classes are used to schedule functions for objects, or as persistent objects.
 -- The SCHEDULEDISPATCHER class ensures that:
 --
---   - Scheduled functions are planned according the SCHEDULER object parameters.
---   - Scheduled functions are repeated when requested, according the SCHEDULER object parameters.
---   - Scheduled functions are automatically removed when the schedule is finished, according the SCHEDULER object parameters.
+--   - Scheduled functions are planned with the DCS function timer.scheduleFunction() according to the schedule parameters.
+--   - A repeat interval of zero schedules a single call. A positive interval schedules subsequent calls.
+--   - A one-shot is released after its final call. A repeat with a time limit is released after its first call past the limit.
+--   - A repeat within its time limit stays registered when its callback returns `false` or raises an error. Start() can restart it.
 --
--- The SCHEDULEDISPATCHER class will manage SCHEDULER object in memory during garbage collection:
+-- Each planned schedule is identified by a CallID, which @{#SCHEDULEDISPATCHER.AddSchedule}() returns.
+-- The SCHEDULER object returns this CallID as ScheduleID from @{Core.Scheduler#SCHEDULER.Schedule}().
 --
---   - When a SCHEDULER object is not attached to another object (that is, it's first :Schedule() parameter is nil), then the SCHEDULER object is _persistent_ within memory.
---   - When a SCHEDULER object *is* attached to another object, then the SCHEDULER object is _not persistent_ within memory after a garbage collection!
+-- The SCHEDULEDISPATCHER class keeps SCHEDULER objects in memory as follows:
 --
--- The non-persistency of SCHEDULERS attached to objects is required to allow SCHEDULER objects to be garbage collected when the parent object is destroyed, or set to nil and garbage collected.
--- Even when there are pending timer scheduled functions to be executed for the SCHEDULER object,
--- these will not be executed anymore when the SCHEDULER object has been destroyed.
---
--- The SCHEDULEDISPATCHER allows multiple scheduled functions to be planned and executed for one SCHEDULER object.
--- The SCHEDULER object therefore keeps a table of "CallID's", which are returned after each planning of a new scheduled function by the SCHEDULEDISPATCHER.
--- The SCHEDULER object plans new scheduled functions through the @{Core.Scheduler#SCHEDULER.Schedule}() method.
--- The Schedule() method returns the CallID that is the reference ID for each planned schedule.
+--   - A schedule without master object is registered in the PersistentSchedulers table. The SCHEDULER object stays in memory as long as this schedule is registered.
+--   - A schedule *with* a master object is registered in the weak ObjectSchedulers table. The KeepAlive table keeps the SCHEDULER object alive,
+--     as long as the SCHEDULER object has registered schedules, planned or stopped. Each schedule keeps its master object, function and arguments.
+--     Pending schedules therefore still run when the mission no longer references the master object.
+--   - Releasing one schedule drops its references to the callback, arguments and master object.
+--     The master can be collected once other references are gone, even when the same SCHEDULER still has other schedules.
+--   - After the last registered schedule is released, the dispatcher also drops its reference to the SCHEDULER object.
 --
 -- ===
 --
@@ -14056,10 +14054,11 @@ end
 --- SCHEDULEDISPATCHER class.
 -- @type SCHEDULEDISPATCHER
 -- @field #string ClassName Name of the class.
--- @field #number CallID Call ID counter.
--- @field #table PersistentSchedulers Persistent schedulers.
--- @field #table ObjectSchedulers Schedulers that only exist as long as the master object exists.
--- @field #table Schedule Meta table setmetatable( {}, { __mode = "k" } ).
+-- @field #number CallID Counter of planned schedules, used to create unique CallIDs.
+-- @field #table PersistentSchedulers Schedulers of schedules without master object, indexed by CallID.
+-- @field #table ObjectSchedulers Schedulers of schedules with master object, indexed by CallID. Weak values.
+-- @field #table KeepAlive Strong references added by schedules with a master object (Scheduler -> true). The entry stays until the scheduler's last registered schedule is released.
+-- @field #table Schedule Registered schedules: Scheduler -> { CallID -> #SCHEDULEDISPATCHER.ScheduleData }. Weak keys.
 -- @extends Core.Base#BASE
 
 --- The SCHEDULEDISPATCHER structure
@@ -14072,18 +14071,18 @@ SCHEDULEDISPATCHER = {
   Schedule = nil,
 }
 
---- Player data table holding all important parameters of each player.
+--- Data of one registered schedule.
 -- @type SCHEDULEDISPATCHER.ScheduleData
+-- @field #table MasterObject Master object passed as first argument to the function, or nil.
 -- @field #function Function The schedule function to be called.
 -- @field #table Arguments Schedule function arguments.
--- @field #number Start Start time in seconds.
--- @field #number Repeat Repeat time interval in seconds.
--- @field #number Randomize Randomization factor [0,1].
--- @field #number Stop Stop time in seconds.
--- @field #number StartTime Time in seconds when the scheduler is created.
--- @field #number ScheduleID Schedule ID.
--- @field #function CallHandler Function to be passed to the DCS timer.scheduleFunction().
--- @field #boolean ShowTrace If true, show tracing info.
+-- @field #number Start Delay in seconds from Start() until the first call.
+-- @field #number Repeat Repeat interval in seconds. 0 means the schedule is called once.
+-- @field #number Randomize Randomization factor [0,1] of the repeat interval.
+-- @field #number Stop Time limit in seconds, counted from the last Start(). nil or 0 means no limit.
+-- @field #number StartTime Mission time in seconds when the schedule was last started.
+-- @field #number ScheduleID DCS timer ID while the schedule is planned, nil while it is stopped.
+-- @field #function CallHandler Function passed to the DCS timer.scheduleFunction().
 
 --- Create a new schedule dispatcher object.
 -- @param #SCHEDULEDISPATCHER self
@@ -14094,45 +14093,47 @@ function SCHEDULEDISPATCHER:New()
   return self
 end
 
---- Add a Schedule to the ScheduleDispatcher.
--- The development of this method was really tidy.
--- It is constructed as such that a garbage collection is executed on the weak tables, when the Scheduler is set to nil.
--- Nothing of this code should be modified without testing it thoroughly.
+--- Adds a schedule to the dispatcher and plans it immediately.
+-- If a master object is given, the schedule keeps it in memory until the schedule has ended or was removed.
+-- Changes to this method need thorough testing, as they affect memory release and all scheduled calls of MOOSE.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #function ScheduleFunction Scheduler function.
--- @param #table ScheduleArguments Table of arguments passed to the ScheduleFunction.
--- @param #number Start Start time in seconds.
--- @param #number Repeat Repeat interval in seconds.
--- @param #number Randomize Randomization factor [0,1].
--- @param #number Stop Stop time in seconds.
--- @param #number TraceLevel Trace level [0,3].
--- @param Core.Fsm#FSM Fsm Finite state model.
--- @return #string Call ID or nil.
-function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm )
+-- @param #function ScheduleFunction Function to be called.
+-- @param #table ScheduleArguments (Optional) Table of arguments passed to the ScheduleFunction.
+-- @param #number Start (Optional) Delay in seconds until the first call. Default 0, that is the next possible time.
+-- @param #number Repeat (Optional) Repeat interval in seconds. Default 0, that is the function is called once.
+-- @param #number Randomize (Optional) Randomization factor [0,1]. The repeat interval varies by up to +/- Randomize * Repeat / 2. Default 0.
+-- @param #number Stop (Optional) Time limit in seconds, counted from the start. The schedule ends after the first call later than this. Default no limit.
+-- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown in the trace output. Default 2.
+-- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
+-- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to the ScheduleFunction, and the schedule is bound to it.
+-- @return #string CallID of the new schedule.
+function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm, MasterObject )
   self:F2( { Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm } )
+
+  -- A missing start delay means the next possible time.
+  Start = Start or 0
 
   -- Increase counter.
   self.CallID = self.CallID + 1
 
   -- Create ID.
-  local CallID = self.CallID .. "#" .. (Scheduler.MasterObject and Scheduler.MasterObject.GetClassNameAndID and Scheduler.MasterObject:GetClassNameAndID() or "") or ""
+  local CallID = self.CallID .. "#" .. (MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID() or "") or ""
 
   self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
 
   -- Initialize PersistentSchedulers
   self.PersistentSchedulers = self.PersistentSchedulers or {}
 
-  -- Initialize the ObjectSchedulers array, which is a weakly coupled table.
-  -- If the object used as the key is nil, then the garbage collector will remove the item from the Functions array.
+  -- Index object schedules by CallID with weak scheduler values. KeepAlive holds the strong scheduler reference.
   self.ObjectSchedulers = self.ObjectSchedulers or setmetatable( {}, { __mode = "v" } )
 
-  if Scheduler.MasterObject then
+  if MasterObject then
     --env.info("FF Object Scheduler")
     self.ObjectSchedulers[CallID] = Scheduler
     self.KeepAlive = self.KeepAlive or {}
     self.KeepAlive[Scheduler] = true
-    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( Scheduler.MasterObject ) } )
+    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
   else
     --env.info("FF Persistent Scheduler")
     self.PersistentSchedulers[CallID] = Scheduler
@@ -14142,36 +14143,18 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   self.Schedule = self.Schedule or setmetatable( {}, { __mode = "k" } )
   self.Schedule[Scheduler] = self.Schedule[Scheduler] or {}
   self.Schedule[Scheduler][CallID] = {} -- #SCHEDULEDISPATCHER.ScheduleData
+  self.Schedule[Scheduler][CallID].MasterObject = MasterObject
   self.Schedule[Scheduler][CallID].Function = ScheduleFunction
   self.Schedule[Scheduler][CallID].Arguments = ScheduleArguments
-  self.Schedule[Scheduler][CallID].StartTime = timer.getTime() + ( Start or 0 )
+  self.Schedule[Scheduler][CallID].StartTime = timer.getTime() + Start
   self.Schedule[Scheduler][CallID].Start = Start + 0.001
   self.Schedule[Scheduler][CallID].Repeat = Repeat or 0
   self.Schedule[Scheduler][CallID].Randomize = Randomize or 0
   self.Schedule[Scheduler][CallID].Stop = Stop
 
-  -- This section handles the tracing of the scheduled calls.
-  -- Because these calls will be executed with a delay, we inspect the place where these scheduled calls are initiated.
-  -- The Info structure contains the output of the debug.getinfo() calls, which inspects the call stack for the function name, line number and source name.
-  -- The call stack has many levels, and the correct semantical function call depends on where in the code AddSchedule was "used".
-  --   - Using SCHEDULER:New()
-  --   - Using Schedule:AddSchedule()
-  --   - Using Fsm:__Func()
-  --   - Using Class:ScheduleOnce()
-  --   - Using Class:ScheduleRepeat()
-  --   - ...
-  -- So for each of these scheduled call variations, AddSchedule is the workhorse which will schedule the call.
-  -- But the correct level with the correct semantical function location will differ depending on the above scheduled call invocation forms.
-  -- That's where the field TraceLevel contains optionally the level in the call stack where the call information is obtained.
-  -- The TraceLevel field indicates the correct level where the semantical scheduled call was invoked within the source, ensuring that function name, line number and source name are correct.
-  -- There is one quick ...
-  -- The FSM class models scheduled calls using the __Func syntax. However, these functions are "tailed".
-  -- There aren't defined anywhere within the source code, but rather implemented as triggers within the FSM logic, 
-  -- and using the onbefore, onafter, onenter, onleave prefixes. (See the FSM for details).
-  -- Therefore, in the call stack, at the TraceLevel these functions are mentioned as "tail calls", and the Info.name field will be nil as a result.
-  -- To obtain the correct function name for FSM object calls, the function is mentioned in the call stack at a higher stack level.
-  -- So when function name stored in Info.name is nil, then I inspect the function name within the call stack one level higher.
-  -- So this little piece of code does its magic wonderfully, performance overhead is negligible, as scheduled calls don't happen that often.
+  -- Trace information: the call is executed later, so the source location where it was planned is stored now.
+  -- TraceLevel is the level in the call stack of this planning call. It differs for SCHEDULER:New(), SCHEDULER:Schedule(), BASE:ScheduleOnce(), FSM:__Event() etc.
+  -- FSM events are tail calls, so their name is taken from one level lower in the call stack, if available.
 
   local Info = {}
 
@@ -14196,7 +14179,7 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
     local Name = Info.name or "?"
 
     local ErrorHandler = function( errmsg )
-      env.info( "Error in timer function: " .. errmsg or "" )
+      env.info( "Error in timer function: " .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -14217,11 +14200,11 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
 
     if Scheduler and Schedule then
 
-      local MasterObject = tostring( Scheduler.MasterObject )
+      local MasterObject = tostring( Schedule.MasterObject )
 
       -- self:T3( { Schedule = Schedule } )
 
-      local SchedulerObject = Scheduler.MasterObject -- Scheduler.SchedulerObject Now is this the Master or Scheduler object?
+      local SchedulerObject = Schedule.MasterObject -- The master object given to SCHEDULER:Schedule() for this schedule, or nil.
       local ShowTrace       = Scheduler.ShowTrace
 
       local ScheduleFunction  = Schedule.Function
@@ -14261,21 +14244,24 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       -- Debug info.
       self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = MasterObject, CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
 
-      if Status and ((Result == nil) or (Result and Result ~= false)) then
-
-        if Repeat ~= 0 and ((Stop == 0) or (Stop ~= 0 and CurrentTime <= StartTime + Stop)) then
-          local ScheduleTime = CurrentTime + Repeat + math.random( -(Randomize * Repeat / 2), (Randomize * Repeat / 2) ) + 0.0001 -- Accuracy
-          -- self:T3( { Repeat = CallID, CurrentTime, ScheduleTime, ScheduleArguments } )
-          return ScheduleTime -- returns the next time the function needs to be called.
-        elseif Repeat == 0 then
+      -- The function may have stopped, removed or restarted its own schedule. Then this timer run must not plan it again.
+      if Schedules[CallID] ~= Schedule or Schedule.ScheduleID ~= ScheduleID then
+        if Repeat == 0 and Schedules[CallID] == Schedule and not Schedule.ScheduleID then
+          -- A once schedule stopped by its own function has run and is released.
           self:_Reclaim( Scheduler, CallID )
-        else
-          self:Stop( Scheduler, CallID )
         end
+        return nil
+      end
 
-      elseif Repeat == 0 then
+      if Repeat == 0 or (Stop ~= 0 and CurrentTime > StartTime + Stop) then
+        -- The schedule has ended: it ran once or reached its stop time.
         self:_Reclaim( Scheduler, CallID )
+      elseif Status and Result ~= false then
+        -- Plan the next call. The randomization varies the interval by up to +/- Randomize * Repeat / 2.
+        local ScheduleTime = CurrentTime + Repeat + (math.random() - 0.5) * Randomize * Repeat + 0.0001 -- Accuracy
+        return ScheduleTime -- returns the next time the function needs to be called.
       else
+        -- The function returned false or raised an error. The schedule stays registered and can be restarted with Start().
         self:Stop( Scheduler, CallID )
       end
     else
@@ -14290,10 +14276,10 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   return CallID
 end
 
---- Remove schedule.
+--- Removes a schedule. The planned call is cancelled and the schedule is released.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #table CallID Call ID.
+-- @param #string CallID (Optional) Call ID of a schedule registered with Scheduler. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULEDISPATCHER:RemoveSchedule( Scheduler, CallID )
   self:F2( { Remove = CallID, Scheduler = Scheduler } )
 
@@ -14302,11 +14288,12 @@ function SCHEDULEDISPATCHER:RemoveSchedule( Scheduler, CallID )
   end
 end
 
---- Start dispatcher.
+--- Starts a stopped schedule, or all stopped schedules of a scheduler.
+-- The first call follows after the start delay of the schedule, and the time limit is counted from now. Planned schedules are not changed.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #table CallID (Optional) Call ID.
--- @param #string Info (Optional) Debug info.
+-- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are started.
+-- @param #table Info (Optional) Trace information from debug.getinfo().
 function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   self:F2( { Start = CallID, Scheduler = Scheduler } )
 
@@ -14341,10 +14328,11 @@ function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   end
 end
 
---- Stop dispatcher.
+--- Stops a planned schedule, or all planned schedules of a scheduler.
+-- A stopped schedule stays registered and can be restarted with Start(). Use RemoveSchedule() or Clear() to release it.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Scheduler Call ID. If nil, all pending schedules are stopped recursively.
+-- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are stopped.
 function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
   self:F2( { Stop = CallID, Scheduler = Scheduler } )
 
@@ -14377,7 +14365,17 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
   end
 end
 
---- Clear all schedules by stopping all dispatchers.
+--- Checks whether a schedule of a scheduler is registered, either planned or stopped.
+-- @param #SCHEDULEDISPATCHER self
+-- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
+-- @param #string CallID Call ID.
+-- @return #boolean True if the schedule is registered.
+function SCHEDULEDISPATCHER:HasSchedule( Scheduler, CallID )
+  local Schedules = self.Schedule and self.Schedule[Scheduler]
+  return ( Schedules and CallID and Schedules[CallID] ) ~= nil
+end
+
+--- Removes all schedules of a scheduler. The planned calls are cancelled and the schedules are released.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:Clear( Scheduler )
@@ -14394,7 +14392,7 @@ function SCHEDULEDISPATCHER:Clear( Scheduler )
   end
 end
 
---- Show tracing info.
+--- Shows a trace line for each call of the schedules of a scheduler. See @{Core.Scheduler#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
@@ -14402,7 +14400,7 @@ function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
   Scheduler.ShowTrace = true
 end
 
---- No tracing info.
+--- Stops the trace lines for the calls of the schedules of a scheduler.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:NoTrace( Scheduler )
@@ -14410,23 +14408,25 @@ function SCHEDULEDISPATCHER:NoTrace( Scheduler )
   Scheduler.ShowTrace = false
 end
 
---- Helper for memory cleanup for self stopping schedulers
+--- Stops and releases a schedule. If it was the last schedule of the scheduler, the dispatcher no longer keeps the scheduler alive.
+-- Does nothing if the schedule is not registered for this scheduler, for example a CallID of another scheduler.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Scheduler Call ID.
+-- @param #string CallID Call ID.
 function SCHEDULEDISPATCHER:_Reclaim( Scheduler, CallID )
-  self:Stop( Scheduler, CallID )                          -- remove DCS timer, nil ScheduleID
   local Schedules = self.Schedule and self.Schedule[Scheduler]
+  if not ( Schedules and Schedules[CallID] ) then
+    -- The CallID could belong to another scheduler. Its entries in ObjectSchedulers and PersistentSchedulers must stay.
+    return
+  end
+  self:Stop( Scheduler, CallID )                          -- remove DCS timer, nil ScheduleID
   if Schedules then
     Schedules[CallID] = nil
     if next( Schedules ) == nil then
+      -- Without registered schedules, the dispatcher no longer keeps the scheduler and its master object alive.
       self.Schedule[Scheduler] = nil
-      local master = self.KeepAlive and self.KeepAlive[Scheduler] and Scheduler.MasterObject
-      if master and type( master.Is ) == "function" then
-        local ok, stopped = pcall( master.Is, master, "Stopped" )
-        if ok and stopped then
-          self.KeepAlive[Scheduler] = nil
-        end
+      if self.KeepAlive then
+        self.KeepAlive[Scheduler] = nil
       end
     end
   end
@@ -22636,6 +22636,7 @@ do -- ZONE_ELASTIC
 
   --- Start the updating scheduler.
   -- @param #ZONE_ELASTIC self
+  -- If the updating is already running, its schedule is replaced.
   -- @param #number Tstart Time in seconds before the updating starts.
   -- @param #number dT (Optional) Time interval in seconds between updates. Default 60 sec.
   -- @param #number Tstop (Optional) Time in seconds after which the updating stops. Default `nil`.
@@ -22643,7 +22644,12 @@ do -- ZONE_ELASTIC
   -- @return #ZONE_ELASTIC self
   function ZONE_ELASTIC:StartUpdate(Tstart, dT, Tstop, Draw)
 
-    self.updateID=self:ScheduleRepeat(Tstart, dT, 0, Tstop, ZONE_ELASTIC.Update, self, 0, Draw)
+    -- Release a running update schedule, so that it is not called twice.
+    if self.updateID then
+      self:ScheduleStop(self.updateID, true)
+    end
+
+    self.updateID=self:ScheduleRepeat(Tstart, dT or 60, 0, Tstop, ZONE_ELASTIC.Update, self, 0, Draw)
 
     return self
   end
@@ -22660,7 +22666,7 @@ do -- ZONE_ELASTIC
 
       if self.updateID then
 
-        self:ScheduleStop(self.updateID)
+        self:ScheduleStop(self.updateID, true)
 
         self.updateID=nil
 
@@ -40336,11 +40342,9 @@ do -- FSM
       end
       ]]
 
-      self._EventSchedules[EventName] = nil
-
       -- Error handler.
       local ErrorHandler = function( errmsg )
-        env.info( "Error in SCHEDULER function:" .. errmsg )
+        env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
         if BASE.Debug ~= nil then
           env.info( BASE.Debug.traceback() )
         end
@@ -40504,10 +40508,25 @@ do -- FSM
 
           DelaySeconds = math.abs( DelaySeconds )
 
+          -- A lock whose schedule was removed, for example by CallScheduler:Clear(), no longer blocks the event.
+          local PendingID = self._EventSchedules[EventName]
+          if PendingID and not self.CallScheduler:HasSchedule( PendingID ) then
+            self._EventSchedules[EventName] = nil
+          end
+
           if not self._EventSchedules[EventName] then
 
+            -- Release the lock when this schedule fires, also when the transition is not possible or has no handler.
+            -- A positive delay of the same event must not release it.
+            local function DelayedHandler( Fsm, ... )
+              if Fsm._EventSchedules[EventName] == CallID then
+                Fsm._EventSchedules[EventName] = nil
+              end
+              return Fsm._handler( Fsm, ... )
+            end
+
             -- Call _handler.
-            CallID = self.CallScheduler:Schedule( self, self._handler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
+            CallID = self.CallScheduler:Schedule( self, DelayedHandler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
 
             -- Set call ID.
             self._EventSchedules[EventName] = CallID
@@ -40781,7 +40800,7 @@ do -- FSM_CONTROLLABLE
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. errmsg )
+      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -40791,7 +40810,6 @@ do -- FSM_CONTROLLABLE
 
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. self.Controllable:GetName() )
-      self._EventSchedules[EventName] = nil
       local Result, Value = xpcall( function()
         return self[handler]( self, self.Controllable, unpack( params ) )
       end, ErrorHandler )
@@ -40841,7 +40859,7 @@ do -- FSM_PROCESS
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in FSM_PROCESS call handler:" .. errmsg )
+      env.info( "Error in FSM_PROCESS call handler:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -40853,7 +40871,6 @@ do -- FSM_PROCESS
       if handler ~= "onstatechange" then
         self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.Task:GetName() .. ", TaskUnit: " .. self.Controllable:GetName() )
       end
-      self._EventSchedules[EventName] = nil
       local Result, Value
       if self.Controllable and self.Controllable:IsAlive() == true then
         Result, Value = xpcall( function()
@@ -41077,7 +41094,7 @@ do -- FSM_TASK
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. errmsg )
+      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -41087,7 +41104,6 @@ do -- FSM_TASK
 
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.TaskName )
-      self._EventSchedules[EventName] = nil
       -- return self[handler]( self, unpack( params ) )
       local Result, Value = xpcall( function()
         return self[handler]( self, unpack( params ) )
@@ -41152,7 +41168,6 @@ do -- FSM_SET
     local handler = step .. trigger
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
-      self._EventSchedules[EventName] = nil
       return self[handler]( self, self.Set, unpack( params ) )
     end
   end
@@ -48750,7 +48765,7 @@ function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
   if not self.Generic and self.active == false then
     if Function ~= nil then
       local ErrorHandler = function( errmsg )
-        env.info( "MOOSE Error in CLIENTMENU COMMAND function: " .. errmsg )
+        env.info( "MOOSE Error in CLIENTMENU COMMAND function: " .. tostring( errmsg ) )
         if BASE.Debug ~= nil then
           env.info( BASE.Debug.traceback() )
         end
@@ -65687,9 +65702,9 @@ function CLIENT:Alive( CallBackFunction, ... )
   -- Fix: Used the implicit Lua 5.0 "arg" table, which is nil if vararg compatibility is off, so unpack() in the scheduler crashed. Now the varargs are packed explicitly.
   self.ClientParameters = { ... }
 
-  -- Fix: Calling Alive() again started a second scheduler, so the callback fired twice. The previous scheduler is stopped first.
+  -- Fix: Calling Alive() again started a second scheduler, so the callback fired twice. The previous scheduler is stopped and released first.
   if self.AliveCheckScheduler then
-    self.AliveCheckScheduler:Stop()
+    self.AliveCheckScheduler:Stop( nil, true )
   end
 
   self.AliveCheckScheduler = SCHEDULER:New( self, self._AliveCheckScheduler, { "Client Alive " .. self.ClientName }, 0.1, 5, 0.5 )
@@ -87715,19 +87730,7 @@ function RAT:Stop(delay)
   
     self:T(self.lid.."Stopping RAT: Clearing schedulers and unhandling events!")
   
-    if self.sid_Activate then
-      self.Scheduler:ScheduleStop(self.sid_Activate)
-    end
-    
-    if self.sid_Spawn then
-      self.Scheduler:ScheduleStop(self.sid_Spawn)
-    end
-    
-    if self.sid_Status then
-      self.Scheduler:ScheduleStop(self.sid_Status)
-    end
-  
-  
+    -- Clear() releases all schedules of this RAT object, including sid_Activate, sid_Spawn and sid_Status.
     if self.Scheduler then
       self.Scheduler:Clear()
     end
@@ -98557,11 +98560,19 @@ do -- ZONE_CAPTURE_COALITION
     self.RepeatInterval = RepeatInterval or 15
   
     if self.ScheduleStatusZone then
-      self:ScheduleStop( self.ScheduleStatusZone )
+      self:ScheduleStop( self.ScheduleStatusZone, true )
     end
     
     -- Start Status scheduler.
     self.ScheduleStatusZone = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusZone, self )
+
+    -- Restart the smoke updates that were running before Stop(). Otherwise they start with the next Guard event.
+    if self.SmokeRestart then
+      self.SmokeRestart = nil
+      if self.SmokeZone and not self.SmokeScheduler then
+        self.SmokeScheduler = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusSmoke, self )
+      end
+    end
     
     -- We check if a unit within the zone is hit. If it is, then we must move the zone to attack state.
     self:HandleEvent(EVENTS.Hit, self.OnEventHit)
@@ -98611,11 +98622,15 @@ do -- ZONE_CAPTURE_COALITION
   function ZONE_CAPTURE_COALITION:Stop()
   
     if self.ScheduleStatusZone then
-      self:ScheduleStop(self.ScheduleStatusZone)
+      self:ScheduleStop(self.ScheduleStatusZone, true)
+      self.ScheduleStatusZone = nil
     end
     
     if self.SmokeScheduler then
-      self:ScheduleStop(self.SmokeScheduler)
+      self:ScheduleStop(self.SmokeScheduler, true)
+      self.SmokeScheduler = nil
+      -- Start() restarts the smoke updates.
+      self.SmokeRestart = true
     end
     
     self:UnHandleEvent(EVENTS.Hit)
@@ -106635,7 +106650,7 @@ function PSEUDOATC:PlayerLeft(unit)
     
     -- Stop scheduler for menu updates
     if self.group[GID].player[UID].schedulerid then
-      self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid)
+      self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid, true)
     end
     
     -- Stop scheduler for reporting alt if it runs.
@@ -107067,7 +107082,7 @@ function PSEUDOATC:AltitudeTimerStop(GID, UID)
   
   -- Stop timer.
   if self.group[GID].player[UID].altimerid then
-    self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid)
+    self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid, true)
   end
   
   self.group[GID].player[UID].altimer=nil
@@ -138630,6 +138645,7 @@ end
 -- @field Core.Zone#ZONE_UNIT zoneCCA Carrier controlled area (CCA), i.e. a zone of 50 NM radius around the carrier.
 -- @field Core.Zone#ZONE_UNIT zoneCCZ Carrier controlled zone (CCZ), i.e. a zone of 5 NM radius around the carrier.
 -- @field #table players Table of players.
+-- @field #table debriefIDs Schedule IDs of pending debriefs (ID -> true). Kept independent of the player data, so that Stop() can release them.
 -- @field #table menuadded Table of units where the F10 radio menu was added.
 -- @field #AIRBOSS.Checkpoint BreakEntry Break entry checkpoint.
 -- @field #AIRBOSS.Checkpoint BreakEarly Early break checkpoint.
@@ -142995,6 +143011,36 @@ function AIRBOSS:onafterStop( From, Event, To )
   self:UnHandleEvent( EVENTS.MissionEnd )
 
   self.CallScheduler:Clear()
+
+  -- Release the radio queue checks and drop waiting transmissions. A transmission that already started plays to the end.
+  -- The queue tables are emptied in place, because the queue checks get them as arguments.
+  self.radiotimer:Stop( nil, true )
+  self.RQLid = nil
+  self.RQMid = nil
+  for i = #self.RQLSO, 1, -1 do
+    self.RQLSO[i] = nil
+  end
+  for i = #self.RQMarshal, 1, -1 do
+    self.RQMarshal[i] = nil
+  end
+
+  -- Drop waiting SRS transmissions. Its queue check ends when the queue is empty.
+  if self.SRSQ then
+    self.SRSQ:Clear()
+  end
+
+  -- Release pending debriefs, also of players that left or were reset in the meantime.
+  for debriefID in pairs( self.debriefIDs or {} ) do
+    self:ScheduleStop( debriefID, true )
+  end
+  self.debriefIDs = {}
+  for _, _playerData in pairs( self.players ) do
+    local playerData = _playerData -- #AIRBOSS.PlayerData
+    if playerData.debriefschedulerID then
+      self:ScheduleStop( playerData.debriefschedulerID, true )
+      playerData.debriefschedulerID = nil
+    end
+  end
 end
 
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -146905,6 +146951,16 @@ function AIRBOSS:_CheckPlayerStatus()
             -- Debriefing in 5 seconds.
             -- SCHEDULER:New(nil, self._Debrief, {self, playerData}, 5)
             playerData.debriefschedulerID = self:ScheduleOnce( 5, self._Debrief, self, playerData )
+
+            -- Remember the debrief independent of the player data, which can be removed or reset before the debrief.
+            -- IDs of debriefs that have run or were released are dropped here, so the table stays small.
+            self.debriefIDs = self.debriefIDs or {}
+            for debriefID in pairs( self.debriefIDs ) do
+              if not self.Scheduler:HasSchedule( debriefID ) then
+                self.debriefIDs[debriefID] = nil
+              end
+            end
+            self.debriefIDs[playerData.debriefschedulerID] = true
 
             -- Undefined status.
             playerData.step = AIRBOSS.PatternStep.UNDEFINED
@@ -154130,11 +154186,11 @@ function AIRBOSS:_CheckRadioQueue( radioqueue, name )
 
     if name == "LSO" then
       self:T( self.lid .. string.format( "Stopping LSO radio queue." ) )
-      self.radiotimer:Stop( self.RQLid )
+      self.radiotimer:Stop( self.RQLid, true )
       self.RQLid = nil
     elseif name == "MARSHAL" then
       self:T( self.lid .. string.format( "Stopping Marshal radio queue." ) )
-      self.radiotimer:Stop( self.RQMid )
+      self.radiotimer:Stop( self.RQMid, true )
       self.RQMid = nil
     end
 
@@ -155910,9 +155966,9 @@ function AIRBOSS:_ResetPlayerStatus( _unitName )
       -- Section members are removed from the Spinning queue. If flight is member, he is removed from the section.
       self:_RemoveFlight( playerData )
 
-      -- Stop pending debrief scheduler.
-      if playerData.debriefschedulerID and self.Scheduler then
-        self.Scheduler:Stop( playerData.debriefschedulerID )
+      -- Stop and release pending debrief scheduler. _InitPlayer() discards its ID.
+      if playerData.debriefschedulerID then
+        self:ScheduleStop( playerData.debriefschedulerID, true )
       end
 
       -- Initialize player data.
@@ -269117,6 +269173,7 @@ end
 -- @field #number power Power of radio station in Watts. Default 100 W.
 -- @field #table numbers Table of number transmission parameters.
 -- @field #boolean checking Scheduler is checking the radio queue. 
+-- @field #string RQonceID Schedule ID of the pending queue check in schedonce mode.
 -- @field #boolean schedonce Call ScheduleOnce instead of normal scheduler.
 -- @field Sound.SRS#MSRS msrs Moose SRS class.
 -- @extends Core.Base#BASE
@@ -269209,6 +269266,12 @@ function RADIOQUEUE:Start(delay, dt)
   -- Debug message.
   self:I(self.lid..string.format("Starting RADIOQUEUE %s on Frequency %.2f MHz [modulation=%d] in %.1f seconds (dt=%.3f sec)", self.alias, self.frequency/1000000, self.modulation, self.delay, self.dt))
 
+  -- Release a running queue check, so that it is not called twice.
+  if self.RQid then
+    self.scheduler:Stop(self.RQid, true)
+    self.RQid=nil
+  end
+
   -- Start Scheduler.
   if self.schedonce then
     self:_CheckRadioQueueDelayed(self.delay)
@@ -269224,7 +269287,14 @@ end
 -- @return #RADIOQUEUE self The RADIOQUEUE object.
 function RADIOQUEUE:Stop()
   self:I(self.lid.."Stopping RADIOQUEUE.")
-  self.scheduler:Stop(self.RQid)
+  self.scheduler:Stop(self.RQid, true)
+  self.RQid=nil
+  -- Release a pending check of the schedonce mode.
+  if self.RQonceID then
+    self:ScheduleStop(self.RQonceID, true)
+    self.RQonceID=nil
+  end
+  self.checking=false
   self.queue={}
   return self
 end
@@ -269578,7 +269648,11 @@ end
 -- @param #number delay Delay in seconds before checking.
 function RADIOQUEUE:_CheckRadioQueueDelayed(delay)
   self.checking=true
-  self:ScheduleOnce(delay or self.dt, RADIOQUEUE._CheckRadioQueue, self)
+  -- Release a pending check, so that at most one check is planned.
+  if self.RQonceID then
+    self:ScheduleStop(self.RQonceID, true)
+  end
+  self.RQonceID=self:ScheduleOnce(delay or self.dt, RADIOQUEUE._CheckRadioQueue, self)
 end
 
 --- Check radio queue for transmissions to be broadcasted.

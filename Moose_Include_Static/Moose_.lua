@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T11:32:11+01:00-b49ceea94d9baf2c6129a61ae46ce23973d6786b ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T13:29:47+01:00-86bf5bb7ffb766c7fc5f3537f6aeb712036cbfbe ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -6928,10 +6928,10 @@ Stop,
 )
 return ScheduleID
 end
-function BASE:ScheduleStop(SchedulerID)
-self:F3({"ScheduleStop:"})
+function BASE:ScheduleStop(SchedulerID,Remove)
+self:F3({"ScheduleStop:",SchedulerID,Remove})
 if self.Scheduler then
-_SCHEDULEDISPATCHER:Stop(self.Scheduler,SchedulerID)
+self.Scheduler:Stop(SchedulerID,Remove)
 end
 end
 end
@@ -8099,7 +8099,6 @@ function SCHEDULER:New(MasterObject,SchedulerFunction,SchedulerArguments,Start,R
 local self=BASE:Inherit(self,BASE:New())
 self:F2({Start,Repeat,RandomizeFactor,Stop})
 local ScheduleID=nil
-self.MasterObject=MasterObject
 self.ShowTrace=false
 if SchedulerFunction then
 ScheduleID=self:Schedule(MasterObject,SchedulerFunction,SchedulerArguments,Start,Repeat,RandomizeFactor,Stop,3)
@@ -8114,7 +8113,6 @@ if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
 ObjectName=MasterObject.ClassName..MasterObject.ClassID
 end
 self:F3({"Schedule :",ObjectName,tostring(MasterObject),Start,Repeat,RandomizeFactor,Stop})
-self.MasterObject=MasterObject
 local ScheduleID=_SCHEDULEDISPATCHER:AddSchedule(self,
 SchedulerFunction,
 SchedulerArguments,
@@ -8123,7 +8121,8 @@ Repeat,
 RandomizeFactor,
 Stop,
 TraceLevel or 3,
-Fsm
+Fsm,
+MasterObject
 )
 return ScheduleID
 end
@@ -8132,15 +8131,26 @@ self:F3({ScheduleID})
 self:T(string.format("Starting scheduler ID=%s",tostring(ScheduleID)))
 _SCHEDULEDISPATCHER:Start(self,ScheduleID)
 end
-function SCHEDULER:Stop(ScheduleID)
-self:F3({ScheduleID})
-self:T(string.format("Stopping scheduler ID=%s",tostring(ScheduleID)))
+function SCHEDULER:Stop(ScheduleID,Remove)
+self:F3({ScheduleID,Remove})
+self:T(string.format("Stopping scheduler ID=%s Remove=%s",tostring(ScheduleID),tostring(Remove)))
+if Remove then
+if ScheduleID then
+_SCHEDULEDISPATCHER:RemoveSchedule(self,ScheduleID)
+else
+_SCHEDULEDISPATCHER:Clear(self)
+end
+else
 _SCHEDULEDISPATCHER:Stop(self,ScheduleID)
+end
 end
 function SCHEDULER:Remove(ScheduleID)
 self:F3({ScheduleID})
 self:T(string.format("Removing scheduler ID=%s",tostring(ScheduleID)))
 _SCHEDULEDISPATCHER:RemoveSchedule(self,ScheduleID)
+end
+function SCHEDULER:HasSchedule(ScheduleID)
+return _SCHEDULEDISPATCHER:HasSchedule(self,ScheduleID)
 end
 function SCHEDULER:Clear()
 self:F3()
@@ -8165,18 +8175,19 @@ local self=BASE:Inherit(self,BASE:New())
 self:F3()
 return self
 end
-function SCHEDULEDISPATCHER:AddSchedule(Scheduler,ScheduleFunction,ScheduleArguments,Start,Repeat,Randomize,Stop,TraceLevel,Fsm)
+function SCHEDULEDISPATCHER:AddSchedule(Scheduler,ScheduleFunction,ScheduleArguments,Start,Repeat,Randomize,Stop,TraceLevel,Fsm,MasterObject)
 self:F2({Scheduler,ScheduleFunction,ScheduleArguments,Start,Repeat,Randomize,Stop,TraceLevel,Fsm})
+Start=Start or 0
 self.CallID=self.CallID+1
-local CallID=self.CallID.."#"..(Scheduler.MasterObject and Scheduler.MasterObject.GetClassNameAndID and Scheduler.MasterObject:GetClassNameAndID()or"")or""
+local CallID=self.CallID.."#"..(MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID()or"")or""
 self:T2(string.format("Adding schedule #%d CallID=%s",self.CallID,CallID))
 self.PersistentSchedulers=self.PersistentSchedulers or{}
 self.ObjectSchedulers=self.ObjectSchedulers or setmetatable({},{__mode="v"})
-if Scheduler.MasterObject then
+if MasterObject then
 self.ObjectSchedulers[CallID]=Scheduler
 self.KeepAlive=self.KeepAlive or{}
 self.KeepAlive[Scheduler]=true
-self:F3({CallID=CallID,ObjectScheduler=tostring(self.ObjectSchedulers[CallID]),MasterObject=tostring(Scheduler.MasterObject)})
+self:F3({CallID=CallID,ObjectScheduler=tostring(self.ObjectSchedulers[CallID]),MasterObject=tostring(MasterObject)})
 else
 self.PersistentSchedulers[CallID]=Scheduler
 self:F3({CallID=CallID,PersistentScheduler=self.PersistentSchedulers[CallID]})
@@ -8184,9 +8195,10 @@ end
 self.Schedule=self.Schedule or setmetatable({},{__mode="k"})
 self.Schedule[Scheduler]=self.Schedule[Scheduler]or{}
 self.Schedule[Scheduler][CallID]={}
+self.Schedule[Scheduler][CallID].MasterObject=MasterObject
 self.Schedule[Scheduler][CallID].Function=ScheduleFunction
 self.Schedule[Scheduler][CallID].Arguments=ScheduleArguments
-self.Schedule[Scheduler][CallID].StartTime=timer.getTime()+(Start or 0)
+self.Schedule[Scheduler][CallID].StartTime=timer.getTime()+Start
 self.Schedule[Scheduler][CallID].Start=Start+0.001
 self.Schedule[Scheduler][CallID].Repeat=Repeat or 0
 self.Schedule[Scheduler][CallID].Randomize=Randomize or 0
@@ -8208,7 +8220,7 @@ local Source=Info.source or"?"
 local Line=Info.currentline or"?"
 local Name=Info.name or"?"
 local ErrorHandler=function(errmsg)
-env.info("Error in timer function: "..errmsg or"")
+env.info("Error in timer function: "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -8221,8 +8233,8 @@ end
 local Schedules=Scheduler and self.Schedule and self.Schedule[Scheduler]
 local Schedule=Schedules and Schedules[CallID]
 if Scheduler and Schedule then
-local MasterObject=tostring(Scheduler.MasterObject)
-local SchedulerObject=Scheduler.MasterObject
+local MasterObject=tostring(Schedule.MasterObject)
+local SchedulerObject=Schedule.MasterObject
 local ShowTrace=Scheduler.ShowTrace
 local ScheduleFunction=Schedule.Function
 local ScheduleArguments=Schedule.Arguments or{}
@@ -8253,17 +8265,17 @@ end
 local CurrentTime=timer.getTime()
 local StartTime=Schedule.StartTime
 self:F3({CallID=CallID,ScheduleID=ScheduleID,Master=MasterObject,CurrentTime=CurrentTime,StartTime=StartTime,Start=Start,Repeat=Repeat,Randomize=Randomize,Stop=Stop})
-if Status and((Result==nil)or(Result and Result~=false))then
-if Repeat~=0 and((Stop==0)or(Stop~=0 and CurrentTime<=StartTime+Stop))then
-local ScheduleTime=CurrentTime+Repeat+math.random(-(Randomize*Repeat/2),(Randomize*Repeat/2))+0.0001
-return ScheduleTime
-elseif Repeat==0 then
+if Schedules[CallID]~=Schedule or Schedule.ScheduleID~=ScheduleID then
+if Repeat==0 and Schedules[CallID]==Schedule and not Schedule.ScheduleID then
 self:_Reclaim(Scheduler,CallID)
-else
-self:Stop(Scheduler,CallID)
 end
-elseif Repeat==0 then
+return nil
+end
+if Repeat==0 or(Stop~=0 and CurrentTime>StartTime+Stop)then
 self:_Reclaim(Scheduler,CallID)
+elseif Status and Result~=false then
+local ScheduleTime=CurrentTime+Repeat+(math.random()-0.5)*Randomize*Repeat+0.0001
+return ScheduleTime
 else
 self:Stop(Scheduler,CallID)
 end
@@ -8316,6 +8328,10 @@ self:Stop(Scheduler,CallID)
 end
 end
 end
+function SCHEDULEDISPATCHER:HasSchedule(Scheduler,CallID)
+local Schedules=self.Schedule and self.Schedule[Scheduler]
+return(Schedules and CallID and Schedules[CallID])~=nil
+end
 function SCHEDULEDISPATCHER:Clear(Scheduler)
 self:F2({Scheduler=Scheduler})
 local Schedules=self.Schedule and self.Schedule[Scheduler]
@@ -8337,18 +8353,17 @@ self:F2({Scheduler=Scheduler})
 Scheduler.ShowTrace=false
 end
 function SCHEDULEDISPATCHER:_Reclaim(Scheduler,CallID)
-self:Stop(Scheduler,CallID)
 local Schedules=self.Schedule and self.Schedule[Scheduler]
+if not(Schedules and Schedules[CallID])then
+return
+end
+self:Stop(Scheduler,CallID)
 if Schedules then
 Schedules[CallID]=nil
 if next(Schedules)==nil then
 self.Schedule[Scheduler]=nil
-local master=self.KeepAlive and self.KeepAlive[Scheduler]and Scheduler.MasterObject
-if master and type(master.Is)=="function"then
-local ok,stopped=pcall(master.Is,master,"Stopped")
-if ok and stopped then
+if self.KeepAlive then
 self.KeepAlive[Scheduler]=nil
-end
 end
 end
 end
@@ -12430,7 +12445,10 @@ end
 return self
 end
 function ZONE_ELASTIC:StartUpdate(Tstart,dT,Tstop,Draw)
-self.updateID=self:ScheduleRepeat(Tstart,dT,0,Tstop,ZONE_ELASTIC.Update,self,0,Draw)
+if self.updateID then
+self:ScheduleStop(self.updateID,true)
+end
+self.updateID=self:ScheduleRepeat(Tstart,dT or 60,0,Tstop,ZONE_ELASTIC.Update,self,0,Draw)
 return self
 end
 function ZONE_ELASTIC:StopUpdate(Delay)
@@ -12438,7 +12456,7 @@ if Delay and Delay>0 then
 self:ScheduleOnce(Delay,ZONE_ELASTIC.StopUpdate,self)
 else
 if self.updateID then
-self:ScheduleStop(self.updateID)
+self:ScheduleStop(self.updateID,true)
 self.updateID=nil
 end
 end
@@ -20720,9 +20738,8 @@ end
 function FSM:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 if self[handler]then
-self._EventSchedules[EventName]=nil
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..errmsg)
+env.info("Error in SCHEDULER function:"..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -20824,8 +20841,18 @@ local CallID=0
 if DelaySeconds~=nil then
 if DelaySeconds<0 then
 DelaySeconds=math.abs(DelaySeconds)
+local PendingID=self._EventSchedules[EventName]
+if PendingID and not self.CallScheduler:HasSchedule(PendingID)then
+self._EventSchedules[EventName]=nil
+end
 if not self._EventSchedules[EventName]then
-CallID=self.CallScheduler:Schedule(self,self._handler,{EventName,...},DelaySeconds or 1,nil,nil,nil,4,true)
+local function DelayedHandler(Fsm,...)
+if Fsm._EventSchedules[EventName]==CallID then
+Fsm._EventSchedules[EventName]=nil
+end
+return Fsm._handler(Fsm,...)
+end
+CallID=self.CallScheduler:Schedule(self,DelayedHandler,{EventName,...},DelaySeconds or 1,nil,nil,nil,4,true)
 self._EventSchedules[EventName]=CallID
 self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s",EventName,DelaySeconds,tostring(CallID)))
 else
@@ -20927,7 +20954,7 @@ end
 function FSM_CONTROLLABLE:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..errmsg)
+env.info("Error in SCHEDULER function:"..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -20935,7 +20962,6 @@ return errmsg
 end
 if self[handler]then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** TaskUnit: "..self.Controllable:GetName())
-self._EventSchedules[EventName]=nil
 local Result,Value=xpcall(function()
 return self[handler](self,self.Controllable,unpack(params))
 end,ErrorHandler)
@@ -20956,7 +20982,7 @@ end
 function FSM_PROCESS:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 local ErrorHandler=function(errmsg)
-env.info("Error in FSM_PROCESS call handler:"..errmsg)
+env.info("Error in FSM_PROCESS call handler:"..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -20966,7 +20992,6 @@ if self[handler]then
 if handler~="onstatechange"then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** Task: "..self.Task:GetName()..", TaskUnit: "..self.Controllable:GetName())
 end
-self._EventSchedules[EventName]=nil
 local Result,Value
 if self.Controllable and self.Controllable:IsAlive()==true then
 Result,Value=xpcall(function()
@@ -21066,7 +21091,7 @@ end
 function FSM_TASK:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..errmsg)
+env.info("Error in SCHEDULER function:"..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -21074,7 +21099,6 @@ return errmsg
 end
 if self[handler]then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** Task: "..self.TaskName)
-self._EventSchedules[EventName]=nil
 local Result,Value=xpcall(function()
 return self[handler](self,unpack(params))
 end,ErrorHandler)
@@ -21104,7 +21128,6 @@ function FSM_SET:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 if self[handler]then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3])
-self._EventSchedules[EventName]=nil
 return self[handler](self,self.Set,unpack(params))
 end
 end
@@ -24366,7 +24389,7 @@ end
 if not self.Generic and self.active==false then
 if Function~=nil then
 local ErrorHandler=function(errmsg)
-env.info("MOOSE Error in CLIENTMENU COMMAND function: "..errmsg)
+env.info("MOOSE Error in CLIENTMENU COMMAND function: "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -33031,7 +33054,7 @@ self:F()
 self.ClientCallBack=CallBackFunction
 self.ClientParameters={...}
 if self.AliveCheckScheduler then
-self.AliveCheckScheduler:Stop()
+self.AliveCheckScheduler:Stop(nil,true)
 end
 self.AliveCheckScheduler=SCHEDULER:New(self,self._AliveCheckScheduler,{"Client Alive "..self.ClientName},0.1,5,0.5)
 self.AliveCheckScheduler:NoTrace()
@@ -43565,15 +43588,6 @@ self:T2(self.lid..string.format("Stopping RAT in %d sec!",delay))
 self:ScheduleOnce(delay,RAT.Stop,self)
 else
 self:T(self.lid.."Stopping RAT: Clearing schedulers and unhandling events!")
-if self.sid_Activate then
-self.Scheduler:ScheduleStop(self.sid_Activate)
-end
-if self.sid_Spawn then
-self.Scheduler:ScheduleStop(self.sid_Spawn)
-end
-if self.sid_Status then
-self.Scheduler:ScheduleStop(self.sid_Status)
-end
 if self.Scheduler then
 self.Scheduler:Clear()
 end
@@ -49093,19 +49107,28 @@ function ZONE_CAPTURE_COALITION:Start(StartInterval,RepeatInterval)
 self.StartInterval=StartInterval or 1
 self.RepeatInterval=RepeatInterval or 15
 if self.ScheduleStatusZone then
-self:ScheduleStop(self.ScheduleStatusZone)
+self:ScheduleStop(self.ScheduleStatusZone,true)
 end
 self.ScheduleStatusZone=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusZone,self)
+if self.SmokeRestart then
+self.SmokeRestart=nil
+if self.SmokeZone and not self.SmokeScheduler then
+self.SmokeScheduler=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusSmoke,self)
+end
+end
 self:HandleEvent(EVENTS.Hit,self.OnEventHit)
 self:Mark()
 return self
 end
 function ZONE_CAPTURE_COALITION:Stop()
 if self.ScheduleStatusZone then
-self:ScheduleStop(self.ScheduleStatusZone)
+self:ScheduleStop(self.ScheduleStatusZone,true)
+self.ScheduleStatusZone=nil
 end
 if self.SmokeScheduler then
-self:ScheduleStop(self.SmokeScheduler)
+self:ScheduleStop(self.SmokeScheduler,true)
+self.SmokeScheduler=nil
+self.SmokeRestart=true
 end
 self:UnHandleEvent(EVENTS.Hit)
 end
@@ -52779,7 +52802,7 @@ local text=string.format("Player %s (callsign %s) of group %s just left unit %s.
 self:T(PSEUDOATC.id..text)
 MESSAGE:New(text,30):ToAllIf(self.Debug)
 if self.group[GID].player[UID].schedulerid then
-self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid)
+self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid,true)
 end
 self:AltitudeTimerStop(GID,UID)
 if self.group[GID].player[UID].menu_own then
@@ -52992,7 +53015,7 @@ function PSEUDOATC:AltitudeTimerStop(GID,UID)
 self:F({GID=GID,UID=UID})
 self:T(PSEUDOATC.id..string.format("Stopping altitude report timer for player ID %d.",UID))
 if self.group[GID].player[UID].altimerid then
-self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid)
+self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid,true)
 end
 self.group[GID].player[UID].altimer=nil
 self.group[GID].player[UID].altimerid=nil
@@ -70467,6 +70490,29 @@ self:UnHandleEvent(EVENTS.Ejection)
 self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
 self:UnHandleEvent(EVENTS.MissionEnd)
 self.CallScheduler:Clear()
+self.radiotimer:Stop(nil,true)
+self.RQLid=nil
+self.RQMid=nil
+for i=#self.RQLSO,1,-1 do
+self.RQLSO[i]=nil
+end
+for i=#self.RQMarshal,1,-1 do
+self.RQMarshal[i]=nil
+end
+if self.SRSQ then
+self.SRSQ:Clear()
+end
+for debriefID in pairs(self.debriefIDs or{})do
+self:ScheduleStop(debriefID,true)
+end
+self.debriefIDs={}
+for _,_playerData in pairs(self.players)do
+local playerData=_playerData
+if playerData.debriefschedulerID then
+self:ScheduleStop(playerData.debriefschedulerID,true)
+playerData.debriefschedulerID=nil
+end
+end
 end
 function AIRBOSS:_InitStennis()
 self.carrierparam.sterndist=-153
@@ -72613,6 +72659,13 @@ playerData.step==AIRBOSS.PatternStep.GROOVE_IW then
 self:_Groove(playerData)
 elseif playerData.step==AIRBOSS.PatternStep.DEBRIEF then
 playerData.debriefschedulerID=self:ScheduleOnce(5,self._Debrief,self,playerData)
+self.debriefIDs=self.debriefIDs or{}
+for debriefID in pairs(self.debriefIDs)do
+if not self.Scheduler:HasSchedule(debriefID)then
+self.debriefIDs[debriefID]=nil
+end
+end
+self.debriefIDs[playerData.debriefschedulerID]=true
 playerData.step=AIRBOSS.PatternStep.UNDEFINED
 else
 self:E(self.lid..string.format("ERROR: Unknown player step %s. Please report!",tostring(playerData.step)))
@@ -76158,11 +76211,11 @@ function AIRBOSS:_CheckRadioQueue(radioqueue,name)
 if#radioqueue==0 then
 if name=="LSO"then
 self:T(self.lid..string.format("Stopping LSO radio queue."))
-self.radiotimer:Stop(self.RQLid)
+self.radiotimer:Stop(self.RQLid,true)
 self.RQLid=nil
 elseif name=="MARSHAL"then
 self:T(self.lid..string.format("Stopping Marshal radio queue."))
-self.radiotimer:Stop(self.RQMid)
+self.radiotimer:Stop(self.RQMid,true)
 self.RQMid=nil
 end
 return
@@ -77062,8 +77115,8 @@ if playerData then
 local text="roger, status reset executed! You have been removed from all queues."
 self:MessageToPlayer(playerData,text,"AIRBOSS")
 self:_RemoveFlight(playerData)
-if playerData.debriefschedulerID and self.Scheduler then
-self.Scheduler:Stop(playerData.debriefschedulerID)
+if playerData.debriefschedulerID then
+self:ScheduleStop(playerData.debriefschedulerID,true)
 end
 self:_InitPlayer(playerData)
 end
@@ -135496,6 +135549,10 @@ function RADIOQUEUE:Start(delay,dt)
 self.delay=delay or 1
 self.dt=dt or 0.01
 self:I(self.lid..string.format("Starting RADIOQUEUE %s on Frequency %.2f MHz [modulation=%d] in %.1f seconds (dt=%.3f sec)",self.alias,self.frequency/1000000,self.modulation,self.delay,self.dt))
+if self.RQid then
+self.scheduler:Stop(self.RQid,true)
+self.RQid=nil
+end
 if self.schedonce then
 self:_CheckRadioQueueDelayed(self.delay)
 else
@@ -135505,7 +135562,13 @@ return self
 end
 function RADIOQUEUE:Stop()
 self:I(self.lid.."Stopping RADIOQUEUE.")
-self.scheduler:Stop(self.RQid)
+self.scheduler:Stop(self.RQid,true)
+self.RQid=nil
+if self.RQonceID then
+self:ScheduleStop(self.RQonceID,true)
+self.RQonceID=nil
+end
+self.checking=false
 self.queue={}
 return self
 end
@@ -135686,7 +135749,10 @@ end
 end
 function RADIOQUEUE:_CheckRadioQueueDelayed(delay)
 self.checking=true
-self:ScheduleOnce(delay or self.dt,RADIOQUEUE._CheckRadioQueue,self)
+if self.RQonceID then
+self:ScheduleStop(self.RQonceID,true)
+end
+self.RQonceID=self:ScheduleOnce(delay or self.dt,RADIOQUEUE._CheckRadioQueue,self)
 end
 function RADIOQUEUE:_CheckRadioQueue()
 self:T("_CheckRadioQueue")
