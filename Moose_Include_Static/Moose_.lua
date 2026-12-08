@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T09:22:32+01:00-5e30954afd3d0bc0e6ae64937f65c513e2b71c74 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T10:34:29+01:00-2f8bb07161a2944d61b2f31a08d6d875f4ad0b23 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -66435,7 +66435,7 @@ return tx
 end
 REDGCI={}
 REDGCI.ClassName="REDGCI"
-REDGCI.version="2.0.6"
+REDGCI.version="2.0.7"
 REDGCI.WP_DISTANCE_FACTOR=5.0
 REDGCI.RadioChannels={
 [1]=125,
@@ -66669,6 +66669,11 @@ self:T(self.lid.."SetSRSProvider "..tostring(Provider))
 self.SRSProvider=Provider or MSRS.Provider.GOOGLE
 return self
 end
+function REDGCI:SetSRSBackend(Backend)
+self:T(self.lid.."SetSRSBackend "..tostring(Backend))
+self.SRSBackend=Backend
+return self
+end
 function REDGCI:SetSRSPiperSpeaker(Speaker)
 self:T(self.lid.."SetSRSPiperSpeaker "..tostring(Speaker))
 self.SRSSpeaker=Speaker
@@ -66789,7 +66794,7 @@ end
 end
 end
 function REDGCI:_InitSRS()
-self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
+self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod,self.SRSBackend)
 self._msrs:SetPort(self.SRSPort)
 self._msrs:SetLabel("GCI")
 self._msrs:SetCulture(self.SRSCulture)
@@ -66806,7 +66811,7 @@ self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
 end
 self._srs_queue=MSRSQUEUE:New("REDGCI_"..self.Callsign)
 if self.PilotCallsign then
-self._pilot_msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
+self._pilot_msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod,self.SRSBackend)
 self._pilot_msrs:SetPort(self.SRSPort)
 self._pilot_msrs:SetLabel("PILOT")
 self._pilot_msrs:SetCulture(self.PilotSRSCulture)
@@ -67591,7 +67596,7 @@ self:T(self.lid.."Stopped.")
 end
 REDGCI2v2={}
 REDGCI2v2.ClassName="REDGCI2v2"
-REDGCI2v2.version="1.0.4"
+REDGCI2v2.version="1.0.5"
 REDGCI2v2.TacticWeights={
 ["PINCER"]=35,
 ["HIGH_LOW"]=25,
@@ -67702,6 +67707,10 @@ function REDGCI2v2:SetSRSProvider(Provider)
 self.SRSProvider=Provider or MSRS.Provider.GOOGLE
 return self
 end
+function REDGCI2v2:SetSRSBackend(Backend)
+self.SRSBackend=Backend
+return self
+end
 function REDGCI2v2:SetSRSPiperSpeaker(Speaker)
 self.SRSSpeaker=Speaker or 0
 return self
@@ -67791,6 +67800,9 @@ gci:SetSRSPiperSpeaker(self.SRSSpeaker)
 end
 if self.SRSProvider then
 gci:SetSRSProvider(self.SRSProvider)
+end
+if self.SRSBackend then
+gci:SetSRSBackend(self.SRSBackend)
 end
 if self.translateEnabled==true then
 gci:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
@@ -68147,7 +68159,7 @@ self:T(self.lid.."Stopped.")
 end
 REDGCIDISPATCHER={
 ClassName="REDGCIDISPATCHER",
-version="2.0.4",
+version="2.0.6",
 }
 REDGCIDISPATCHER.TICK_INTERVAL=30.0
 REDGCIDISPATCHER.UNITS_PER_PAIR=2
@@ -68216,6 +68228,8 @@ self.SRSVoice=MSRS.Voices.Google.Standard.ru_RU_Standard_D
 self.SRSPort=5002
 self.SRSSpeed=1
 self.SRSProvider=nil
+self.SRSBackend=nil
+self.SRSSpeaker=nil
 self.SRSGCIFrequency=125
 self.SRSGCIVoice=nil
 self.ClientSet=nil
@@ -68298,23 +68312,32 @@ end
 function REDGCIDISPATCHER:SetSRSGCIDetails(StartFrequency,Voice)
 self:T({F=StartFrequency,V=Voice})
 self.SRSGCIFrequency=StartFrequency or 125
-self.SRSGCIVoice=Voice or self.SRSVoice or MSRS.Voices.Google.Wavenet.de_DE_Wavenet_B
+self.SRSGCIVoice=Voice
 return self
 end
 function REDGCIDISPATCHER:SetSRSProvider(Provider)
 self.SRSProvider=Provider
 return self
 end
+function REDGCIDISPATCHER:SetSRSBackend(Backend)
+self.SRSBackend=Backend
+return self
+end
+function REDGCIDISPATCHER:SetSRSPiperSpeaker(Speaker,GCISpeaker)
+self.SRSSpeaker=Speaker
+self.SRSGCISpeaker=GCISpeaker
+return self
+end
 function REDGCIDISPATCHER:SetPilotOneSRS(PilotCallsign,Culture,Voice,Speaker)
 self.PilotOneCallsign=PilotCallsign
-self.PilotOneSRSCulture=Culture or self.SRSCulture
+self.PilotOneSRSCulture=Culture
 self.PilotOneSRSVoice=Voice or MSRS.Voices.Google.Standard.ru_RU_Standard_B
 self.PilotOneSRSSpeaker=Speaker
 return self
 end
 function REDGCIDISPATCHER:SetPilotTwoSRS(PilotCallsign,Culture,Voice,Speaker)
 self.PilotTwoCallsign=PilotCallsign
-self.PilotTwoSRSCulture=Culture or self.SRSCulture
+self.PilotTwoSRSCulture=Culture
 self.PilotTwoSRSVoice=Voice or MSRS.Voices.Google.Standard.ru_RU_Standard_B
 self.PilotTwoSRSSpeaker=Speaker
 return self
@@ -68335,6 +68358,10 @@ return self
 end
 function REDGCIDISPATCHER:SetGCIStartDelay(Seconds)
 self.GCIStartDelay=Seconds or 15
+return self
+end
+function REDGCIDISPATCHER:SetTacticWeights(Weights)
+self.TacticWeights=Weights
 return self
 end
 function REDGCIDISPATCHER:SetMissileFiringFlag(Flag)
@@ -68383,7 +68410,7 @@ srstext,nil,self._msrs,Delay or 3.0,2,
 #subgroups>0 and subgroups or nil,
 text,8,
 nil,nil,nil,nil,nil,nil,"DISPATCH",
-nil,nil,nil,75)
+nil,self.SRSSpeed,nil,75)
 self:_Log("[TX/"..Key.."] "..text)
 end
 function REDGCIDISPATCHER:_ChannelForFreq(Frequency)
@@ -68433,7 +68460,7 @@ srstext,nil,self._msrs,2.0,2,
 #subgroups>0 and subgroups or nil,
 text,8,
 nil,nil,nil,nil,nil,nil,"DISPATCH",
-nil,nil,nil,100)
+nil,self.SRSSpeed,nil,100)
 self:_Log("[TX_ALL/"..Key.."] "..text)
 end
 function REDGCIDISPATCHER:_GetCallsign(Grp)
@@ -68463,12 +68490,13 @@ end
 return false
 end
 function REDGCIDISPATCHER:_InitSRS()
-self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
+self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod,self.SRSBackend)
 self._msrs:SetPort(self.SRSPort)
 self._msrs:SetLabel("DISPATCH")
 self._msrs:SetCulture(self.SRSCulture)
 self._msrs:SetVoice(self.SRSVoice)
 self._msrs:SetCoalition(self.Coalition)
+if self.SRSSpeaker then self._msrs:SetSpeakerPiper(self.SRSSpeaker)end
 if self.translateEnabled==true then
 self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
 end
@@ -68763,11 +68791,12 @@ gci2v2=REDGCI2v2:New(f1,f2,t1,t2,cs1,self.Coalition)
 gci2v2:SetCallsigns(cs1,cs2)
 gci2v2:SetAIMode(true,self.HomeBaseName)
 gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+if self.TacticWeights then gci2v2:SetTacticWeights(self.TacticWeights)end
 if self.PilotOneCallsign then
-gci2v2:SetPilotOneSRS(self.PilotOneCallsign,self.PilotOneSRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
+gci2v2:SetPilotOneSRS(self.PilotOneCallsign,self.PilotOneSRSCulture or self.SRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
 end
 if self.PilotTwoCallsign then
-gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign,self.PilotTwoSRSCulture,self.PilotTwoSRSVoice,self.PilotTwoSRSSpeaker)
+gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign,self.PilotTwoSRSCulture or self.SRSCulture,self.PilotTwoSRSVoice,self.PilotTwoSRSSpeaker)
 end
 else
 local grp=GROUP:FindByName(f1)
@@ -68776,13 +68805,16 @@ gci2v2=REDGCI:New(f1,t1,cs1,self.Coalition)
 gci2v2:SetAIMode(isAI,self.HomeBaseName)
 gci2v2:SetMissileFiringFlag(self._missilerangeflag)
 if self.PilotOneCallsign then
-gci2v2:SetPilotSRS(cs1,self.PilotOneSRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
+gci2v2:SetPilotSRS(cs1,self.PilotOneSRSCulture or self.SRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
 end
 end
 gci2v2:SetLocale(self.Locale)
 gci2v2:SetSRS(self.SRSPath,gcifreq,self.SRSMod,
 self.SRSCulture,gcivoice,self.SRSPort,self.SRSSpeed)
 if self.SRSProvider then gci2v2:SetSRSProvider(self.SRSProvider)end
+if self.SRSBackend then gci2v2:SetSRSBackend(self.SRSBackend)end
+local gcispeaker=self.SRSGCISpeaker or self.SRSSpeaker
+if gcispeaker then gci2v2:SetSRSPiperSpeaker(gcispeaker)end
 if self.translateEnabled==true then
 gci2v2:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
 end
