@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T11:01:52+01:00-899e81152ffc9401fb762cbe4ede3332e43290f4 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T11:32:11+01:00-b49ceea94d9baf2c6129a61ae46ce23973d6786b ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -161121,7 +161121,12 @@ end
 -- @field Sound.SRS#MSRS msrs Moose SRS object.
 -- @field #number dTQueueCheck Time interval to check the radio queue. Default 5 sec or 90 sec if SRS is used.
 -- @field #boolean ReportmBar Report mBar/hpa even if not metric, i.e. for Mirage flights
--- @field #boolean TransmitOnlyWithPlayers For SRS - If true, only transmit if there are alive Players.
+-- @field #boolean TransmitOnlyWithPlayers If true (default), only transmit if there are alive players. Applies to SRS and radio transmissions.
+-- @field Core.Set#SET_CLIENT PlayerSet Set of clients used to check for alive players if TransmitOnlyWithPlayers is true.
+-- @field #number weatherInterval Time interval in seconds after which the weather data is read again. Default 900 sec (15 min). 0 = every broadcast.
+-- @field #table weatherSnapshot Last weather data read (qfe, qnh, T0, wind, temperature, fog).
+-- @field #number weatherTime Abs. mission time in seconds when the weather snapshot was taken.
+-- @field #string markertext Text of the current F10 mark.
 -- @field #string SRSText Text of the complete SRS message (if done at least once, else nil)
 -- @field #boolean ATISforFARPs Will be set to true if the base given is a FARP/Helipad
 -- @field Core.TextAndSound#TEXTANDSOUND gettext Gettext for localization
@@ -161291,6 +161296,21 @@ end
 -- # Marks on the F10 Map
 --
 -- You can place marks on the F10 map via the @{#ATIS.SetMapMarks}() function. These will contain info about the ATIS frequency, the currently active runway and some basic info about the weather (wind, pressure and temperature).
+-- The mark is only replaced if its content has changed.
+--
+-- # Weather Updates
+--
+-- Weather in DCS changes only slowly. Therefore, the weather data (pressure, temperature, wind, fog) is read once and then kept for 15 minutes by default, like a real ATIS
+-- is only updated with a new weather observation. This also keeps the reported values stable between two broadcasts.
+-- The time and the information letter are always current. You can change the interval with @{#ATIS.SetWeatherUpdateInterval}(*minutes*). Use 0 to read the weather for every broadcast.
+--
+--     atisBatumi:SetWeatherUpdateInterval(5) -- update the weather every 5 minutes
+--
+-- # Transmit Only With Players
+--
+-- By default, the ATIS is only broadcast if there are alive players (clients) in the mission, for SRS and for radio (sound file) transmissions.
+-- Without players, the message is not even created, which saves performance and, for paid TTS providers like Google, costs.
+-- Use @{#ATIS.SetTransmitOnlyWithPlayers}(false) to broadcast permanently.
 --
 -- # Text-To-Speech
 --
@@ -161301,6 +161321,9 @@ end
 --
 -- Unfortunately, it is not possible to determine the duration of the complete transmission. So once the transmission is finished, there might be some radio silence before
 -- the next iteration begins. You can fine tune the time interval between transmissions with the @{#ATIS.SetQueueUpdateTime}() function. The default interval is 90 seconds.
+--
+-- **Note** that the complete text is sent to the TTS provider for every transmission. With a paid provider like Google, an ATIS with a 90 second interval
+-- creates roughly 20,000 - 30,000 characters per hour. Keep @{#ATIS.SetTransmitOnlyWithPlayers}() switched on (default) and consider a longer interval via @{#ATIS.SetQueueUpdateTime}().
 --
 -- An SRS Setup-Guide can be found here: [Moose TTS Setup Guide](https://github.com/FlightControl-Master/MOOSE_GUIDES/blob/master/documents/Moose%20TTS%20Setup%20Guide.pdf)
 --
@@ -161475,7 +161498,12 @@ ATIS = {
   markerid       =   nil,
   relHumidity    =   nil,
   ReportmBar     =   false,
-  TransmitOnlyWithPlayers = false,
+  TransmitOnlyWithPlayers = true,
+  PlayerSet      =   nil,
+  weatherInterval =  900,
+  weatherSnapshot =  nil,
+  weatherTime    =   nil,
+  markertext     =   nil,
   ATISforFARPs   =   false,
   locale         =   "en",
 }
@@ -161995,7 +162023,7 @@ _ATIS = {}
 
 --- ATIS class version.
 -- @field #string version
-ATIS.version = "1.0.1"
+ATIS.version = "1.1.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -162277,16 +162305,78 @@ function ATIS:SetTowerFrequencies( freqs )
   return self
 end
 
---- For SRS - Switch to only transmit if there are players on the server.
+--- Switch to only transmit if there are players on the server. This is the default.
+-- Applies to SRS and radio (sound file) transmissions. Without players, the ATIS message is not created at all.
 -- @param #ATIS self
--- @param #boolean Switch If true, only send SRS if there are alive Players.
+-- @param #boolean Switch If true, only transmit if there are alive players. If false, transmit permanently.
 -- @return #ATIS self
 function ATIS:SetTransmitOnlyWithPlayers(Switch)
-  self.TransmitOnlyWithPlayers = Switch
+  -- Fix: also handles radio transmissions now (was SRS only) and stops the player set when switched off.
+  self.TransmitOnlyWithPlayers = Switch and true or false
+  if not self.TransmitOnlyWithPlayers and self.PlayerSet then
+    self.PlayerSet:FilterStop()
+    self.PlayerSet = nil
+  end
   if self.msrsQ then
-    self.msrsQ:SetTransmitOnlyWithPlayers(Switch)
+    self.msrsQ:SetTransmitOnlyWithPlayers(self.TransmitOnlyWithPlayers)
   end
   return self
+end
+
+--- [Internal] Check if the ATIS should transmit, i.e. if TransmitOnlyWithPlayers is off or there are alive players.
+-- @param #ATIS self
+-- @return #boolean If true, transmit.
+function ATIS:_ShouldTransmit()
+  -- Fix: new. Player check for SRS and radio transmissions. The player set is created on first use.
+  if not self.TransmitOnlyWithPlayers then
+    return true
+  end
+  if not self.PlayerSet then
+    self.PlayerSet = SET_CLIENT:New():FilterStart()
+  end
+  return self.PlayerSet:CountAlive() > 0
+end
+
+--- Set the time interval after which the weather data (pressure, temperature, wind, fog) is read again.
+-- Between updates, the last weather data is reported. Time and information letter are always current.
+-- @param #ATIS self
+-- @param #number Minutes (Optional) Interval in minutes. Default 15. Use 0 to read the weather for every broadcast.
+-- @return #ATIS self
+function ATIS:SetWeatherUpdateInterval(Minutes)
+  -- Fix: new. Weather snapshot interval.
+  self.weatherInterval = math.max(0, (Minutes or 15) * 60)
+  -- Force a new snapshot with the next broadcast.
+  self.weatherSnapshot = nil
+  return self
+end
+
+--- [Internal] Get the weather data at the airbase. The data is read from DCS if the snapshot is older than the weather update interval.
+-- @param #ATIS self
+-- @param Core.Point#COORDINATE coord Coordinate of the airbase.
+-- @param #number height Elevation of the airbase in meters.
+-- @return #table Weather table with fields qfe, qnh (hPa), T0 (temperature at sea level, °C), windFrom (deg true), windSpeed (m/s), temperature (°C), fogvis, fogheight (m).
+function ATIS:_GetWeather(coord, height)
+  -- Fix: new. Weather snapshot, see SetWeatherUpdateInterval.
+  local Tnow = timer.getAbsTime()
+  local wx = self.weatherSnapshot
+  if wx and self.weatherInterval > 0 and self.weatherTime and Tnow - self.weatherTime < self.weatherInterval then
+    return wx
+  end
+
+  wx = {}
+  wx.qfe = coord:GetPressure( height )
+  wx.qnh = coord:GetPressure( 0 )
+  wx.T0 = coord:GetTemperature( 0 )
+  wx.windFrom, wx.windSpeed = coord:GetWind( height + 10 )
+  wx.temperature = coord:GetTemperature( height + 5 )
+  wx.fogvis = world.weather.getFogVisibilityDistance()
+  wx.fogheight = world.weather.getFogThickness()
+
+  self.weatherSnapshot = wx
+  self.weatherTime = Tnow
+  self:T( self.lid .. string.format( "Weather snapshot: QFE=%.1f hPa, wind %03d at %.1f m/s, T=%.1f C", wx.qfe, wx.windFrom, wx.windSpeed, wx.temperature ) )
+
+  return wx
 end
 
 --- Set active runway for **landing** operations. This can be used if the automatic runway determination via the wind direction gives incorrect results.
@@ -162764,6 +162854,8 @@ end
 -- @return #ATIS self
 function ATIS:SetQueueUpdateTime( TimeInterval )
   self.dTQueueCheck = TimeInterval or 5
+  -- Fix: return self as documented (was nil, so the setter could not be chained).
+  return self
 end
 
 --- Get the coalition of the associated airbase.
@@ -162903,7 +162995,19 @@ end
 function ATIS:onafterCheckQueue( From, Event, To )
   self:T({From, Event, To})
   if not self:Is("Stopped") then
-    if self.useSRS then
+
+    -- Next check.
+    local dT = math.abs( self.dTQueueCheck )
+
+    -- Fix: new. Without players (and TransmitOnlyWithPlayers on), the message is not created at all. Before, it was built
+    -- every time and only dropped by the MSRSQUEUE (SRS) or broadcast anyway (radio). Check again within 10 sec, so
+    -- a joining player does not have to wait the full SRS interval.
+    if not self:_ShouldTransmit() then
+
+      self:T2( self.lid .. "No alive players. Skipping broadcast." )
+      dT = math.min( dT, 10 )
+
+    elseif self.useSRS then
 
       self:Broadcast()
 
@@ -162918,9 +163022,8 @@ function ATIS:onafterCheckQueue( From, Event, To )
 
     end
 
-
-    -- Check back in 5 seconds.
-    self:__CheckQueue( math.abs( self.dTQueueCheck ) )
+    -- Check back in dT seconds.
+    self:__CheckQueue( dT )
   end
 end
 
@@ -162937,13 +163040,17 @@ function ATIS:onafterBroadcast( From, Event, To )
   -- Get elevation.
   local height = coord:GetLandHeight()
 
+  -- Fix: new. Weather data from the snapshot, read again only after the weather update interval (see SetWeatherUpdateInterval).
+  -- Before, pressure, temperature, wind and fog were read from DCS for every broadcast.
+  local wx = self:_GetWeather( coord, height )
+
   ----------------
   --- Pressure ---
   ----------------
 
   -- Pressure in hPa.
-  local qfe = coord:GetPressure( height )
-  local qnh = coord:GetPressure( 0 )
+  local qfe = wx.qfe
+  local qnh = wx.qnh
 
   if self.altimeterQNH then
 
@@ -162952,7 +163059,7 @@ function ATIS:onafterBroadcast( From, Event, To )
     local R = 8.31446 -- [J/mol/K]
     local g = 9.80665 -- [m/s^2]
     local M = 0.0289644 -- [kg/mol]
-    local T0 = coord:GetTemperature( 0 ) + 273.15 -- [K] Temp at sea level.
+    local T0 = wx.T0 + 273.15 -- [K] Temp at sea level.
     local TS = 288.15 -- Standard Temperature assumed by Altimeter is 15°C
     local q = qnh * 100
 
@@ -163000,8 +163107,8 @@ function ATIS:onafterBroadcast( From, Event, To )
   --- Wind ---
   ------------
 
-  -- Get wind direction and speed in m/s.
-  local windFrom, windSpeed = coord:GetWind( height + 10 )
+  -- Get wind direction and speed in m/s (from the weather snapshot).
+  local windFrom, windSpeed = wx.windFrom, wx.windSpeed
 
   -- Wind in magnetic or true.
   local magvar = self.magvar
@@ -163112,8 +163219,8 @@ function ATIS:onafterBroadcast( From, Event, To )
   --- Temperature and Dew Point ---
   ---------------------------------
 
-  -- Temperature in °C.
-  local temperature = coord:GetTemperature( height + 5 )
+  -- Temperature in °C (from the weather snapshot).
+  local temperature = wx.temperature
 
   -- Dew point in °C.
   local dewpoint = temperature - (100 - self.relHumidity) / 5
@@ -163151,9 +163258,9 @@ function ATIS:onafterBroadcast( From, Event, To )
     
   else -- As of DCS 2.9.10.3948 (December 2024), fog and dust are mutually exclusive!
   
-    -- Get current fog visibility and thickness
-    local fvis=world.weather.getFogVisibilityDistance()
-    local fheight=world.weather.getFogThickness()
+    -- Get fog visibility and thickness (from the weather snapshot).
+    local fvis=wx.fogvis
+    local fheight=wx.fogheight
     
     if fvis>0 and fheight>height+25 then
       fog=true
@@ -164200,9 +164307,6 @@ end
 -- @return #number Marker ID.
 function ATIS:UpdateMarker( information, runact, wind, altimeter, temperature )
 
-  if self.markerid then
-    self.airbase:GetCoordinate():RemoveMark( self.markerid )
-  end
   local text = ""
   if type(self.frequency) == "table" then
     local frequency = table.concat(self.frequency,"/")
@@ -164220,8 +164324,19 @@ function ATIS:UpdateMarker( information, runact, wind, altimeter, temperature )
   text = text .. string.format( "%s", tostring( temperature ) )
   -- More info is not displayed on the marker!
 
+  -- Fix: only replace the mark if the text changed. Before, it was removed and created again on every broadcast.
+  if self.markerid and self.markertext == text then
+    return self.markerid
+  end
+
+  -- Remove old mark.
+  if self.markerid then
+    self.airbase:GetCoordinate():RemoveMark( self.markerid )
+  end
+
   -- Place new mark
   self.markerid = self.airbase:GetCoordinate():MarkToAll( text, true )
+  self.markertext = text
 
   return self.markerid
 end
@@ -221102,7 +221217,7 @@ end
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
--- **Ops** - Office of Military Intelligence.
+--- **Ops** - Office of Military Intelligence.
 --
 -- **Main Features:**
 --
@@ -221137,7 +221252,8 @@ end
 -- @field Core.Set#SET_ZONE corridorzoneset Set of corridor zones. Contacts in these zones are never considered. Also see corridorfloorheight and corridorfloorceiling.
 -- @field #number corridorfloor [Air] Contacts below this height (ASL!) are considered, even if they are in a corridor zone.
 -- @field #number corridorceiling [Air] Contacts above this height (ASL!) are considered, even if they are in a corridor zone.
--- @field #table Contacts Table of detected items.
+-- @field #table Contacts Table of detected items. Use AddContact/RemoveContact to change it, so the name index ContactsByName stays valid.
+-- @field #table ContactsByName [Internal] Index of the contacts by group name.
 -- @field #table ContactsLost Table of lost detected items.
 -- @field #table ContactsUnknown Table of new detected items.
 -- @field #table Clusters Clusters of detected groups.
@@ -221148,9 +221264,9 @@ end
 -- @field #number clusterradius Radius in meters in which groups/units are considered to belong to a cluster.
 -- @field #number prediction Seconds default to be used with CalcClusterFuturePosition.
 -- @field #boolean detectStatics If `true`, detect STATIC objects. Default `false`.
--- @field #number statusupdate Time interval in seconds after which the status is refreshed. Default 60 sec. Should be negative.
+-- @field #number statusupdate Time interval in seconds after which the status is refreshed. Default -60 sec. Should be negative.
 -- @field #boolean DetectAccoustic If true, also detect by sound (ie proximity).
--- @field #number DetectAccousticRadius Radius dfor accoustic detection, defaults to 2000 meters.
+-- @field #number DetectAccousticRadius Radius for accoustic detection, defaults to 1000 meters.
 -- @field #table DetectAccousticUnitTypes Types of units we can detect accousticly. Defaults to {Unit.Category.HELICOPTER}
 -- @extends Core.Fsm#FSM
 
@@ -221205,6 +221321,7 @@ INTEL = {
   filterCategory  =    {},
   detectionset    =   nil,
   Contacts        =    {},
+  ContactsByName  =    {},
   ContactsLost    =    {},
   ContactsUnknown =    {},
   Clusters        =    {},
@@ -221272,7 +221389,7 @@ INTEL = {
 -- @type INTEL.Ctype
 -- @field #string GROUND Ground.
 -- @field #string NAVAL Ship.
--- @field #string AIRCRAFT Airpane or helicopter.
+-- @field #string AIRCRAFT Airplane or helicopter.
 -- @field #string STRUCTURE Static structure.
 INTEL.Ctype={
   GROUND="Ground",
@@ -221283,7 +221400,7 @@ INTEL.Ctype={
 
 --- INTEL class version.
 -- @field #string version
-INTEL.version="0.3.11"
+INTEL.version="0.3.13"
 
 ---
 -- ══════════════════════════════════════════════════════════════════
@@ -221459,7 +221576,7 @@ INTEL.RCS_NoseOnFraction = 0.15
 -- Constructor
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Create a new INTEL object and start the FSM.
+--- Create a new INTEL object. Call `Start()` or `__Start(delay)` to start the detection.
 -- @param #INTEL self
 -- @param Core.Set#SET_GROUP DetectionSet Set of detection groups.
 -- @param #number Coalition Coalition side. Can also be passed as a string "red", "blue" or "neutral".
@@ -221482,11 +221599,14 @@ function INTEL:New(DetectionSet, Coalition, Alias)
       Coalition=coalition.side.NEUTRAL
     else
       self:E("ERROR: Unknown coalition in INTEL!")
+      -- Fix: reset to nil. The unknown string was kept as coalition and used for filters, markers and the other-coalition checks.
+      Coalition=nil
     end
   end
 
   -- Determine coalition from first group in set.
-  self.coalition=Coalition or DetectionSet:CountAlive()>0 and DetectionSet:GetFirst():GetCoalition() or nil
+  -- Fix: use self.detectionset (DetectionSet may be nil, then the default empty set is used; DetectionSet:CountAlive() raised an error).
+  self.coalition=Coalition or self.detectionset:CountAlive()>0 and self.detectionset:GetFirst():GetCoalition() or nil
 
   -- Filter coalition.
   if self.coalition then
@@ -221564,6 +221684,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
 
 
   --- Triggers the FSM event "Stop". Stops the INTEL and all its event handlers.
+  -- @function [parent=#INTEL] Stop
   -- @param #INTEL self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the INTEL and all its event handlers.
@@ -221588,7 +221709,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   -- @param #INTEL.Contact Contact Detected contact.
 
   --- Triggers the FSM event "NewContact" after a delay.
-  -- @function [parent=#INTEL] NewContact
+  -- @function [parent=#INTEL] __NewContact
   -- @param #INTEL self
   -- @param #number delay Delay in seconds.
   -- @param #INTEL.Contact Contact Detected contact.
@@ -221608,7 +221729,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   -- @param #INTEL.Contact Contact Lost contact.
 
   --- Triggers the FSM event "LostContact" after a delay.
-  -- @function [parent=#INTEL] LostContact
+  -- @function [parent=#INTEL] __LostContact
   -- @param #INTEL self
   -- @param #number delay Delay in seconds.
   -- @param #INTEL.Contact Contact Lost contact.
@@ -221628,7 +221749,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   -- @param #INTEL.Cluster Cluster Detected cluster.
 
   --- Triggers the FSM event "NewCluster" after a delay.
-  -- @function [parent=#INTEL] NewCluster
+  -- @function [parent=#INTEL] __NewCluster
   -- @param #INTEL self
   -- @param #number delay Delay in seconds.
   -- @param #INTEL.Cluster Cluster Detected cluster.
@@ -221649,7 +221770,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   -- @param Ops.Auftrag#AUFTRAG Mission The Auftrag connected with this cluster or `nil`.
 
   --- Triggers the FSM event "LostCluster" after a delay.
-  -- @function [parent=#INTEL] LostCluster
+  -- @function [parent=#INTEL] __LostCluster
   -- @param #INTEL self
   -- @param #number delay Delay in seconds.
   -- @param #INTEL.Cluster Cluster Lost cluster.
@@ -221780,37 +221901,37 @@ function INTEL:RemoveConflictZone(ConflictZone)
   return self
 end
 
---- Set corrdidor zones. Contacts detected in this/these zone(s) are never reported by the detection.
--- Note that corrdidor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
+--- Set corridor zones. Contacts detected in this/these zone(s) are never reported by the detection.
+-- Note that corridor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
 -- @param #INTEL self
--- @param Core.Set#SET_ZONE CorridorZoneSet Set of corrdidor zone(s).
+-- @param Core.Set#SET_ZONE CorridorZoneSet Set of corridor zone(s).
 -- @return #INTEL self
 function INTEL:SetCorridorZones(CorridorZoneSet)
   self.corridorzoneset=CorridorZoneSet or SET_ZONE:New()
   return self
 end
 
---- Add a corrdidor zone. Contacts detected in this zone are corrdidored and not reported by the detection.
--- Note that corrdidor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
+--- Add a corridor zone. Contacts detected in this zone are corridored and not reported by the detection.
+-- Note that corridor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
 -- @param #INTEL self
--- @param Core.Zone#ZONE CorridorZone Add a zone to the corrdidor zone set.
+-- @param Core.Zone#ZONE CorridorZone Add a zone to the corridor zone set.
 -- @return #INTEL self
 function INTEL:AddCorridorZone(CorridorZone)
   self.corridorzoneset:AddZone(CorridorZone)
   return self
 end
 
---- Remove a corrdidor zone from the corrdidor zone set.
--- Note that corrdidor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
+--- Remove a corridor zone from the corridor zone set.
+-- Note that corridor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
 -- @param #INTEL self
--- @param Core.Zone#ZONE CorridorZone Remove a zone from the corrdidor zone set.
+-- @param Core.Zone#ZONE CorridorZone Remove a zone from the corridor zone set.
 -- @return #INTEL self
 function INTEL:RemoveCorridorZone(CorridorZone)
   self.corridorzoneset:Remove(CorridorZone:GetName(), true)
   return self
 end
 
---- [Air] Add corrdidor zone floor and height. This is generally applicable to all(!) corridor zones. Considered as ASL (above sea level or barometric) values.
+--- [Air] Add corridor zone floor and height. This is generally applicable to all(!) corridor zones. Considered as ASL (above sea level or barometric) values.
 -- Overrides corridor exception for objects flying outside this limitations.
 -- To set an individual ceiling/floor on any Core.Zone#ZONE you wish to use, set these properties on the Core.Zone#ZONE object:
 -- `mycorridorzone:SetProperty("CorridorFloor",500)` -- meters, case sensitivity matters!
@@ -221825,7 +221946,7 @@ function INTEL:SetCorridorLimits(Floor,Ceiling)
   return self
 end
 
---- [Air] Add corrdidor zone floor and height. This is generally applicable to all(!) corridor zones. Considered as ASL (above sea level or barometric) values.
+--- [Air] Add corridor zone floor and height. This is generally applicable to all(!) corridor zones. Considered as ASL (above sea level or barometric) values.
 -- Overrides corridor exception for objects flying outside this limitations.
 -- To set an individual ceiling/floor on any Core.Zone#ZONE you wish to use, set these properties on the Core.Zone#ZONE object:
 -- `mycorridorzone:SetProperty("CorridorFloor",UTILS.FeetToMeters(5000))` -- feet, case sensitivity matters!
@@ -221985,6 +222106,38 @@ function INTEL:SetVerbosity(Verbosity)
   return self
 end
 
+--- Set the time interval between status updates (detection runs).
+-- @param #INTEL self
+-- @param #number Seconds (Optional) Interval in seconds. Default 60.
+-- @return #INTEL self
+function INTEL:SetStatusInterval(Seconds)
+  -- Fix: new. Public setter, statusupdate was only settable by writing the internal field (e.g. AWACS sets -30).
+  self.statusupdate=-math.max(1, math.abs(Seconds or 60))
+  return self
+end
+
+--- Spread the detection run over several frames. Instead of querying all detection groups at once, only `BatchSize` groups
+-- are queried every `Interval` seconds. Contacts and clusters are published when the whole sweep is done.
+-- The batch size is increased automatically if needed, so that a sweep finishes within the status interval.
+-- Useful for large detection sets (many SAM or EWR groups) to avoid frame time spikes.
+-- @param #INTEL self
+-- @param #number BatchSize Number of detection groups per batch. Use `nil` or 0 to switch batching off (default, all groups in one go).
+-- @param #number Interval (Optional) Seconds between two batches. Default 0.5 sec, min 0.05 sec.
+-- @return #INTEL self
+-- @usage
+--   -- Query 2 groups every 0.2 seconds
+--   myintel:SetDetectionBatching(2, 0.2)
+function INTEL:SetDetectionBatching(BatchSize, Interval)
+  -- Fix: new. Public setter for the batch mode, which was only usable by writing the internal fields (as MANTIS does).
+  if BatchSize and BatchSize>0 then
+    self._detectionBatchSize=math.max(1, math.floor(BatchSize))
+    self._detectionBatchInterval=math.max(0.05, Interval or 0.5)
+  else
+    self._detectionBatchSize=nil
+  end
+  return self
+end
+
 --- Add a Mission (Auftrag) to a contact for tracking.
 -- @param #INTEL self
 -- @param #INTEL.Contact Contact The contact
@@ -222018,7 +222171,7 @@ function INTEL:SetClusterRadius(radius)
   return self
 end
 
---- Set detection types for this #INTEL - all default to true.
+--- Set detection types for this #INTEL. A new INTEL uses all types. Note that each parameter must be `true` to enable the type, `nil` or `false` switches it off.
 -- @param #INTEL self
 -- @param #boolean DetectVisual Visual detection
 -- @param #boolean DetectOptical Optical detection
@@ -222134,6 +222287,12 @@ end
 -- @param #string Event Event.
 -- @param #string To To state.
 function INTEL:onafterStatus(From, Event, To)
+
+  -- Fix: stop the status loop after Stop. The Status transition is allowed from any state, so before, detection and
+  -- the rescheduling went on forever after INTEL:Stop().
+  if self:Is("Stopped") then
+    return self
+  end
 
   local batched=self._detectionSweep or self._detectionBatchSize
   -- Fresh arrays.
@@ -222300,90 +222459,34 @@ function INTEL:UpdateIntel()
     self.ContactsUnknown={}
   end
 
+  -- Fix: performance. Zone set sizes are counted once per run (were counted for every unit), the unit position is read
+  -- once per unit and checked with zone:IsVec3InZone (unit:IsInZone did IsAlive + GetVec3, i.e. 3 DCS calls, for every
+  -- unit and every zone), and the remaining checks are skipped as soon as a unit is removed. Results are unchanged.
+  local nConflict=self.conflictzoneset:Count()
+  local nAccept=self.acceptzoneset:Count()
+  local nReject=self.rejectzoneset:Count()
+  local nCorridor=self.corridorzoneset:Count()
+  local function inAnyZone(zoneset, vec3)
+    if not vec3 then return false end
+    for _,_zone in pairs(zoneset.Set) do
+      local zone=_zone --Core.Zone#ZONE
+      if zone:IsVec3InZone(vec3) then
+        return true, zone
+      end
+    end
+    return false
+  end
+
   local remove={}
   for unitname,_unit in pairs(DetectedUnits) do
     local unit=_unit --Wrapper.Unit#UNIT
-    
+
     if sweep and (not unit:IsAlive() or unit:GetDCSObject().id_ ~= DetectedObjects[unitname]) then
       table.insert(remove,unitname)
     else
-      local inconflictzone=false
-      -- Check if unit is in any of the conflict zones.
-      if self.conflictzoneset:Count()>0 then
-        for _,_zone in pairs(self.conflictzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            inconflictzone=true
-            break
-          end
-        end
-      end
-    
-      -- Check if unit is in any of the accept zones.
-      if self.acceptzoneset:Count()>0 then
-        local inzone=false
-        for _,_zone in pairs(self.acceptzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            inzone=true
-            break
-          end
-        end
+      local removed=false
 
-        -- Unit is not in accept zone ==> remove!
-        if (not inzone) and (not inconflictzone) then
-          table.insert(remove, unitname)
-        end
-      end
-
-      -- Check if unit is in any of the reject zones.
-      if self.rejectzoneset:Count()>0 then
-        local inzone=false
-        for _,_zone in pairs(self.rejectzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            inzone=true
-            break
-          end
-        end
-
-        -- Unit is inside a reject zone ==> remove!
-        if inzone and (not inconflictzone) then
-          table.insert(remove, unitname)
-        end
-      end
-
-      -- Check if unit is in any of the corridor zones.
-      if self.corridorzoneset:Count()>0 then
-        self:T("Corridorzone Check for unit "..unit:GetName())
-        local inzone = false
-        for _,_zone in pairs(self.corridorzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            local corridorfloor = zone:GetProperty("CorridorFloor") or self.corridorfloor
-            local corridorceiling = zone:GetProperty("CorridorCeiling") or self.corridorceiling
-            local debugtext = "Corridorzone Check for unit "..unit:GetName().."\n"
-            debugtext = debugtext .. string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
-            corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor)) or "none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling)) or "none")
-            MESSAGE:New(debugtext,15,"INTEL"):ToAllIf(self.verbose>1):ToLogIf(self.verbose>1)
-            if unit:IsAir() and (corridorfloor ~= nil or corridorceiling ~= nil) then
-              local alt = unit:GetAltitude()
-              if corridorfloor and alt > corridorfloor then inzone = true end
-              if (inzone == true or corridorfloor == nil) and (corridorceiling == nil or alt < corridorceiling) then inzone = true else inzone = false end
-              if inzone == true then break end
-            else
-              inzone=true
-              break
-            end
-          end
-        end
-        -- Unit is inside a corridor zone ==> remove!
-        if inzone then
-          table.insert(remove, unitname)
-        end
-      end
-
-      -- Filter unit categories. Added check that we have a UNIT and not a STATIC object because :GetUnitCategory() is only available for units.
+      -- Filter unit categories first, this needs no position. Added check that we have a UNIT and not a STATIC object because :GetUnitCategory() is only available for units.
       if #self.filterCategory>0 and unit:IsInstanceOf("UNIT") then
         local unitcategory=unit:GetUnitCategory()
         local keepit=false
@@ -222395,8 +222498,74 @@ function INTEL:UpdateIntel()
         end
         if not keepit then
           self:T(self.lid..string.format("Removing unit %s category=%d", unitname, unit:GetCategory()))
-          table.insert(remove, unitname)
+          removed=true
         end
+      end
+
+      -- Position, read once. Nil for dead objects, then all zone checks are false (as unit:IsInZone before).
+      local vec3=nil
+      if (not removed) and (nAccept>0 or nReject>0 or nCorridor>0) then
+        vec3=unit:GetVec3()
+      end
+
+      -- Check if unit is in any of the conflict zones (only needed if accept or reject zones are defined).
+      local inconflictzone=false
+      if (not removed) and nConflict>0 and (nAccept>0 or nReject>0) then
+        inconflictzone=inAnyZone(self.conflictzoneset, vec3)
+      end
+
+      -- Check if unit is in any of the accept zones.
+      if (not removed) and nAccept>0 then
+        -- Unit is not in accept zone ==> remove!
+        if (not inAnyZone(self.acceptzoneset, vec3)) and (not inconflictzone) then
+          removed=true
+        end
+      end
+
+      -- Check if unit is in any of the reject zones.
+      if (not removed) and nReject>0 then
+        -- Unit is inside a reject zone ==> remove!
+        if inAnyZone(self.rejectzoneset, vec3) and (not inconflictzone) then
+          removed=true
+        end
+      end
+
+      -- Check if unit is in any of the corridor zones.
+      if (not removed) and nCorridor>0 then
+        self:T("Corridorzone Check for unit "..unitname)
+        local inzone = false
+        for _,_zone in pairs(self.corridorzoneset.Set) do
+          local zone=_zone --Core.Zone#ZONE
+          if vec3 and zone:IsVec3InZone(vec3) then
+            local corridorfloor = zone:GetProperty("CorridorFloor") or self.corridorfloor
+            local corridorceiling = zone:GetProperty("CorridorCeiling") or self.corridorceiling
+            -- Fix: build the debug text and MESSAGE only in debug mode (was done for every unit in every corridor zone on each status update).
+            if self.verbose>1 then
+              local debugtext = "Corridorzone Check for unit "..unit:GetName().."\n"
+              debugtext = debugtext .. string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
+              corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor)) or "none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling)) or "none")
+              MESSAGE:New(debugtext,15,"INTEL"):ToAll():ToLog()
+            end
+            if unit:IsAir() and (corridorfloor ~= nil or corridorceiling ~= nil) then
+              -- Fix: performance. ASL altitude from the position read above (same value as unit:GetAltitude()).
+              local alt = vec3.y
+              if corridorfloor and alt > corridorfloor then inzone = true end
+              if (inzone == true or corridorfloor == nil) and (corridorceiling == nil or alt < corridorceiling) then inzone = true else inzone = false end
+              if inzone == true then break end
+            else
+              inzone=true
+              break
+            end
+          end
+        end
+        -- Unit is inside a corridor zone ==> remove!
+        if inzone then
+          removed=true
+        end
+      end
+
+      if removed then
+        table.insert(remove, unitname)
       end
 
     end
@@ -222476,7 +222645,7 @@ end
 --- Update an #INTEL.Contact item.
 -- @param #INTEL self
 -- @param #INTEL.Contact Contact Contact.
--- @return #INTEL.Contact The contact.
+-- @return #INTEL self
 function INTEL:_UpdateContact(Contact)
 
   if Contact.isStatic then
@@ -222489,21 +222658,29 @@ function INTEL:_UpdateContact(Contact)
 
       Contact.Tdetected=timer.getAbsTime()
       Contact.position=Contact.group:GetCoordinate()
-      Contact.velocity=Contact.group:GetVelocityVec3()
-      Contact.speed=Contact.group:GetVelocityMPS()
-      if Contact.group:IsAir() then
+      -- Fix: performance. Speed from the velocity vector (GetVelocityMPS read the group velocity, i.e. all units, a second time)
+      -- and the contact type instead of a DCS IsAir() call. Same values as before.
+      local vel=Contact.group:GetVelocityVec3()
+      Contact.velocity=vel
+      Contact.speed=vel and math.sqrt(vel.x*vel.x+vel.y*vel.y+vel.z*vel.z) or 0
+      if Contact.ctype==INTEL.Ctype.AIRCRAFT then
         Contact.altitude=Contact.group:GetAltitude()
-        local oldheading = Contact.heading or 1
-        local newheading = Contact.group:GetHeading()
-        if newheading == 0 then newheading = 1 end
-        local changeh = math.abs(((oldheading - newheading) + 360) % 360)
+        local newheading = Contact.group:GetHeading() or 0
+        local oldheading = Contact.heading or newheading
+        -- Fix: smallest angle between old and new heading. Before, a turn across north to the right (e.g. 355 -> 5) gave 350 deg
+        -- and set maneuvering, and the 0 -> 1 workaround was needed for the missing wrap-around.
+        local changeh = math.abs(oldheading - newheading) % 360
+        if changeh > 180 then changeh = 360 - changeh end
         Contact.heading = newheading
         if changeh > 10 then
           Contact.maneuvering = true
         else
           Contact.maneuvering = false
         end
-        Contact.rcs = self:_GetBaseRCS(Contact.group)
+        -- Fix: performance. The nominal RCS depends only on type and category, it is set once (also on creation) and not looked up on every update.
+        if not Contact.rcs then
+          Contact.rcs = self:_GetBaseRCS(Contact.group)
+        end
       end
     end
 
@@ -222655,11 +222832,17 @@ end
 -- @param #boolean DetectRWR (Optional) If *false*, do not include targets detected by RWR.
 -- @param #boolean DetectDLINK (Optional) If *false*, do not include targets detected by data link.
 -- @param #table DetectedObjects (Optional) Table of native object IDs for the current sweep.
-function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisual, DetectOptical, DetectRadar, DetectIRST, DetectRWR, DetectDLINK, DetectedObjects)
+-- @param #table KnownUnits (Optional) Units already accepted in this detection run, these are skipped. Default is DetectedUnits.
+function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisual, DetectOptical, DetectRadar, DetectIRST, DetectRWR, DetectDLINK, DetectedObjects, KnownUnits)
 
   -- Get detected DCS units.
   local reccename = Unit:GetName()
-  local reccecoord
+  local reccevec3
+
+  -- Fix: performance. Units already accepted in this run (seen by another recce before) are skipped. Before, a target seen
+  -- by R recces was processed R times (FindByName, IsAlive, range/blur calculation). A rejection by a later recce never
+  -- removed an accepted unit, so the detection result is the same; only RecceDetecting keeps the first instead of the last recce.
+  local known = KnownUnits or DetectedUnits
 
   local detectedtargets=Unit:GetDetectedTargets(DetectVisual, DetectOptical, DetectRadar, DetectIRST, DetectRWR, DetectDLINK)
 
@@ -222670,35 +222853,36 @@ function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisua
     if DetectedObject and DetectedObject:isExist() and DetectedObject.id_<50000000 then
 
       -- Protected call to get the name of the object.
-      local status,name =  pcall(
-      function()
-        local name=DetectedObject:getName()
-        return name
-      end)
+      -- Fix: performance. pcall on the method directly instead of creating a new closure for every detected object.
+      local status,name = pcall(DetectedObject.getName, DetectedObject)
 
-      if status then
+      if status and name and not known[name] then
 
         local unit=UNIT:FindByName(name)
- 
+
         if unit and unit:IsAlive() then
           local DetectionAccepted = true
-          local coord, dist
-          
+          local vec3, dist
+
+          -- Fix: performance. Plain Vec3 math instead of COORDINATE objects (same 2D distance in km).
           if self.RadarAcceptRange then
-            reccecoord = reccecoord or Unit:GetCoord()
-            coord = unit:GetCoord()
-            dist = math.floor(coord:Get2DDistance(reccecoord)/1000) -- km
-            if dist > self.RadarAcceptRangeKilometers then DetectionAccepted = false end
+            reccevec3 = reccevec3 or Unit:GetVec3()
+            vec3 = unit:GetVec3()
+            if reccevec3 and vec3 then
+              local dx, dz = vec3.x - reccevec3.x, vec3.z - reccevec3.z
+              dist = math.floor(math.sqrt(dx*dx + dz*dz)/1000) -- km
+              if dist > self.RadarAcceptRangeKilometers then DetectionAccepted = false end
+            end
           end
-          
+
           if self.RadarBlur then
-            reccecoord = reccecoord or Unit:GetCoord()
-            coord = coord or unit:GetCoord()
+            reccevec3 = reccevec3 or Unit:GetVec3()
+            vec3 = vec3 or unit:GetVec3()
             if not dist then
-              local dx, dz = coord.x - reccecoord.x, coord.z - reccecoord.z
+              local dx, dz = vec3.x - reccevec3.x, vec3.z - reccevec3.z
               dist = math.floor(math.sqrt(dx*dx + dz*dz)/1000) -- km
             end
-            local AGL = coord.y - coord:GetLandHeight()
+            local AGL = vec3.y - land.getHeight({x=vec3.x, y=vec3.z})
             local minheight = self.RadarBlurMinHeight or 250 -- meters
             local thresheight = self.RadarBlurThresHeight or 90 -- 10% chance to find a low flying group
             local thresblur = self.RadarBlurThresBlur or 85 -- 25% chance to escape the radar overall
@@ -222737,7 +222921,7 @@ function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisua
           end
         end
 
-      else
+      elseif not status then
         -- Warning!
         self:T(self.lid..string.format("WARNING: Could not get name of detected object ID=%s! Detected by %s", DetectedObject.id_, reccename))
       end
@@ -222931,6 +223115,13 @@ end
 -- @return #INTEL.Contact The contact.
 function INTEL:GetContactByName(groupname)
 
+  -- Fix: performance. Look up the name index first (O(1)); KnowObject calls this for every detected group, the linear search
+  -- made each status update O(N^2) for N contacts. The linear search remains as fallback for contacts inserted directly.
+  local contact=self.ContactsByName and self.ContactsByName[groupname]
+  if contact then
+    return contact
+  end
+
   for i,_contact in pairs(self.Contacts) do
     local contact=_contact --#INTEL.Contact
     if contact.groupname==groupname then
@@ -222947,14 +223138,8 @@ end
 -- @return #boolean If `true`, contact is already known.
 function INTEL:_IsContactKnown(Contact)
 
-  for i,_contact in pairs(self.Contacts) do
-    local contact=_contact --#INTEL.Contact
-    if contact.groupname==Contact.groupname then
-      return true
-    end
-  end
-
-  return false
+  -- Fix: performance. Uses the indexed lookup (was a separate linear search).
+  return self:GetContactByName(Contact.groupname)~=nil
 end
 
 
@@ -222970,6 +223155,11 @@ function INTEL:AddContact(Contact)
   else
     self:T(self.lid..string.format("Adding new Contact %s to table", tostring(Contact.groupname)))
     table.insert(self.Contacts, Contact)
+    -- Fix: new. Maintain the name index.
+    self.ContactsByName = self.ContactsByName or {}
+    if Contact.groupname then
+      self.ContactsByName[Contact.groupname]=Contact
+    end
   end
 
   return self
@@ -222980,13 +223170,18 @@ end
 -- @param #INTEL.Contact Contact The contact to be removed.
 function INTEL:RemoveContact(Contact)
 
-  for i,_contact in pairs(self.Contacts) do
-    local contact=_contact --#INTEL.Contact
+  -- Fix: iterate backwards with a numeric loop. table.remove inside a pairs loop shifts the following entries and can skip one.
+  for i=#self.Contacts,1,-1 do
+    local contact=self.Contacts[i] --#INTEL.Contact
 
     if contact.groupname==Contact.groupname then
       table.remove(self.Contacts, i)
     end
 
+  end
+  -- Fix: new. Maintain the name index.
+  if self.ContactsByName and Contact.groupname then
+    self.ContactsByName[Contact.groupname]=nil
   end
   return self
 end
@@ -223022,6 +223217,9 @@ function INTEL:_CheckContactLost(Contact)
     dTforget=60*60    -- 1 hour
   elseif Contact.category==Group.Category.TRAIN then
     dTforget=60*60    -- 1 hour
+  else
+    -- Fix: default for unknown categories. dTforget stayed nil and the comparison below raised an error.
+    dTforget=60*60
   end
 
   if dT>dTforget then
@@ -223040,6 +223238,9 @@ end
 -- @param #INTEL self
 function INTEL:PaintPicture()
   self:F(self.lid.."Painting Picture!")
+
+  -- Fix: new. Cache of alive unit counts per contact for this run (see ContactCountUnits), removed at the end.
+  self._unitCountCache={}
 
   -- First remove all lost contacts from clusters.
   for _,_contact in pairs(self.ContactsLost) do
@@ -223186,10 +223387,14 @@ function INTEL:PaintPicture()
       self:UpdateClusterMarker(cluster)
 
       -- Extrapolate future position of the cluster.
-      self:CalcClusterFuturePosition(cluster, 300)
+      -- Fix: use self.prediction (was fixed to 300 sec, so the documented prediction setting had no effect on the arrows).
+      self:CalcClusterFuturePosition(cluster, self.prediction)
 
     end
   end
+
+  -- Fix: new. Drop the unit count cache, counts are only valid for this run.
+  self._unitCountCache=nil
 
   return self
 end
@@ -223262,6 +223467,11 @@ function INTEL:AddContactToCluster(contact, cluster)
     -- Add to threat level sum.
     cluster.threatlevelSum=cluster.threatlevelSum+contact.threatlevel
 
+    -- Fix: keep threatlevelMax up to date. It was only set by CalcClusterThreatlevelMax and stayed 0 otherwise.
+    if contact.threatlevel>(cluster.threatlevelMax or 0) then
+      cluster.threatlevelMax=contact.threatlevel
+    end
+
     -- Increase size.
     cluster.size=cluster.size+1
 
@@ -223296,6 +223506,9 @@ function INTEL:RemoveContactFromCluster(contact, cluster)
 
         -- Remove from table.
         table.remove(cluster.Contacts, i)
+
+        -- Fix: recalculate threatlevelMax, the removed contact may have had the highest threat level.
+        self:CalcClusterThreatlevelMax(cluster)
 
         -- Debug info.
         self:T(self.lid..string.format("Removing contact %s from cluster #%d ==> New cluster size=%d", contact.groupname, cluster.index, cluster.size))
@@ -223334,7 +223547,12 @@ end
 function INTEL:CalcClusterThreatlevelAverage(cluster)
 
   local threatlevel=self:CalcClusterThreatlevelSum(cluster)
-  threatlevel=threatlevel/cluster.size
+  -- Fix: guard for empty clusters (division by zero gave NaN).
+  if cluster.size>0 then
+    threatlevel=threatlevel/cluster.size
+  else
+    threatlevel=0
+  end
   cluster.threatlevelAve = threatlevel
   return threatlevel
 end
@@ -223360,41 +223578,44 @@ function INTEL:CalcClusterThreatlevelMax(cluster)
   return threatlevel
 end
 
---- Calculate cluster heading.
+--- Calculate cluster heading. This is the speed-weighted average of the headings of all groups in the cluster.
+-- If all groups are stationary, the unweighted average heading is used.
 -- @param #INTEL self
 -- @param #INTEL.Cluster cluster The cluster of contacts.
--- @return #number Heading average of all groups in the cluster.
+-- @return #number Heading average of all groups in the cluster in degrees (0-359).
 function INTEL:CalcClusterDirection(cluster)
 
-  local direction = 0
-  local speedsum = 0
+  -- Fix: average the headings as vectors. Before, the speed-weighted sum of heading numbers was divided by speedsum*n,
+  -- i.e. for n>1 groups the result was too small by the factor n (two groups on heading 090 gave 045), and headings
+  -- across north were averaged wrongly (350 and 010 gave 180 instead of 000).
+  local sx, sy = 0, 0   -- speed weighted
+  local ux, uy = 0, 0   -- unweighted fallback
   local n=0
   for _,_contact in pairs(cluster.Contacts) do
     local contact=_contact --#INTEL.Contact
 
-    if (not contact.isStatic) and contact.group:IsAlive() then
-      local speed = contact.group:GetVelocityKNOTS()
-      direction = direction + (contact.group:GetHeading()*speed)
+    if (not contact.isStatic) and contact.group and contact.group:IsAlive() then
+      local speed = contact.group:GetVelocityKNOTS() or 0
+      local hdg = math.rad(contact.group:GetHeading() or 0)
+      sx = sx + speed*math.cos(hdg)
+      sy = sy + speed*math.sin(hdg)
+      ux = ux + math.cos(hdg)
+      uy = uy + math.sin(hdg)
       n=n+1
-      speedsum = speedsum + speed
     end
   end
 
-  --TODO: This calculation is WRONG!
-  -- Simple example for two groups:
-  -- First group is going West, i.e. heading 090
-  -- Second group is going East, i.e. heading 270
-  -- Total is 360/2=180, i.e. South!
-  -- It should not go anywhere as the two movements cancel each other.
-  -- Apple - Correct, edge case for N=2^x, but when 2 pairs of groups drive in exact opposite directions, the cluster will split at some point?
-  -- maybe add the speed as weight to get a weighted factor:
-
   if n==0 then
     return 0
-  else
-    return math.floor(direction / (speedsum * n ))
   end
-  
+
+  local x, y = sx, sy
+  if math.abs(x)<1e-6 and math.abs(y)<1e-6 then
+    x, y = ux, uy
+  end
+
+  return math.floor(math.deg(math.atan2(y, x)) % 360)
+
 end
 
 --- Calculate cluster speed.
@@ -223421,23 +223642,36 @@ function INTEL:CalcClusterSpeed(cluster)
   end
 end
 
---- Calculate cluster velocity vector.
+--- Calculate cluster velocity vector. This is the average velocity vector of all moving groups in the cluster.
 -- @param #INTEL self
 -- @param #INTEL.Cluster cluster The cluster of contacts.
 -- @return DCS#Vec3 Velocity vector in m/s.
 function INTEL:CalcClusterVelocityVec3(cluster)
 
   local v={x=0, y=0, z=0} --DCS#Vec3
+  local n=0
 
   for _,_contact in pairs(cluster.Contacts) do
     local contact=_contact --#INTEL.Contact
 
-    if (not contact.isStatic) and contact.group:IsAlive() then
+    if (not contact.isStatic) and contact.group and contact.group:IsAlive() then
       local vec=contact.group:GetVelocityVec3()
-      v.x=v.x+vec.x
-      v.y=v.y+vec.y
-      v.z=v.y+vec.z
+      if vec then
+        v.x=v.x+vec.x
+        v.y=v.y+vec.y
+        -- Fix: v.z+vec.z (was v.y+vec.z, so z was overwritten with the y sum plus the last z component).
+        v.z=v.z+vec.z
+        n=n+1
+      end
     end
+  end
+
+  -- Fix: average instead of sum. The summed vector made CalcClusterFuturePosition extrapolate n times too far for clusters
+  -- with n groups (used e.g. by EASYGCICAP/EASYA2G for intercept positions).
+  if n>0 then
+    v.x=v.x/n
+    v.y=v.y/n
+    v.z=v.z/n
   end
 
   return v
@@ -223538,7 +223772,8 @@ function INTEL:IsContactConnectedToCluster(contact, cluster)
 
   end
 
-  return false
+  -- Fix: also return the distance (math.huge) as documented, like the ctype check above.
+  return false, math.huge
 end
 
 --- Check if contact is close to any contact of known clusters.
@@ -223654,7 +223889,7 @@ end
 --- Get the altitude of a cluster.
 -- @param #INTEL self
 -- @param #INTEL.Cluster Cluster The cluster.
--- @param #boolean Update If `true`, update the altitude. Default is to just return the last stored altitude.
+-- @param #boolean Update Not used, the altitude is always recalculated from the last known contact altitudes and stored in the cluster.
 -- @return #number The average altitude (ASL) of this cluster in meters.
 function INTEL:GetClusterAltitude(Cluster, Update)
 
@@ -223739,8 +223974,8 @@ end
 --- Check if the coordindate of the cluster changed.
 -- @param #INTEL self
 -- @param #INTEL.Cluster Cluster The cluster.
--- @param #number (Optional) Threshold in meters. Default 100 m.
 -- @param Core.Point#COORDINATE Coordinate (Optional) Reference coordinate. Default is the last known coordinate of the cluster.
+-- @param #number Threshold (Optional) Threshold in meters. Default 100 m.
 -- @return #boolean If `true`, the coordinate changed by more than the given threshold.
 function INTEL:_CheckClusterCoordinateChanged(Cluster, Coordinate, Threshold)
 
@@ -223783,20 +224018,28 @@ end
 -- @param #INTEL.Contact Contact The contact.
 -- @return #number unitcount
 function INTEL:ContactCountUnits(Contact)
+  -- Fix: performance. During PaintPicture the count is cached per contact. It was counted (DCS calls for every unit) twice
+  -- per status update, for the lost cluster check and again for the marker text.
+  local cache=self._unitCountCache
+  if cache and cache[Contact]~=nil then
+    return cache[Contact]
+  end
+
+  local n=0
   if Contact.isStatic then
     if Contact.group and Contact.group:IsAlive() then
-      return 1
-    else
-      return 0
+      n=1
     end
   else
     if Contact.group then
-      local n=Contact.group:CountAliveUnits()
-      return n
-    else
-      return 0
+      n=Contact.group:CountAliveUnits() or 0
     end
   end
+
+  if cache then
+    cache[Contact]=n
+  end
+  return n
 end
 
 --- Count number of alive units in cluster.
@@ -223876,8 +224119,8 @@ function INTEL:GetHighestThreatContact(Cluster)
 end
 
 --- Enable 70/80s era pulse-Doppler ground-clutter simulation.
--- Only affects contacts detected via radar (DetectRadar=true paths).
--- Has no effect on visual, optical, IRST, RWR or datalink detections.
+-- Only active if radar detection is enabled (DetectRadar=true). Note that DCS does not report by which method a target was detected,
+-- so the filter applies to all airborne contacts of each detecting unit, also those it found visually, optically, by IRST, RWR or datalink.
 -- @param #INTEL self
 -- @param #number MinAltAGL     Min AGL altitude in metres for reliable detection.
 --                              Below this the detection probability drops linearly.
@@ -224081,30 +224324,36 @@ end
 -- @param #table DetectedObjects (Optional) Table of native object IDs for the current sweep.
 function INTEL:GetDetectedUnitsDoppler(Unit, DetectedUnits, RecceDetecting,DetectVisual, DetectOptical, DetectRadar,DetectIRST, DetectRWR, DetectDLINK, DetectedObjects)
   self:T(self.lid .. "GetDetectedUnitsDoppler")
+    -- Fix: collect the detections of this radar unit in local tables, filter them and then merge them into the result.
+    -- Before, the filter ran over all DetectedUnits, i.e. also over contacts found by other recces earlier in the same run,
+    -- and removed them if they were out of range/notched/in clutter for this radar. With several radars, the last processed
+    -- radar decided over all contacts.
+    local found, foundRecce = {}, {}
+    local foundObjects = DetectedObjects and {} or nil
+
     -- Run the original detection
-    self:GetDetectedUnits(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects)
+    -- Fix: performance. Pass DetectedUnits as known units, so targets already accepted from other recces are skipped.
+    self:GetDetectedUnits(Unit,found,foundRecce,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,foundObjects,DetectedUnits)
 
     -- Apply Doppler post-filter only when radar channel is active
-    if self.DopplerRadar == false then return end
-    if DetectRadar == false then return end
-
-    local remove = {}
-    for name, unit in pairs(DetectedUnits) do
-        -- Only filter live UNIT objects (not STATICs) that are airborne
-        if unit:IsInstanceOf("UNIT") and unit:IsAir() then
-            local ok, reason = self:_CheckDopplerDetection(unit, Unit)
-            if not ok then
-                table.insert(remove, name)
-                --if self.verbose and self.verbose >= 2 then
-                    self:T(string.format("%sDoppler: suppressed %s [%s] by %s",self.lid, name, reason, Unit:GetName()))
-                --end
-            end
-        end
+    if self.DopplerRadar ~= false and DetectRadar ~= false then
+      for name, unit in pairs(found) do
+          -- Only filter live UNIT objects (not STATICs) that are airborne
+          if unit:IsInstanceOf("UNIT") and unit:IsAir() then
+              local ok, reason = self:_CheckDopplerDetection(unit, Unit)
+              if not ok then
+                  found[name] = nil
+                  self:T(string.format("%sDoppler: suppressed %s [%s] by %s",self.lid, name, reason, Unit:GetName()))
+              end
+          end
+      end
     end
 
-    for _, name in ipairs(remove) do
-        DetectedUnits[name]  = nil
-        RecceDetecting[name] = nil
+    -- Merge into the results of this run.
+    for name, unit in pairs(found) do
+      DetectedUnits[name] = unit
+      RecceDetecting[name] = foundRecce[name]
+      if DetectedObjects then DetectedObjects[name] = foundObjects[name] end
     end
 end
 
@@ -224158,14 +224407,14 @@ INTEL_DLINK = {
 
 --- Version string
 -- @field #string version
-INTEL_DLINK.version = "0.0.2"
+INTEL_DLINK.version = "0.0.3"
 
 --- Function to instantiate a new object
 -- @param #INTEL_DLINK self
 -- @param #table Intels Table of Ops.Intel#INTEL objects.
 -- @param #string Alias (optional) Name of this instance. Default "SPECTRE"
 -- @param #number Interval (optional) When to query #INTEL objects for detected items (default 20 seconds).
--- @param #number Cachetime (optional) How long to cache detected items (default 300 seconds).
+-- @param #number Cachetime (optional) How long to cache detected items (default 120 seconds).
 -- @usage Use #INTEL_DLINK if you want to merge data from a number of #INTEL objects into one. This might be useful to simulate a
 -- Data Link, e.g. for Russian-tech based EWR, realising a Star Topology @{https://en.wikipedia.org/wiki/Network_topology#Star}
 -- in a basic setup. It will collect the contacts and clusters from the #INTEL objects.
@@ -224173,7 +224422,7 @@ INTEL_DLINK.version = "0.0.2"
 --
 -- Basic setup:
 --
---     local datalink = INTEL_DLINK:New({myintel1,myintel2}), "FSB", 20, 300)
+--     local datalink = INTEL_DLINK:New({myintel1,myintel2}, "FSB", 20, 300)
 --     datalink:__Start(2)
 --
 -- Add an Intel while running:
@@ -224241,6 +224490,7 @@ function INTEL_DLINK:New(Intels, Alias, Interval, Cachetime)
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Stop". Stops the INTEL_DLINK.
+  -- @function [parent=#INTEL_DLINK] Stop
   -- @param #INTEL_DLINK self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the INTEL_DLINK.
@@ -224253,7 +224503,7 @@ function INTEL_DLINK:New(Intels, Alias, Interval, Cachetime)
   -- @param #INTEL_DLINK self
 
   --- Triggers the FSM event "Collect" after a delay.
-  -- @function [parent=#INTEL_DLINK] __Status
+  -- @function [parent=#INTEL_DLINK] __Collect
   -- @param #INTEL_DLINK self
   -- @param #number delay Delay in seconds.
 
@@ -224320,6 +224570,10 @@ end
 -- @return #INTEL_DLINK self
 function INTEL_DLINK:onbeforeCollect(From, Event, To)
   self:T({From, Event, To})
+  -- Fix: stop the collection loop after Stop. Collect is allowed from any state, so before, collecting and rescheduling went on after Stop().
+  if self:Is("Stopped") then
+    return false
+  end
   -- run through our #INTEL objects and gather the contacts tables
   self:T("Contacts Data Gathering")
   local newcontacts = {}

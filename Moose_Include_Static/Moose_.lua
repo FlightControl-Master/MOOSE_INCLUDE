@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T11:01:52+01:00-899e81152ffc9401fb762cbe4ede3332e43290f4 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T11:32:11+01:00-b49ceea94d9baf2c6129a61ae46ce23973d6786b ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -79358,7 +79358,12 @@ usemarker=nil,
 markerid=nil,
 relHumidity=nil,
 ReportmBar=false,
-TransmitOnlyWithPlayers=false,
+TransmitOnlyWithPlayers=true,
+PlayerSet=nil,
+weatherInterval=900,
+weatherSnapshot=nil,
+weatherTime=nil,
+markertext=nil,
 ATISforFARPs=false,
 locale="en",
 }
@@ -79744,7 +79749,7 @@ DELIMITER="Décimal",
 }
 ATIS.locale="en"
 _ATIS={}
-ATIS.version="1.0.1"
+ATIS.version="1.1.0"
 function ATIS:New(AirbaseName,Frequency,Modulation)
 local self=BASE:Inherit(self,FSM:New())
 self.airbasename=AirbaseName
@@ -79850,11 +79855,48 @@ self.towerfrequency=freqs
 return self
 end
 function ATIS:SetTransmitOnlyWithPlayers(Switch)
-self.TransmitOnlyWithPlayers=Switch
+self.TransmitOnlyWithPlayers=Switch and true or false
+if not self.TransmitOnlyWithPlayers and self.PlayerSet then
+self.PlayerSet:FilterStop()
+self.PlayerSet=nil
+end
 if self.msrsQ then
-self.msrsQ:SetTransmitOnlyWithPlayers(Switch)
+self.msrsQ:SetTransmitOnlyWithPlayers(self.TransmitOnlyWithPlayers)
 end
 return self
+end
+function ATIS:_ShouldTransmit()
+if not self.TransmitOnlyWithPlayers then
+return true
+end
+if not self.PlayerSet then
+self.PlayerSet=SET_CLIENT:New():FilterStart()
+end
+return self.PlayerSet:CountAlive()>0
+end
+function ATIS:SetWeatherUpdateInterval(Minutes)
+self.weatherInterval=math.max(0,(Minutes or 15)*60)
+self.weatherSnapshot=nil
+return self
+end
+function ATIS:_GetWeather(coord,height)
+local Tnow=timer.getAbsTime()
+local wx=self.weatherSnapshot
+if wx and self.weatherInterval>0 and self.weatherTime and Tnow-self.weatherTime<self.weatherInterval then
+return wx
+end
+wx={}
+wx.qfe=coord:GetPressure(height)
+wx.qnh=coord:GetPressure(0)
+wx.T0=coord:GetTemperature(0)
+wx.windFrom,wx.windSpeed=coord:GetWind(height+10)
+wx.temperature=coord:GetTemperature(height+5)
+wx.fogvis=world.weather.getFogVisibilityDistance()
+wx.fogheight=world.weather.getFogThickness()
+self.weatherSnapshot=wx
+self.weatherTime=Tnow
+self:T(self.lid..string.format("Weather snapshot: QFE=%.1f hPa, wind %03d at %.1f m/s, T=%.1f C",wx.qfe,wx.windFrom,wx.windSpeed,wx.temperature))
+return wx
 end
 function ATIS:SetActiveRunway(runway)
 self.activerunway=tostring(runway)
@@ -80093,6 +80135,7 @@ return self
 end
 function ATIS:SetQueueUpdateTime(TimeInterval)
 self.dTQueueCheck=TimeInterval or 5
+return self
 end
 function ATIS:GetCoalition()
 local coal=self.airbase and self.airbase:GetCoalition()or nil
@@ -80175,7 +80218,11 @@ end
 function ATIS:onafterCheckQueue(From,Event,To)
 self:T({From,Event,To})
 if not self:Is("Stopped")then
-if self.useSRS then
+local dT=math.abs(self.dTQueueCheck)
+if not self:_ShouldTransmit()then
+self:T2(self.lid.."No alive players. Skipping broadcast.")
+dT=math.min(dT,10)
+elseif self.useSRS then
 self:Broadcast()
 else
 if#self.radioqueue.queue==0 then
@@ -80185,21 +80232,22 @@ else
 self:T2(self.lid..string.format("Radio queue %d transmissions queued.",#self.radioqueue.queue))
 end
 end
-self:__CheckQueue(math.abs(self.dTQueueCheck))
+self:__CheckQueue(dT)
 end
 end
 function ATIS:onafterBroadcast(From,Event,To)
 self:T({From,Event,To})
 local coord=self.airbase:GetCoordinate()
 local height=coord:GetLandHeight()
-local qfe=coord:GetPressure(height)
-local qnh=coord:GetPressure(0)
+local wx=self:_GetWeather(coord,height)
+local qfe=wx.qfe
+local qnh=wx.qnh
 if self.altimeterQNH then
 local L=-0.0065
 local R=8.31446
 local g=9.80665
 local M=0.0289644
-local T0=coord:GetTemperature(0)+273.15
+local T0=wx.T0+273.15
 local TS=288.15
 local q=qnh*100
 local P=q*(1+L*height/T0)^(-g*M/(R*L))
@@ -80230,7 +80278,7 @@ QFE=UTILS.Split(string.format("%.1f",qfe),".")
 QNH=UTILS.Split(string.format("%.1f",qnh),".")
 end
 end
-local windFrom,windSpeed=coord:GetWind(height+10)
+local windFrom,windSpeed=wx.windFrom,wx.windSpeed
 local magvar=self.magvar
 if self.windtrue then
 magvar=0
@@ -80300,7 +80348,7 @@ SUNSET=string.format("%s %s %s",sunset[1],sunset[2],hours)
 end
 NorthPolar=false
 end
-local temperature=coord:GetTemperature(height+5)
+local temperature=wx.temperature
 local dewpoint=temperature-(100-self.relHumidity)/5
 if self.TDegF then
 temperature=UTILS.CelsiusToFahrenheit(temperature)
@@ -80317,8 +80365,8 @@ dust=true
 visibility=math.min(visibility,dustdens)
 end
 else
-local fvis=world.weather.getFogVisibilityDistance()
-local fheight=world.weather.getFogThickness()
+local fvis=wx.fogvis
+local fheight=wx.fogheight
 if fvis>0 and fheight>height+25 then
 fog=true
 visibility=math.min(visibility,fvis)
@@ -81089,9 +81137,6 @@ end
 end
 end
 function ATIS:UpdateMarker(information,runact,wind,altimeter,temperature)
-if self.markerid then
-self.airbase:GetCoordinate():RemoveMark(self.markerid)
-end
 local text=""
 if type(self.frequency)=="table"then
 local frequency=table.concat(self.frequency,"/")
@@ -81107,7 +81152,14 @@ text=text..string.format("%s\n",tostring(runact))
 text=text..string.format("%s\n",tostring(wind))
 text=text..string.format("%s\n",tostring(altimeter))
 text=text..string.format("%s",tostring(temperature))
+if self.markerid and self.markertext==text then
+return self.markerid
+end
+if self.markerid then
+self.airbase:GetCoordinate():RemoveMark(self.markerid)
+end
 self.markerid=self.airbase:GetCoordinate():MarkToAll(text,true)
+self.markertext=text
 return self.markerid
 end
 function ATIS:GetActiveRunway(Takeoff)
@@ -111729,6 +111781,7 @@ alias=nil,
 filterCategory={},
 detectionset=nil,
 Contacts={},
+ContactsByName={},
 ContactsLost={},
 ContactsUnknown={},
 Clusters={},
@@ -111755,7 +111808,7 @@ NAVAL="Naval",
 AIRCRAFT="Aircraft",
 STRUCTURE="Structure"
 }
-INTEL.version="0.3.11"
+INTEL.version="0.3.13"
 INTEL.RCS_Table={
 ["A-10C"]=8.0,
 ["A-10C_2"]=8.0,
@@ -111863,9 +111916,10 @@ elseif Coalition=="neutral"then
 Coalition=coalition.side.NEUTRAL
 else
 self:E("ERROR: Unknown coalition in INTEL!")
+Coalition=nil
 end
 end
-self.coalition=Coalition or DetectionSet:CountAlive()>0 and DetectionSet:GetFirst():GetCoalition()or nil
+self.coalition=Coalition or self.detectionset:CountAlive()>0 and self.detectionset:GetFirst():GetCoalition()or nil
 if self.coalition then
 local coalitionname=UTILS.GetCoalitionName(self.coalition):lower()
 self.detectionset:FilterCoalitions(coalitionname)
@@ -112046,6 +112100,19 @@ function INTEL:SetVerbosity(Verbosity)
 self.verbose=Verbosity or 2
 return self
 end
+function INTEL:SetStatusInterval(Seconds)
+self.statusupdate=-math.max(1,math.abs(Seconds or 60))
+return self
+end
+function INTEL:SetDetectionBatching(BatchSize,Interval)
+if BatchSize and BatchSize>0 then
+self._detectionBatchSize=math.max(1,math.floor(BatchSize))
+self._detectionBatchInterval=math.max(0.05,Interval or 0.5)
+else
+self._detectionBatchSize=nil
+end
+return self
+end
 function INTEL:AddMissionToContact(Contact,Mission)
 if Mission and Contact then
 Contact.mission=Mission
@@ -112110,6 +112177,9 @@ self:__Status(-math.random(10))
 return self
 end
 function INTEL:onafterStatus(From,Event,To)
+if self:Is("Stopped")then
+return self
+end
 local batched=self._detectionSweep or self._detectionBatchSize
 if not batched then
 self.ContactsLost={}
@@ -112228,75 +112298,27 @@ self._detectionSweep=nil
 self.ContactsLost={}
 self.ContactsUnknown={}
 end
+local nConflict=self.conflictzoneset:Count()
+local nAccept=self.acceptzoneset:Count()
+local nReject=self.rejectzoneset:Count()
+local nCorridor=self.corridorzoneset:Count()
+local function inAnyZone(zoneset,vec3)
+if not vec3 then return false end
+for _,_zone in pairs(zoneset.Set)do
+local zone=_zone
+if zone:IsVec3InZone(vec3)then
+return true,zone
+end
+end
+return false
+end
 local remove={}
 for unitname,_unit in pairs(DetectedUnits)do
 local unit=_unit
 if sweep and(not unit:IsAlive()or unit:GetDCSObject().id_~=DetectedObjects[unitname])then
 table.insert(remove,unitname)
 else
-local inconflictzone=false
-if self.conflictzoneset:Count()>0 then
-for _,_zone in pairs(self.conflictzoneset.Set)do
-local zone=_zone
-if unit:IsInZone(zone)then
-inconflictzone=true
-break
-end
-end
-end
-if self.acceptzoneset:Count()>0 then
-local inzone=false
-for _,_zone in pairs(self.acceptzoneset.Set)do
-local zone=_zone
-if unit:IsInZone(zone)then
-inzone=true
-break
-end
-end
-if(not inzone)and(not inconflictzone)then
-table.insert(remove,unitname)
-end
-end
-if self.rejectzoneset:Count()>0 then
-local inzone=false
-for _,_zone in pairs(self.rejectzoneset.Set)do
-local zone=_zone
-if unit:IsInZone(zone)then
-inzone=true
-break
-end
-end
-if inzone and(not inconflictzone)then
-table.insert(remove,unitname)
-end
-end
-if self.corridorzoneset:Count()>0 then
-self:T("Corridorzone Check for unit "..unit:GetName())
-local inzone=false
-for _,_zone in pairs(self.corridorzoneset.Set)do
-local zone=_zone
-if unit:IsInZone(zone)then
-local corridorfloor=zone:GetProperty("CorridorFloor")or self.corridorfloor
-local corridorceiling=zone:GetProperty("CorridorCeiling")or self.corridorceiling
-local debugtext="Corridorzone Check for unit "..unit:GetName().."\n"
-debugtext=debugtext..string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
-corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor))or"none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling))or"none")
-MESSAGE:New(debugtext,15,"INTEL"):ToAllIf(self.verbose>1):ToLogIf(self.verbose>1)
-if unit:IsAir()and(corridorfloor~=nil or corridorceiling~=nil)then
-local alt=unit:GetAltitude()
-if corridorfloor and alt>corridorfloor then inzone=true end
-if(inzone==true or corridorfloor==nil)and(corridorceiling==nil or alt<corridorceiling)then inzone=true else inzone=false end
-if inzone==true then break end
-else
-inzone=true
-break
-end
-end
-end
-if inzone then
-table.insert(remove,unitname)
-end
-end
+local removed=false
 if#self.filterCategory>0 and unit:IsInstanceOf("UNIT")then
 local unitcategory=unit:GetUnitCategory()
 local keepit=false
@@ -112308,8 +112330,58 @@ end
 end
 if not keepit then
 self:T(self.lid..string.format("Removing unit %s category=%d",unitname,unit:GetCategory()))
-table.insert(remove,unitname)
+removed=true
 end
+end
+local vec3=nil
+if(not removed)and(nAccept>0 or nReject>0 or nCorridor>0)then
+vec3=unit:GetVec3()
+end
+local inconflictzone=false
+if(not removed)and nConflict>0 and(nAccept>0 or nReject>0)then
+inconflictzone=inAnyZone(self.conflictzoneset,vec3)
+end
+if(not removed)and nAccept>0 then
+if(not inAnyZone(self.acceptzoneset,vec3))and(not inconflictzone)then
+removed=true
+end
+end
+if(not removed)and nReject>0 then
+if inAnyZone(self.rejectzoneset,vec3)and(not inconflictzone)then
+removed=true
+end
+end
+if(not removed)and nCorridor>0 then
+self:T("Corridorzone Check for unit "..unitname)
+local inzone=false
+for _,_zone in pairs(self.corridorzoneset.Set)do
+local zone=_zone
+if vec3 and zone:IsVec3InZone(vec3)then
+local corridorfloor=zone:GetProperty("CorridorFloor")or self.corridorfloor
+local corridorceiling=zone:GetProperty("CorridorCeiling")or self.corridorceiling
+if self.verbose>1 then
+local debugtext="Corridorzone Check for unit "..unit:GetName().."\n"
+debugtext=debugtext..string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
+corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor))or"none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling))or"none")
+MESSAGE:New(debugtext,15,"INTEL"):ToAll():ToLog()
+end
+if unit:IsAir()and(corridorfloor~=nil or corridorceiling~=nil)then
+local alt=vec3.y
+if corridorfloor and alt>corridorfloor then inzone=true end
+if(inzone==true or corridorfloor==nil)and(corridorceiling==nil or alt<corridorceiling)then inzone=true else inzone=false end
+if inzone==true then break end
+else
+inzone=true
+break
+end
+end
+end
+if inzone then
+removed=true
+end
+end
+if removed then
+table.insert(remove,unitname)
 end
 end
 end
@@ -112376,21 +112448,24 @@ else
 if Contact.group and Contact.group:IsAlive()then
 Contact.Tdetected=timer.getAbsTime()
 Contact.position=Contact.group:GetCoordinate()
-Contact.velocity=Contact.group:GetVelocityVec3()
-Contact.speed=Contact.group:GetVelocityMPS()
-if Contact.group:IsAir()then
+local vel=Contact.group:GetVelocityVec3()
+Contact.velocity=vel
+Contact.speed=vel and math.sqrt(vel.x*vel.x+vel.y*vel.y+vel.z*vel.z)or 0
+if Contact.ctype==INTEL.Ctype.AIRCRAFT then
 Contact.altitude=Contact.group:GetAltitude()
-local oldheading=Contact.heading or 1
-local newheading=Contact.group:GetHeading()
-if newheading==0 then newheading=1 end
-local changeh=math.abs(((oldheading-newheading)+360)%360)
+local newheading=Contact.group:GetHeading()or 0
+local oldheading=Contact.heading or newheading
+local changeh=math.abs(oldheading-newheading)%360
+if changeh>180 then changeh=360-changeh end
 Contact.heading=newheading
 if changeh>10 then
 Contact.maneuvering=true
 else
 Contact.maneuvering=false
 end
+if not Contact.rcs then
 Contact.rcs=self:_GetBaseRCS(Contact.group)
+end
 end
 end
 end
@@ -112479,37 +112554,37 @@ end
 end
 return self
 end
-function INTEL:GetDetectedUnits(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects)
+function INTEL:GetDetectedUnits(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects,KnownUnits)
 local reccename=Unit:GetName()
-local reccecoord
+local reccevec3
+local known=KnownUnits or DetectedUnits
 local detectedtargets=Unit:GetDetectedTargets(DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK)
 for DetectionObjectID,Detection in pairs(detectedtargets or{})do
 local DetectedObject=Detection.object
 if DetectedObject and DetectedObject:isExist()and DetectedObject.id_<50000000 then
-local status,name=pcall(
-function()
-local name=DetectedObject:getName()
-return name
-end)
-if status then
+local status,name=pcall(DetectedObject.getName,DetectedObject)
+if status and name and not known[name]then
 local unit=UNIT:FindByName(name)
 if unit and unit:IsAlive()then
 local DetectionAccepted=true
-local coord,dist
+local vec3,dist
 if self.RadarAcceptRange then
-reccecoord=reccecoord or Unit:GetCoord()
-coord=unit:GetCoord()
-dist=math.floor(coord:Get2DDistance(reccecoord)/1000)
+reccevec3=reccevec3 or Unit:GetVec3()
+vec3=unit:GetVec3()
+if reccevec3 and vec3 then
+local dx,dz=vec3.x-reccevec3.x,vec3.z-reccevec3.z
+dist=math.floor(math.sqrt(dx*dx+dz*dz)/1000)
 if dist>self.RadarAcceptRangeKilometers then DetectionAccepted=false end
 end
+end
 if self.RadarBlur then
-reccecoord=reccecoord or Unit:GetCoord()
-coord=coord or unit:GetCoord()
+reccevec3=reccevec3 or Unit:GetVec3()
+vec3=vec3 or unit:GetVec3()
 if not dist then
-local dx,dz=coord.x-reccecoord.x,coord.z-reccecoord.z
+local dx,dz=vec3.x-reccevec3.x,vec3.z-reccevec3.z
 dist=math.floor(math.sqrt(dx*dx+dz*dz)/1000)
 end
-local AGL=coord.y-coord:GetLandHeight()
+local AGL=vec3.y-land.getHeight({x=vec3.x,y=vec3.z})
 local minheight=self.RadarBlurMinHeight or 250
 local thresheight=self.RadarBlurThresHeight or 90
 local thresblur=self.RadarBlurThresBlur or 85
@@ -112544,7 +112619,7 @@ RecceDetecting[name]=reccename
 end
 end
 end
-else
+elseif not status then
 self:T(self.lid..string.format("WARNING: Could not get name of detected object ID=%s! Detected by %s",DetectedObject.id_,reccename))
 end
 end
@@ -112637,6 +112712,10 @@ end
 return self
 end
 function INTEL:GetContactByName(groupname)
+local contact=self.ContactsByName and self.ContactsByName[groupname]
+if contact then
+return contact
+end
 for i,_contact in pairs(self.Contacts)do
 local contact=_contact
 if contact.groupname==groupname then
@@ -112646,13 +112725,7 @@ end
 return nil
 end
 function INTEL:_IsContactKnown(Contact)
-for i,_contact in pairs(self.Contacts)do
-local contact=_contact
-if contact.groupname==Contact.groupname then
-return true
-end
-end
-return false
+return self:GetContactByName(Contact.groupname)~=nil
 end
 function INTEL:AddContact(Contact)
 if self:_IsContactKnown(Contact)then
@@ -112660,15 +112733,22 @@ self:E(self.lid..string.format("WARNING: Contact %s is already in the contact ta
 else
 self:T(self.lid..string.format("Adding new Contact %s to table",tostring(Contact.groupname)))
 table.insert(self.Contacts,Contact)
+self.ContactsByName=self.ContactsByName or{}
+if Contact.groupname then
+self.ContactsByName[Contact.groupname]=Contact
+end
 end
 return self
 end
 function INTEL:RemoveContact(Contact)
-for i,_contact in pairs(self.Contacts)do
-local contact=_contact
+for i=#self.Contacts,1,-1 do
+local contact=self.Contacts[i]
 if contact.groupname==Contact.groupname then
 table.remove(self.Contacts,i)
 end
+end
+if self.ContactsByName and Contact.groupname then
+self.ContactsByName[Contact.groupname]=nil
 end
 return self
 end
@@ -112691,6 +112771,8 @@ elseif Contact.category==Group.Category.SHIP then
 dTforget=60*60
 elseif Contact.category==Group.Category.TRAIN then
 dTforget=60*60
+else
+dTforget=60*60
 end
 if dT>dTforget then
 return true
@@ -112700,6 +112782,7 @@ end
 end
 function INTEL:PaintPicture()
 self:F(self.lid.."Painting Picture!")
+self._unitCountCache={}
 for _,_contact in pairs(self.ContactsLost)do
 local contact=_contact
 local cluster=self:GetClusterOfContact(contact)
@@ -112762,9 +112845,10 @@ if self.verbose>=1 then
 BASE:I("Updating cluster marker and future position")
 end
 self:UpdateClusterMarker(cluster)
-self:CalcClusterFuturePosition(cluster,300)
+self:CalcClusterFuturePosition(cluster,self.prediction)
 end
 end
+self._unitCountCache=nil
 return self
 end
 function INTEL:_CreateCluster()
@@ -112795,6 +112879,9 @@ function INTEL:AddContactToCluster(contact,cluster)
 if contact and cluster then
 table.insert(cluster.Contacts,contact)
 cluster.threatlevelSum=cluster.threatlevelSum+contact.threatlevel
+if contact.threatlevel>(cluster.threatlevelMax or 0)then
+cluster.threatlevelMax=contact.threatlevel
+end
 cluster.size=cluster.size+1
 self:GetClusterAltitude(cluster,true)
 self:T(self.lid..string.format("Adding contact %s to cluster #%d [%s] ==> New size=%d",contact.groupname,cluster.index,cluster.ctype,cluster.size))
@@ -112809,6 +112896,7 @@ if Contact.groupname==contact.groupname then
 cluster.threatlevelSum=cluster.threatlevelSum-contact.threatlevel
 cluster.size=cluster.size-1
 table.remove(cluster.Contacts,i)
+self:CalcClusterThreatlevelMax(cluster)
 self:T(self.lid..string.format("Removing contact %s from cluster #%d ==> New cluster size=%d",contact.groupname,cluster.index,cluster.size))
 return self
 end
@@ -112827,7 +112915,11 @@ return threatlevel
 end
 function INTEL:CalcClusterThreatlevelAverage(cluster)
 local threatlevel=self:CalcClusterThreatlevelSum(cluster)
+if cluster.size>0 then
 threatlevel=threatlevel/cluster.size
+else
+threatlevel=0
+end
 cluster.threatlevelAve=threatlevel
 return threatlevel
 end
@@ -112843,23 +112935,29 @@ cluster.threatlevelMax=threatlevel
 return threatlevel
 end
 function INTEL:CalcClusterDirection(cluster)
-local direction=0
-local speedsum=0
+local sx,sy=0,0
+local ux,uy=0,0
 local n=0
 for _,_contact in pairs(cluster.Contacts)do
 local contact=_contact
-if(not contact.isStatic)and contact.group:IsAlive()then
-local speed=contact.group:GetVelocityKNOTS()
-direction=direction+(contact.group:GetHeading()*speed)
+if(not contact.isStatic)and contact.group and contact.group:IsAlive()then
+local speed=contact.group:GetVelocityKNOTS()or 0
+local hdg=math.rad(contact.group:GetHeading()or 0)
+sx=sx+speed*math.cos(hdg)
+sy=sy+speed*math.sin(hdg)
+ux=ux+math.cos(hdg)
+uy=uy+math.sin(hdg)
 n=n+1
-speedsum=speedsum+speed
 end
 end
 if n==0 then
 return 0
-else
-return math.floor(direction/(speedsum*n))
 end
+local x,y=sx,sy
+if math.abs(x)<1e-6 and math.abs(y)<1e-6 then
+x,y=ux,uy
+end
+return math.floor(math.deg(math.atan2(y,x))%360)
 end
 function INTEL:CalcClusterSpeed(cluster)
 local velocity=0;local n=0
@@ -112878,14 +112976,23 @@ end
 end
 function INTEL:CalcClusterVelocityVec3(cluster)
 local v={x=0,y=0,z=0}
+local n=0
 for _,_contact in pairs(cluster.Contacts)do
 local contact=_contact
-if(not contact.isStatic)and contact.group:IsAlive()then
+if(not contact.isStatic)and contact.group and contact.group:IsAlive()then
 local vec=contact.group:GetVelocityVec3()
+if vec then
 v.x=v.x+vec.x
 v.y=v.y+vec.y
-v.z=v.y+vec.z
+v.z=v.z+vec.z
+n=n+1
 end
+end
+end
+if n>0 then
+v.x=v.x/n
+v.y=v.y/n
+v.z=v.z/n
 end
 return v
 end
@@ -112936,7 +113043,7 @@ return true,dist
 end
 end
 end
-return false
+return false,math.huge
 end
 function INTEL:IsContactPartOfAnyClusters(contact)
 for _,_cluster in pairs(self.Clusters)do
@@ -113065,20 +113172,24 @@ end
 return self
 end
 function INTEL:ContactCountUnits(Contact)
+local cache=self._unitCountCache
+if cache and cache[Contact]~=nil then
+return cache[Contact]
+end
+local n=0
 if Contact.isStatic then
 if Contact.group and Contact.group:IsAlive()then
-return 1
-else
-return 0
+n=1
 end
 else
 if Contact.group then
-local n=Contact.group:CountAliveUnits()
+n=Contact.group:CountAliveUnits()or 0
+end
+end
+if cache then
+cache[Contact]=n
+end
 return n
-else
-return 0
-end
-end
 end
 function INTEL:ClusterCountUnits(Cluster)
 local unitcount=0
@@ -113215,22 +113326,24 @@ return true
 end
 function INTEL:GetDetectedUnitsDoppler(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects)
 self:T(self.lid.."GetDetectedUnitsDoppler")
-self:GetDetectedUnits(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects)
-if self.DopplerRadar==false then return end
-if DetectRadar==false then return end
-local remove={}
-for name,unit in pairs(DetectedUnits)do
+local found,foundRecce={},{}
+local foundObjects=DetectedObjects and{}or nil
+self:GetDetectedUnits(Unit,found,foundRecce,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,foundObjects,DetectedUnits)
+if self.DopplerRadar~=false and DetectRadar~=false then
+for name,unit in pairs(found)do
 if unit:IsInstanceOf("UNIT")and unit:IsAir()then
 local ok,reason=self:_CheckDopplerDetection(unit,Unit)
 if not ok then
-table.insert(remove,name)
+found[name]=nil
 self:T(string.format("%sDoppler: suppressed %s [%s] by %s",self.lid,name,reason,Unit:GetName()))
 end
 end
 end
-for _,name in ipairs(remove)do
-DetectedUnits[name]=nil
-RecceDetecting[name]=nil
+end
+for name,unit in pairs(found)do
+DetectedUnits[name]=unit
+RecceDetecting[name]=foundRecce[name]
+if DetectedObjects then DetectedObjects[name]=foundObjects[name]end
 end
 end
 INTEL_DLINK={
@@ -113244,7 +113357,7 @@ contacts={},
 clusters={},
 contactcoords={},
 }
-INTEL_DLINK.version="0.0.2"
+INTEL_DLINK.version="0.0.3"
 function INTEL_DLINK:New(Intels,Alias,Interval,Cachetime)
 local self=BASE:Inherit(self,FSM:New())
 self.intels=Intels or{}
@@ -113287,6 +113400,9 @@ return self
 end
 function INTEL_DLINK:onbeforeCollect(From,Event,To)
 self:T({From,Event,To})
+if self:Is("Stopped")then
+return false
+end
 self:T("Contacts Data Gathering")
 local newcontacts={}
 local intels=self.intels
