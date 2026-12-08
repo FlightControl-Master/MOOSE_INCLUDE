@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T09:23:25+01:00-4ad41d0b55b4a394511973efe1e34158015aa8e0 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T14:45:46+01:00-788f2c1282ea0eba645d6eec9b5fa0ff96f41106 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -9995,12 +9995,20 @@ local _ClassID = 0
 --
 --   * @{#BASE.ScheduleOnce}(): Calls a function once after a delay.
 --   * @{#BASE.ScheduleRepeat}(): Calls a function repeatedly.
---   * @{#BASE.ScheduleStop}(): Stops a schedule of the object.
+--   * @{#BASE.ScheduleStop}(): Stops a schedule of the object, or stops and releases it.
 --
 -- The schedules start immediately. The function is called **without** the object as first argument.
 -- Pass the object explicitly if needed:
 --
 --     self:ScheduleOnce( 5, MYCLASS.Stop, self )
+--
+-- A once schedule is released after its call. A repeating schedule keeps its function and arguments, and thereby usually the object itself, in memory
+-- until it has passed its stop time or is released. Stop it with `self:ScheduleStop( ScheduleID, true )` when it is no longer needed:
+--
+--     self.StatusID = self:ScheduleRepeat( 1, 30, nil, nil, MYCLASS.Status, self )
+--     ...
+--     self:ScheduleStop( self.StatusID, true )
+--     self.StatusID = nil
 --
 -- # 8. Inheritance.
 --
@@ -10886,15 +10894,18 @@ do -- Scheduling
     return ScheduleID
   end
 
-  --- Stops the Schedule.
+  --- Stops a schedule of the object, or all schedules of the object.
+  -- Without Remove, a stopped schedule stays registered and keeps its function and arguments in memory.
+  -- It can be restarted with `self.Scheduler:Start( SchedulerID )`.
+  -- With Remove, the schedule is also released. Use this when the schedule is no longer needed.
   -- @param #BASE self
-  -- @param #string SchedulerID (Optional) Scheduler ID to be stopped. If nil, all pending schedules are stopped.
-  function BASE:ScheduleStop( SchedulerID )  
-    self:F3( { "ScheduleStop:" } )
+  -- @param #string SchedulerID (Optional) Schedule ID returned by @{#BASE.ScheduleOnce}() or @{#BASE.ScheduleRepeat}(). If nil, all schedules of the object are stopped.
+  -- @param #boolean Remove (Optional) If true, the schedule is also released. With SchedulerID nil, all schedules of the object are released. Default false. See @{Core.Scheduler#SCHEDULER.Stop}().
+  function BASE:ScheduleStop( SchedulerID, Remove )
+    self:F3( { "ScheduleStop:", SchedulerID, Remove } )
 
     if self.Scheduler then
-      --_SCHEDULEDISPATCHER:Stop( self.Scheduler, self._.Schedules[SchedulerFunction] )
-      _SCHEDULEDISPATCHER:Stop(self.Scheduler, SchedulerID)
+      self.Scheduler:Stop( SchedulerID, Remove )
     end
   end
 
@@ -13712,152 +13723,118 @@ end
 
 --- The SCHEDULER class
 -- @type SCHEDULER
--- @field #table Schedules Table of schedules.
--- @field #table MasterObject Master object.
--- @field #boolean ShowTrace Trace info if true.
+-- @field #table Schedules Not used. The schedules are registered in the @{Core.ScheduleDispatcher#SCHEDULEDISPATCHER}.
+-- @field #table MasterObject Not used. Each schedule keeps its own master object given to @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}(), so the SCHEDULER does not keep it after the schedule has ended.
+-- @field #boolean ShowTrace If true, each call of a scheduled function is traced. See @{#SCHEDULER.ShowTrace}().
 -- @extends Core.Base#BASE
 
---- Creates and handles schedules over time, which allow to execute code at specific time intervals with randomization.
+--- Calls functions after a delay, once or repeatedly, with an optional randomized interval and an optional time limit.
 --
--- A SCHEDULER can manage **multiple** (repeating) schedules. Each planned or executing schedule has a unique **ScheduleID**.
--- The ScheduleID is returned when the method @{#SCHEDULER.Schedule}() is called.
--- It is recommended to store the ScheduleID in a variable, as it is used in the methods @{#SCHEDULER.Start}() and @{#SCHEDULER.Stop}(),
--- which can start and stop specific repeating schedules respectively within a SCHEDULER object.
+-- A SCHEDULER can manage **multiple** schedules. Each schedule has a unique **ScheduleID**,
+-- returned by @{#SCHEDULER.New}() and @{#SCHEDULER.Schedule}(). Keep the ScheduleID to stop, restart or remove that schedule later.
 --
--- ## SCHEDULER constructor
+-- A schedule is planned as soon as it is created. It does not need a separate call of @{#SCHEDULER.Start}().
+-- The scheduled function runs in a protected call: an error is written to the DCS log and does not stop the mission.
 --
--- The SCHEDULER class is quite easy to use, but note that the New constructor has variable parameters:
+-- ## Create a SCHEDULER
 --
--- The @{#SCHEDULER.New}() method returns 2 variables:
+-- @{#SCHEDULER.New}() returns two values:
 --
---  1. The SCHEDULER object reference.
---  2. The first schedule planned in the SCHEDULER object.
+--  1. The SCHEDULER object.
+--  2. The ScheduleID of the schedule planned by New(), or nil if no function was given.
 --
--- To clarify the different appliances, lets have a look at the following examples: 
+-- ### Without a schedule
 --
--- ### Construct a SCHEDULER object without a persistent schedule.
+--     local MyScheduler = SCHEDULER:New( nil )
+--     local ScheduleID = MyScheduler:Schedule( nil, MyFunction, { "a", "b" }, 10 )
 --
---   * @{#SCHEDULER.New}( nil ): Setup a new SCHEDULER object, which is persistently executed after garbage collection.
+-- New() only creates the SCHEDULER. The schedule is planned later with @{#SCHEDULER.Schedule}().
+-- MyFunction( "a", "b" ) is called after 10 seconds.
 --
---     MasterObject = SCHEDULER:New()
---     SchedulerID = MasterObject:Schedule( nil, ScheduleFunction, {} )
+-- ### With a schedule
 --
--- The above example creates a new MasterObject, but does not schedule anything.
--- A separate schedule is created by using the MasterObject using the method :Schedule..., which returns a ScheduleID
+--     local MyScheduler, ScheduleID = SCHEDULER:New( nil, MyFunction, { "a", "b" }, 10 )
 --
--- ### Construct a SCHEDULER object without a volatile schedule, but volatile to the Object existence...
+-- New() creates the SCHEDULER and plans the first schedule with the same parameters as @{#SCHEDULER.Schedule}().
 --
---   * @{#SCHEDULER.New}( Object ): Setup a new SCHEDULER object, which is linked to the Object. When the Object is set to nil or destroyed, the SCHEDULER object will also be destroyed and stopped after garbage collection.
+-- ## Master object
 --
---     ZoneObject = ZONE:New( "ZoneName" )
---     MasterObject = SCHEDULER:New( ZoneObject )
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {} )
+-- The first parameter of @{#SCHEDULER.New}() and @{#SCHEDULER.Schedule}() is the master object of that schedule.
+-- If it is given, it is passed as first argument to the scheduled function, before the arguments of the argument table.
+-- Each schedule keeps its own master object, so several schedules of one SCHEDULER can have different master objects or none.
+--
+--     local MyZone = ZONE:New( "ZoneName" )
+--     local MyScheduler, ScheduleID = SCHEDULER:New( MyZone, ZONE.GetName, {}, 5 )
+--     -- After 5 seconds: ZONE.GetName( MyZone )
+--
+-- ## Memory
+--
+-- While a schedule is registered, planned or stopped, it keeps its function, its arguments and its master object in memory,
+-- even when the mission no longer references them. A schedule is released when:
+--
+--   * a one-shot finishes its final call, including a call that raises an error,
+--   * a repeating schedule finishes after its time limit,
+--   * it is removed with @{#SCHEDULER.Remove}(), @{#SCHEDULER.Clear}() or `Stop( ScheduleID, true )`.
+--
+-- Releasing a schedule drops its references to the callback, arguments and master object.
+-- Its master object can be collected once any other references are gone, even while other schedules of the same SCHEDULER run.
+-- A pending one-shot can be paused with Stop(). Use Remove() or Stop() with the second parameter set to true to cancel it and release its arguments.
+--
+-- ## Stop and restart
+--
+--  * @{#SCHEDULER.Stop}(): Stops all schedules of the SCHEDULER, or only the schedule with the given ScheduleID.
+--    A stopped schedule stays registered and can be restarted. With the second parameter true, the schedules are also released, like with Remove() or Clear().
+--  * @{#SCHEDULER.Start}(): Restarts all stopped schedules of the SCHEDULER, or only the schedule with the given ScheduleID.
+--    A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
+--  * @{#SCHEDULER.Remove}(): Stops and releases the schedule with the given ScheduleID.
+--  * @{#SCHEDULER.Clear}(): Stops and releases all schedules of the SCHEDULER.
+--  * @{#SCHEDULER.HasSchedule}(): Checks whether a schedule is still registered, including while it is stopped.
+--
+-- Returning any value other than `false`, including `nil`, allows a repeating schedule to continue.
+-- A `false` result or an error stops a repeat that is still within its time limit. It stays registered and can be restarted with @{#SCHEDULER.Start}().
+-- A callback can call these methods on its own schedule. Stop(), Remove() and Clear() affect future calls, and a callback already running continues to completion.
+--
+--     local MyScheduler, ScheduleID = SCHEDULER:New( nil, MyFunction, {}, 10, 10 )
 --     ...
---     ZoneObject = nil
---     garbagecollect()
---
--- The above example creates a new MasterObject, but does not schedule anything, and is bound to the existence of ZoneObject, which is a ZONE.
--- A separate schedule is created by using the MasterObject using the method :Schedule()..., which returns a ScheduleID
--- Later in the logic, the ZoneObject is put to nil, and garbage is collected.
--- As a result, the MasterObject will cancel any planned schedule.
---
--- ### Construct a SCHEDULER object with a persistent schedule.
---
---   * @{#SCHEDULER.New}( nil, Function, FunctionArguments, Start, ... ): Setup a new persistent SCHEDULER object, and start a new schedule for the Function with the defined FunctionArguments according the Start and sequent parameters.
---
---     MasterObject, SchedulerID = SCHEDULER:New( nil, ScheduleFunction, {} )
---
--- The above example creates a new MasterObject, and does schedule the first schedule as part of the call.
--- Note that 2 variables are returned here: MasterObject, ScheduleID...
---
--- ### Construct a SCHEDULER object without a schedule, but volatile to the Object existence...
---
---   * @{#SCHEDULER.New}( Object, Function, FunctionArguments, Start, ... ): Setup a new SCHEDULER object, linked to Object, and start a new schedule for the Function with the defined FunctionArguments according the Start and sequent parameters.
---
---     ZoneObject = ZONE:New( "ZoneName" )
---     MasterObject, SchedulerID = SCHEDULER:New( ZoneObject, ScheduleFunction, {} )
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {} )
+--     MyScheduler:Stop( ScheduleID )
 --     ...
---     ZoneObject = nil
---     garbagecollect()
---
--- The above example creates a new MasterObject, and schedules a method call (ScheduleFunction), 
--- and is bound to the existence of ZoneObject, which is a ZONE object (ZoneObject).
--- Both a MasterObject and a SchedulerID variable are returned.
--- Later in the logic, the ZoneObject is put to nil, and garbage is collected.
--- As a result, the MasterObject will cancel the planned schedule.
---
--- ## SCHEDULER timer stopping and (re-)starting.
---
--- The SCHEDULER can be stopped and restarted with the following methods:
---
---  * @{#SCHEDULER.Start}(): (Re-)Start the schedules within the SCHEDULER object. If a CallID is provided to :Start(), only the schedule referenced by CallID will be (re-)started.
---  * @{#SCHEDULER.Stop}(): Stop the schedules within the SCHEDULER object. If a CallID is provided to :Stop(), then only the schedule referenced by CallID will be stopped.
---
---     ZoneObject = ZONE:New( "ZoneName" )
---     MasterObject, SchedulerID = SCHEDULER:New( ZoneObject, ScheduleFunction, {} )
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10, 10 )
+--     MyScheduler:Start( ScheduleID )  -- First call 10 seconds later, then every 10 seconds.
 --     ...
---     MasterObject:Stop( SchedulerID )
---     ...
---     MasterObject:Start( SchedulerID )
+--     MyScheduler:Stop( ScheduleID, true )  -- Stop and release this schedule.
 --
--- The above example creates a new MasterObject, and does schedule the first schedule as part of the call.
--- Note that 2 variables are returned here: MasterObject, ScheduleID...
--- Later in the logic, the repeating schedule with SchedulerID is stopped.
--- A bit later, the repeating schedule with SchedulerId is (re)-started.
+-- ## Schedule parameters
 --
--- ## Create a new schedule
+-- ### Once, as soon as possible
 --
--- With the method @{#SCHEDULER.Schedule}() a new time event can be scheduled.
--- This method is used by the :New() constructor when a new schedule is planned.
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {} )
 --
--- Consider the following code fragment of the SCHEDULER object creation.
+-- MyFunction is called once at the next possible time, usually within the next simulation frame.
 --
---     ZoneObject = ZONE:New( "ZoneName" )
---     MasterObject = SCHEDULER:New( ZoneObject )
+-- ### Once, after a delay
 --
--- Several parameters can be specified that influence the behavior of a Schedule.
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {}, 10 )
 --
--- ### A single schedule, immediately executed
+-- MyFunction is called once after 10 seconds.
 --
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {} )
+-- ### Repeating
 --
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within milliseconds ...
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {}, 10, 60 )
 --
--- ### A single schedule, planned over time
+-- MyFunction is called after 10 seconds and then every 60 seconds.
 --
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10 )
+-- ### Repeating with randomization
 --
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds ...
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {}, 10, 60, 0.5 )
 --
--- ### A schedule with a repeating time interval, planned over time
+-- MyFunction is called after 10 seconds. The interval to each next call is randomized with the factor **0.5**:
+-- it varies between **60 - ( 60 * 0.5 / 2 )** and **60 + ( 60 * 0.5 / 2 )**, which is between **45** and **75** seconds in this example.
 --
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10, 60 )
+-- ### Repeating with randomization and a time limit
 --
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds,
--- and repeating 60 every seconds ...
+--     ScheduleID = MyScheduler:Schedule( nil, MyFunction, {}, 10, 60, 0.5, 300 )
 --
--- ### A schedule with a repeating time interval, planned over time, with time interval randomization
---
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10, 60, 0.5 )
---
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds,
--- and repeating 60 seconds, with a 50% time interval randomization ...
--- So the repeating time interval will be randomized using the **0.5**,
--- and will calculate between **60 - ( 60 * 0.5 )** and **60 + ( 60 * 0.5 )** for each repeat,
--- which is in this example between **30** and **90** seconds.
---
--- ### A schedule with a repeating time interval, planned over time, with time interval randomization, and stop after a time interval
---
---     SchedulerID = MasterObject:Schedule( ZoneObject, ScheduleFunction, {}, 10, 60, 0.5, 300 )
---
--- The above example schedules a new ScheduleFunction call to be executed asynchronously, within 10 seconds,
--- The schedule will repeat every 60 seconds.
--- So the repeating time interval will be randomized using the **0.5**,
--- and will calculate between **60 - ( 60 * 0.5 )** and **60 + ( 60 * 0.5 )** for each repeat,
--- which is in this example between **30** and **90** seconds.
--- The schedule will stop after **300** seconds.
+-- This repeat has a time limit of **300** seconds from its last start.
+-- The dispatcher checks the limit after each call and releases the schedule after the first call past the limit.
 --
 -- @field #SCHEDULER
 SCHEDULER = {
@@ -13867,17 +13844,18 @@ SCHEDULER = {
   ShowTrace = nil,
 }
 
---- SCHEDULER constructor.
+--- Creates a SCHEDULER and, if a function is given, plans its first schedule.
+-- The parameters after MasterObject are the same as for @{#SCHEDULER.Schedule}().
 -- @param #SCHEDULER self
--- @param #table MasterObject Specified for which Moose object the timer is setup. If a value of nil is provided, a scheduler will be setup without an object reference.
--- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
--- @param #table SchedulerArguments Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
--- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
--- @param #number Repeat Specifies the interval in seconds when the scheduler will call the event function.
--- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
--- @param #number Stop Specifies the amount of seconds when the scheduler will be stopped.
--- @return #SCHEDULER self.
--- @return #string The ScheduleID of the planned schedule.
+-- @param #table MasterObject (Optional) Master object of the first schedule. If given, it is passed as first argument to SchedulerFunction.
+-- @param #function SchedulerFunction (Optional) Function to call. Without it, no schedule is planned.
+-- @param #table SchedulerArguments (Optional) Arguments passed to SchedulerFunction, given as a table { Arg1, Arg2, ... }.
+-- @param #number Start (Optional) Delay in seconds before the first call. Default 0.
+-- @param #number Repeat (Optional) Interval in seconds between the calls. Default 0, which calls the function once.
+-- @param #number RandomizeFactor (Optional) Randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2. Default 0.
+-- @param #number Stop (Optional) Time limit in seconds, counted from the start of the schedule. Default 0, which means no limit.
+-- @return #SCHEDULER self
+-- @return #string The ScheduleID of the planned schedule, or nil if no SchedulerFunction was given.
 function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop )
 
   local self = BASE:Inherit( self, BASE:New() ) -- #SCHEDULER
@@ -13885,7 +13863,7 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
 
   local ScheduleID = nil
 
-  self.MasterObject = MasterObject
+  -- The master object is stored with the schedule only, so the scheduler does not keep it after the schedule has ended.
   self.ShowTrace = false
 
   if SchedulerFunction then
@@ -13895,18 +13873,19 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
   return self, ScheduleID
 end
 
---- Schedule a new time event. Note that the schedule will only take place if the scheduler is *started*. Even for a single schedule event, the scheduler needs to be started also.
+--- Registers and starts a new schedule. The first call runs after the start delay.
+-- Returning `false` or raising an error stops a repeating schedule within its time limit and leaves it registered for @{#SCHEDULER.Start}().
 -- @param #SCHEDULER self
--- @param #table MasterObject Specified for which Moose object the timer is setup. If a value of nil is provided, a scheduler will be setup without an object reference.
--- @param #function SchedulerFunction The event function to be called when a timer event occurs. The event function needs to accept the parameters specified in SchedulerArguments.
--- @param #table SchedulerArguments Optional arguments that can be given as part of scheduler. The arguments need to be given as a table { param1, param 2, ... }.
--- @param #number Start Specifies the amount of seconds that will be waited before the scheduling is started, and the event function is called.
--- @param #number Repeat Specifies the time interval in seconds when the scheduler will call the event function.
--- @param #number RandomizeFactor Specifies a randomization factor between 0 and 1 to randomize the Repeat.
--- @param #number Stop Time interval in seconds after which the scheduler will be stopped.
--- @param #number TraceLevel (Optional) Trace level [0,3]. Default 3.
--- @param Core.Fsm#FSM Fsm Finite state model.
--- @return #string The Schedule ID of the planned schedule.
+-- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to SchedulerFunction, and the schedule keeps the object in memory while it is registered.
+-- @param #function SchedulerFunction Function to call.
+-- @param #table SchedulerArguments (Optional) Arguments passed to SchedulerFunction, given as a table { Arg1, Arg2, ... }.
+-- @param #number Start (Optional) Delay in seconds before the first call. Default 0.
+-- @param #number Repeat (Optional) Interval in seconds between the calls. Default 0, which calls the function once.
+-- @param #number RandomizeFactor (Optional) Randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2. Default 0.
+-- @param #number Stop (Optional) Time limit in seconds, counted from the start of the schedule. The limit is checked after each call. Default 0, which means no limit.
+-- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown by @{#SCHEDULER.ShowTrace}(). Default 3, the caller of this method.
+-- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
+-- @return #string The ScheduleID of the planned schedule.
 function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, TraceLevel, Fsm )
   self:F2( { Start, Repeat, RandomizeFactor, Stop } )
   self:T3( { SchedulerArguments } )
@@ -13918,10 +13897,7 @@ function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments
   end
   self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
 
-  -- Set master object.
-  self.MasterObject = MasterObject
-
-  -- Add schedule.
+  -- Add schedule. The master object is stored with this schedule only, so the scheduler does not keep it after the schedule has ended.
   local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( self,
                                                       SchedulerFunction,
                                                       SchedulerArguments,
@@ -13930,40 +13906,62 @@ function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments
                                                       RandomizeFactor,
                                                       Stop,
                                                       TraceLevel or 3,
-                                                      Fsm
+                                                      Fsm,
+                                                      MasterObject
                                                     )
 
   return ScheduleID
 end
 
---- (Re-)Starts the schedules or a specific schedule if a valid ScheduleID is provided.
+--- Restarts stopped schedules.
+-- A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
+-- Released schedules cannot be restarted.
 -- @param #SCHEDULER self
--- @param #string ScheduleID (Optional) The Schedule ID of the planned (repeating) schedule.
+-- @param #string ScheduleID (Optional) ScheduleID of the schedule to restart. If nil, all registered schedules of this SCHEDULER are restarted.
 function SCHEDULER:Start( ScheduleID )
   self:F3( { ScheduleID } )
   self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
   _SCHEDULEDISPATCHER:Start( self, ScheduleID )
 end
 
---- Stops the schedules or a specific schedule if a valid ScheduleID is provided.
+--- Stops schedules. Without Remove, a stopped schedule stays registered and keeps its function, arguments and master object in memory.
+-- It can be restarted with @{#SCHEDULER.Start}(). With Remove, the schedules are also released and cannot be restarted.
 -- @param #SCHEDULER self
--- @param #string ScheduleID (Optional) The ScheduleID of the planned (repeating) schedule.
-function SCHEDULER:Stop( ScheduleID )
-  self:F3( { ScheduleID } )
-  self:T( string.format( "Stopping scheduler ID=%s", tostring( ScheduleID ) ) )
-  _SCHEDULEDISPATCHER:Stop( self, ScheduleID )
+-- @param #string ScheduleID (Optional) ScheduleID of the schedule to stop. If nil, all schedules of this SCHEDULER are stopped.
+-- @param #boolean Remove (Optional) If true, the schedule is also released, like with @{#SCHEDULER.Remove}(). With ScheduleID nil, all schedules are released, like with @{#SCHEDULER.Clear}(). Default false.
+function SCHEDULER:Stop( ScheduleID, Remove )
+  self:F3( { ScheduleID, Remove } )
+  self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  if Remove then
+    if ScheduleID then
+      _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
+    else
+      _SCHEDULEDISPATCHER:Clear( self )
+    end
+  else
+    _SCHEDULEDISPATCHER:Stop( self, ScheduleID )
+  end
 end
 
---- Removes a specific schedule if a valid ScheduleID is provided.
+--- Stops and releases a schedule. It cannot be restarted afterwards.
 -- @param #SCHEDULER self
--- @param #string ScheduleID (optional) The ScheduleID of the planned (repeating) schedule.
+-- @param #string ScheduleID (Optional) ID of a schedule registered with this SCHEDULER. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULER:Remove( ScheduleID )
   self:F3( { ScheduleID } )
   self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
   _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
 end
 
---- Clears all pending schedules.
+--- Checks whether a schedule is registered, either planned or stopped.
+-- Finished and removed schedules are no longer registered.
+-- @param #SCHEDULER self
+-- @param #string ScheduleID Schedule ID returned by @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}().
+-- @return #boolean True if this SCHEDULER still has the schedule registered.
+function SCHEDULER:HasSchedule( ScheduleID )
+  return _SCHEDULEDISPATCHER:HasSchedule( self, ScheduleID )
+end
+
+--- Stops and releases all schedules of this SCHEDULER. They cannot be restarted afterwards.
 -- @param #SCHEDULER self
 function SCHEDULER:Clear()
   self:F3()
@@ -13971,13 +13969,14 @@ function SCHEDULER:Clear()
   _SCHEDULEDISPATCHER:Clear( self )
 end
 
---- Show tracing for this scheduler.
+--- Traces each call of a scheduled function of this SCHEDULER with the source location where the schedule was planned.
+-- The trace is written with the trace level T, so tracing must be enabled for the class of the master object or for SCHEDULEDISPATCHER.
 -- @param #SCHEDULER self
 function SCHEDULER:ShowTrace()
   _SCHEDULEDISPATCHER:ShowTrace( self )
 end
 
---- No tracing for this scheduler.
+--- Stops tracing the calls of the scheduled functions of this SCHEDULER.
 -- @param #SCHEDULER self
 function SCHEDULER:NoTrace()
   _SCHEDULEDISPATCHER:NoTrace( self )
@@ -13987,28 +13986,27 @@ end
 -- ===
 --
 -- Takes care of the creation and dispatching of scheduled functions for SCHEDULER objects.
+-- Mission code normally uses @{Core.Scheduler#SCHEDULER} or the BASE schedule methods and does not call this class directly.
 --
--- This class is tricky and needs some thorough explanation.
--- SCHEDULE classes are used to schedule functions for objects, or as persistent objects.
 -- The SCHEDULEDISPATCHER class ensures that:
 --
---   - Scheduled functions are planned according the SCHEDULER object parameters.
---   - Scheduled functions are repeated when requested, according the SCHEDULER object parameters.
---   - Scheduled functions are automatically removed when the schedule is finished, according the SCHEDULER object parameters.
+--   - Scheduled functions are planned with the DCS function timer.scheduleFunction() according to the schedule parameters.
+--   - A repeat interval of zero schedules a single call. A positive interval schedules subsequent calls.
+--   - A one-shot is released after its final call. A repeat with a time limit is released after its first call past the limit.
+--   - A repeat within its time limit stays registered when its callback returns `false` or raises an error. Start() can restart it.
 --
--- The SCHEDULEDISPATCHER class will manage SCHEDULER object in memory during garbage collection:
+-- Each planned schedule is identified by a CallID, which @{#SCHEDULEDISPATCHER.AddSchedule}() returns.
+-- The SCHEDULER object returns this CallID as ScheduleID from @{Core.Scheduler#SCHEDULER.Schedule}().
 --
---   - When a SCHEDULER object is not attached to another object (that is, it's first :Schedule() parameter is nil), then the SCHEDULER object is _persistent_ within memory.
---   - When a SCHEDULER object *is* attached to another object, then the SCHEDULER object is _not persistent_ within memory after a garbage collection!
+-- The SCHEDULEDISPATCHER class keeps SCHEDULER objects in memory as follows:
 --
--- The non-persistency of SCHEDULERS attached to objects is required to allow SCHEDULER objects to be garbage collected when the parent object is destroyed, or set to nil and garbage collected.
--- Even when there are pending timer scheduled functions to be executed for the SCHEDULER object,
--- these will not be executed anymore when the SCHEDULER object has been destroyed.
---
--- The SCHEDULEDISPATCHER allows multiple scheduled functions to be planned and executed for one SCHEDULER object.
--- The SCHEDULER object therefore keeps a table of "CallID's", which are returned after each planning of a new scheduled function by the SCHEDULEDISPATCHER.
--- The SCHEDULER object plans new scheduled functions through the @{Core.Scheduler#SCHEDULER.Schedule}() method.
--- The Schedule() method returns the CallID that is the reference ID for each planned schedule.
+--   - A schedule without master object is registered in the PersistentSchedulers table. The SCHEDULER object stays in memory as long as this schedule is registered.
+--   - A schedule *with* a master object is registered in the weak ObjectSchedulers table. The KeepAlive table keeps the SCHEDULER object alive,
+--     as long as the SCHEDULER object has registered schedules, planned or stopped. Each schedule keeps its master object, function and arguments.
+--     Pending schedules therefore still run when the mission no longer references the master object.
+--   - Releasing one schedule drops its references to the callback, arguments and master object.
+--     The master can be collected once other references are gone, even when the same SCHEDULER still has other schedules.
+--   - After the last registered schedule is released, the dispatcher also drops its reference to the SCHEDULER object.
 --
 -- ===
 --
@@ -14021,10 +14019,11 @@ end
 --- SCHEDULEDISPATCHER class.
 -- @type SCHEDULEDISPATCHER
 -- @field #string ClassName Name of the class.
--- @field #number CallID Call ID counter.
--- @field #table PersistentSchedulers Persistent schedulers.
--- @field #table ObjectSchedulers Schedulers that only exist as long as the master object exists.
--- @field #table Schedule Meta table setmetatable( {}, { __mode = "k" } ).
+-- @field #number CallID Counter of planned schedules, used to create unique CallIDs.
+-- @field #table PersistentSchedulers Schedulers of schedules without master object, indexed by CallID.
+-- @field #table ObjectSchedulers Schedulers of schedules with master object, indexed by CallID. Weak values.
+-- @field #table KeepAlive Strong references added by schedules with a master object (Scheduler -> true). The entry stays until the scheduler's last registered schedule is released.
+-- @field #table Schedule Registered schedules: Scheduler -> { CallID -> #SCHEDULEDISPATCHER.ScheduleData }. Weak keys.
 -- @extends Core.Base#BASE
 
 --- The SCHEDULEDISPATCHER structure
@@ -14037,18 +14036,18 @@ SCHEDULEDISPATCHER = {
   Schedule = nil,
 }
 
---- Player data table holding all important parameters of each player.
+--- Data of one registered schedule.
 -- @type SCHEDULEDISPATCHER.ScheduleData
+-- @field #table MasterObject Master object passed as first argument to the function, or nil.
 -- @field #function Function The schedule function to be called.
 -- @field #table Arguments Schedule function arguments.
--- @field #number Start Start time in seconds.
--- @field #number Repeat Repeat time interval in seconds.
--- @field #number Randomize Randomization factor [0,1].
--- @field #number Stop Stop time in seconds.
--- @field #number StartTime Time in seconds when the scheduler is created.
--- @field #number ScheduleID Schedule ID.
--- @field #function CallHandler Function to be passed to the DCS timer.scheduleFunction().
--- @field #boolean ShowTrace If true, show tracing info.
+-- @field #number Start Delay in seconds from Start() until the first call.
+-- @field #number Repeat Repeat interval in seconds. 0 means the schedule is called once.
+-- @field #number Randomize Randomization factor [0,1] of the repeat interval.
+-- @field #number Stop Time limit in seconds, counted from the last Start(). nil or 0 means no limit.
+-- @field #number StartTime Mission time in seconds when the schedule was last started.
+-- @field #number ScheduleID DCS timer ID while the schedule is planned, nil while it is stopped.
+-- @field #function CallHandler Function passed to the DCS timer.scheduleFunction().
 
 --- Create a new schedule dispatcher object.
 -- @param #SCHEDULEDISPATCHER self
@@ -14059,45 +14058,47 @@ function SCHEDULEDISPATCHER:New()
   return self
 end
 
---- Add a Schedule to the ScheduleDispatcher.
--- The development of this method was really tidy.
--- It is constructed as such that a garbage collection is executed on the weak tables, when the Scheduler is set to nil.
--- Nothing of this code should be modified without testing it thoroughly.
+--- Adds a schedule to the dispatcher and plans it immediately.
+-- If a master object is given, the schedule keeps it in memory until the schedule has ended or was removed.
+-- Changes to this method need thorough testing, as they affect memory release and all scheduled calls of MOOSE.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #function ScheduleFunction Scheduler function.
--- @param #table ScheduleArguments Table of arguments passed to the ScheduleFunction.
--- @param #number Start Start time in seconds.
--- @param #number Repeat Repeat interval in seconds.
--- @param #number Randomize Randomization factor [0,1].
--- @param #number Stop Stop time in seconds.
--- @param #number TraceLevel Trace level [0,3].
--- @param Core.Fsm#FSM Fsm Finite state model.
--- @return #string Call ID or nil.
-function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm )
+-- @param #function ScheduleFunction Function to be called.
+-- @param #table ScheduleArguments (Optional) Table of arguments passed to the ScheduleFunction.
+-- @param #number Start (Optional) Delay in seconds until the first call. Default 0, that is the next possible time.
+-- @param #number Repeat (Optional) Repeat interval in seconds. Default 0, that is the function is called once.
+-- @param #number Randomize (Optional) Randomization factor [0,1]. The repeat interval varies by up to +/- Randomize * Repeat / 2. Default 0.
+-- @param #number Stop (Optional) Time limit in seconds, counted from the start. The schedule ends after the first call later than this. Default no limit.
+-- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown in the trace output. Default 2.
+-- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
+-- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to the ScheduleFunction, and the schedule is bound to it.
+-- @return #string CallID of the new schedule.
+function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm, MasterObject )
   self:F2( { Scheduler, ScheduleFunction, ScheduleArguments, Start, Repeat, Randomize, Stop, TraceLevel, Fsm } )
+
+  -- A missing start delay means the next possible time.
+  Start = Start or 0
 
   -- Increase counter.
   self.CallID = self.CallID + 1
 
   -- Create ID.
-  local CallID = self.CallID .. "#" .. (Scheduler.MasterObject and Scheduler.MasterObject.GetClassNameAndID and Scheduler.MasterObject:GetClassNameAndID() or "") or ""
+  local CallID = self.CallID .. "#" .. (MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID() or "") or ""
 
   self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
 
   -- Initialize PersistentSchedulers
   self.PersistentSchedulers = self.PersistentSchedulers or {}
 
-  -- Initialize the ObjectSchedulers array, which is a weakly coupled table.
-  -- If the object used as the key is nil, then the garbage collector will remove the item from the Functions array.
+  -- Index object schedules by CallID with weak scheduler values. KeepAlive holds the strong scheduler reference.
   self.ObjectSchedulers = self.ObjectSchedulers or setmetatable( {}, { __mode = "v" } )
 
-  if Scheduler.MasterObject then
+  if MasterObject then
     --env.info("FF Object Scheduler")
     self.ObjectSchedulers[CallID] = Scheduler
     self.KeepAlive = self.KeepAlive or {}
     self.KeepAlive[Scheduler] = true
-    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( Scheduler.MasterObject ) } )
+    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
   else
     --env.info("FF Persistent Scheduler")
     self.PersistentSchedulers[CallID] = Scheduler
@@ -14107,36 +14108,18 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   self.Schedule = self.Schedule or setmetatable( {}, { __mode = "k" } )
   self.Schedule[Scheduler] = self.Schedule[Scheduler] or {}
   self.Schedule[Scheduler][CallID] = {} -- #SCHEDULEDISPATCHER.ScheduleData
+  self.Schedule[Scheduler][CallID].MasterObject = MasterObject
   self.Schedule[Scheduler][CallID].Function = ScheduleFunction
   self.Schedule[Scheduler][CallID].Arguments = ScheduleArguments
-  self.Schedule[Scheduler][CallID].StartTime = timer.getTime() + ( Start or 0 )
+  self.Schedule[Scheduler][CallID].StartTime = timer.getTime() + Start
   self.Schedule[Scheduler][CallID].Start = Start + 0.001
   self.Schedule[Scheduler][CallID].Repeat = Repeat or 0
   self.Schedule[Scheduler][CallID].Randomize = Randomize or 0
   self.Schedule[Scheduler][CallID].Stop = Stop
 
-  -- This section handles the tracing of the scheduled calls.
-  -- Because these calls will be executed with a delay, we inspect the place where these scheduled calls are initiated.
-  -- The Info structure contains the output of the debug.getinfo() calls, which inspects the call stack for the function name, line number and source name.
-  -- The call stack has many levels, and the correct semantical function call depends on where in the code AddSchedule was "used".
-  --   - Using SCHEDULER:New()
-  --   - Using Schedule:AddSchedule()
-  --   - Using Fsm:__Func()
-  --   - Using Class:ScheduleOnce()
-  --   - Using Class:ScheduleRepeat()
-  --   - ...
-  -- So for each of these scheduled call variations, AddSchedule is the workhorse which will schedule the call.
-  -- But the correct level with the correct semantical function location will differ depending on the above scheduled call invocation forms.
-  -- That's where the field TraceLevel contains optionally the level in the call stack where the call information is obtained.
-  -- The TraceLevel field indicates the correct level where the semantical scheduled call was invoked within the source, ensuring that function name, line number and source name are correct.
-  -- There is one quick ...
-  -- The FSM class models scheduled calls using the __Func syntax. However, these functions are "tailed".
-  -- There aren't defined anywhere within the source code, but rather implemented as triggers within the FSM logic, 
-  -- and using the onbefore, onafter, onenter, onleave prefixes. (See the FSM for details).
-  -- Therefore, in the call stack, at the TraceLevel these functions are mentioned as "tail calls", and the Info.name field will be nil as a result.
-  -- To obtain the correct function name for FSM object calls, the function is mentioned in the call stack at a higher stack level.
-  -- So when function name stored in Info.name is nil, then I inspect the function name within the call stack one level higher.
-  -- So this little piece of code does its magic wonderfully, performance overhead is negligible, as scheduled calls don't happen that often.
+  -- Trace information: the call is executed later, so the source location where it was planned is stored now.
+  -- TraceLevel is the level in the call stack of this planning call. It differs for SCHEDULER:New(), SCHEDULER:Schedule(), BASE:ScheduleOnce(), FSM:__Event() etc.
+  -- FSM events are tail calls, so their name is taken from one level lower in the call stack, if available.
 
   local Info = {}
 
@@ -14161,7 +14144,7 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
     local Name = Info.name or "?"
 
     local ErrorHandler = function( errmsg )
-      env.info( "Error in timer function: " .. errmsg or "" )
+      env.info( "Error in timer function: " .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -14182,11 +14165,11 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
 
     if Scheduler and Schedule then
 
-      local MasterObject = tostring( Scheduler.MasterObject )
+      local MasterObject = tostring( Schedule.MasterObject )
 
       -- self:T3( { Schedule = Schedule } )
 
-      local SchedulerObject = Scheduler.MasterObject -- Scheduler.SchedulerObject Now is this the Master or Scheduler object?
+      local SchedulerObject = Schedule.MasterObject -- The master object given to SCHEDULER:Schedule() for this schedule, or nil.
       local ShowTrace       = Scheduler.ShowTrace
 
       local ScheduleFunction  = Schedule.Function
@@ -14226,21 +14209,24 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       -- Debug info.
       self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = MasterObject, CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
 
-      if Status and ((Result == nil) or (Result and Result ~= false)) then
-
-        if Repeat ~= 0 and ((Stop == 0) or (Stop ~= 0 and CurrentTime <= StartTime + Stop)) then
-          local ScheduleTime = CurrentTime + Repeat + math.random( -(Randomize * Repeat / 2), (Randomize * Repeat / 2) ) + 0.0001 -- Accuracy
-          -- self:T3( { Repeat = CallID, CurrentTime, ScheduleTime, ScheduleArguments } )
-          return ScheduleTime -- returns the next time the function needs to be called.
-        elseif Repeat == 0 then
+      -- The function may have stopped, removed or restarted its own schedule. Then this timer run must not plan it again.
+      if Schedules[CallID] ~= Schedule or Schedule.ScheduleID ~= ScheduleID then
+        if Repeat == 0 and Schedules[CallID] == Schedule and not Schedule.ScheduleID then
+          -- A once schedule stopped by its own function has run and is released.
           self:_Reclaim( Scheduler, CallID )
-        else
-          self:Stop( Scheduler, CallID )
         end
+        return nil
+      end
 
-      elseif Repeat == 0 then
+      if Repeat == 0 or (Stop ~= 0 and CurrentTime > StartTime + Stop) then
+        -- The schedule has ended: it ran once or reached its stop time.
         self:_Reclaim( Scheduler, CallID )
+      elseif Status and Result ~= false then
+        -- Plan the next call. The randomization varies the interval by up to +/- Randomize * Repeat / 2.
+        local ScheduleTime = CurrentTime + Repeat + (math.random() - 0.5) * Randomize * Repeat + 0.0001 -- Accuracy
+        return ScheduleTime -- returns the next time the function needs to be called.
       else
+        -- The function returned false or raised an error. The schedule stays registered and can be restarted with Start().
         self:Stop( Scheduler, CallID )
       end
     else
@@ -14255,10 +14241,10 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   return CallID
 end
 
---- Remove schedule.
+--- Removes a schedule. The planned call is cancelled and the schedule is released.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #table CallID Call ID.
+-- @param #string CallID (Optional) Call ID of a schedule registered with Scheduler. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULEDISPATCHER:RemoveSchedule( Scheduler, CallID )
   self:F2( { Remove = CallID, Scheduler = Scheduler } )
 
@@ -14267,11 +14253,12 @@ function SCHEDULEDISPATCHER:RemoveSchedule( Scheduler, CallID )
   end
 end
 
---- Start dispatcher.
+--- Starts a stopped schedule, or all stopped schedules of a scheduler.
+-- The first call follows after the start delay of the schedule, and the time limit is counted from now. Planned schedules are not changed.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #table CallID (Optional) Call ID.
--- @param #string Info (Optional) Debug info.
+-- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are started.
+-- @param #table Info (Optional) Trace information from debug.getinfo().
 function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   self:F2( { Start = CallID, Scheduler = Scheduler } )
 
@@ -14306,10 +14293,11 @@ function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   end
 end
 
---- Stop dispatcher.
+--- Stops a planned schedule, or all planned schedules of a scheduler.
+-- A stopped schedule stays registered and can be restarted with Start(). Use RemoveSchedule() or Clear() to release it.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Scheduler Call ID. If nil, all pending schedules are stopped recursively.
+-- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are stopped.
 function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
   self:F2( { Stop = CallID, Scheduler = Scheduler } )
 
@@ -14342,7 +14330,17 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
   end
 end
 
---- Clear all schedules by stopping all dispatchers.
+--- Checks whether a schedule of a scheduler is registered, either planned or stopped.
+-- @param #SCHEDULEDISPATCHER self
+-- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
+-- @param #string CallID Call ID.
+-- @return #boolean True if the schedule is registered.
+function SCHEDULEDISPATCHER:HasSchedule( Scheduler, CallID )
+  local Schedules = self.Schedule and self.Schedule[Scheduler]
+  return ( Schedules and CallID and Schedules[CallID] ) ~= nil
+end
+
+--- Removes all schedules of a scheduler. The planned calls are cancelled and the schedules are released.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:Clear( Scheduler )
@@ -14359,7 +14357,7 @@ function SCHEDULEDISPATCHER:Clear( Scheduler )
   end
 end
 
---- Show tracing info.
+--- Shows a trace line for each call of the schedules of a scheduler. See @{Core.Scheduler#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
@@ -14367,7 +14365,7 @@ function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
   Scheduler.ShowTrace = true
 end
 
---- No tracing info.
+--- Stops the trace lines for the calls of the schedules of a scheduler.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:NoTrace( Scheduler )
@@ -14375,23 +14373,25 @@ function SCHEDULEDISPATCHER:NoTrace( Scheduler )
   Scheduler.ShowTrace = false
 end
 
---- Helper for memory cleanup for self stopping schedulers
+--- Stops and releases a schedule. If it was the last schedule of the scheduler, the dispatcher no longer keeps the scheduler alive.
+-- Does nothing if the schedule is not registered for this scheduler, for example a CallID of another scheduler.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Scheduler Call ID.
+-- @param #string CallID Call ID.
 function SCHEDULEDISPATCHER:_Reclaim( Scheduler, CallID )
-  self:Stop( Scheduler, CallID )                          -- remove DCS timer, nil ScheduleID
   local Schedules = self.Schedule and self.Schedule[Scheduler]
+  if not ( Schedules and Schedules[CallID] ) then
+    -- The CallID could belong to another scheduler. Its entries in ObjectSchedulers and PersistentSchedulers must stay.
+    return
+  end
+  self:Stop( Scheduler, CallID )                          -- remove DCS timer, nil ScheduleID
   if Schedules then
     Schedules[CallID] = nil
     if next( Schedules ) == nil then
+      -- Without registered schedules, the dispatcher no longer keeps the scheduler and its master object alive.
       self.Schedule[Scheduler] = nil
-      local master = self.KeepAlive and self.KeepAlive[Scheduler] and Scheduler.MasterObject
-      if master and type( master.Is ) == "function" then
-        local ok, stopped = pcall( master.Is, master, "Stopped" )
-        if ok and stopped then
-          self.KeepAlive[Scheduler] = nil
-        end
+      if self.KeepAlive then
+        self.KeepAlive[Scheduler] = nil
       end
     end
   end
@@ -22601,6 +22601,7 @@ do -- ZONE_ELASTIC
 
   --- Start the updating scheduler.
   -- @param #ZONE_ELASTIC self
+  -- If the updating is already running, its schedule is replaced.
   -- @param #number Tstart Time in seconds before the updating starts.
   -- @param #number dT (Optional) Time interval in seconds between updates. Default 60 sec.
   -- @param #number Tstop (Optional) Time in seconds after which the updating stops. Default `nil`.
@@ -22608,7 +22609,12 @@ do -- ZONE_ELASTIC
   -- @return #ZONE_ELASTIC self
   function ZONE_ELASTIC:StartUpdate(Tstart, dT, Tstop, Draw)
 
-    self.updateID=self:ScheduleRepeat(Tstart, dT, 0, Tstop, ZONE_ELASTIC.Update, self, 0, Draw)
+    -- Release a running update schedule, so that it is not called twice.
+    if self.updateID then
+      self:ScheduleStop(self.updateID, true)
+    end
+
+    self.updateID=self:ScheduleRepeat(Tstart, dT or 60, 0, Tstop, ZONE_ELASTIC.Update, self, 0, Draw)
 
     return self
   end
@@ -22625,7 +22631,7 @@ do -- ZONE_ELASTIC
 
       if self.updateID then
 
-        self:ScheduleStop(self.updateID)
+        self:ScheduleStop(self.updateID, true)
 
         self.updateID=nil
 
@@ -40301,11 +40307,9 @@ do -- FSM
       end
       ]]
 
-      self._EventSchedules[EventName] = nil
-
       -- Error handler.
       local ErrorHandler = function( errmsg )
-        env.info( "Error in SCHEDULER function:" .. errmsg )
+        env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
         if BASE.Debug ~= nil then
           env.info( BASE.Debug.traceback() )
         end
@@ -40469,10 +40473,25 @@ do -- FSM
 
           DelaySeconds = math.abs( DelaySeconds )
 
+          -- A lock whose schedule was removed, for example by CallScheduler:Clear(), no longer blocks the event.
+          local PendingID = self._EventSchedules[EventName]
+          if PendingID and not self.CallScheduler:HasSchedule( PendingID ) then
+            self._EventSchedules[EventName] = nil
+          end
+
           if not self._EventSchedules[EventName] then
 
+            -- Release the lock when this schedule fires, also when the transition is not possible or has no handler.
+            -- A positive delay of the same event must not release it.
+            local function DelayedHandler( Fsm, ... )
+              if Fsm._EventSchedules[EventName] == CallID then
+                Fsm._EventSchedules[EventName] = nil
+              end
+              return Fsm._handler( Fsm, ... )
+            end
+
             -- Call _handler.
-            CallID = self.CallScheduler:Schedule( self, self._handler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
+            CallID = self.CallScheduler:Schedule( self, DelayedHandler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
 
             -- Set call ID.
             self._EventSchedules[EventName] = CallID
@@ -40746,7 +40765,7 @@ do -- FSM_CONTROLLABLE
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. errmsg )
+      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -40756,7 +40775,6 @@ do -- FSM_CONTROLLABLE
 
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. self.Controllable:GetName() )
-      self._EventSchedules[EventName] = nil
       local Result, Value = xpcall( function()
         return self[handler]( self, self.Controllable, unpack( params ) )
       end, ErrorHandler )
@@ -40806,7 +40824,7 @@ do -- FSM_PROCESS
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in FSM_PROCESS call handler:" .. errmsg )
+      env.info( "Error in FSM_PROCESS call handler:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -40818,7 +40836,6 @@ do -- FSM_PROCESS
       if handler ~= "onstatechange" then
         self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.Task:GetName() .. ", TaskUnit: " .. self.Controllable:GetName() )
       end
-      self._EventSchedules[EventName] = nil
       local Result, Value
       if self.Controllable and self.Controllable:IsAlive() == true then
         Result, Value = xpcall( function()
@@ -41042,7 +41059,7 @@ do -- FSM_TASK
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. errmsg )
+      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -41052,7 +41069,6 @@ do -- FSM_TASK
 
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.TaskName )
-      self._EventSchedules[EventName] = nil
       -- return self[handler]( self, unpack( params ) )
       local Result, Value = xpcall( function()
         return self[handler]( self, unpack( params ) )
@@ -41117,7 +41133,6 @@ do -- FSM_SET
     local handler = step .. trigger
     if self[handler] then
       self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
-      self._EventSchedules[EventName] = nil
       return self[handler]( self, self.Set, unpack( params ) )
     end
   end
@@ -48715,7 +48730,7 @@ function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
   if not self.Generic and self.active == false then
     if Function ~= nil then
       local ErrorHandler = function( errmsg )
-        env.info( "MOOSE Error in CLIENTMENU COMMAND function: " .. errmsg )
+        env.info( "MOOSE Error in CLIENTMENU COMMAND function: " .. tostring( errmsg ) )
         if BASE.Debug ~= nil then
           env.info( BASE.Debug.traceback() )
         end
@@ -65652,9 +65667,9 @@ function CLIENT:Alive( CallBackFunction, ... )
   -- Fix: Used the implicit Lua 5.0 "arg" table, which is nil if vararg compatibility is off, so unpack() in the scheduler crashed. Now the varargs are packed explicitly.
   self.ClientParameters = { ... }
 
-  -- Fix: Calling Alive() again started a second scheduler, so the callback fired twice. The previous scheduler is stopped first.
+  -- Fix: Calling Alive() again started a second scheduler, so the callback fired twice. The previous scheduler is stopped and released first.
   if self.AliveCheckScheduler then
-    self.AliveCheckScheduler:Stop()
+    self.AliveCheckScheduler:Stop( nil, true )
   end
 
   self.AliveCheckScheduler = SCHEDULER:New( self, self._AliveCheckScheduler, { "Client Alive " .. self.ClientName }, 0.1, 5, 0.5 )
@@ -87680,19 +87695,7 @@ function RAT:Stop(delay)
   
     self:T(self.lid.."Stopping RAT: Clearing schedulers and unhandling events!")
   
-    if self.sid_Activate then
-      self.Scheduler:ScheduleStop(self.sid_Activate)
-    end
-    
-    if self.sid_Spawn then
-      self.Scheduler:ScheduleStop(self.sid_Spawn)
-    end
-    
-    if self.sid_Status then
-      self.Scheduler:ScheduleStop(self.sid_Status)
-    end
-  
-  
+    -- Clear() releases all schedules of this RAT object, including sid_Activate, sid_Spawn and sid_Status.
     if self.Scheduler then
       self.Scheduler:Clear()
     end
@@ -98522,11 +98525,19 @@ do -- ZONE_CAPTURE_COALITION
     self.RepeatInterval = RepeatInterval or 15
   
     if self.ScheduleStatusZone then
-      self:ScheduleStop( self.ScheduleStatusZone )
+      self:ScheduleStop( self.ScheduleStatusZone, true )
     end
     
     -- Start Status scheduler.
     self.ScheduleStatusZone = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusZone, self )
+
+    -- Restart the smoke updates that were running before Stop(). Otherwise they start with the next Guard event.
+    if self.SmokeRestart then
+      self.SmokeRestart = nil
+      if self.SmokeZone and not self.SmokeScheduler then
+        self.SmokeScheduler = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusSmoke, self )
+      end
+    end
     
     -- We check if a unit within the zone is hit. If it is, then we must move the zone to attack state.
     self:HandleEvent(EVENTS.Hit, self.OnEventHit)
@@ -98576,11 +98587,15 @@ do -- ZONE_CAPTURE_COALITION
   function ZONE_CAPTURE_COALITION:Stop()
   
     if self.ScheduleStatusZone then
-      self:ScheduleStop(self.ScheduleStatusZone)
+      self:ScheduleStop(self.ScheduleStatusZone, true)
+      self.ScheduleStatusZone = nil
     end
     
     if self.SmokeScheduler then
-      self:ScheduleStop(self.SmokeScheduler)
+      self:ScheduleStop(self.SmokeScheduler, true)
+      self.SmokeScheduler = nil
+      -- Start() restarts the smoke updates.
+      self.SmokeRestart = true
     end
     
     self:UnHandleEvent(EVENTS.Hit)
@@ -106600,7 +106615,7 @@ function PSEUDOATC:PlayerLeft(unit)
     
     -- Stop scheduler for menu updates
     if self.group[GID].player[UID].schedulerid then
-      self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid)
+      self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid, true)
     end
     
     -- Stop scheduler for reporting alt if it runs.
@@ -107032,7 +107047,7 @@ function PSEUDOATC:AltitudeTimerStop(GID, UID)
   
   -- Stop timer.
   if self.group[GID].player[UID].altimerid then
-    self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid)
+    self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid, true)
   end
   
   self.group[GID].player[UID].altimer=nil
@@ -134060,7 +134075,7 @@ REDGCI = {}
 REDGCI.ClassName = "REDGCI"
 
 --- Version
-REDGCI.version = "2.0.6"
+REDGCI.version = "2.0.7"
 
 --- Waypoint lookahead: WP is clamped to this factor × speed × tick_interval (minimum 15 km)
 -- @field #number WP_DISTANCE_FACTOR
@@ -134394,7 +134409,7 @@ function REDGCI:SetSRS(Path, Frequency, Modulation, Culture, Voice, Port, Speed)
     return self
 end
 
---- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend!
+--- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend (see SetSRSBackend)!
 -- @param #REDGCI self
 -- @param #string languagecode Language to translate to, defaults to "fr". Takes [ISO 639-1](https://en.wikipedia.org/wiki/ISO_639-1) language codes.
 -- @param #string provider (optional) Translation provider, defaults to `MSRS.Provider.GOOGLE`
@@ -134436,6 +134451,18 @@ end
 function REDGCI:SetSRSProvider(Provider)
   self:T(self.lid.."SetSRSProvider "..tostring(Provider))
   self.SRSProvider = Provider or MSRS.Provider.GOOGLE
+  return self
+end
+
+--- Set the SRS backend used for the GCI and pilot voices.
+-- @param #REDGCI self
+-- @param #string Backend `MSRS.Backend.SRSEXE` (DCS-SR-ExternalAudio.exe), `MSRS.Backend.GRPC` (DCS-gRPC) or
+--   `MSRS.Backend.HOUND` (Hound-TTS, needed for EnableSRSAutoTranslate). nil = MSRS default (config file or SRSEXE).
+-- @return #REDGCI self
+function REDGCI:SetSRSBackend(Backend)
+  -- Fix: new. The backend could only be set globally via the MSRS config file / MSRS.SetDefaultBackend.
+  self:T(self.lid.."SetSRSBackend "..tostring(Backend))
+  self.SRSBackend = Backend
   return self
 end
 
@@ -134725,7 +134752,8 @@ end
 -- @param #REDGCI self
 function REDGCI:_InitSRS()
     -- GCI controller voice
-    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod)
+    -- Fix: pass the backend from SetSRSBackend (nil = MSRS default). Was always the MSRS default.
+    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod, self.SRSBackend)
     self._msrs:SetPort(self.SRSPort)
     self._msrs:SetLabel("GCI")
     self._msrs:SetCulture(self.SRSCulture)
@@ -134744,7 +134772,7 @@ function REDGCI:_InitSRS()
 
     -- Pilot voice (only when a pilot callsign has been configured)
     if self.PilotCallsign then
-        self._pilot_msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod)
+        self._pilot_msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod, self.SRSBackend) -- Fix: backend, see above
         self._pilot_msrs:SetPort(self.SRSPort)
         self._pilot_msrs:SetLabel("PILOT")
         self._pilot_msrs:SetCulture(self.PilotSRSCulture)
@@ -135982,7 +136010,7 @@ end
 -- @field #REDGCI2v2
 REDGCI2v2 = {}
 REDGCI2v2.ClassName = "REDGCI2v2"
-REDGCI2v2.version   = "1.0.4"
+REDGCI2v2.version   = "1.0.5"
 
 -- ─────────────────────────────────────────────────────────────
 --  Tactic weights (sum must equal 100)
@@ -136172,7 +136200,7 @@ function REDGCI2v2:SetSRS(Path, Frequency, Modulation, Culture, Voice, Port, Spe
     return self
 end
 
---- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend!
+--- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend (see SetSRSBackend)!
 -- @param #REDGCI2v2 self
 -- @param #string languagecode Language to translate to, defaults to "fr". Takes [ISO 639-1](https://en.wikipedia.org/wiki/ISO_639-1) language codes.
 -- @param #string provider (optional) Translation provider, defaults to `MSRS.Provider.GOOGLE`
@@ -136213,6 +136241,16 @@ end
 --@param #string Provider
 function REDGCI2v2:SetSRSProvider(Provider)
     self.SRSProvider = Provider or MSRS.Provider.GOOGLE
+    return self
+end
+
+--- Set the SRS backend for both GCIs (see REDGCI:SetSRSBackend).
+-- @param #REDGCI2v2 self
+-- @param #string Backend `MSRS.Backend.SRSEXE`, `MSRS.Backend.GRPC` or `MSRS.Backend.HOUND`. nil = MSRS default.
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetSRSBackend(Backend)
+    -- Fix: new. Passed on to the sub-GCIs in _MakeGCI.
+    self.SRSBackend = Backend
     return self
 end
 
@@ -136417,6 +136455,10 @@ function REDGCI2v2:_MakeGCI(FighterGroup, TargetGroup, Callsign, FreqOffSet)
     end
     if self.SRSProvider then
       gci:SetSRSProvider(self.SRSProvider)
+    end
+    -- Fix: new. Pass on the backend set with SetSRSBackend().
+    if self.SRSBackend then
+      gci:SetSRSBackend(self.SRSBackend)
     end
     if self.translateEnabled == true then
       gci:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
@@ -137008,7 +137050,7 @@ end
 -- @field #REDGCIDISPATCHER 
 REDGCIDISPATCHER = {
   ClassName = "REDGCIDISPATCHER",
-  version   = "2.0.4",
+  version   = "2.0.6",
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -137122,6 +137164,8 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
     self.SRSPort     = 5002
     self.SRSSpeed    = 1
     self.SRSProvider = nil
+    self.SRSBackend  = nil   -- Fix: new. nil = MSRS default, see SetSRSBackend()
+    self.SRSSpeaker  = nil   -- Fix: new. Piper speaker, see SetSRSPiperSpeaker()
     -- Fix: removed unused field SRSFreqPilotsStart (see SetSRS).
     -- GCI (engagement) radio defaults, see SetSRSGCIDetails()
     self.SRSGCIFrequency = 125
@@ -137242,7 +137286,7 @@ function REDGCIDISPATCHER:SetSRS(Path, Frequency, Modulation, Culture, Voice, Po
     return self
 end
 
---- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend!
+--- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend (see SetSRSBackend)!
 -- @param #REDGCIDISPATCHER self
 -- @param #string languagecode Language to translate to, defaults to "fr". Takes [ISO 639-1](https://en.wikipedia.org/wiki/ISO_639-1) language codes.
 -- @param #string provider (optional) Translation provider, defaults to `MSRS.Provider.GOOGLE`
@@ -137296,19 +137340,45 @@ end
 -- so the radio channel list should be spaced 0.5 MHz apart, starting at StartFrequency.
 -- @param #number StartFrequency Single Frequency, e.g. 125 (default) - this is the frequency of the first GCI channel (channel 2) of the radio channel list.
 -- @param #string Voice The SRS Voice to be used (default: the dispatcher voice).
--- @return #REDGCIDISPATCHER self 
+-- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetSRSGCIDetails(StartFrequency,Voice)
   self:T({F=StartFrequency,V=Voice})
   self.SRSGCIFrequency = StartFrequency or 125
-  self.SRSGCIVoice = Voice or self.SRSVoice or MSRS.Voices.Google.Wavenet.de_DE_Wavenet_B
+  -- Fix: nil = dispatcher voice, resolved at dispatch time. Was copied from SRSVoice here, so a SetSRS() call after
+  -- SetSRSGCIDetails() without a voice left the GCIs on the old (default Russian) voice.
+  self.SRSGCIVoice = Voice
   return self
 end
 
---- Set SRS provider.
+--- Set the SRS provider (text to speech) for the dispatcher and the GCIs.
 -- @param #REDGCIDISPATCHER self
+-- @param #string Provider e.g. `MSRS.Provider.WINDOWS` or `MSRS.Provider.GOOGLE`. nil = MSRS default.
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetSRSProvider(Provider)
     self.SRSProvider = Provider
+    return self
+end
+
+--- Set the SRS backend for the dispatcher and the GCIs.
+-- @param #REDGCIDISPATCHER self
+-- @param #string Backend `MSRS.Backend.SRSEXE` (DCS-SR-ExternalAudio.exe), `MSRS.Backend.GRPC` (DCS-gRPC) or
+--   `MSRS.Backend.HOUND` (Hound-TTS, needed for EnableSRSAutoTranslate). nil = MSRS default (config file or SRSEXE).
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetSRSBackend(Backend)
+    -- Fix: new. The backend could only be set globally via the MSRS config file / MSRS.SetDefaultBackend.
+    self.SRSBackend = Backend
+    return self
+end
+
+--- Set the Piper speaker (Hound backend) for the dispatcher and the GCI voices.
+-- @param #REDGCIDISPATCHER self
+-- @param #number Speaker Speaker number, e.g. 11 for speaker "318 (11)".
+-- @param #number GCISpeaker (Optional) Speaker for the GCI voice, default the same as the dispatcher.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetSRSPiperSpeaker(Speaker, GCISpeaker)
+    -- Fix: new. REDGCI/REDGCI2v2 have SetSRSPiperSpeaker, the dispatcher could not set or pass on a speaker.
+    self.SRSSpeaker    = Speaker
+    self.SRSGCISpeaker = GCISpeaker
     return self
 end
 
@@ -137324,7 +137394,7 @@ end
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetPilotOneSRS(PilotCallsign, Culture, Voice, Speaker)
     self.PilotOneCallsign   = PilotCallsign
-    self.PilotOneSRSCulture = Culture or self.SRSCulture
+    self.PilotOneSRSCulture = Culture -- Fix: nil = GCI culture, resolved at dispatch time (was copied here, before a later SetSRS)
     self.PilotOneSRSVoice   = Voice   or MSRS.Voices.Google.Standard.ru_RU_Standard_B
     self.PilotOneSRSSpeaker = Speaker
     return self
@@ -137342,7 +137412,7 @@ end
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetPilotTwoSRS(PilotCallsign, Culture, Voice, Speaker)
     self.PilotTwoCallsign   = PilotCallsign
-    self.PilotTwoSRSCulture = Culture or self.SRSCulture
+    self.PilotTwoSRSCulture = Culture -- Fix: nil = GCI culture, resolved at dispatch time (was copied here, before a later SetSRS)
     self.PilotTwoSRSVoice   = Voice   or MSRS.Voices.Google.Standard.ru_RU_Standard_B
     self.PilotTwoSRSSpeaker = Speaker
     return self
@@ -137390,6 +137460,19 @@ end
 function REDGCIDISPATCHER:SetGCIStartDelay(Seconds)
     -- Fix: new.
     self.GCIStartDelay = Seconds or 15
+    return self
+end
+
+--- Set the tactic selection weights for the pairs (passed on to each REDGCI2v2, see @{Functional.RedGCI2v2#REDGCI2v2.SetTacticWeights}).
+-- Weights are relative; a tactic left out is never picked, so `{ PINCER = 1 }` always flies PINCER.
+-- The weights are read at dispatch time, so they can be changed while the mission runs (e.g. from an F10 menu);
+-- running engagements keep their tactic. Solo engagements (one fighter) have no tactic.
+-- @param #REDGCIDISPATCHER self
+-- @param #table Weights { PINCER=N, HIGH_LOW=N, STAGGER=N, TRAIL=N, GIRAFFE=N }, nil = REDGCI2v2 defaults.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetTacticWeights(Weights)
+    -- Fix: new. The dispatcher had no way to set the tactics of its pairs, REDGCI2v2 always used the class defaults.
+    self.TacticWeights = Weights
     return self
 end
 
@@ -137476,7 +137559,7 @@ function REDGCIDISPATCHER:_Transmit(Key, Vars, GroupName, Delay)
         #subgroups > 0 and subgroups or nil,
         text, 8,
         nil, nil, nil, nil, nil, nil, "DISPATCH",
-        nil, nil, nil,75)
+        nil, self.SRSSpeed, nil,75) -- Fix: speed from SetSRS (was nil, the Speed parameter had no effect on the dispatcher voice)
 
     self:_Log("[TX/" .. Key .. "] " .. text)
 end
@@ -137551,7 +137634,7 @@ function REDGCIDISPATCHER:_TransmitToAllCAP(Key, Vars)
         #subgroups > 0 and subgroups or nil,
         text, 8,
         nil, nil, nil, nil, nil, nil, "DISPATCH",
-        nil, nil, nil,100)
+        nil, self.SRSSpeed, nil,100) -- Fix: speed from SetSRS (was nil)
 
     self:_Log("[TX_ALL/" .. Key .. "] " .. text)
 end
@@ -137597,12 +137680,15 @@ end
 --- [INTERNAL] Initialize SRS.
 -- @param #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:_InitSRS()
-    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod)
+    -- Fix: pass the backend from SetSRSBackend (nil = MSRS default). Was always the MSRS default.
+    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod, self.SRSBackend)
     self._msrs:SetPort(self.SRSPort)
     self._msrs:SetLabel("DISPATCH")
     self._msrs:SetCulture(self.SRSCulture)
     self._msrs:SetVoice(self.SRSVoice)
     self._msrs:SetCoalition(self.Coalition)
+    -- Fix: new. Piper speaker for the dispatcher voice (SetSRSPiperSpeaker).
+    if self.SRSSpeaker then self._msrs:SetSpeakerPiper(self.SRSSpeaker) end
     if self.translateEnabled == true then
       self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
     end
@@ -138016,11 +138102,13 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         gci2v2:SetCallsigns(cs1, cs2)
         gci2v2:SetAIMode(true, self.HomeBaseName)
         gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+        -- Fix: new. Tactic weights from SetTacticWeights (nil = REDGCI2v2 class defaults).
+        if self.TacticWeights then gci2v2:SetTacticWeights(self.TacticWeights) end
         if self.PilotOneCallsign then
-            gci2v2:SetPilotOneSRS(self.PilotOneCallsign, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+            gci2v2:SetPilotOneSRS(self.PilotOneCallsign, self.PilotOneSRSCulture or self.SRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
         end
         if self.PilotTwoCallsign then
-            gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign, self.PilotTwoSRSCulture, self.PilotTwoSRSVoice, self.PilotTwoSRSSpeaker)
+            gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign, self.PilotTwoSRSCulture or self.SRSCulture, self.PilotTwoSRSVoice, self.PilotTwoSRSSpeaker)
         end
     else
         -- Solo: a single REDGCI. (Previously a REDGCI2v2 with f1 as both fighters,
@@ -138031,7 +138119,7 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         gci2v2:SetAIMode(isAI, self.HomeBaseName)
         gci2v2:SetMissileFiringFlag(self._missilerangeflag)
         if self.PilotOneCallsign then
-            gci2v2:SetPilotSRS(cs1, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+            gci2v2:SetPilotSRS(cs1, self.PilotOneSRSCulture or self.SRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
         end
     end
 
@@ -138039,6 +138127,10 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
     gci2v2:SetSRS(self.SRSPath, gcifreq, self.SRSMod,
                   self.SRSCulture, gcivoice, self.SRSPort, self.SRSSpeed)
     if self.SRSProvider then gci2v2:SetSRSProvider(self.SRSProvider) end
+    -- Fix: new. Pass on backend and Piper speaker (SetSRSBackend, SetSRSPiperSpeaker).
+    if self.SRSBackend then gci2v2:SetSRSBackend(self.SRSBackend) end
+    local gcispeaker = self.SRSGCISpeaker or self.SRSSpeaker
+    if gcispeaker then gci2v2:SetSRSPiperSpeaker(gcispeaker) end
     if self.translateEnabled == true then
         gci2v2:EnableSRSAutoTranslate(self.translateLanguage, self.translateProvider)
     end
@@ -139563,7 +139655,7 @@ REDGCI = {}
 REDGCI.ClassName = "REDGCI"
 
 --- Version
-REDGCI.version = "2.0.6"
+REDGCI.version = "2.0.7"
 
 --- Waypoint lookahead: WP is clamped to this factor × speed × tick_interval (minimum 15 km)
 -- @field #number WP_DISTANCE_FACTOR
@@ -139897,7 +139989,7 @@ function REDGCI:SetSRS(Path, Frequency, Modulation, Culture, Voice, Port, Speed)
     return self
 end
 
---- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend!
+--- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend (see SetSRSBackend)!
 -- @param #REDGCI self
 -- @param #string languagecode Language to translate to, defaults to "fr". Takes [ISO 639-1](https://en.wikipedia.org/wiki/ISO_639-1) language codes.
 -- @param #string provider (optional) Translation provider, defaults to `MSRS.Provider.GOOGLE`
@@ -139939,6 +140031,18 @@ end
 function REDGCI:SetSRSProvider(Provider)
   self:T(self.lid.."SetSRSProvider "..tostring(Provider))
   self.SRSProvider = Provider or MSRS.Provider.GOOGLE
+  return self
+end
+
+--- Set the SRS backend used for the GCI and pilot voices.
+-- @param #REDGCI self
+-- @param #string Backend `MSRS.Backend.SRSEXE` (DCS-SR-ExternalAudio.exe), `MSRS.Backend.GRPC` (DCS-gRPC) or
+--   `MSRS.Backend.HOUND` (Hound-TTS, needed for EnableSRSAutoTranslate). nil = MSRS default (config file or SRSEXE).
+-- @return #REDGCI self
+function REDGCI:SetSRSBackend(Backend)
+  -- Fix: new. The backend could only be set globally via the MSRS config file / MSRS.SetDefaultBackend.
+  self:T(self.lid.."SetSRSBackend "..tostring(Backend))
+  self.SRSBackend = Backend
   return self
 end
 
@@ -140228,7 +140332,8 @@ end
 -- @param #REDGCI self
 function REDGCI:_InitSRS()
     -- GCI controller voice
-    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod)
+    -- Fix: pass the backend from SetSRSBackend (nil = MSRS default). Was always the MSRS default.
+    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod, self.SRSBackend)
     self._msrs:SetPort(self.SRSPort)
     self._msrs:SetLabel("GCI")
     self._msrs:SetCulture(self.SRSCulture)
@@ -140247,7 +140352,7 @@ function REDGCI:_InitSRS()
 
     -- Pilot voice (only when a pilot callsign has been configured)
     if self.PilotCallsign then
-        self._pilot_msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod)
+        self._pilot_msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod, self.SRSBackend) -- Fix: backend, see above
         self._pilot_msrs:SetPort(self.SRSPort)
         self._pilot_msrs:SetLabel("PILOT")
         self._pilot_msrs:SetCulture(self.PilotSRSCulture)
@@ -141485,7 +141590,7 @@ end
 -- @field #REDGCI2v2
 REDGCI2v2 = {}
 REDGCI2v2.ClassName = "REDGCI2v2"
-REDGCI2v2.version   = "1.0.4"
+REDGCI2v2.version   = "1.0.5"
 
 -- ─────────────────────────────────────────────────────────────
 --  Tactic weights (sum must equal 100)
@@ -141675,7 +141780,7 @@ function REDGCI2v2:SetSRS(Path, Frequency, Modulation, Culture, Voice, Port, Spe
     return self
 end
 
---- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend!
+--- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend (see SetSRSBackend)!
 -- @param #REDGCI2v2 self
 -- @param #string languagecode Language to translate to, defaults to "fr". Takes [ISO 639-1](https://en.wikipedia.org/wiki/ISO_639-1) language codes.
 -- @param #string provider (optional) Translation provider, defaults to `MSRS.Provider.GOOGLE`
@@ -141716,6 +141821,16 @@ end
 --@param #string Provider
 function REDGCI2v2:SetSRSProvider(Provider)
     self.SRSProvider = Provider or MSRS.Provider.GOOGLE
+    return self
+end
+
+--- Set the SRS backend for both GCIs (see REDGCI:SetSRSBackend).
+-- @param #REDGCI2v2 self
+-- @param #string Backend `MSRS.Backend.SRSEXE`, `MSRS.Backend.GRPC` or `MSRS.Backend.HOUND`. nil = MSRS default.
+-- @return #REDGCI2v2 self
+function REDGCI2v2:SetSRSBackend(Backend)
+    -- Fix: new. Passed on to the sub-GCIs in _MakeGCI.
+    self.SRSBackend = Backend
     return self
 end
 
@@ -141920,6 +142035,10 @@ function REDGCI2v2:_MakeGCI(FighterGroup, TargetGroup, Callsign, FreqOffSet)
     end
     if self.SRSProvider then
       gci:SetSRSProvider(self.SRSProvider)
+    end
+    -- Fix: new. Pass on the backend set with SetSRSBackend().
+    if self.SRSBackend then
+      gci:SetSRSBackend(self.SRSBackend)
     end
     if self.translateEnabled == true then
       gci:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
@@ -142511,7 +142630,7 @@ end
 -- @field #REDGCIDISPATCHER 
 REDGCIDISPATCHER = {
   ClassName = "REDGCIDISPATCHER",
-  version   = "2.0.4",
+  version   = "2.0.6",
 }
 
 -- ─────────────────────────────────────────────────────────────
@@ -142625,6 +142744,8 @@ function REDGCIDISPATCHER:New(TemplateName, ZoneSet, Intel, Coalition)
     self.SRSPort     = 5002
     self.SRSSpeed    = 1
     self.SRSProvider = nil
+    self.SRSBackend  = nil   -- Fix: new. nil = MSRS default, see SetSRSBackend()
+    self.SRSSpeaker  = nil   -- Fix: new. Piper speaker, see SetSRSPiperSpeaker()
     -- Fix: removed unused field SRSFreqPilotsStart (see SetSRS).
     -- GCI (engagement) radio defaults, see SetSRSGCIDetails()
     self.SRSGCIFrequency = 125
@@ -142745,7 +142866,7 @@ function REDGCIDISPATCHER:SetSRS(Path, Frequency, Modulation, Culture, Voice, Po
     return self
 end
 
---- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend!
+--- Enable SRS autotranslation, do not forget to set voices according to language! Requires HOUND as SRS backend (see SetSRSBackend)!
 -- @param #REDGCIDISPATCHER self
 -- @param #string languagecode Language to translate to, defaults to "fr". Takes [ISO 639-1](https://en.wikipedia.org/wiki/ISO_639-1) language codes.
 -- @param #string provider (optional) Translation provider, defaults to `MSRS.Provider.GOOGLE`
@@ -142799,19 +142920,45 @@ end
 -- so the radio channel list should be spaced 0.5 MHz apart, starting at StartFrequency.
 -- @param #number StartFrequency Single Frequency, e.g. 125 (default) - this is the frequency of the first GCI channel (channel 2) of the radio channel list.
 -- @param #string Voice The SRS Voice to be used (default: the dispatcher voice).
--- @return #REDGCIDISPATCHER self 
+-- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetSRSGCIDetails(StartFrequency,Voice)
   self:T({F=StartFrequency,V=Voice})
   self.SRSGCIFrequency = StartFrequency or 125
-  self.SRSGCIVoice = Voice or self.SRSVoice or MSRS.Voices.Google.Wavenet.de_DE_Wavenet_B
+  -- Fix: nil = dispatcher voice, resolved at dispatch time. Was copied from SRSVoice here, so a SetSRS() call after
+  -- SetSRSGCIDetails() without a voice left the GCIs on the old (default Russian) voice.
+  self.SRSGCIVoice = Voice
   return self
 end
 
---- Set SRS provider.
+--- Set the SRS provider (text to speech) for the dispatcher and the GCIs.
 -- @param #REDGCIDISPATCHER self
+-- @param #string Provider e.g. `MSRS.Provider.WINDOWS` or `MSRS.Provider.GOOGLE`. nil = MSRS default.
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetSRSProvider(Provider)
     self.SRSProvider = Provider
+    return self
+end
+
+--- Set the SRS backend for the dispatcher and the GCIs.
+-- @param #REDGCIDISPATCHER self
+-- @param #string Backend `MSRS.Backend.SRSEXE` (DCS-SR-ExternalAudio.exe), `MSRS.Backend.GRPC` (DCS-gRPC) or
+--   `MSRS.Backend.HOUND` (Hound-TTS, needed for EnableSRSAutoTranslate). nil = MSRS default (config file or SRSEXE).
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetSRSBackend(Backend)
+    -- Fix: new. The backend could only be set globally via the MSRS config file / MSRS.SetDefaultBackend.
+    self.SRSBackend = Backend
+    return self
+end
+
+--- Set the Piper speaker (Hound backend) for the dispatcher and the GCI voices.
+-- @param #REDGCIDISPATCHER self
+-- @param #number Speaker Speaker number, e.g. 11 for speaker "318 (11)".
+-- @param #number GCISpeaker (Optional) Speaker for the GCI voice, default the same as the dispatcher.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetSRSPiperSpeaker(Speaker, GCISpeaker)
+    -- Fix: new. REDGCI/REDGCI2v2 have SetSRSPiperSpeaker, the dispatcher could not set or pass on a speaker.
+    self.SRSSpeaker    = Speaker
+    self.SRSGCISpeaker = GCISpeaker
     return self
 end
 
@@ -142827,7 +142974,7 @@ end
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetPilotOneSRS(PilotCallsign, Culture, Voice, Speaker)
     self.PilotOneCallsign   = PilotCallsign
-    self.PilotOneSRSCulture = Culture or self.SRSCulture
+    self.PilotOneSRSCulture = Culture -- Fix: nil = GCI culture, resolved at dispatch time (was copied here, before a later SetSRS)
     self.PilotOneSRSVoice   = Voice   or MSRS.Voices.Google.Standard.ru_RU_Standard_B
     self.PilotOneSRSSpeaker = Speaker
     return self
@@ -142845,7 +142992,7 @@ end
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetPilotTwoSRS(PilotCallsign, Culture, Voice, Speaker)
     self.PilotTwoCallsign   = PilotCallsign
-    self.PilotTwoSRSCulture = Culture or self.SRSCulture
+    self.PilotTwoSRSCulture = Culture -- Fix: nil = GCI culture, resolved at dispatch time (was copied here, before a later SetSRS)
     self.PilotTwoSRSVoice   = Voice   or MSRS.Voices.Google.Standard.ru_RU_Standard_B
     self.PilotTwoSRSSpeaker = Speaker
     return self
@@ -142893,6 +143040,19 @@ end
 function REDGCIDISPATCHER:SetGCIStartDelay(Seconds)
     -- Fix: new.
     self.GCIStartDelay = Seconds or 15
+    return self
+end
+
+--- Set the tactic selection weights for the pairs (passed on to each REDGCI2v2, see @{Functional.RedGCI2v2#REDGCI2v2.SetTacticWeights}).
+-- Weights are relative; a tactic left out is never picked, so `{ PINCER = 1 }` always flies PINCER.
+-- The weights are read at dispatch time, so they can be changed while the mission runs (e.g. from an F10 menu);
+-- running engagements keep their tactic. Solo engagements (one fighter) have no tactic.
+-- @param #REDGCIDISPATCHER self
+-- @param #table Weights { PINCER=N, HIGH_LOW=N, STAGGER=N, TRAIL=N, GIRAFFE=N }, nil = REDGCI2v2 defaults.
+-- @return #REDGCIDISPATCHER self
+function REDGCIDISPATCHER:SetTacticWeights(Weights)
+    -- Fix: new. The dispatcher had no way to set the tactics of its pairs, REDGCI2v2 always used the class defaults.
+    self.TacticWeights = Weights
     return self
 end
 
@@ -142979,7 +143139,7 @@ function REDGCIDISPATCHER:_Transmit(Key, Vars, GroupName, Delay)
         #subgroups > 0 and subgroups or nil,
         text, 8,
         nil, nil, nil, nil, nil, nil, "DISPATCH",
-        nil, nil, nil,75)
+        nil, self.SRSSpeed, nil,75) -- Fix: speed from SetSRS (was nil, the Speed parameter had no effect on the dispatcher voice)
 
     self:_Log("[TX/" .. Key .. "] " .. text)
 end
@@ -143054,7 +143214,7 @@ function REDGCIDISPATCHER:_TransmitToAllCAP(Key, Vars)
         #subgroups > 0 and subgroups or nil,
         text, 8,
         nil, nil, nil, nil, nil, nil, "DISPATCH",
-        nil, nil, nil,100)
+        nil, self.SRSSpeed, nil,100) -- Fix: speed from SetSRS (was nil)
 
     self:_Log("[TX_ALL/" .. Key .. "] " .. text)
 end
@@ -143100,12 +143260,15 @@ end
 --- [INTERNAL] Initialize SRS.
 -- @param #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:_InitSRS()
-    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod)
+    -- Fix: pass the backend from SetSRSBackend (nil = MSRS default). Was always the MSRS default.
+    self._msrs = MSRS:New(self.SRSPath, self.SRSFreq, self.SRSMod, self.SRSBackend)
     self._msrs:SetPort(self.SRSPort)
     self._msrs:SetLabel("DISPATCH")
     self._msrs:SetCulture(self.SRSCulture)
     self._msrs:SetVoice(self.SRSVoice)
     self._msrs:SetCoalition(self.Coalition)
+    -- Fix: new. Piper speaker for the dispatcher voice (SetSRSPiperSpeaker).
+    if self.SRSSpeaker then self._msrs:SetSpeakerPiper(self.SRSSpeaker) end
     if self.translateEnabled == true then
       self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
     end
@@ -143519,11 +143682,13 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         gci2v2:SetCallsigns(cs1, cs2)
         gci2v2:SetAIMode(true, self.HomeBaseName)
         gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+        -- Fix: new. Tactic weights from SetTacticWeights (nil = REDGCI2v2 class defaults).
+        if self.TacticWeights then gci2v2:SetTacticWeights(self.TacticWeights) end
         if self.PilotOneCallsign then
-            gci2v2:SetPilotOneSRS(self.PilotOneCallsign, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+            gci2v2:SetPilotOneSRS(self.PilotOneCallsign, self.PilotOneSRSCulture or self.SRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
         end
         if self.PilotTwoCallsign then
-            gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign, self.PilotTwoSRSCulture, self.PilotTwoSRSVoice, self.PilotTwoSRSSpeaker)
+            gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign, self.PilotTwoSRSCulture or self.SRSCulture, self.PilotTwoSRSVoice, self.PilotTwoSRSSpeaker)
         end
     else
         -- Solo: a single REDGCI. (Previously a REDGCI2v2 with f1 as both fighters,
@@ -143534,7 +143699,7 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
         gci2v2:SetAIMode(isAI, self.HomeBaseName)
         gci2v2:SetMissileFiringFlag(self._missilerangeflag)
         if self.PilotOneCallsign then
-            gci2v2:SetPilotSRS(cs1, self.PilotOneSRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
+            gci2v2:SetPilotSRS(cs1, self.PilotOneSRSCulture or self.SRSCulture, self.PilotOneSRSVoice, self.PilotOneSRSSpeaker)
         end
     end
 
@@ -143542,6 +143707,10 @@ function REDGCIDISPATCHER:_DispatchPair(F1entry, F2entry, Cluster, ClusterKey)
     gci2v2:SetSRS(self.SRSPath, gcifreq, self.SRSMod,
                   self.SRSCulture, gcivoice, self.SRSPort, self.SRSSpeed)
     if self.SRSProvider then gci2v2:SetSRSProvider(self.SRSProvider) end
+    -- Fix: new. Pass on backend and Piper speaker (SetSRSBackend, SetSRSPiperSpeaker).
+    if self.SRSBackend then gci2v2:SetSRSBackend(self.SRSBackend) end
+    local gcispeaker = self.SRSGCISpeaker or self.SRSSpeaker
+    if gcispeaker then gci2v2:SetSRSPiperSpeaker(gcispeaker) end
     if self.translateEnabled == true then
         gci2v2:EnableSRSAutoTranslate(self.translateLanguage, self.translateProvider)
     end
@@ -144020,6 +144189,7 @@ end
 -- @field Core.Zone#ZONE_UNIT zoneCCA Carrier controlled area (CCA), i.e. a zone of 50 NM radius around the carrier.
 -- @field Core.Zone#ZONE_UNIT zoneCCZ Carrier controlled zone (CCZ), i.e. a zone of 5 NM radius around the carrier.
 -- @field #table players Table of players.
+-- @field #table debriefIDs Schedule IDs of pending debriefs (ID -> true). Kept independent of the player data, so that Stop() can release them.
 -- @field #table menuadded Table of units where the F10 radio menu was added.
 -- @field #AIRBOSS.Checkpoint BreakEntry Break entry checkpoint.
 -- @field #AIRBOSS.Checkpoint BreakEarly Early break checkpoint.
@@ -148385,6 +148555,36 @@ function AIRBOSS:onafterStop( From, Event, To )
   self:UnHandleEvent( EVENTS.MissionEnd )
 
   self.CallScheduler:Clear()
+
+  -- Release the radio queue checks and drop waiting transmissions. A transmission that already started plays to the end.
+  -- The queue tables are emptied in place, because the queue checks get them as arguments.
+  self.radiotimer:Stop( nil, true )
+  self.RQLid = nil
+  self.RQMid = nil
+  for i = #self.RQLSO, 1, -1 do
+    self.RQLSO[i] = nil
+  end
+  for i = #self.RQMarshal, 1, -1 do
+    self.RQMarshal[i] = nil
+  end
+
+  -- Drop waiting SRS transmissions. Its queue check ends when the queue is empty.
+  if self.SRSQ then
+    self.SRSQ:Clear()
+  end
+
+  -- Release pending debriefs, also of players that left or were reset in the meantime.
+  for debriefID in pairs( self.debriefIDs or {} ) do
+    self:ScheduleStop( debriefID, true )
+  end
+  self.debriefIDs = {}
+  for _, _playerData in pairs( self.players ) do
+    local playerData = _playerData -- #AIRBOSS.PlayerData
+    if playerData.debriefschedulerID then
+      self:ScheduleStop( playerData.debriefschedulerID, true )
+      playerData.debriefschedulerID = nil
+    end
+  end
 end
 
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -152295,6 +152495,16 @@ function AIRBOSS:_CheckPlayerStatus()
             -- Debriefing in 5 seconds.
             -- SCHEDULER:New(nil, self._Debrief, {self, playerData}, 5)
             playerData.debriefschedulerID = self:ScheduleOnce( 5, self._Debrief, self, playerData )
+
+            -- Remember the debrief independent of the player data, which can be removed or reset before the debrief.
+            -- IDs of debriefs that have run or were released are dropped here, so the table stays small.
+            self.debriefIDs = self.debriefIDs or {}
+            for debriefID in pairs( self.debriefIDs ) do
+              if not self.Scheduler:HasSchedule( debriefID ) then
+                self.debriefIDs[debriefID] = nil
+              end
+            end
+            self.debriefIDs[playerData.debriefschedulerID] = true
 
             -- Undefined status.
             playerData.step = AIRBOSS.PatternStep.UNDEFINED
@@ -159520,11 +159730,11 @@ function AIRBOSS:_CheckRadioQueue( radioqueue, name )
 
     if name == "LSO" then
       self:T( self.lid .. string.format( "Stopping LSO radio queue." ) )
-      self.radiotimer:Stop( self.RQLid )
+      self.radiotimer:Stop( self.RQLid, true )
       self.RQLid = nil
     elseif name == "MARSHAL" then
       self:T( self.lid .. string.format( "Stopping Marshal radio queue." ) )
-      self.radiotimer:Stop( self.RQMid )
+      self.radiotimer:Stop( self.RQMid, true )
       self.RQMid = nil
     end
 
@@ -161300,9 +161510,9 @@ function AIRBOSS:_ResetPlayerStatus( _unitName )
       -- Section members are removed from the Spinning queue. If flight is member, he is removed from the section.
       self:_RemoveFlight( playerData )
 
-      -- Stop pending debrief scheduler.
-      if playerData.debriefschedulerID and self.Scheduler then
-        self.Scheduler:Stop( playerData.debriefschedulerID )
+      -- Stop and release pending debrief scheduler. _InitPlayer() discards its ID.
+      if playerData.debriefschedulerID then
+        self:ScheduleStop( playerData.debriefschedulerID, true )
       end
 
       -- Initialize player data.
@@ -166511,7 +166721,12 @@ end
 -- @field Sound.SRS#MSRS msrs Moose SRS object.
 -- @field #number dTQueueCheck Time interval to check the radio queue. Default 5 sec or 90 sec if SRS is used.
 -- @field #boolean ReportmBar Report mBar/hpa even if not metric, i.e. for Mirage flights
--- @field #boolean TransmitOnlyWithPlayers For SRS - If true, only transmit if there are alive Players.
+-- @field #boolean TransmitOnlyWithPlayers If true (default), only transmit if there are alive players. Applies to SRS and radio transmissions.
+-- @field Core.Set#SET_CLIENT PlayerSet Set of clients used to check for alive players if TransmitOnlyWithPlayers is true.
+-- @field #number weatherInterval Time interval in seconds after which the weather data is read again. Default 900 sec (15 min). 0 = every broadcast.
+-- @field #table weatherSnapshot Last weather data read (qfe, qnh, T0, wind, temperature, fog).
+-- @field #number weatherTime Abs. mission time in seconds when the weather snapshot was taken.
+-- @field #string markertext Text of the current F10 mark.
 -- @field #string SRSText Text of the complete SRS message (if done at least once, else nil)
 -- @field #boolean ATISforFARPs Will be set to true if the base given is a FARP/Helipad
 -- @field Core.TextAndSound#TEXTANDSOUND gettext Gettext for localization
@@ -166681,6 +166896,21 @@ end
 -- # Marks on the F10 Map
 --
 -- You can place marks on the F10 map via the @{#ATIS.SetMapMarks}() function. These will contain info about the ATIS frequency, the currently active runway and some basic info about the weather (wind, pressure and temperature).
+-- The mark is only replaced if its content has changed.
+--
+-- # Weather Updates
+--
+-- Weather in DCS changes only slowly. Therefore, the weather data (pressure, temperature, wind, fog) is read once and then kept for 15 minutes by default, like a real ATIS
+-- is only updated with a new weather observation. This also keeps the reported values stable between two broadcasts.
+-- The time and the information letter are always current. You can change the interval with @{#ATIS.SetWeatherUpdateInterval}(*minutes*). Use 0 to read the weather for every broadcast.
+--
+--     atisBatumi:SetWeatherUpdateInterval(5) -- update the weather every 5 minutes
+--
+-- # Transmit Only With Players
+--
+-- By default, the ATIS is only broadcast if there are alive players (clients) in the mission, for SRS and for radio (sound file) transmissions.
+-- Without players, the message is not even created, which saves performance and, for paid TTS providers like Google, costs.
+-- Use @{#ATIS.SetTransmitOnlyWithPlayers}(false) to broadcast permanently.
 --
 -- # Text-To-Speech
 --
@@ -166691,6 +166921,9 @@ end
 --
 -- Unfortunately, it is not possible to determine the duration of the complete transmission. So once the transmission is finished, there might be some radio silence before
 -- the next iteration begins. You can fine tune the time interval between transmissions with the @{#ATIS.SetQueueUpdateTime}() function. The default interval is 90 seconds.
+--
+-- **Note** that the complete text is sent to the TTS provider for every transmission. With a paid provider like Google, an ATIS with a 90 second interval
+-- creates roughly 20,000 - 30,000 characters per hour. Keep @{#ATIS.SetTransmitOnlyWithPlayers}() switched on (default) and consider a longer interval via @{#ATIS.SetQueueUpdateTime}().
 --
 -- An SRS Setup-Guide can be found here: [Moose TTS Setup Guide](https://github.com/FlightControl-Master/MOOSE_GUIDES/blob/master/documents/Moose%20TTS%20Setup%20Guide.pdf)
 --
@@ -166865,7 +167098,12 @@ ATIS = {
   markerid       =   nil,
   relHumidity    =   nil,
   ReportmBar     =   false,
-  TransmitOnlyWithPlayers = false,
+  TransmitOnlyWithPlayers = true,
+  PlayerSet      =   nil,
+  weatherInterval =  900,
+  weatherSnapshot =  nil,
+  weatherTime    =   nil,
+  markertext     =   nil,
   ATISforFARPs   =   false,
   locale         =   "en",
 }
@@ -167385,7 +167623,7 @@ _ATIS = {}
 
 --- ATIS class version.
 -- @field #string version
-ATIS.version = "1.0.1"
+ATIS.version = "1.1.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -167667,16 +167905,78 @@ function ATIS:SetTowerFrequencies( freqs )
   return self
 end
 
---- For SRS - Switch to only transmit if there are players on the server.
+--- Switch to only transmit if there are players on the server. This is the default.
+-- Applies to SRS and radio (sound file) transmissions. Without players, the ATIS message is not created at all.
 -- @param #ATIS self
--- @param #boolean Switch If true, only send SRS if there are alive Players.
+-- @param #boolean Switch If true, only transmit if there are alive players. If false, transmit permanently.
 -- @return #ATIS self
 function ATIS:SetTransmitOnlyWithPlayers(Switch)
-  self.TransmitOnlyWithPlayers = Switch
+  -- Fix: also handles radio transmissions now (was SRS only) and stops the player set when switched off.
+  self.TransmitOnlyWithPlayers = Switch and true or false
+  if not self.TransmitOnlyWithPlayers and self.PlayerSet then
+    self.PlayerSet:FilterStop()
+    self.PlayerSet = nil
+  end
   if self.msrsQ then
-    self.msrsQ:SetTransmitOnlyWithPlayers(Switch)
+    self.msrsQ:SetTransmitOnlyWithPlayers(self.TransmitOnlyWithPlayers)
   end
   return self
+end
+
+--- [Internal] Check if the ATIS should transmit, i.e. if TransmitOnlyWithPlayers is off or there are alive players.
+-- @param #ATIS self
+-- @return #boolean If true, transmit.
+function ATIS:_ShouldTransmit()
+  -- Fix: new. Player check for SRS and radio transmissions. The player set is created on first use.
+  if not self.TransmitOnlyWithPlayers then
+    return true
+  end
+  if not self.PlayerSet then
+    self.PlayerSet = SET_CLIENT:New():FilterStart()
+  end
+  return self.PlayerSet:CountAlive() > 0
+end
+
+--- Set the time interval after which the weather data (pressure, temperature, wind, fog) is read again.
+-- Between updates, the last weather data is reported. Time and information letter are always current.
+-- @param #ATIS self
+-- @param #number Minutes (Optional) Interval in minutes. Default 15. Use 0 to read the weather for every broadcast.
+-- @return #ATIS self
+function ATIS:SetWeatherUpdateInterval(Minutes)
+  -- Fix: new. Weather snapshot interval.
+  self.weatherInterval = math.max(0, (Minutes or 15) * 60)
+  -- Force a new snapshot with the next broadcast.
+  self.weatherSnapshot = nil
+  return self
+end
+
+--- [Internal] Get the weather data at the airbase. The data is read from DCS if the snapshot is older than the weather update interval.
+-- @param #ATIS self
+-- @param Core.Point#COORDINATE coord Coordinate of the airbase.
+-- @param #number height Elevation of the airbase in meters.
+-- @return #table Weather table with fields qfe, qnh (hPa), T0 (temperature at sea level, °C), windFrom (deg true), windSpeed (m/s), temperature (°C), fogvis, fogheight (m).
+function ATIS:_GetWeather(coord, height)
+  -- Fix: new. Weather snapshot, see SetWeatherUpdateInterval.
+  local Tnow = timer.getAbsTime()
+  local wx = self.weatherSnapshot
+  if wx and self.weatherInterval > 0 and self.weatherTime and Tnow - self.weatherTime < self.weatherInterval then
+    return wx
+  end
+
+  wx = {}
+  wx.qfe = coord:GetPressure( height )
+  wx.qnh = coord:GetPressure( 0 )
+  wx.T0 = coord:GetTemperature( 0 )
+  wx.windFrom, wx.windSpeed = coord:GetWind( height + 10 )
+  wx.temperature = coord:GetTemperature( height + 5 )
+  wx.fogvis = world.weather.getFogVisibilityDistance()
+  wx.fogheight = world.weather.getFogThickness()
+
+  self.weatherSnapshot = wx
+  self.weatherTime = Tnow
+  self:T( self.lid .. string.format( "Weather snapshot: QFE=%.1f hPa, wind %03d at %.1f m/s, T=%.1f C", wx.qfe, wx.windFrom, wx.windSpeed, wx.temperature ) )
+
+  return wx
 end
 
 --- Set active runway for **landing** operations. This can be used if the automatic runway determination via the wind direction gives incorrect results.
@@ -168154,6 +168454,8 @@ end
 -- @return #ATIS self
 function ATIS:SetQueueUpdateTime( TimeInterval )
   self.dTQueueCheck = TimeInterval or 5
+  -- Fix: return self as documented (was nil, so the setter could not be chained).
+  return self
 end
 
 --- Get the coalition of the associated airbase.
@@ -168293,7 +168595,19 @@ end
 function ATIS:onafterCheckQueue( From, Event, To )
   self:T({From, Event, To})
   if not self:Is("Stopped") then
-    if self.useSRS then
+
+    -- Next check.
+    local dT = math.abs( self.dTQueueCheck )
+
+    -- Fix: new. Without players (and TransmitOnlyWithPlayers on), the message is not created at all. Before, it was built
+    -- every time and only dropped by the MSRSQUEUE (SRS) or broadcast anyway (radio). Check again within 10 sec, so
+    -- a joining player does not have to wait the full SRS interval.
+    if not self:_ShouldTransmit() then
+
+      self:T2( self.lid .. "No alive players. Skipping broadcast." )
+      dT = math.min( dT, 10 )
+
+    elseif self.useSRS then
 
       self:Broadcast()
 
@@ -168308,9 +168622,8 @@ function ATIS:onafterCheckQueue( From, Event, To )
 
     end
 
-
-    -- Check back in 5 seconds.
-    self:__CheckQueue( math.abs( self.dTQueueCheck ) )
+    -- Check back in dT seconds.
+    self:__CheckQueue( dT )
   end
 end
 
@@ -168327,13 +168640,17 @@ function ATIS:onafterBroadcast( From, Event, To )
   -- Get elevation.
   local height = coord:GetLandHeight()
 
+  -- Fix: new. Weather data from the snapshot, read again only after the weather update interval (see SetWeatherUpdateInterval).
+  -- Before, pressure, temperature, wind and fog were read from DCS for every broadcast.
+  local wx = self:_GetWeather( coord, height )
+
   ----------------
   --- Pressure ---
   ----------------
 
   -- Pressure in hPa.
-  local qfe = coord:GetPressure( height )
-  local qnh = coord:GetPressure( 0 )
+  local qfe = wx.qfe
+  local qnh = wx.qnh
 
   if self.altimeterQNH then
 
@@ -168342,7 +168659,7 @@ function ATIS:onafterBroadcast( From, Event, To )
     local R = 8.31446 -- [J/mol/K]
     local g = 9.80665 -- [m/s^2]
     local M = 0.0289644 -- [kg/mol]
-    local T0 = coord:GetTemperature( 0 ) + 273.15 -- [K] Temp at sea level.
+    local T0 = wx.T0 + 273.15 -- [K] Temp at sea level.
     local TS = 288.15 -- Standard Temperature assumed by Altimeter is 15°C
     local q = qnh * 100
 
@@ -168390,8 +168707,8 @@ function ATIS:onafterBroadcast( From, Event, To )
   --- Wind ---
   ------------
 
-  -- Get wind direction and speed in m/s.
-  local windFrom, windSpeed = coord:GetWind( height + 10 )
+  -- Get wind direction and speed in m/s (from the weather snapshot).
+  local windFrom, windSpeed = wx.windFrom, wx.windSpeed
 
   -- Wind in magnetic or true.
   local magvar = self.magvar
@@ -168502,8 +168819,8 @@ function ATIS:onafterBroadcast( From, Event, To )
   --- Temperature and Dew Point ---
   ---------------------------------
 
-  -- Temperature in °C.
-  local temperature = coord:GetTemperature( height + 5 )
+  -- Temperature in °C (from the weather snapshot).
+  local temperature = wx.temperature
 
   -- Dew point in °C.
   local dewpoint = temperature - (100 - self.relHumidity) / 5
@@ -168541,9 +168858,9 @@ function ATIS:onafterBroadcast( From, Event, To )
     
   else -- As of DCS 2.9.10.3948 (December 2024), fog and dust are mutually exclusive!
   
-    -- Get current fog visibility and thickness
-    local fvis=world.weather.getFogVisibilityDistance()
-    local fheight=world.weather.getFogThickness()
+    -- Get fog visibility and thickness (from the weather snapshot).
+    local fvis=wx.fogvis
+    local fheight=wx.fogheight
     
     if fvis>0 and fheight>height+25 then
       fog=true
@@ -169590,9 +169907,6 @@ end
 -- @return #number Marker ID.
 function ATIS:UpdateMarker( information, runact, wind, altimeter, temperature )
 
-  if self.markerid then
-    self.airbase:GetCoordinate():RemoveMark( self.markerid )
-  end
   local text = ""
   if type(self.frequency) == "table" then
     local frequency = table.concat(self.frequency,"/")
@@ -169610,8 +169924,19 @@ function ATIS:UpdateMarker( information, runact, wind, altimeter, temperature )
   text = text .. string.format( "%s", tostring( temperature ) )
   -- More info is not displayed on the marker!
 
+  -- Fix: only replace the mark if the text changed. Before, it was removed and created again on every broadcast.
+  if self.markerid and self.markertext == text then
+    return self.markerid
+  end
+
+  -- Remove old mark.
+  if self.markerid then
+    self.airbase:GetCoordinate():RemoveMark( self.markerid )
+  end
+
   -- Place new mark
   self.markerid = self.airbase:GetCoordinate():MarkToAll( text, true )
+  self.markertext = text
 
   return self.markerid
 end
@@ -226492,7 +226817,7 @@ end
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
--- **Ops** - Office of Military Intelligence.
+--- **Ops** - Office of Military Intelligence.
 --
 -- **Main Features:**
 --
@@ -226527,7 +226852,8 @@ end
 -- @field Core.Set#SET_ZONE corridorzoneset Set of corridor zones. Contacts in these zones are never considered. Also see corridorfloorheight and corridorfloorceiling.
 -- @field #number corridorfloor [Air] Contacts below this height (ASL!) are considered, even if they are in a corridor zone.
 -- @field #number corridorceiling [Air] Contacts above this height (ASL!) are considered, even if they are in a corridor zone.
--- @field #table Contacts Table of detected items.
+-- @field #table Contacts Table of detected items. Use AddContact/RemoveContact to change it, so the name index ContactsByName stays valid.
+-- @field #table ContactsByName [Internal] Index of the contacts by group name.
 -- @field #table ContactsLost Table of lost detected items.
 -- @field #table ContactsUnknown Table of new detected items.
 -- @field #table Clusters Clusters of detected groups.
@@ -226538,9 +226864,9 @@ end
 -- @field #number clusterradius Radius in meters in which groups/units are considered to belong to a cluster.
 -- @field #number prediction Seconds default to be used with CalcClusterFuturePosition.
 -- @field #boolean detectStatics If `true`, detect STATIC objects. Default `false`.
--- @field #number statusupdate Time interval in seconds after which the status is refreshed. Default 60 sec. Should be negative.
+-- @field #number statusupdate Time interval in seconds after which the status is refreshed. Default -60 sec. Should be negative.
 -- @field #boolean DetectAccoustic If true, also detect by sound (ie proximity).
--- @field #number DetectAccousticRadius Radius dfor accoustic detection, defaults to 2000 meters.
+-- @field #number DetectAccousticRadius Radius for accoustic detection, defaults to 1000 meters.
 -- @field #table DetectAccousticUnitTypes Types of units we can detect accousticly. Defaults to {Unit.Category.HELICOPTER}
 -- @extends Core.Fsm#FSM
 
@@ -226595,6 +226921,7 @@ INTEL = {
   filterCategory  =    {},
   detectionset    =   nil,
   Contacts        =    {},
+  ContactsByName  =    {},
   ContactsLost    =    {},
   ContactsUnknown =    {},
   Clusters        =    {},
@@ -226662,7 +226989,7 @@ INTEL = {
 -- @type INTEL.Ctype
 -- @field #string GROUND Ground.
 -- @field #string NAVAL Ship.
--- @field #string AIRCRAFT Airpane or helicopter.
+-- @field #string AIRCRAFT Airplane or helicopter.
 -- @field #string STRUCTURE Static structure.
 INTEL.Ctype={
   GROUND="Ground",
@@ -226673,7 +227000,7 @@ INTEL.Ctype={
 
 --- INTEL class version.
 -- @field #string version
-INTEL.version="0.3.11"
+INTEL.version="0.3.13"
 
 ---
 -- ══════════════════════════════════════════════════════════════════
@@ -226849,7 +227176,7 @@ INTEL.RCS_NoseOnFraction = 0.15
 -- Constructor
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Create a new INTEL object and start the FSM.
+--- Create a new INTEL object. Call `Start()` or `__Start(delay)` to start the detection.
 -- @param #INTEL self
 -- @param Core.Set#SET_GROUP DetectionSet Set of detection groups.
 -- @param #number Coalition Coalition side. Can also be passed as a string "red", "blue" or "neutral".
@@ -226872,11 +227199,14 @@ function INTEL:New(DetectionSet, Coalition, Alias)
       Coalition=coalition.side.NEUTRAL
     else
       self:E("ERROR: Unknown coalition in INTEL!")
+      -- Fix: reset to nil. The unknown string was kept as coalition and used for filters, markers and the other-coalition checks.
+      Coalition=nil
     end
   end
 
   -- Determine coalition from first group in set.
-  self.coalition=Coalition or DetectionSet:CountAlive()>0 and DetectionSet:GetFirst():GetCoalition() or nil
+  -- Fix: use self.detectionset (DetectionSet may be nil, then the default empty set is used; DetectionSet:CountAlive() raised an error).
+  self.coalition=Coalition or self.detectionset:CountAlive()>0 and self.detectionset:GetFirst():GetCoalition() or nil
 
   -- Filter coalition.
   if self.coalition then
@@ -226954,6 +227284,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
 
 
   --- Triggers the FSM event "Stop". Stops the INTEL and all its event handlers.
+  -- @function [parent=#INTEL] Stop
   -- @param #INTEL self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the INTEL and all its event handlers.
@@ -226978,7 +227309,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   -- @param #INTEL.Contact Contact Detected contact.
 
   --- Triggers the FSM event "NewContact" after a delay.
-  -- @function [parent=#INTEL] NewContact
+  -- @function [parent=#INTEL] __NewContact
   -- @param #INTEL self
   -- @param #number delay Delay in seconds.
   -- @param #INTEL.Contact Contact Detected contact.
@@ -226998,7 +227329,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   -- @param #INTEL.Contact Contact Lost contact.
 
   --- Triggers the FSM event "LostContact" after a delay.
-  -- @function [parent=#INTEL] LostContact
+  -- @function [parent=#INTEL] __LostContact
   -- @param #INTEL self
   -- @param #number delay Delay in seconds.
   -- @param #INTEL.Contact Contact Lost contact.
@@ -227018,7 +227349,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   -- @param #INTEL.Cluster Cluster Detected cluster.
 
   --- Triggers the FSM event "NewCluster" after a delay.
-  -- @function [parent=#INTEL] NewCluster
+  -- @function [parent=#INTEL] __NewCluster
   -- @param #INTEL self
   -- @param #number delay Delay in seconds.
   -- @param #INTEL.Cluster Cluster Detected cluster.
@@ -227039,7 +227370,7 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   -- @param Ops.Auftrag#AUFTRAG Mission The Auftrag connected with this cluster or `nil`.
 
   --- Triggers the FSM event "LostCluster" after a delay.
-  -- @function [parent=#INTEL] LostCluster
+  -- @function [parent=#INTEL] __LostCluster
   -- @param #INTEL self
   -- @param #number delay Delay in seconds.
   -- @param #INTEL.Cluster Cluster Lost cluster.
@@ -227170,37 +227501,37 @@ function INTEL:RemoveConflictZone(ConflictZone)
   return self
 end
 
---- Set corrdidor zones. Contacts detected in this/these zone(s) are never reported by the detection.
--- Note that corrdidor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
+--- Set corridor zones. Contacts detected in this/these zone(s) are never reported by the detection.
+-- Note that corridor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
 -- @param #INTEL self
--- @param Core.Set#SET_ZONE CorridorZoneSet Set of corrdidor zone(s).
+-- @param Core.Set#SET_ZONE CorridorZoneSet Set of corridor zone(s).
 -- @return #INTEL self
 function INTEL:SetCorridorZones(CorridorZoneSet)
   self.corridorzoneset=CorridorZoneSet or SET_ZONE:New()
   return self
 end
 
---- Add a corrdidor zone. Contacts detected in this zone are corrdidored and not reported by the detection.
--- Note that corrdidor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
+--- Add a corridor zone. Contacts detected in this zone are corridored and not reported by the detection.
+-- Note that corridor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
 -- @param #INTEL self
--- @param Core.Zone#ZONE CorridorZone Add a zone to the corrdidor zone set.
+-- @param Core.Zone#ZONE CorridorZone Add a zone to the corridor zone set.
 -- @return #INTEL self
 function INTEL:AddCorridorZone(CorridorZone)
   self.corridorzoneset:AddZone(CorridorZone)
   return self
 end
 
---- Remove a corrdidor zone from the corrdidor zone set.
--- Note that corrdidor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
+--- Remove a corridor zone from the corridor zone set.
+-- Note that corridor zones overrule all other zones, for exceptions see corridor floor and corridor ceiling heights.
 -- @param #INTEL self
--- @param Core.Zone#ZONE CorridorZone Remove a zone from the corrdidor zone set.
+-- @param Core.Zone#ZONE CorridorZone Remove a zone from the corridor zone set.
 -- @return #INTEL self
 function INTEL:RemoveCorridorZone(CorridorZone)
   self.corridorzoneset:Remove(CorridorZone:GetName(), true)
   return self
 end
 
---- [Air] Add corrdidor zone floor and height. This is generally applicable to all(!) corridor zones. Considered as ASL (above sea level or barometric) values.
+--- [Air] Add corridor zone floor and height. This is generally applicable to all(!) corridor zones. Considered as ASL (above sea level or barometric) values.
 -- Overrides corridor exception for objects flying outside this limitations.
 -- To set an individual ceiling/floor on any Core.Zone#ZONE you wish to use, set these properties on the Core.Zone#ZONE object:
 -- `mycorridorzone:SetProperty("CorridorFloor",500)` -- meters, case sensitivity matters!
@@ -227215,7 +227546,7 @@ function INTEL:SetCorridorLimits(Floor,Ceiling)
   return self
 end
 
---- [Air] Add corrdidor zone floor and height. This is generally applicable to all(!) corridor zones. Considered as ASL (above sea level or barometric) values.
+--- [Air] Add corridor zone floor and height. This is generally applicable to all(!) corridor zones. Considered as ASL (above sea level or barometric) values.
 -- Overrides corridor exception for objects flying outside this limitations.
 -- To set an individual ceiling/floor on any Core.Zone#ZONE you wish to use, set these properties on the Core.Zone#ZONE object:
 -- `mycorridorzone:SetProperty("CorridorFloor",UTILS.FeetToMeters(5000))` -- feet, case sensitivity matters!
@@ -227375,6 +227706,38 @@ function INTEL:SetVerbosity(Verbosity)
   return self
 end
 
+--- Set the time interval between status updates (detection runs).
+-- @param #INTEL self
+-- @param #number Seconds (Optional) Interval in seconds. Default 60.
+-- @return #INTEL self
+function INTEL:SetStatusInterval(Seconds)
+  -- Fix: new. Public setter, statusupdate was only settable by writing the internal field (e.g. AWACS sets -30).
+  self.statusupdate=-math.max(1, math.abs(Seconds or 60))
+  return self
+end
+
+--- Spread the detection run over several frames. Instead of querying all detection groups at once, only `BatchSize` groups
+-- are queried every `Interval` seconds. Contacts and clusters are published when the whole sweep is done.
+-- The batch size is increased automatically if needed, so that a sweep finishes within the status interval.
+-- Useful for large detection sets (many SAM or EWR groups) to avoid frame time spikes.
+-- @param #INTEL self
+-- @param #number BatchSize Number of detection groups per batch. Use `nil` or 0 to switch batching off (default, all groups in one go).
+-- @param #number Interval (Optional) Seconds between two batches. Default 0.5 sec, min 0.05 sec.
+-- @return #INTEL self
+-- @usage
+--   -- Query 2 groups every 0.2 seconds
+--   myintel:SetDetectionBatching(2, 0.2)
+function INTEL:SetDetectionBatching(BatchSize, Interval)
+  -- Fix: new. Public setter for the batch mode, which was only usable by writing the internal fields (as MANTIS does).
+  if BatchSize and BatchSize>0 then
+    self._detectionBatchSize=math.max(1, math.floor(BatchSize))
+    self._detectionBatchInterval=math.max(0.05, Interval or 0.5)
+  else
+    self._detectionBatchSize=nil
+  end
+  return self
+end
+
 --- Add a Mission (Auftrag) to a contact for tracking.
 -- @param #INTEL self
 -- @param #INTEL.Contact Contact The contact
@@ -227408,7 +227771,7 @@ function INTEL:SetClusterRadius(radius)
   return self
 end
 
---- Set detection types for this #INTEL - all default to true.
+--- Set detection types for this #INTEL. A new INTEL uses all types. Note that each parameter must be `true` to enable the type, `nil` or `false` switches it off.
 -- @param #INTEL self
 -- @param #boolean DetectVisual Visual detection
 -- @param #boolean DetectOptical Optical detection
@@ -227524,6 +227887,12 @@ end
 -- @param #string Event Event.
 -- @param #string To To state.
 function INTEL:onafterStatus(From, Event, To)
+
+  -- Fix: stop the status loop after Stop. The Status transition is allowed from any state, so before, detection and
+  -- the rescheduling went on forever after INTEL:Stop().
+  if self:Is("Stopped") then
+    return self
+  end
 
   local batched=self._detectionSweep or self._detectionBatchSize
   -- Fresh arrays.
@@ -227690,90 +228059,34 @@ function INTEL:UpdateIntel()
     self.ContactsUnknown={}
   end
 
+  -- Fix: performance. Zone set sizes are counted once per run (were counted for every unit), the unit position is read
+  -- once per unit and checked with zone:IsVec3InZone (unit:IsInZone did IsAlive + GetVec3, i.e. 3 DCS calls, for every
+  -- unit and every zone), and the remaining checks are skipped as soon as a unit is removed. Results are unchanged.
+  local nConflict=self.conflictzoneset:Count()
+  local nAccept=self.acceptzoneset:Count()
+  local nReject=self.rejectzoneset:Count()
+  local nCorridor=self.corridorzoneset:Count()
+  local function inAnyZone(zoneset, vec3)
+    if not vec3 then return false end
+    for _,_zone in pairs(zoneset.Set) do
+      local zone=_zone --Core.Zone#ZONE
+      if zone:IsVec3InZone(vec3) then
+        return true, zone
+      end
+    end
+    return false
+  end
+
   local remove={}
   for unitname,_unit in pairs(DetectedUnits) do
     local unit=_unit --Wrapper.Unit#UNIT
-    
+
     if sweep and (not unit:IsAlive() or unit:GetDCSObject().id_ ~= DetectedObjects[unitname]) then
       table.insert(remove,unitname)
     else
-      local inconflictzone=false
-      -- Check if unit is in any of the conflict zones.
-      if self.conflictzoneset:Count()>0 then
-        for _,_zone in pairs(self.conflictzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            inconflictzone=true
-            break
-          end
-        end
-      end
-    
-      -- Check if unit is in any of the accept zones.
-      if self.acceptzoneset:Count()>0 then
-        local inzone=false
-        for _,_zone in pairs(self.acceptzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            inzone=true
-            break
-          end
-        end
+      local removed=false
 
-        -- Unit is not in accept zone ==> remove!
-        if (not inzone) and (not inconflictzone) then
-          table.insert(remove, unitname)
-        end
-      end
-
-      -- Check if unit is in any of the reject zones.
-      if self.rejectzoneset:Count()>0 then
-        local inzone=false
-        for _,_zone in pairs(self.rejectzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            inzone=true
-            break
-          end
-        end
-
-        -- Unit is inside a reject zone ==> remove!
-        if inzone and (not inconflictzone) then
-          table.insert(remove, unitname)
-        end
-      end
-
-      -- Check if unit is in any of the corridor zones.
-      if self.corridorzoneset:Count()>0 then
-        self:T("Corridorzone Check for unit "..unit:GetName())
-        local inzone = false
-        for _,_zone in pairs(self.corridorzoneset.Set) do
-          local zone=_zone --Core.Zone#ZONE
-          if unit:IsInZone(zone) then
-            local corridorfloor = zone:GetProperty("CorridorFloor") or self.corridorfloor
-            local corridorceiling = zone:GetProperty("CorridorCeiling") or self.corridorceiling
-            local debugtext = "Corridorzone Check for unit "..unit:GetName().."\n"
-            debugtext = debugtext .. string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
-            corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor)) or "none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling)) or "none")
-            MESSAGE:New(debugtext,15,"INTEL"):ToAllIf(self.verbose>1):ToLogIf(self.verbose>1)
-            if unit:IsAir() and (corridorfloor ~= nil or corridorceiling ~= nil) then
-              local alt = unit:GetAltitude()
-              if corridorfloor and alt > corridorfloor then inzone = true end
-              if (inzone == true or corridorfloor == nil) and (corridorceiling == nil or alt < corridorceiling) then inzone = true else inzone = false end
-              if inzone == true then break end
-            else
-              inzone=true
-              break
-            end
-          end
-        end
-        -- Unit is inside a corridor zone ==> remove!
-        if inzone then
-          table.insert(remove, unitname)
-        end
-      end
-
-      -- Filter unit categories. Added check that we have a UNIT and not a STATIC object because :GetUnitCategory() is only available for units.
+      -- Filter unit categories first, this needs no position. Added check that we have a UNIT and not a STATIC object because :GetUnitCategory() is only available for units.
       if #self.filterCategory>0 and unit:IsInstanceOf("UNIT") then
         local unitcategory=unit:GetUnitCategory()
         local keepit=false
@@ -227785,8 +228098,74 @@ function INTEL:UpdateIntel()
         end
         if not keepit then
           self:T(self.lid..string.format("Removing unit %s category=%d", unitname, unit:GetCategory()))
-          table.insert(remove, unitname)
+          removed=true
         end
+      end
+
+      -- Position, read once. Nil for dead objects, then all zone checks are false (as unit:IsInZone before).
+      local vec3=nil
+      if (not removed) and (nAccept>0 or nReject>0 or nCorridor>0) then
+        vec3=unit:GetVec3()
+      end
+
+      -- Check if unit is in any of the conflict zones (only needed if accept or reject zones are defined).
+      local inconflictzone=false
+      if (not removed) and nConflict>0 and (nAccept>0 or nReject>0) then
+        inconflictzone=inAnyZone(self.conflictzoneset, vec3)
+      end
+
+      -- Check if unit is in any of the accept zones.
+      if (not removed) and nAccept>0 then
+        -- Unit is not in accept zone ==> remove!
+        if (not inAnyZone(self.acceptzoneset, vec3)) and (not inconflictzone) then
+          removed=true
+        end
+      end
+
+      -- Check if unit is in any of the reject zones.
+      if (not removed) and nReject>0 then
+        -- Unit is inside a reject zone ==> remove!
+        if inAnyZone(self.rejectzoneset, vec3) and (not inconflictzone) then
+          removed=true
+        end
+      end
+
+      -- Check if unit is in any of the corridor zones.
+      if (not removed) and nCorridor>0 then
+        self:T("Corridorzone Check for unit "..unitname)
+        local inzone = false
+        for _,_zone in pairs(self.corridorzoneset.Set) do
+          local zone=_zone --Core.Zone#ZONE
+          if vec3 and zone:IsVec3InZone(vec3) then
+            local corridorfloor = zone:GetProperty("CorridorFloor") or self.corridorfloor
+            local corridorceiling = zone:GetProperty("CorridorCeiling") or self.corridorceiling
+            -- Fix: build the debug text and MESSAGE only in debug mode (was done for every unit in every corridor zone on each status update).
+            if self.verbose>1 then
+              local debugtext = "Corridorzone Check for unit "..unit:GetName().."\n"
+              debugtext = debugtext .. string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
+              corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor)) or "none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling)) or "none")
+              MESSAGE:New(debugtext,15,"INTEL"):ToAll():ToLog()
+            end
+            if unit:IsAir() and (corridorfloor ~= nil or corridorceiling ~= nil) then
+              -- Fix: performance. ASL altitude from the position read above (same value as unit:GetAltitude()).
+              local alt = vec3.y
+              if corridorfloor and alt > corridorfloor then inzone = true end
+              if (inzone == true or corridorfloor == nil) and (corridorceiling == nil or alt < corridorceiling) then inzone = true else inzone = false end
+              if inzone == true then break end
+            else
+              inzone=true
+              break
+            end
+          end
+        end
+        -- Unit is inside a corridor zone ==> remove!
+        if inzone then
+          removed=true
+        end
+      end
+
+      if removed then
+        table.insert(remove, unitname)
       end
 
     end
@@ -227866,7 +228245,7 @@ end
 --- Update an #INTEL.Contact item.
 -- @param #INTEL self
 -- @param #INTEL.Contact Contact Contact.
--- @return #INTEL.Contact The contact.
+-- @return #INTEL self
 function INTEL:_UpdateContact(Contact)
 
   if Contact.isStatic then
@@ -227879,21 +228258,29 @@ function INTEL:_UpdateContact(Contact)
 
       Contact.Tdetected=timer.getAbsTime()
       Contact.position=Contact.group:GetCoordinate()
-      Contact.velocity=Contact.group:GetVelocityVec3()
-      Contact.speed=Contact.group:GetVelocityMPS()
-      if Contact.group:IsAir() then
+      -- Fix: performance. Speed from the velocity vector (GetVelocityMPS read the group velocity, i.e. all units, a second time)
+      -- and the contact type instead of a DCS IsAir() call. Same values as before.
+      local vel=Contact.group:GetVelocityVec3()
+      Contact.velocity=vel
+      Contact.speed=vel and math.sqrt(vel.x*vel.x+vel.y*vel.y+vel.z*vel.z) or 0
+      if Contact.ctype==INTEL.Ctype.AIRCRAFT then
         Contact.altitude=Contact.group:GetAltitude()
-        local oldheading = Contact.heading or 1
-        local newheading = Contact.group:GetHeading()
-        if newheading == 0 then newheading = 1 end
-        local changeh = math.abs(((oldheading - newheading) + 360) % 360)
+        local newheading = Contact.group:GetHeading() or 0
+        local oldheading = Contact.heading or newheading
+        -- Fix: smallest angle between old and new heading. Before, a turn across north to the right (e.g. 355 -> 5) gave 350 deg
+        -- and set maneuvering, and the 0 -> 1 workaround was needed for the missing wrap-around.
+        local changeh = math.abs(oldheading - newheading) % 360
+        if changeh > 180 then changeh = 360 - changeh end
         Contact.heading = newheading
         if changeh > 10 then
           Contact.maneuvering = true
         else
           Contact.maneuvering = false
         end
-        Contact.rcs = self:_GetBaseRCS(Contact.group)
+        -- Fix: performance. The nominal RCS depends only on type and category, it is set once (also on creation) and not looked up on every update.
+        if not Contact.rcs then
+          Contact.rcs = self:_GetBaseRCS(Contact.group)
+        end
       end
     end
 
@@ -228045,11 +228432,17 @@ end
 -- @param #boolean DetectRWR (Optional) If *false*, do not include targets detected by RWR.
 -- @param #boolean DetectDLINK (Optional) If *false*, do not include targets detected by data link.
 -- @param #table DetectedObjects (Optional) Table of native object IDs for the current sweep.
-function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisual, DetectOptical, DetectRadar, DetectIRST, DetectRWR, DetectDLINK, DetectedObjects)
+-- @param #table KnownUnits (Optional) Units already accepted in this detection run, these are skipped. Default is DetectedUnits.
+function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisual, DetectOptical, DetectRadar, DetectIRST, DetectRWR, DetectDLINK, DetectedObjects, KnownUnits)
 
   -- Get detected DCS units.
   local reccename = Unit:GetName()
-  local reccecoord
+  local reccevec3
+
+  -- Fix: performance. Units already accepted in this run (seen by another recce before) are skipped. Before, a target seen
+  -- by R recces was processed R times (FindByName, IsAlive, range/blur calculation). A rejection by a later recce never
+  -- removed an accepted unit, so the detection result is the same; only RecceDetecting keeps the first instead of the last recce.
+  local known = KnownUnits or DetectedUnits
 
   local detectedtargets=Unit:GetDetectedTargets(DetectVisual, DetectOptical, DetectRadar, DetectIRST, DetectRWR, DetectDLINK)
 
@@ -228060,35 +228453,36 @@ function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisua
     if DetectedObject and DetectedObject:isExist() and DetectedObject.id_<50000000 then
 
       -- Protected call to get the name of the object.
-      local status,name =  pcall(
-      function()
-        local name=DetectedObject:getName()
-        return name
-      end)
+      -- Fix: performance. pcall on the method directly instead of creating a new closure for every detected object.
+      local status,name = pcall(DetectedObject.getName, DetectedObject)
 
-      if status then
+      if status and name and not known[name] then
 
         local unit=UNIT:FindByName(name)
- 
+
         if unit and unit:IsAlive() then
           local DetectionAccepted = true
-          local coord, dist
-          
+          local vec3, dist
+
+          -- Fix: performance. Plain Vec3 math instead of COORDINATE objects (same 2D distance in km).
           if self.RadarAcceptRange then
-            reccecoord = reccecoord or Unit:GetCoord()
-            coord = unit:GetCoord()
-            dist = math.floor(coord:Get2DDistance(reccecoord)/1000) -- km
-            if dist > self.RadarAcceptRangeKilometers then DetectionAccepted = false end
+            reccevec3 = reccevec3 or Unit:GetVec3()
+            vec3 = unit:GetVec3()
+            if reccevec3 and vec3 then
+              local dx, dz = vec3.x - reccevec3.x, vec3.z - reccevec3.z
+              dist = math.floor(math.sqrt(dx*dx + dz*dz)/1000) -- km
+              if dist > self.RadarAcceptRangeKilometers then DetectionAccepted = false end
+            end
           end
-          
+
           if self.RadarBlur then
-            reccecoord = reccecoord or Unit:GetCoord()
-            coord = coord or unit:GetCoord()
+            reccevec3 = reccevec3 or Unit:GetVec3()
+            vec3 = vec3 or unit:GetVec3()
             if not dist then
-              local dx, dz = coord.x - reccecoord.x, coord.z - reccecoord.z
+              local dx, dz = vec3.x - reccevec3.x, vec3.z - reccevec3.z
               dist = math.floor(math.sqrt(dx*dx + dz*dz)/1000) -- km
             end
-            local AGL = coord.y - coord:GetLandHeight()
+            local AGL = vec3.y - land.getHeight({x=vec3.x, y=vec3.z})
             local minheight = self.RadarBlurMinHeight or 250 -- meters
             local thresheight = self.RadarBlurThresHeight or 90 -- 10% chance to find a low flying group
             local thresblur = self.RadarBlurThresBlur or 85 -- 25% chance to escape the radar overall
@@ -228127,7 +228521,7 @@ function INTEL:GetDetectedUnits(Unit, DetectedUnits, RecceDetecting, DetectVisua
           end
         end
 
-      else
+      elseif not status then
         -- Warning!
         self:T(self.lid..string.format("WARNING: Could not get name of detected object ID=%s! Detected by %s", DetectedObject.id_, reccename))
       end
@@ -228321,6 +228715,13 @@ end
 -- @return #INTEL.Contact The contact.
 function INTEL:GetContactByName(groupname)
 
+  -- Fix: performance. Look up the name index first (O(1)); KnowObject calls this for every detected group, the linear search
+  -- made each status update O(N^2) for N contacts. The linear search remains as fallback for contacts inserted directly.
+  local contact=self.ContactsByName and self.ContactsByName[groupname]
+  if contact then
+    return contact
+  end
+
   for i,_contact in pairs(self.Contacts) do
     local contact=_contact --#INTEL.Contact
     if contact.groupname==groupname then
@@ -228337,14 +228738,8 @@ end
 -- @return #boolean If `true`, contact is already known.
 function INTEL:_IsContactKnown(Contact)
 
-  for i,_contact in pairs(self.Contacts) do
-    local contact=_contact --#INTEL.Contact
-    if contact.groupname==Contact.groupname then
-      return true
-    end
-  end
-
-  return false
+  -- Fix: performance. Uses the indexed lookup (was a separate linear search).
+  return self:GetContactByName(Contact.groupname)~=nil
 end
 
 
@@ -228360,6 +228755,11 @@ function INTEL:AddContact(Contact)
   else
     self:T(self.lid..string.format("Adding new Contact %s to table", tostring(Contact.groupname)))
     table.insert(self.Contacts, Contact)
+    -- Fix: new. Maintain the name index.
+    self.ContactsByName = self.ContactsByName or {}
+    if Contact.groupname then
+      self.ContactsByName[Contact.groupname]=Contact
+    end
   end
 
   return self
@@ -228370,13 +228770,18 @@ end
 -- @param #INTEL.Contact Contact The contact to be removed.
 function INTEL:RemoveContact(Contact)
 
-  for i,_contact in pairs(self.Contacts) do
-    local contact=_contact --#INTEL.Contact
+  -- Fix: iterate backwards with a numeric loop. table.remove inside a pairs loop shifts the following entries and can skip one.
+  for i=#self.Contacts,1,-1 do
+    local contact=self.Contacts[i] --#INTEL.Contact
 
     if contact.groupname==Contact.groupname then
       table.remove(self.Contacts, i)
     end
 
+  end
+  -- Fix: new. Maintain the name index.
+  if self.ContactsByName and Contact.groupname then
+    self.ContactsByName[Contact.groupname]=nil
   end
   return self
 end
@@ -228412,6 +228817,9 @@ function INTEL:_CheckContactLost(Contact)
     dTforget=60*60    -- 1 hour
   elseif Contact.category==Group.Category.TRAIN then
     dTforget=60*60    -- 1 hour
+  else
+    -- Fix: default for unknown categories. dTforget stayed nil and the comparison below raised an error.
+    dTforget=60*60
   end
 
   if dT>dTforget then
@@ -228430,6 +228838,9 @@ end
 -- @param #INTEL self
 function INTEL:PaintPicture()
   self:F(self.lid.."Painting Picture!")
+
+  -- Fix: new. Cache of alive unit counts per contact for this run (see ContactCountUnits), removed at the end.
+  self._unitCountCache={}
 
   -- First remove all lost contacts from clusters.
   for _,_contact in pairs(self.ContactsLost) do
@@ -228576,10 +228987,14 @@ function INTEL:PaintPicture()
       self:UpdateClusterMarker(cluster)
 
       -- Extrapolate future position of the cluster.
-      self:CalcClusterFuturePosition(cluster, 300)
+      -- Fix: use self.prediction (was fixed to 300 sec, so the documented prediction setting had no effect on the arrows).
+      self:CalcClusterFuturePosition(cluster, self.prediction)
 
     end
   end
+
+  -- Fix: new. Drop the unit count cache, counts are only valid for this run.
+  self._unitCountCache=nil
 
   return self
 end
@@ -228652,6 +229067,11 @@ function INTEL:AddContactToCluster(contact, cluster)
     -- Add to threat level sum.
     cluster.threatlevelSum=cluster.threatlevelSum+contact.threatlevel
 
+    -- Fix: keep threatlevelMax up to date. It was only set by CalcClusterThreatlevelMax and stayed 0 otherwise.
+    if contact.threatlevel>(cluster.threatlevelMax or 0) then
+      cluster.threatlevelMax=contact.threatlevel
+    end
+
     -- Increase size.
     cluster.size=cluster.size+1
 
@@ -228686,6 +229106,9 @@ function INTEL:RemoveContactFromCluster(contact, cluster)
 
         -- Remove from table.
         table.remove(cluster.Contacts, i)
+
+        -- Fix: recalculate threatlevelMax, the removed contact may have had the highest threat level.
+        self:CalcClusterThreatlevelMax(cluster)
 
         -- Debug info.
         self:T(self.lid..string.format("Removing contact %s from cluster #%d ==> New cluster size=%d", contact.groupname, cluster.index, cluster.size))
@@ -228724,7 +229147,12 @@ end
 function INTEL:CalcClusterThreatlevelAverage(cluster)
 
   local threatlevel=self:CalcClusterThreatlevelSum(cluster)
-  threatlevel=threatlevel/cluster.size
+  -- Fix: guard for empty clusters (division by zero gave NaN).
+  if cluster.size>0 then
+    threatlevel=threatlevel/cluster.size
+  else
+    threatlevel=0
+  end
   cluster.threatlevelAve = threatlevel
   return threatlevel
 end
@@ -228750,41 +229178,44 @@ function INTEL:CalcClusterThreatlevelMax(cluster)
   return threatlevel
 end
 
---- Calculate cluster heading.
+--- Calculate cluster heading. This is the speed-weighted average of the headings of all groups in the cluster.
+-- If all groups are stationary, the unweighted average heading is used.
 -- @param #INTEL self
 -- @param #INTEL.Cluster cluster The cluster of contacts.
--- @return #number Heading average of all groups in the cluster.
+-- @return #number Heading average of all groups in the cluster in degrees (0-359).
 function INTEL:CalcClusterDirection(cluster)
 
-  local direction = 0
-  local speedsum = 0
+  -- Fix: average the headings as vectors. Before, the speed-weighted sum of heading numbers was divided by speedsum*n,
+  -- i.e. for n>1 groups the result was too small by the factor n (two groups on heading 090 gave 045), and headings
+  -- across north were averaged wrongly (350 and 010 gave 180 instead of 000).
+  local sx, sy = 0, 0   -- speed weighted
+  local ux, uy = 0, 0   -- unweighted fallback
   local n=0
   for _,_contact in pairs(cluster.Contacts) do
     local contact=_contact --#INTEL.Contact
 
-    if (not contact.isStatic) and contact.group:IsAlive() then
-      local speed = contact.group:GetVelocityKNOTS()
-      direction = direction + (contact.group:GetHeading()*speed)
+    if (not contact.isStatic) and contact.group and contact.group:IsAlive() then
+      local speed = contact.group:GetVelocityKNOTS() or 0
+      local hdg = math.rad(contact.group:GetHeading() or 0)
+      sx = sx + speed*math.cos(hdg)
+      sy = sy + speed*math.sin(hdg)
+      ux = ux + math.cos(hdg)
+      uy = uy + math.sin(hdg)
       n=n+1
-      speedsum = speedsum + speed
     end
   end
 
-  --TODO: This calculation is WRONG!
-  -- Simple example for two groups:
-  -- First group is going West, i.e. heading 090
-  -- Second group is going East, i.e. heading 270
-  -- Total is 360/2=180, i.e. South!
-  -- It should not go anywhere as the two movements cancel each other.
-  -- Apple - Correct, edge case for N=2^x, but when 2 pairs of groups drive in exact opposite directions, the cluster will split at some point?
-  -- maybe add the speed as weight to get a weighted factor:
-
   if n==0 then
     return 0
-  else
-    return math.floor(direction / (speedsum * n ))
   end
-  
+
+  local x, y = sx, sy
+  if math.abs(x)<1e-6 and math.abs(y)<1e-6 then
+    x, y = ux, uy
+  end
+
+  return math.floor(math.deg(math.atan2(y, x)) % 360)
+
 end
 
 --- Calculate cluster speed.
@@ -228811,23 +229242,36 @@ function INTEL:CalcClusterSpeed(cluster)
   end
 end
 
---- Calculate cluster velocity vector.
+--- Calculate cluster velocity vector. This is the average velocity vector of all moving groups in the cluster.
 -- @param #INTEL self
 -- @param #INTEL.Cluster cluster The cluster of contacts.
 -- @return DCS#Vec3 Velocity vector in m/s.
 function INTEL:CalcClusterVelocityVec3(cluster)
 
   local v={x=0, y=0, z=0} --DCS#Vec3
+  local n=0
 
   for _,_contact in pairs(cluster.Contacts) do
     local contact=_contact --#INTEL.Contact
 
-    if (not contact.isStatic) and contact.group:IsAlive() then
+    if (not contact.isStatic) and contact.group and contact.group:IsAlive() then
       local vec=contact.group:GetVelocityVec3()
-      v.x=v.x+vec.x
-      v.y=v.y+vec.y
-      v.z=v.y+vec.z
+      if vec then
+        v.x=v.x+vec.x
+        v.y=v.y+vec.y
+        -- Fix: v.z+vec.z (was v.y+vec.z, so z was overwritten with the y sum plus the last z component).
+        v.z=v.z+vec.z
+        n=n+1
+      end
     end
+  end
+
+  -- Fix: average instead of sum. The summed vector made CalcClusterFuturePosition extrapolate n times too far for clusters
+  -- with n groups (used e.g. by EASYGCICAP/EASYA2G for intercept positions).
+  if n>0 then
+    v.x=v.x/n
+    v.y=v.y/n
+    v.z=v.z/n
   end
 
   return v
@@ -228928,7 +229372,8 @@ function INTEL:IsContactConnectedToCluster(contact, cluster)
 
   end
 
-  return false
+  -- Fix: also return the distance (math.huge) as documented, like the ctype check above.
+  return false, math.huge
 end
 
 --- Check if contact is close to any contact of known clusters.
@@ -229044,7 +229489,7 @@ end
 --- Get the altitude of a cluster.
 -- @param #INTEL self
 -- @param #INTEL.Cluster Cluster The cluster.
--- @param #boolean Update If `true`, update the altitude. Default is to just return the last stored altitude.
+-- @param #boolean Update Not used, the altitude is always recalculated from the last known contact altitudes and stored in the cluster.
 -- @return #number The average altitude (ASL) of this cluster in meters.
 function INTEL:GetClusterAltitude(Cluster, Update)
 
@@ -229129,8 +229574,8 @@ end
 --- Check if the coordindate of the cluster changed.
 -- @param #INTEL self
 -- @param #INTEL.Cluster Cluster The cluster.
--- @param #number (Optional) Threshold in meters. Default 100 m.
 -- @param Core.Point#COORDINATE Coordinate (Optional) Reference coordinate. Default is the last known coordinate of the cluster.
+-- @param #number Threshold (Optional) Threshold in meters. Default 100 m.
 -- @return #boolean If `true`, the coordinate changed by more than the given threshold.
 function INTEL:_CheckClusterCoordinateChanged(Cluster, Coordinate, Threshold)
 
@@ -229173,20 +229618,28 @@ end
 -- @param #INTEL.Contact Contact The contact.
 -- @return #number unitcount
 function INTEL:ContactCountUnits(Contact)
+  -- Fix: performance. During PaintPicture the count is cached per contact. It was counted (DCS calls for every unit) twice
+  -- per status update, for the lost cluster check and again for the marker text.
+  local cache=self._unitCountCache
+  if cache and cache[Contact]~=nil then
+    return cache[Contact]
+  end
+
+  local n=0
   if Contact.isStatic then
     if Contact.group and Contact.group:IsAlive() then
-      return 1
-    else
-      return 0
+      n=1
     end
   else
     if Contact.group then
-      local n=Contact.group:CountAliveUnits()
-      return n
-    else
-      return 0
+      n=Contact.group:CountAliveUnits() or 0
     end
   end
+
+  if cache then
+    cache[Contact]=n
+  end
+  return n
 end
 
 --- Count number of alive units in cluster.
@@ -229266,8 +229719,8 @@ function INTEL:GetHighestThreatContact(Cluster)
 end
 
 --- Enable 70/80s era pulse-Doppler ground-clutter simulation.
--- Only affects contacts detected via radar (DetectRadar=true paths).
--- Has no effect on visual, optical, IRST, RWR or datalink detections.
+-- Only active if radar detection is enabled (DetectRadar=true). Note that DCS does not report by which method a target was detected,
+-- so the filter applies to all airborne contacts of each detecting unit, also those it found visually, optically, by IRST, RWR or datalink.
 -- @param #INTEL self
 -- @param #number MinAltAGL     Min AGL altitude in metres for reliable detection.
 --                              Below this the detection probability drops linearly.
@@ -229471,30 +229924,36 @@ end
 -- @param #table DetectedObjects (Optional) Table of native object IDs for the current sweep.
 function INTEL:GetDetectedUnitsDoppler(Unit, DetectedUnits, RecceDetecting,DetectVisual, DetectOptical, DetectRadar,DetectIRST, DetectRWR, DetectDLINK, DetectedObjects)
   self:T(self.lid .. "GetDetectedUnitsDoppler")
+    -- Fix: collect the detections of this radar unit in local tables, filter them and then merge them into the result.
+    -- Before, the filter ran over all DetectedUnits, i.e. also over contacts found by other recces earlier in the same run,
+    -- and removed them if they were out of range/notched/in clutter for this radar. With several radars, the last processed
+    -- radar decided over all contacts.
+    local found, foundRecce = {}, {}
+    local foundObjects = DetectedObjects and {} or nil
+
     -- Run the original detection
-    self:GetDetectedUnits(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects)
+    -- Fix: performance. Pass DetectedUnits as known units, so targets already accepted from other recces are skipped.
+    self:GetDetectedUnits(Unit,found,foundRecce,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,foundObjects,DetectedUnits)
 
     -- Apply Doppler post-filter only when radar channel is active
-    if self.DopplerRadar == false then return end
-    if DetectRadar == false then return end
-
-    local remove = {}
-    for name, unit in pairs(DetectedUnits) do
-        -- Only filter live UNIT objects (not STATICs) that are airborne
-        if unit:IsInstanceOf("UNIT") and unit:IsAir() then
-            local ok, reason = self:_CheckDopplerDetection(unit, Unit)
-            if not ok then
-                table.insert(remove, name)
-                --if self.verbose and self.verbose >= 2 then
-                    self:T(string.format("%sDoppler: suppressed %s [%s] by %s",self.lid, name, reason, Unit:GetName()))
-                --end
-            end
-        end
+    if self.DopplerRadar ~= false and DetectRadar ~= false then
+      for name, unit in pairs(found) do
+          -- Only filter live UNIT objects (not STATICs) that are airborne
+          if unit:IsInstanceOf("UNIT") and unit:IsAir() then
+              local ok, reason = self:_CheckDopplerDetection(unit, Unit)
+              if not ok then
+                  found[name] = nil
+                  self:T(string.format("%sDoppler: suppressed %s [%s] by %s",self.lid, name, reason, Unit:GetName()))
+              end
+          end
+      end
     end
 
-    for _, name in ipairs(remove) do
-        DetectedUnits[name]  = nil
-        RecceDetecting[name] = nil
+    -- Merge into the results of this run.
+    for name, unit in pairs(found) do
+      DetectedUnits[name] = unit
+      RecceDetecting[name] = foundRecce[name]
+      if DetectedObjects then DetectedObjects[name] = foundObjects[name] end
     end
 end
 
@@ -229548,14 +230007,14 @@ INTEL_DLINK = {
 
 --- Version string
 -- @field #string version
-INTEL_DLINK.version = "0.0.2"
+INTEL_DLINK.version = "0.0.3"
 
 --- Function to instantiate a new object
 -- @param #INTEL_DLINK self
 -- @param #table Intels Table of Ops.Intel#INTEL objects.
 -- @param #string Alias (optional) Name of this instance. Default "SPECTRE"
 -- @param #number Interval (optional) When to query #INTEL objects for detected items (default 20 seconds).
--- @param #number Cachetime (optional) How long to cache detected items (default 300 seconds).
+-- @param #number Cachetime (optional) How long to cache detected items (default 120 seconds).
 -- @usage Use #INTEL_DLINK if you want to merge data from a number of #INTEL objects into one. This might be useful to simulate a
 -- Data Link, e.g. for Russian-tech based EWR, realising a Star Topology @{https://en.wikipedia.org/wiki/Network_topology#Star}
 -- in a basic setup. It will collect the contacts and clusters from the #INTEL objects.
@@ -229563,7 +230022,7 @@ INTEL_DLINK.version = "0.0.2"
 --
 -- Basic setup:
 --
---     local datalink = INTEL_DLINK:New({myintel1,myintel2}), "FSB", 20, 300)
+--     local datalink = INTEL_DLINK:New({myintel1,myintel2}, "FSB", 20, 300)
 --     datalink:__Start(2)
 --
 -- Add an Intel while running:
@@ -229631,6 +230090,7 @@ function INTEL_DLINK:New(Intels, Alias, Interval, Cachetime)
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Stop". Stops the INTEL_DLINK.
+  -- @function [parent=#INTEL_DLINK] Stop
   -- @param #INTEL_DLINK self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the INTEL_DLINK.
@@ -229643,7 +230103,7 @@ function INTEL_DLINK:New(Intels, Alias, Interval, Cachetime)
   -- @param #INTEL_DLINK self
 
   --- Triggers the FSM event "Collect" after a delay.
-  -- @function [parent=#INTEL_DLINK] __Status
+  -- @function [parent=#INTEL_DLINK] __Collect
   -- @param #INTEL_DLINK self
   -- @param #number delay Delay in seconds.
 
@@ -229710,6 +230170,10 @@ end
 -- @return #INTEL_DLINK self
 function INTEL_DLINK:onbeforeCollect(From, Event, To)
   self:T({From, Event, To})
+  -- Fix: stop the collection loop after Stop. Collect is allowed from any state, so before, collecting and rescheduling went on after Stop().
+  if self:Is("Stopped") then
+    return false
+  end
   -- run through our #INTEL objects and gather the contacts tables
   self:T("Contacts Data Gathering")
   local newcontacts = {}
@@ -271266,6 +271730,8 @@ end
 -- @field #table Points List of 3D points defining the shape, this will be assigned automatically
 -- @field #table Coords List of COORDINATE defining the path, this will be assigned automatically
 -- @field #table MarkIDs List any MARKIDs this class use, this will be assigned automatically
+-- @field #string ColorString Color of the drawing as hex string, e.g. "0xff0000ff" (only for shapes found on the map)
+-- @field #table ColorRGBA Color of the drawing as table {R=, G=, B=, A=} with values 0-255 (only for shapes found on the map)
 -- @extends Core.Base#BASE
 
 --- *I'm in love with the shape of you -- Ed Sheeran
@@ -271304,37 +271770,53 @@ function SHAPE_BASE:New()
     return self
 end
 
---- Finds a shape on the map by its name.
+--- Returns the drawing layers of the mission, or an empty table if the mission has no drawings.
+-- @return #table Layers of env.mission.drawings
+function SHAPE_BASE._GetDrawingLayers()
+    -- Fix: new. FindOnMap/GetAllShapes indexed env.mission.drawings.layers directly and raised an error in missions without drawings.
+    local drawings = env.mission and env.mission.drawings
+    return (drawings and drawings.layers) or {}
+end
+
+--- Finds a shape on the map by its name. Sets name, center and color of the drawing.
 -- @param #string shape_name Name of the shape to find
--- @return #SHAPE_BASE The found shape
+-- @return #SHAPE_BASE The found shape. Note that this returns an (empty) object even if no drawing with this name exists.
 function SHAPE_BASE:FindOnMap(shape_name)
     local self = BASE:Inherit(self, BASE:New())
 
     local found = false
 
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    -- Fix: nil-safe layer access (see _GetDrawingLayers).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == shape_name then
                 self.Name = object["name"]
                 self.CenterVec2 = { x = object["mapX"], y = object["mapY"] }
                 self.ColorString = object["colorString"]
-                self.ColorRGBA = UTILS.HexToRGBA(self.ColorString)
+                -- Fix: only convert if the drawing has a color string. UTILS.HexToRGBA(nil) raised an error.
+                if self.ColorString then
+                    self.ColorRGBA = UTILS.HexToRGBA(self.ColorString)
+                end
                 found = true
             end
         end
     end
     if not found then
-        self:E("Can't find a shape with name " .. shape_name)
+        self:E("Can't find a shape with name " .. tostring(shape_name))
     end
     return self
 end
 
+--- Returns the raw drawing objects of the mission whose name contains a filter string.
+-- @param #string filter (Optional) Plain text the name must contain. Default "" returns all drawings.
+-- @return #table List of drawing object tables as stored in env.mission.drawings (not SHAPE objects).
 function SHAPE_BASE:GetAllShapes(filter)
     filter = filter or ""
     local return_shapes = {}
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if string.contains(object["name"], filter) then
+    -- Fix: nil-safe layer access (see _GetDrawingLayers); drawings without a name are skipped (string.contains(nil) raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
+            if object["name"] and string.contains(object["name"], filter) then
                 table.add(return_shapes, object)
             end
         end
@@ -271343,15 +271825,50 @@ function SHAPE_BASE:GetAllShapes(filter)
     return return_shapes
 end
 
---- Offsets the shape to a new position.
--- @param #table new_vec2 The new position
+--- Offsets (moves) the shape so that its center is at a new position. The points (and for POLYGONs the triangles) are moved by the same offset.
+-- Not supported for CUBE (3D points, no 2D center).
+-- @param #table new_vec2 The new center position
 function SHAPE_BASE:Offset(new_vec2)
+    -- Fix: nil guard. CUBE and shapes without center raised an error in Vec2Subtract.
+    if not self.CenterVec2 or not new_vec2 or self.ClassName == "CUBE" then
+        self:E("SHAPE_BASE:Offset - shape has no 2D center or no new position given")
+        return
+    end
     local offset_vec2 = UTILS.Vec2Subtract(new_vec2, self.CenterVec2)
-    self.CenterVec2 = new_vec2
+    self.CenterVec2 = { x = new_vec2.x, y = new_vec2.y }
+
+    -- Fix: before, only POLYGON points were moved (LINE and TRIANGLE points stayed in place), the Coords and the
+    -- triangles of the POLYGON were not updated. Now all points are moved, each point table only once (points are shared
+    -- between the polygon and its triangles), and Coords/triangle centers are rebuilt.
+    local moved = {}
+    local function move_points(points)
+        for _, point in pairs(points or {}) do
+            if not moved[point] then
+                point.x = point.x + offset_vec2.x
+                point.y = point.y + offset_vec2.y
+                moved[point] = true
+            end
+        end
+    end
+    local function rebuild_coords(shape)
+        shape.Coords = {}
+        for _, point in ipairs(shape.Points or {}) do
+            table.insert(shape.Coords, COORDINATE:NewFromVec2(point))
+        end
+    end
+
+    if self.Points and #self.Points > 0 then
+        move_points(self.Points)
+        rebuild_coords(self)
+    end
+
     if self.ClassName == "POLYGON" then
-        for _, point in pairs(self.Points) do
-            point.x = point.x + offset_vec2.x
-            point.y = point.y + offset_vec2.y
+        for _, triangle in pairs(self.Triangles or {}) do
+            move_points(triangle.Points)
+            if triangle.CenterVec2 then
+                triangle.CenterVec2 = UTILS.Vec2Add(triangle.CenterVec2, offset_vec2)
+            end
+            rebuild_coords(triangle)
         end
     end
 end
@@ -271362,26 +271879,38 @@ function SHAPE_BASE:GetName()
     return self.Name
 end
 
+--- Gets the color of the drawing as hex string (only for shapes found on the map).
+-- @return #string The color string, e.g. "0xff0000ff"
 function SHAPE_BASE:GetColorString()
     return self.ColorString
 end
 
+--- Gets the color of the drawing as RGBA table (only for shapes found on the map).
+-- @return #table Table {R=, G=, B=, A=} with values 0-255
 function SHAPE_BASE:GetColorRGBA()
     return self.ColorRGBA
 end
 
+--- Gets the red component of the drawing color.
+-- @return #number Red, 0-255
 function SHAPE_BASE:GetColorRed()
     return self.ColorRGBA.R
 end
 
+--- Gets the green component of the drawing color.
+-- @return #number Green, 0-255
 function SHAPE_BASE:GetColorGreen()
     return self.ColorRGBA.G
 end
 
+--- Gets the blue component of the drawing color.
+-- @return #number Blue, 0-255
 function SHAPE_BASE:GetColorBlue()
     return self.ColorRGBA.B
 end
 
+--- Gets the alpha component of the drawing color.
+-- @return #number Alpha, 0-255
 function SHAPE_BASE:GetColorAlpha()
     return self.ColorRGBA.A
 end
@@ -271393,27 +271922,27 @@ function SHAPE_BASE:GetCenterVec2()
 end
 
 --- Gets the center coordinate of the shape.
--- @return #COORDINATE The center coordinate
+-- @return Core.Point#COORDINATE The center coordinate
 function SHAPE_BASE:GetCenterCoordinate()
     return COORDINATE:NewFromVec2(self.CenterVec2)
 end
 
 --- Gets the coordinate of the shape.
--- @return #COORDINATE The coordinate
+-- @return Core.Point#COORDINATE The coordinate
 function SHAPE_BASE:GetCoordinate()
     return self:GetCenterCoordinate()
 end
 
 --- Checks if a point is contained within the shape.
 -- @param #table _ The point to check
--- @return #bool True if the point is contained, false otherwise
+-- @return #boolean True if the point is contained, false otherwise
 function SHAPE_BASE:ContainsPoint(_)
     self:E("This needs to be set in the derived class")
 end
 
 --- Checks if a unit is contained within the shape.
 -- @param #string unit_name The name of the unit to check
--- @return #bool True if the unit is contained, false otherwise
+-- @return #boolean True if the unit is contained, false otherwise
 function SHAPE_BASE:ContainsUnit(unit_name)
     local unit = UNIT:FindByName(unit_name)
 
@@ -271429,7 +271958,7 @@ end
 
 --- Checks if any unit of a group is contained within the shape.
 -- @param #string group_name The name of the group to check
--- @return #bool True if any unit of the group is contained, false otherwise
+-- @return #boolean True if any unit of the group is contained, false otherwise
 function SHAPE_BASE:ContainsAnyOfGroup(group_name)
     local group = GROUP:FindByName(group_name)
 
@@ -271447,7 +271976,7 @@ end
 
 --- Checks if all units of a group are contained within the shape.
 -- @param #string group_name The name of the group to check
--- @return #bool True if all units of the group are contained, false otherwise
+-- @return #boolean True if all units of the group are contained, false otherwise
 function SHAPE_BASE:ContainsAllOfGroup(group_name)
     local group = GROUP:FindByName(group_name)
 
@@ -271462,7 +271991,7 @@ function SHAPE_BASE:ContainsAllOfGroup(group_name)
     end
     return true
 end
---
+--- **Shapes** - CIRCLE class, a circle defined by center and radius.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -271474,6 +272003,7 @@ end
 -- @type CIRCLE
 -- @field #string ClassName Name of the class.
 -- @field #number Radius Radius of the circle
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --- *It's NOT hip to be square* -- Someone, somewhere, probably
 --
@@ -271497,9 +272027,12 @@ CIRCLE = {
 -- @return #CIRCLE The found circle, or nil if not found
 function CIRCLE:FindOnMap(shape_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(shape_name))
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if string.find(object["name"], shape_name, 1, true) then
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
+            -- Fix: exact name match like SHAPE_BASE:FindOnMap. Was a substring match, so "Circle-1" also matched "Circle-10"
+            -- and the radius of the last match won, while the center came from the exact match.
+            if object["name"] == shape_name then
                 if object["polygonMode"] == "circle" then
                     self.Radius = object["radius"]
                 end
@@ -271507,14 +272040,20 @@ function CIRCLE:FindOnMap(shape_name)
         end
     end
 
+    -- Fix: return nil if no circle was found, as documented. Before, an object without radius was returned and later calls raised errors.
+    if not self.Radius then
+        return nil
+    end
+
     return self
 end
 
---- Finds a circle by its name in the database.
+--- Finds a circle by its name. The circle must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the circle to find
 -- @return #CIRCLE The found circle, or nil if not found
 function CIRCLE:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return CIRCLE:FindOnMap(shape_name)
 end
 
 --- Creates a new circle from a center point and a radius.
@@ -271544,13 +272083,14 @@ function CIRCLE:ContainsPoint(point)
     return false
 end
 
---- Checks if a point is contained within a sector of the circle. The start and end sector need to be clockwise
+--- Checks if a point is contained within a sector of the circle. The start and end sector need to be clockwise.
+-- The sector is the area going clockwise from sector_start to sector_end and must be smaller than 180 degrees.
 -- @param #table point The point to check
--- @param #table sector_start The start point of the sector
--- @param #table sector_end The end point of the sector
--- @param #table center The center point of the sector
--- @param #number radius The radius of the sector
--- @return #bool True if the point is contained, false otherwise
+-- @param #table sector_start A Vec2 point that defines the start direction of the sector (seen from the center)
+-- @param #table sector_end A Vec2 point that defines the end direction of the sector (seen from the center)
+-- @param #table center (Optional) The center point of the sector, default the circle center
+-- @param #number radius (Optional) The radius of the sector, default the circle radius
+-- @return #boolean True if the point is contained, false otherwise
 function CIRCLE:PointInSector(point, sector_start, sector_end, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
@@ -271589,15 +272129,33 @@ end
 -- @param #table sector_end The end point of the sector
 -- @param #table center The center point of the sector
 -- @param #number radius The radius of the sector
--- @return #bool True if the unit is contained, false otherwise
+-- @return #boolean True if the unit is contained, false otherwise
 function CIRCLE:UnitInSector(unit_name, sector_start, sector_end, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    if self:PointInSector(UNIT:FindByName(unit_name):GetVec2(), sector_start, sector_end, center, radius) then
+    -- Fix: nil guard like SHAPE_BASE:ContainsUnit. A non existing or dead unit raised an error.
+    local unit = UNIT:FindByName(unit_name)
+    if unit == nil or not unit:IsAlive() then
+        return false
+    end
+
+    if self:PointInSector(unit:GetVec2(), sector_start, sector_end, center, radius) then
         return true
     end
     return false
+end
+
+--- Returns the alive units of a group, or an empty table if the group does not exist or is dead.
+-- @param #string group_name The name of the group
+-- @return #table List of UNIT objects
+function CIRCLE:_GetGroupUnits(group_name)
+    -- Fix: new. The group functions below called GROUP:FindByName(group_name):GetUnits() and raised an error for a non existing group.
+    local group = GROUP:FindByName(group_name)
+    if group == nil or not group:IsAlive() then
+        return {}
+    end
+    return group:GetUnits() or {}
 end
 
 --- Checks if any unit of a group is contained within a sector of the circle. The start and end sector need to be clockwise
@@ -271606,12 +272164,13 @@ end
 -- @param #table sector_end The end point of the sector
 -- @param #table center The center point of the sector
 -- @param #number radius The radius of the sector
--- @return #bool True if any unit of the group is contained, false otherwise
+-- @return #boolean True if any unit of the group is contained, false otherwise
 function CIRCLE:AnyOfGroupInSector(group_name, sector_start, sector_end, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    for _, unit in pairs(GROUP:FindByName(group_name):GetUnits()) do
+    -- Fix: nil-safe group access (see _GetGroupUnits).
+    for _, unit in pairs(self:_GetGroupUnits(group_name)) do
         if self:PointInSector(unit:GetVec2(), sector_start, sector_end, center, radius) then
             return true
         end
@@ -271625,12 +272184,17 @@ end
 -- @param #table sector_end The end point of the sector
 -- @param #table center The center point of the sector
 -- @param #number radius The radius of the sector
--- @return #bool True if all units of the group are contained, false otherwise
+-- @return #boolean True if all units of the group are contained, false otherwise
 function CIRCLE:AllOfGroupInSector(group_name, sector_start, sector_end, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    for _, unit in pairs(GROUP:FindByName(group_name):GetUnits()) do
+    -- Fix: nil-safe group access (see _GetGroupUnits). A missing or dead group returns false like SHAPE_BASE:ContainsAllOfGroup.
+    local units = self:_GetGroupUnits(group_name)
+    if #units == 0 then
+        return false
+    end
+    for _, unit in pairs(units) do
         if not self:PointInSector(unit:GetVec2(), sector_start, sector_end, center, radius) then
             return false
         end
@@ -271642,12 +272206,18 @@ end
 -- @param #string unit_name The name of the unit to check
 -- @param #table center The center point of the radius
 -- @param #number radius The radius to check
--- @return #bool True if the unit is contained, false otherwise
+-- @return #boolean True if the unit is contained, false otherwise
 function CIRCLE:UnitInRadius(unit_name, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    if UTILS.IsInRadius(center, UNIT:FindByName(unit_name):GetVec2(), radius) then
+    -- Fix: nil guard like SHAPE_BASE:ContainsUnit. A non existing or dead unit raised an error.
+    local unit = UNIT:FindByName(unit_name)
+    if unit == nil or not unit:IsAlive() then
+        return false
+    end
+
+    if UTILS.IsInRadius(center, unit:GetVec2(), radius) then
         return true
     end
     return false
@@ -271657,12 +272227,13 @@ end
 -- @param #string group_name The name of the group to check
 -- @param #table center The center point of the radius
 -- @param #number radius The radius to check
--- @return #bool True if any unit of the group is contained, false otherwise
+-- @return #boolean True if any unit of the group is contained, false otherwise
 function CIRCLE:AnyOfGroupInRadius(group_name, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    for _, unit in pairs(GROUP:FindByName(group_name):GetUnits()) do
+    -- Fix: nil-safe group access (see _GetGroupUnits).
+    for _, unit in pairs(self:_GetGroupUnits(group_name)) do
         if UTILS.IsInRadius(center, unit:GetVec2(), radius) then
             return true
         end
@@ -271674,12 +272245,17 @@ end
 -- @param #string group_name The name of the group to check
 -- @param #table center The center point of the radius
 -- @param #number radius The radius to check
--- @return #bool True if all units of the group are contained, false otherwise
+-- @return #boolean True if all units of the group are contained, false otherwise
 function CIRCLE:AllOfGroupInRadius(group_name, center, radius)
     center = center or self.CenterVec2
     radius = radius or self.Radius
 
-    for _, unit in pairs(GROUP:FindByName(group_name):GetUnits()) do
+    -- Fix: nil-safe group access (see _GetGroupUnits). A missing or dead group returns false like SHAPE_BASE:ContainsAllOfGroup.
+    local units = self:_GetGroupUnits(group_name)
+    if #units == 0 then
+        return false
+    end
+    for _, unit in pairs(units) do
         if not UTILS.IsInRadius(center, unit:GetVec2(), radius) then
             return false
         end
@@ -271697,8 +272273,11 @@ function CIRCLE:GetRandomVec2()
     
     local angle = math.random() * 2 * math.pi
 
-    local rx = math.random(0, self.Radius) * math.cos(angle) + self.CenterVec2.x
-    local ry = math.random(0, self.Radius) * math.sin(angle) + self.CenterVec2.y
+    -- Fix: one radius for x and y, uniformly distributed over the area (sqrt). Before, two different integer radii
+    -- math.random(0, Radius) were drawn for x and y, which gave a skewed distribution clumped around the center.
+    local r = self.Radius * math.sqrt(math.random())
+    local rx = r * math.cos(angle) + self.CenterVec2.x
+    local ry = r * math.sin(angle) + self.CenterVec2.y
 
     return {x=rx, y=ry}
 end
@@ -271720,19 +272299,20 @@ function CIRCLE:GetRandomVec2OnBorder()
 end
 
 --- Calculates the bounding box of the circle. The bounding box is the smallest rectangle that contains the circle.
--- @return #table The bounding box of the circle
+-- @return #table The 4 corner Vec2 points of the bounding box
 function CIRCLE:GetBoundingBox()
     local min_x = self.CenterVec2.x - self.Radius
     local min_y = self.CenterVec2.y - self.Radius
     local max_x = self.CenterVec2.x + self.Radius
     local max_y = self.CenterVec2.y + self.Radius
 
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
----
+--- **Shapes** - CUBE class, a 3D box defined by 8 Vec3 points.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -271740,11 +272320,12 @@ end
 -- @module Shapes.CUBE
 -- @image MOOSE.JPG
 
---- LINE class.
+--- CUBE class.
 -- @type CUBE
 -- @field #string ClassName Name of the class.
--- @field #number Points points of the line
--- @field #number Coords coordinates of the line
+-- @field #table Points The 8 Vec3 corner points of the cube
+-- @field #table Coords The 8 COORDINATEs of the corner points
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --
 -- ===
@@ -271757,35 +272338,48 @@ CUBE = {
     Coords = {}
 }
 
---- Points need to be added in the following order:
---- p1 -> p4 make up the front face of the cube
---- p5 -> p8 make up the back face of the cube
----        p1 connects to p5
----        p2 connects to p6
----        p3 connects to p7
----        p4 connects to p8
----
----         8-----------7
----        /|          /|
----       / |         / |
----      4--+--------3  |
----      |  |        |  |
----      |  |        |  |
----      |  |        |  |
----      |  5--------+--6
----      | /         | /
----      |/          |/
----      1-----------2
----
+--- Creates a new cube from 8 Vec3 points ({x=, y=, z=}, y is the altitude).
+-- Points need to be added in the following order:
+--
+--   * p1 -> p4 make up the front face of the cube
+--   * p5 -> p8 make up the back face of the cube
+--   * p1 connects to p5, p2 to p6, p3 to p7, p4 to p8
+--
+--             8-----------7
+--            /|          /|
+--           / |         / |
+--          4--+--------3  |
+--          |  |        |  |
+--          |  |        |  |
+--          |  |        |  |
+--          |  5--------+--6
+--          | /         | /
+--          |/          |/
+--          1-----------2
+--
+-- @param #table p1 Point 1
+-- @param #table p2 Point 2
+-- @param #table p3 Point 3
+-- @param #table p4 Point 4
+-- @param #table p5 Point 5
+-- @param #table p6 Point 6
+-- @param #table p7 Point 7
+-- @param #table p8 Point 8
+-- @return #CUBE The new cube
 function CUBE:New(p1, p2, p3, p4, p5, p6, p7, p8)
-    local self = BASE:Inherit(self, SHAPE_BASE)
+    -- Fix: inherit from a new SHAPE_BASE object (was the SHAPE_BASE class table itself, so all cubes shared MarkIDs etc. with the class).
+    local self = BASE:Inherit(self, SHAPE_BASE:New())
     self.Points = {p1, p2, p3, p4, p5, p6, p7, p8}
-    for _, point in spairs(self.Points) do
+    self.Coords = {}
+    -- Fix: UTILS.spairs (was the global spairs, which does not exist, so CUBE:New always raised an error).
+    for _, point in UTILS.spairs(self.Points) do
         table.insert(self.Coords, COORDINATE:NewFromVec3(point))
     end
     return self
 end
 
+--- Gets the center of the cube, the average of the 8 corner points.
+-- @return #table The center as Vec3
 function CUBE:GetCenter()
     local center = { x=0, y=0, z=0 }
     for _, point in pairs(self.Points) do
@@ -271800,6 +272394,11 @@ function CUBE:GetCenter()
     return center
 end
 
+--- Checks if a Vec3 point is contained within the cube.
+-- Note that this checks the axis-aligned bounding box of the 8 points, so it is only exact for cubes whose faces are aligned with the map axes.
+-- @param #table point The Vec3 point to check
+-- @param #table cube_points (Optional) 8 other Vec3 points if you're just using the CUBE class without an object of it
+-- @return #boolean True if the point is contained, false otherwise
 function CUBE:ContainsPoint(point, cube_points)
     cube_points = cube_points or self.Points
     local min_x, min_y, min_z = math.huge, math.huge, math.huge
@@ -271817,7 +272416,7 @@ function CUBE:ContainsPoint(point, cube_points)
 
     return point.x >= min_x and point.x <= max_x and point.y >= min_y and point.y <= max_y and point.z >= min_z and point.z <= max_z
 end
----
+--- **Shapes** - LINE class, a line made of two or more Vec2 points.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -271828,8 +272427,9 @@ end
 --- LINE class.
 -- @type LINE
 -- @field #string ClassName Name of the class.
--- @field #number Points points of the line
--- @field #number Coords coordinates of the line
+-- @field #table Points Vec2 points of the line
+-- @field #table Coords COORDINATEs of the line
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --
 -- ===
@@ -271848,8 +272448,9 @@ LINE = {
 function LINE:FindOnMap(line_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(line_name))
 
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == line_name then
                 if object["primitiveType"] == "Line" then
                     for _, point in UTILS.spairs(object["points"]) do
@@ -271864,7 +272465,8 @@ function LINE:FindOnMap(line_name)
         end
     end
 
-    self:I(#self.Points)
+    -- Fix: trace instead of info level (logged the point count of every line found).
+    self:T(#self.Points)
     if #self.Points == 0 then
         return nil
     end
@@ -271874,21 +272476,22 @@ function LINE:FindOnMap(line_name)
     return self
 end
 
---- Finds a line by its name in the database.
+--- Finds a line by its name. The line must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the line to find
 -- @return #LINE The found line, or nil if not found
 function LINE:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return LINE:FindOnMap(shape_name)
 end
 
---- Creates a new line from two points.
--- @param #table vec2 The first point of the line
--- @param #number radius The second point of the line
+--- Creates a new line from two or more Vec2 points.
+-- @param #table ... Vec2 points of the line, e.g. LINE:New(vec2a, vec2b)
 -- @return #LINE The new line
 function LINE:New(...)
     local self = BASE:Inherit(self, SHAPE_BASE:New())
     self.Points = {...}
-    self:I(self.Points)
+    -- Fix: trace instead of info level (logged all points of every new line).
+    self:T(self.Points)
     for _, point in UTILS.spairs(self.Points) do
         table.insert(self.Coords, COORDINATE:NewFromVec2(point))
     end
@@ -271966,22 +272569,11 @@ function LINE:GetLength()
     return total_length
 end
 
---- Returns a random point on the line.
+-- Fix: removed the first GetRandomPoint(points) definition. It was dead code, overwritten by GetRandomPoint(start_point, end_point) further below.
+
+--- Gets the heading of the line from the first to the second point.
 -- @param #table points (optional) The points of the line or 2 other points if you're just using the LINE class without an object of it
--- @return #table The random point
-function LINE:GetRandomPoint(points)
-    points = points or self.Points
-    local rand = math.random() -- 0->1
-
-    local random_x = points[1].x + rand * (points[2].x - points[1].x)
-    local random_y = points[1].y + rand * (points[2].y - points[1].y)
-
-    return { x= random_x, y= random_y }
-end
-
---- Gets the heading of the line.
--- @param #table points (optional) The points of the line or 2 other points if you're just using the LINE class without an object of it
--- @return #number The heading of the line
+-- @return #number The heading of the line in degrees (0-360, 0=north, clockwise)
 function LINE:GetHeading(points)
     points = points or self.Points
 
@@ -271996,12 +272588,13 @@ function LINE:GetHeading(points)
 end
 
 
---- Return each part of the line as a new line
--- @return #table The points
+--- Return each segment of the line as a new LINE.
+-- @return #table List of LINE objects, one per segment
 function LINE:GetIndividualParts()
     local parts = {}
     if #self.Points == 2 then
-        parts = {self}
+        -- Fix: return here. Before, the loop below added a second copy of the same segment, so a 2 point line returned 2 parts.
+        return {self}
     end
 
     for i=1, #self.Points -1 do
@@ -272013,11 +272606,11 @@ function LINE:GetIndividualParts()
     return parts
 end
 
---- Gets a number of points in between the start and end points of the line.
--- @param #number amount The number of points to get
+--- Gets a number of evenly spaced points in between the start and end points of the line.
+-- @param #number amount The number of points in between. The result includes start and end point, i.e. it has amount+2 points.
 -- @param #table start_point (Optional) The start point of the line, defaults to the object's start point
 -- @param #table end_point (Optional) The end point of the line, defaults to the object's end point
--- @return #table The points
+-- @return #table The Vec2 points
 function LINE:GetPointsInbetween(amount, start_point, end_point)
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
@@ -272038,11 +272631,11 @@ function LINE:GetPointsInbetween(amount, start_point, end_point)
     return points
 end
 
---- Gets a number of points in between the start and end points of the line.
--- @param #number amount The number of points to get
+--- Gets a number of evenly spaced coordinates in between the start and end points of the line.
+-- @param #number amount The number of points in between. The result includes start and end point, i.e. it has amount+2 coordinates.
 -- @param #table start_point (Optional) The start point of the line, defaults to the object's start point
 -- @param #table end_point (Optional) The end point of the line, defaults to the object's end point
--- @return #table The points
+-- @return #table The COORDINATEs
 function LINE:GetCoordinatesInBetween(amount, start_point, end_point)
     local coords = {}
     for _, pt in pairs(self:GetPointsInbetween(amount, start_point, end_point)) do
@@ -272052,6 +272645,10 @@ function LINE:GetCoordinatesInBetween(amount, start_point, end_point)
 end
 
 
+--- Returns a random point on the line between two points.
+-- @param #table start_point (Optional) The start point, defaults to the object's start point
+-- @param #table end_point (Optional) The end point, defaults to the object's end point
+-- @return #table The random Vec2 point
 function LINE:GetRandomPoint(start_point, end_point)
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
@@ -272066,6 +272663,10 @@ function LINE:GetRandomPoint(start_point, end_point)
 end
 
 
+--- Returns a random coordinate on the line between two points.
+-- @param #table start_point (Optional) The start point, defaults to the object's start point
+-- @param #table end_point (Optional) The end point, defaults to the object's end point
+-- @return Core.Point#COORDINATE The random coordinate
 function LINE:GetRandomCoordinate(start_point, end_point)
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
@@ -272074,44 +272675,51 @@ function LINE:GetRandomCoordinate(start_point, end_point)
 end
 
 
---- Gets a number of points on a sine wave between the start and end points of the line.
--- @param #number amount The number of points to get
+--- Gets a number of points on a sine wave along the line from the start to the end point.
+-- The wave swings perpendicular to the line around it. The first point is at the start, the last point at the end of the line.
+-- @param #number amount (Optional) The number of points to get, default 20
 -- @param #table start_point (Optional) The start point of the line, defaults to the object's start point
 -- @param #table end_point (Optional) The end point of the line, defaults to the object's end point
--- @param #number frequency (Optional) The frequency of the sine wave, default 1
--- @param #number phase (Optional) The phase of the sine wave, default 0
--- @param #number amplitude (Optional) The amplitude of the sine wave, default 100
--- @return #table The points
+-- @param #number frequency (Optional) Number of full sine cycles over the length of the line, default 1
+-- @param #number phase (Optional) The phase of the sine wave in radians, default 0
+-- @param #number amplitude (Optional) The amplitude of the sine wave in meters, default 100
+-- @return #table The Vec2 points
 function LINE:GetPointsBetweenAsSineWave(amount, start_point, end_point, frequency, phase, amplitude)
     amount = amount or 20
     start_point = start_point or self:GetStartPoint()
     end_point = end_point or self:GetEndPoint()
-    frequency = frequency or 1   -- number of cycles per unit of x
-    phase = phase or 0           -- offset in radians
-    amplitude = amplitude or 100 -- maximum height of the wave
+    frequency = frequency or 1
+    phase = phase or 0
+    amplitude = amplitude or 100
 
     local points = {}
 
-    -- Returns the y-coordinate of the sine wave at x
-    local function sine_wave(x)
-        return amplitude * math.sin(2 * math.pi * frequency * (x - start_point.x) + phase)
+    -- Fix: rewritten. Before, the wave value was used as absolute map y (points ended near y=0 instead of along the line),
+    -- the step was fixed to 1/20 of the x distance regardless of amount, the wave only followed the x axis, and frequency
+    -- was "cycles per meter" (sampled at the step size, which gave arbitrary values). Now the points follow the line from
+    -- start to end and are offset perpendicular to it; frequency is the number of cycles over the whole line.
+    local dx = end_point.x - start_point.x
+    local dy = end_point.y - start_point.y
+    local length = math.sqrt(dx * dx + dy * dy)
+    if length == 0 or amount < 1 then
+        return points
     end
+    -- Unit normal of the line.
+    local nx, ny = -dy / length, dx / length
 
-    -- Plot x-amount of points on the sine wave between point_01 and point_02
-    local x = start_point.x
-    local step = (end_point.x - start_point.x) / 20
-    for _=1, amount do
-        local y = sine_wave(x)
-        x = x + step
-        table.add(points, {x=x, y=y})
+    for i = 1, amount do
+        local t = (amount > 1) and (i - 1) / (amount - 1) or 0
+        local offset = amplitude * math.sin(2 * math.pi * frequency * t + phase)
+        table.add(points, { x = start_point.x + dx * t + nx * offset, y = start_point.y + dy * t + ny * offset })
     end
     return points
 end
 
---- Calculates the bounding box of the line. The bounding box is the smallest rectangle that contains the line.
--- @return #table The bounding box of the line
+--- Calculates the bounding box of the line. The bounding box is the smallest axis-aligned rectangle that contains the line.
+-- @return #table The 4 corner Vec2 points of the bounding box
 function LINE:GetBoundingBox()
-    local min_x, min_y, max_x, max_y = self.Points[1].x, self.Points[1].y, self.Points[2].x, self.Points[2].y
+    -- Fix: max values start at point 1 (were initialised with point 2, so max_x/max_y were wrong if point 2 was smaller than point 1).
+    local min_x, min_y, max_x, max_y = self.Points[1].x, self.Points[1].y, self.Points[1].x, self.Points[1].y
 
     for i = 2, #self.Points do
         local x, y = self.Points[i].x, self.Points[i].y
@@ -272129,13 +272737,13 @@ function LINE:GetBoundingBox()
             max_y = y
         end
     end
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
---- Draws the line on the map.
--- @param #table points The points of the line
+--- Draws the line on the map (all coalitions).
 function LINE:Draw()
     for i=1, #self.Coords -1 do
         local c1 = self.Coords[i]
@@ -272150,7 +272758,7 @@ function LINE:RemoveDraw()
         UTILS.RemoveMark(mark_id)
     end
 end
----
+--- **Shapes** - OVAL class, an ellipse defined by center, two radii and a rotation angle.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -272163,7 +272771,9 @@ end
 -- @field #string ClassName Name of the class.
 -- @field #number MajorAxis The major axis (radius) of the oval
 -- @field #number MinorAxis The minor axis (radius) of the oval
--- @field #number Angle The angle the oval is rotated on
+-- @field #number Angle The angle the oval is rotated by, in degrees
+-- @field Shapes.POLYGON#POLYGON DrawPoly Polygon used to draw the oval
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --- *The little man removed his hat, what an egg shaped head he had* -- Agatha Christie
 --
@@ -272173,12 +272783,11 @@ end
 -- OVALs can be fetched from the drawings in the Mission Editor
 --
 -- The major and minor axes define how elongated the shape of an oval is. This class has some basic functions that the other SHAPE classes have as well.
--- Since it's not possible to draw the shape of an oval while the mission is running, right now the draw function draws 2 cicles. One with the major axis and one with
--- the minor axis. It then draws a diamond shape on an angle where the corners touch the major and minor axes to give an indication of what the oval actually
--- looks like.
+-- Since it's not possible to draw the shape of an oval while the mission is running, the draw function approximates the outline with a polygon of 20 points on the edge.
 --
--- Using ovals can be handy to find an area on the ground that is actually an intersection of a cone and a plane. So imagine you're faking the view cone of
--- a targeting pod and
+-- Using ovals can be handy to find an area on the ground that is actually an intersection of a cone and a plane, e.g. when faking the view cone of a targeting pod.
+--
+-- The angle is in degrees. At angle 0 the major axis points north (map x axis), positive angles rotate clockwise.
 
 --- OVAL class with properties and methods for handling ovals.
 -- @field #OVAL
@@ -272195,34 +272804,42 @@ OVAL = {
 -- @return #OVAL The found oval, or nil if not found
 function OVAL:FindOnMap(shape_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(shape_name))
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
-            if string.find(object["name"], shape_name, 1, true) then
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
+            -- Fix: exact name match like SHAPE_BASE:FindOnMap. Was a substring match, so "Oval-1" also matched "Oval-10" and the last match won.
+            if object["name"] == shape_name then
                 if object["polygonMode"] == "oval" then
                     self.CenterVec2 = { x = object["mapX"], y = object["mapY"] }
                     self.MajorAxis = object["r1"]
                     self.MinorAxis = object["r2"]
-                    self.Angle = object["angle"]
+                    self.Angle = object["angle"] or 0
                 end
             end
         end
     end
 
+    -- Fix: return nil if no oval was found, as documented. Before, an object without axes was returned and later calls raised errors.
+    if not self.MajorAxis then
+        return nil
+    end
+
     return self
 end
 
---- Finds an oval by its name in the database.
+--- Finds an oval by its name. The oval must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the oval to find
 -- @return #OVAL The found oval, or nil if not found
 function OVAL:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return OVAL:FindOnMap(shape_name)
 end
 
 --- Creates a new oval from a center point, major axis, minor axis, and angle.
 -- @param #table vec2 The center point of the oval
--- @param #number major_axis The major axis of the oval
--- @param #number minor_axis The minor axis of the oval
--- @param #number angle The angle of the oval
+-- @param #number major_axis The major axis (radius) of the oval in meters
+-- @param #number minor_axis The minor axis (radius) of the oval in meters
+-- @param #number angle (Optional) The rotation angle of the oval in degrees, default 0
 -- @return #OVAL The new oval
 function OVAL:New(vec2, major_axis, minor_axis, angle)
     local self = BASE:Inherit(self, SHAPE_BASE:New())
@@ -272272,13 +272889,16 @@ end
 
 --- Checks if a point is contained within the oval.
 -- @param #table point The point to check
--- @return #bool True if the point is contained, false otherwise
+-- @return #boolean True if the point is contained, false otherwise
 function OVAL:ContainsPoint(point)
-    local cos, sin = math.cos, math.sin
+    -- Fix: angle converted from degrees to radians. Was used as radians directly, while GetRandomVec2 and the ME use degrees,
+    -- so rotated ovals checked a differently rotated ellipse. Same as ZONE_OVAL:IsVec2InZone.
+    local angle = math.rad(self.Angle or 0)
+    local cos, sin = math.cos(angle), math.sin(angle)
     local dx = point.x - self.CenterVec2.x
     local dy = point.y - self.CenterVec2.y
-    local rx = dx * cos(self.Angle) + dy * sin(self.Angle)
-    local ry = -dx * sin(self.Angle) + dy * cos(self.Angle)
+    local rx = dx * cos + dy * sin
+    local ry = -dx * sin + dy * cos
     return rx * rx / (self.MajorAxis * self.MajorAxis) + ry * ry / (self.MinorAxis * self.MinorAxis) <= 1
 end
 
@@ -272300,28 +272920,31 @@ function OVAL:GetRandomVec2()
     return {x=rx, y=ry}
 end
 
---- Calculates the bounding box of the oval. The bounding box is the smallest rectangle that contains the oval.
--- @return #table The bounding box of the oval
+--- Calculates the bounding box of the oval. The bounding box is the smallest axis-aligned rectangle that contains the rotated oval.
+-- @return #table The 4 corner Vec2 points of the bounding box
 function OVAL:GetBoundingBox()
-    local min_x = self.CenterVec2.x - self.MajorAxis
-    local min_y = self.CenterVec2.y - self.MinorAxis
-    local max_x = self.CenterVec2.x + self.MajorAxis
-    local max_y = self.CenterVec2.y + self.MinorAxis
+    -- Fix: take the rotation into account (the unrotated box was too small for rotated ovals). Same as ZONE_OVAL:GetBoundingSquare.
+    local angle = math.rad(self.Angle or 0)
+    local a, b = self.MajorAxis, self.MinorAxis
+    local half_x = math.sqrt((a * math.cos(angle)) ^ 2 + (b * math.sin(angle)) ^ 2)
+    local half_y = math.sqrt((a * math.sin(angle)) ^ 2 + (b * math.cos(angle)) ^ 2)
+    local min_x = self.CenterVec2.x - half_x
+    local min_y = self.CenterVec2.y - half_y
+    local max_x = self.CenterVec2.x + half_x
+    local max_y = self.CenterVec2.y + half_y
 
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
---- Draws the oval on the map, for debugging
--- @param #number angle (Optional) The angle of the oval. If nil will use self.Angle
+--- Draws the outline of the oval on the map (all coalitions), for debugging. The outline is a polygon with 20 points on the edge.
 function OVAL:Draw()
-    --for pt in pairs(self:PointsOnEdge(20)) do
-    --    COORDINATE:NewFromVec2(pt)
-   --end
-
-    self.DrawPoly = POLYGON:NewFromPoints(self:PointsOnEdge(20))
-    self.DrawPoly:Draw(true)
+    -- Fix: POLYGON:NewFromPoints does not exist, so Draw always raised an error. Now POLYGON:New with the edge points.
+    -- Only the outline is drawn (Draw(true) would also draw the 18 inner triangles of the polygon).
+    self.DrawPoly = POLYGON:New(unpack(self:PointsOnEdge(20)))
+    self.DrawPoly:Draw()
 
 
 
@@ -272343,19 +272966,26 @@ end
 
 --- Removes the drawing of the oval from the map
 function OVAL:RemoveDraw()
-    self.DrawPoly:RemoveDraw()
+    -- Fix: nil guard, RemoveDraw before Draw raised an error.
+    if self.DrawPoly then
+        self.DrawPoly:RemoveDraw()
+    end
 end
 
-
+--- Returns evenly spaced points on the edge of the oval.
+-- @param #number num_points (Optional) Number of points, default 20. More = smoother shape.
+-- @return #table List of Vec2 points
 function OVAL:PointsOnEdge(num_points)
     num_points = num_points or 20
     local points = {}
     local dtheta = 2 * math.pi / num_points
+    -- Fix: angle converted from degrees to radians (was used as radians directly, see ContainsPoint).
+    local angle = math.rad(self.Angle or 0)
 
     for i = 0, num_points - 1 do
         local theta = i * dtheta
-        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(self.Angle) - self.MinorAxis * math.sin(theta) * math.sin(self.Angle)
-        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(self.Angle) + self.MinorAxis * math.sin(theta) * math.cos(self.Angle)
+        local x = self.CenterVec2.x + self.MajorAxis * math.cos(theta) * math.cos(angle) - self.MinorAxis * math.sin(theta) * math.sin(angle)
+        local y = self.CenterVec2.y + self.MajorAxis * math.cos(theta) * math.sin(angle) + self.MinorAxis * math.sin(theta) * math.cos(angle)
         table.insert(points, {x = x, y = y})
     end
 
@@ -272363,7 +272993,7 @@ function OVAL:PointsOnEdge(num_points)
 end
 
 
----
+--- **Shapes** - POLYGON class, a closed shape made of Vec2 points.
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -272374,11 +273004,15 @@ end
 --- POLYGON class.
 -- @type POLYGON
 -- @field #string ClassName Name of the class.
--- @field #table Points List of 3D points defining the shape, this will be assigned automatically if you're passing in a drawing from the Mission Editor
+-- @field #table Points List of Vec2 points defining the shape, this will be assigned automatically if you're passing in a drawing from the Mission Editor
 -- @field #table Coords List of COORDINATE defining the path, this will be assigned automatically if you're passing in a drawing from the Mission Editor
--- @field #table MarkIDs List any MARKIDs this class use, this will be assigned automatically if you're passing in a drawing from the Mission Editor
 -- @field #table Triangles List of TRIANGLEs that make up the shape of the POLYGON after being triangulated
--- @extends Core.Base#BASE
+-- @field #number SurfaceArea Surface area of the polygon in square meters (sum of the triangle areas)
+-- @field #table TriangleMarkIDs Mark IDs of the drawn triangles
+-- @field #table OutlineMarkIDs Mark IDs of the drawn outline
+-- @field #number Angle Angle of an arrow drawing (only for arrows found on the map)
+-- @field #number Heading Heading of an arrow drawing (only for arrows found on the map)
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --- *Polygons are fashionable at the moment* -- Trip Hawkins
 --
@@ -272423,8 +273057,9 @@ POLYGON = {
 function POLYGON:FindOnMap(shape_name)
     local self = BASE:Inherit(self, SHAPE_BASE:FindOnMap(shape_name))
 
-    for _, layer in pairs(env.mission.drawings.layers) do
-        for _, object in pairs(layer["objects"]) do
+    -- Fix: nil-safe layer access (missions without drawings raised an error).
+    for _, layer in pairs(SHAPE_BASE._GetDrawingLayers()) do
+        for _, object in pairs(layer["objects"] or {}) do
             if object["name"] == shape_name then
                 if (object["primitiveType"] == "Line" and object["closed"] == true) or (object["polygonMode"] == "free") then
                     for _, point in UTILS.spairs(object["points"]) do
@@ -272482,16 +273117,21 @@ end
 function POLYGON:FromZone(zone_name)
     for _, zone in pairs(env.mission.triggers.zones) do
         if zone["name"] == zone_name then
-            return POLYGON:New(unpack(zone["verticies"] or {}))
+            -- Fix: return nil for zones without vertices (circular zones). Before, an empty polygon was returned.
+            if zone["verticies"] == nil or #zone["verticies"] < 3 then
+                return nil
+            end
+            return POLYGON:New(unpack(zone["verticies"]))
         end
     end
 end
 
---- Finds a polygon by its name in the database.
+--- Finds a polygon by its name. The polygon must be drawn in the Mission Editor.
 -- @param #string shape_name Name of the polygon to find
 -- @return #POLYGON The found polygon, or nil if not found
 function POLYGON:Find(shape_name)
-    return _DATABASE:FindShape(shape_name)
+    -- Fix: _DATABASE:FindShape does not exist (shapes are not registered in the database), so this always raised an error. Now uses FindOnMap.
+    return POLYGON:FindOnMap(shape_name)
 end
 
 --- Creates a new polygon from a list of points. Each point is a table with 'x' and 'y' fields.
@@ -272504,6 +273144,10 @@ function POLYGON:New(...)
     self.Coords = {}
     for _, point in UTILS.spairs(self.Points) do
         table.insert(self.Coords, COORDINATE:NewFromVec2(point))
+    end
+    -- Fix: set the center like FindOnMap does. Before, CenterVec2 stayed nil, so GetCenterVec2/GetCenterCoordinate/Offset failed.
+    if #self.Points > 0 then
+        self.CenterVec2 = self:GetCentroid()
     end
     self.Triangles = self:Triangulate()
     self.SurfaceArea = self:__CalculateSurfaceArea()
@@ -272582,8 +273226,8 @@ function POLYGON:GetSurfaceArea()
     return self.SurfaceArea
 end
 
---- Calculates the bounding box of the polygon. The bounding box is the smallest rectangle that contains the polygon.
--- @return #table The bounding box of the polygon
+--- Calculates the bounding box of the polygon. The bounding box is the smallest axis-aligned rectangle that contains the polygon.
+-- @return #table The 4 corner Vec2 points of the bounding box
 function POLYGON:GetBoundingBox()
     local min_x, min_y, max_x, max_y = self.Points[1].x, self.Points[1].y, self.Points[1].x, self.Points[1].y
 
@@ -272603,12 +273247,14 @@ function POLYGON:GetBoundingBox()
             max_y = y
         end
     end
+    -- Fix: first corner y=min_y (was y=min_x).
     return {
-        {x=min_x, y=min_x}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
+        {x=min_x, y=min_y}, {x=max_x, y=min_y}, {x=max_x, y=max_y}, {x=min_x, y=max_y}
     }
 end
 
---- Triangulates the polygon. The polygon is divided into triangles.
+--- Triangulates the polygon (ear clipping). The polygon is divided into triangles.
+-- Note: for self-intersecting polygons or polygons with collinear points no ear may be found; the triangulation then stops early and covers only part of the polygon.
 -- @param #table points (optional) Points of the polygon or other points if you're just using the POLYGON class without an object of it
 -- @return #table The triangles of the polygon
 function POLYGON:Triangulate(points)
@@ -272693,20 +273339,34 @@ function POLYGON:Triangulate(points)
     return triangles
 end
 
+--- Calculates the covariance matrix of the polygon points.
+-- @return #number covXX
+-- @return #number covYY
+-- @return #number covXY
 function POLYGON:CovarianceMatrix()
-    local cx, cy = self:GetCentroid()
+    -- Fix: GetCentroid returns a table (was assigned to cx, cy, so cx was a table and cy nil), and the field is self.Points
+    -- (was self.points, which does not exist). Both raised errors, so this function and Direction never worked.
+    local centroid = self:GetCentroid()
+    local cx, cy = centroid.x, centroid.y
     local covXX, covYY, covXY = 0, 0, 0
-    for _, p in ipairs(self.points) do
+    local n = #self.Points
+    for _, p in ipairs(self.Points) do
         covXX = covXX + (p.x - cx)^2
         covYY = covYY + (p.y - cy)^2
         covXY = covXY + (p.x - cx) * (p.y - cy)
     end
-    covXX = covXX / (#self.points - 1)
-    covYY = covYY / (#self.points - 1)
-    covXY = covXY / (#self.points - 1)
+    -- Fix: guard for less than 2 points (division by zero).
+    if n > 1 then
+        covXX = covXX / (n - 1)
+        covYY = covYY / (n - 1)
+        covXY = covXY / (n - 1)
+    end
     return covXX, covYY, covXY
 end
 
+--- Calculates the main direction of the polygon points (direction of the largest eigenvector of the covariance matrix).
+-- @return #number x component of the unit direction vector
+-- @return #number y component of the unit direction vector
 function POLYGON:Direction()
     local covXX, covYY, covXY = self:CovarianceMatrix()
     -- Simplified calculation for the largest eigenvector's direction
@@ -272718,31 +273378,39 @@ end
 -- @return #table The random Vec2
 function POLYGON:GetRandomVec2()
 
-    local weights = {}
-    for _, triangle in pairs(self.Triangles) do
-        weights[triangle] = triangle.SurfaceArea / self.SurfaceArea
+    -- Fix: no triangles (e.g. less than 3 points) returns nil instead of failing.
+    local n = #self.Triangles
+    if n == 0 then
+        return nil
     end
 
-    local random_weight = math.random()
-    local accumulated_weight = 0
-    for triangle, weight in pairs(weights) do
-        accumulated_weight = accumulated_weight + weight
-        if accumulated_weight >= random_weight then
+    -- Fix: pick by accumulated area in triangle order. Before, the summed weights (area/total area) could stay slightly
+    -- below the random value due to rounding, then nil was returned; with a total area of 0 all weights were NaN.
+    local random_area = math.random() * self.SurfaceArea
+    local accumulated_area = 0
+    for _, triangle in ipairs(self.Triangles) do
+        accumulated_area = accumulated_area + triangle.SurfaceArea
+        if accumulated_area >= random_area then
             return triangle:GetRandomVec2()
         end
     end
+    return self.Triangles[n]:GetRandomVec2()
 end
 
 --- Returns a random non-weighted Vec2 within the polygon. The Vec2 is chosen from one of the triangles that make up the polygon.
--- @return #table The random non-weighted Vec2
+-- @return #table The random non-weighted Vec2, or nil if the polygon has no triangles
 function POLYGON:GetRandomNonWeightedVec2()
+    -- Fix: no triangles returns nil (math.random(1, 0) raised an error).
+    if #self.Triangles == 0 then
+        return nil
+    end
     return self.Triangles[math.random(1, #self.Triangles)]:GetRandomVec2()
 end
 
 --- Checks if a point is contained within the polygon. The point is a table with 'x' and 'y' fields.
 -- @param #table point The point to check
--- @param #table points (optional) Points of the polygon or other points if you're just using the POLYGON class without an object of it
--- @return #bool True if the point is contained, false otherwise
+-- @param #table polygon_points (optional) Points of the polygon or other points if you're just using the POLYGON class without an object of it
+-- @return #boolean True if the point is contained, false otherwise
 function POLYGON:ContainsPoint(point, polygon_points)
     local x = point.x
     local y = point.y
@@ -272762,8 +273430,8 @@ function POLYGON:ContainsPoint(point, polygon_points)
     return counter % 2 == 1
 end
 
---- Draws the polygon on the map. The polygon can be drawn with or without inner triangles. This is just for debugging
--- @param #bool include_inner_triangles Whether to include inner triangles in the drawing
+--- Draws the polygon on the map (all coalitions). The polygon can be drawn with or without inner triangles. This is just for debugging
+-- @param #boolean include_inner_triangles Whether to include inner triangles in the drawing
 function POLYGON:Draw(include_inner_triangles)
     include_inner_triangles = include_inner_triangles or false
     for i=1, #self.Coords do
@@ -272822,7 +273490,7 @@ end
 
 
 
---- TRIANGLE class with properties and methods for handling triangles. This class is mostly used by the POLYGON class, but you can use it on its own as well
+--- **Shapes** - TRIANGLE class with properties and methods for handling triangles. This class is mostly used by the POLYGON class, but you can use it on its own as well
 --
 -- ### Author: **nielsvaes/coconutcockpit**
 --
@@ -272831,11 +273499,13 @@ end
 -- @module Shapes.TRIANGLE
 -- @image MOOSE.JPG
 
---- LINE class.
--- @type CUBE
+--- TRIANGLE class.
+-- @type TRIANGLE
 -- @field #string ClassName Name of the class.
--- @field #number Points points of the line
--- @field #number Coords coordinates of the line
+-- @field #table Points The 3 Vec2 points of the triangle
+-- @field #table Coords The 3 COORDINATEs of the triangle
+-- @field #number SurfaceArea Surface area of the triangle in square meters
+-- @extends Shapes.SHAPE_BASE#SHAPE_BASE
 
 --
 -- ===
@@ -272875,7 +273545,7 @@ end
 --- Checks if a point is contained within the triangle.
 -- @param #table pt The point to check
 -- @param #table points (optional) The points of the triangle, or 3 other points if you're just using the TRIANGLE class without an object of it
--- @return #bool True if the point is contained, false otherwise
+-- @return #boolean True if the point is contained (including the edges), false otherwise
 function TRIANGLE:ContainsPoint(pt, points)
     points = points or self.Points
 
@@ -272883,9 +273553,10 @@ function TRIANGLE:ContainsPoint(pt, points)
         return (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y)
     end
 
-    local d1 = sign(pt, self.Points[1], self.Points[2])
-    local d2 = sign(pt, self.Points[2], self.Points[3])
-    local d3 = sign(pt, self.Points[3], self.Points[1])
+    -- Fix: use the points parameter (was always self.Points, so the documented optional points were ignored).
+    local d1 = sign(pt, points[1], points[2])
+    local d2 = sign(pt, points[2], points[3])
+    local d3 = sign(pt, points[3], points[1])
 
     local has_neg = (d1 < 0) or (d2 < 0) or (d3 < 0)
     local has_pos = (d1 > 0) or (d2 > 0) or (d3 > 0)
@@ -272894,7 +273565,7 @@ function TRIANGLE:ContainsPoint(pt, points)
 end
 
 --- Returns a random Vec2 within the triangle.
--- @param #table points The points of the triangle, or 3 other points if you're just using the TRIANGLE class without an object of it
+-- @param #table points (optional) The points of the triangle, or 3 other points if you're just using the TRIANGLE class without an object of it
 -- @return #table The random Vec2
 function TRIANGLE:GetRandomVec2(points)
 
@@ -272913,7 +273584,7 @@ function TRIANGLE:GetRandomVec2(points)
             y = s * points[1].y + t * points[2].y + u * points[3].y}
 end
 
---- Draws the triangle on the map, just for debugging
+--- Draws the triangle on the map (all coalitions), just for debugging
 function TRIANGLE:Draw()
     for i=1, #self.Coords do
         local c1 = self.Coords[i]
@@ -272934,7 +273605,7 @@ end
 -- 
 -- ## Features:
 -- 
---   * Play sounds wihtin running missions.
+--   * Play sounds within running missions.
 -- 
 -- ===
 -- 
@@ -272951,7 +273622,7 @@ end
 
 do -- UserSound
 
-  -- @type USERSOUND
+  --- @type USERSOUND
   -- @extends Core.Base#BASE
 
 
@@ -273059,9 +273730,13 @@ do -- UserSound
   
     Delay=Delay or 0
     if Delay>0 then
-      SCHEDULER:New(nil, USERSOUND.ToGroup,{self, Group}, Delay)      
+      SCHEDULER:New(nil, USERSOUND.ToGroup,{self, Group}, Delay)
     else
-      trigger.action.outSoundForGroup( Group:GetID(), self.UserSoundFileName )
+      -- Fix: nil guard. A group that is dead (e.g. after the delay) has no ID, outSoundForGroup(nil) raised an error.
+      local GroupID = Group and Group:GetID()
+      if GroupID then
+        trigger.action.outSoundForGroup( GroupID, self.UserSoundFileName )
+      end
     end
     
     return self
@@ -273081,9 +273756,13 @@ do -- UserSound
   
     Delay=Delay or 0
     if Delay>0 then
-      SCHEDULER:New(nil, USERSOUND.ToUnit,{self, Unit}, Delay)      
+      SCHEDULER:New(nil, USERSOUND.ToUnit,{self, Unit}, Delay)
     else
-      trigger.action.outSoundForUnit( Unit:GetID(), self.UserSoundFileName )
+      -- Fix: nil guard, see ToGroup.
+      local UnitID = Unit and Unit:GetID()
+      if UnitID then
+        trigger.action.outSoundForUnit( UnitID, self.UserSoundFileName )
+      end
     end
     
     return self
@@ -273092,7 +273771,7 @@ do -- UserSound
 
   --- Play the usersound to the given @{Wrapper.Client}.
   -- @param #USERSOUND self
-  -- @param Wrapper.Client#CLIENT The @{Wrapper.Client} to play the usersound to.
+  -- @param Wrapper.Client#CLIENT Client The @{Wrapper.Client} to play the usersound to.
   -- @param #number Delay (Optional) Delay in seconds, before the sound is played. Default 0.
   -- @return #USERSOUND The usersound instance.
   -- @usage
@@ -273103,9 +273782,13 @@ do -- UserSound
   function USERSOUND:ToClient( Client, Delay ) 
     Delay=Delay or 0
     if Delay>0 then
-      SCHEDULER:New(nil, USERSOUND.ToClient,{self, Client}, Delay)      
+      SCHEDULER:New(nil, USERSOUND.ToClient,{self, Client}, Delay)
     else
-      trigger.action.outSoundForUnit( Client:GetID(), self.UserSoundFileName )
+      -- Fix: nil guard, see ToGroup.
+      local UnitID = Client and Client:GetID()
+      if UnitID then
+        trigger.action.outSoundForUnit( UnitID, self.UserSoundFileName )
+      end
     end
     return self
   end 
@@ -273171,9 +273854,10 @@ do -- Sound Base
   -- 
   -- * (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min
   -- 
-  -- @param #string Text The text string to analyze.
-  -- @param #number Speed (Optional) Speed factor. Default 1.
+  -- @param #number length Length of the text (number of characters). Can also be the text #string itself.
+  -- @param #number speed (Optional) Speed factor. Default 1.
   -- @param #boolean isGoogle If true, google text-to-speech is used.
+  -- @return #number Estimated speech time in seconds.
   function SOUNDBASE:GetSpeechTime(length,speed,isGoogle)
   
     local maxRateRatio = 3 
@@ -273197,13 +273881,14 @@ do -- Sound Base
     local wpm = math.ceil(100 * speedFactor)
     
     -- Characters per second.
-    local cps = math.floor((wpm * 5)/60)
-  
+    -- Fix: at least 1. A low (Google) speed gave cps=0 and a division by zero (infinite speech time).
+    local cps = math.max(math.floor((wpm * 5)/60), 1)
+
     if type(length) == "string" then
         length = string.len(length)
     end
-  
-    return math.ceil(length/cps)
+
+    return math.ceil((length or 0)/cps)
   end  
   
 end
@@ -273215,7 +273900,7 @@ do -- Sound File
   -- @field #string ClassName Name of the class
   -- @field #string filename Name of the flag.
   -- @field #string path Directory path, where the sound file is located. This includes the final slash "/".
-  -- @field #string duration Duration of the sound file in seconds.
+  -- @field #number duration Duration of the sound file in seconds.
   -- @field #string subtitle Subtitle of the transmission.
   -- @field #number subduration Duration in seconds how long the subtitle is displayed.
   -- @field #boolean useSRS If true, sound file is played via SRS. Sound file needs to be on local disk not inside the miz file!
@@ -273303,9 +273988,13 @@ do -- Sound File
   function SOUNDFILE:SetPath(Path)
     self:F( {Path} )
 
+    -- Fix: remember if the path is a default, so SetPlayWithSRS() can switch it between miz and temp dir.
+    self.pathIsDefault = (Path == nil)
+
     -- Init path.
     if not Path then
-      if self.useSRS then -- use path to mission temp dir
+      -- Fix: lfs guard. Without a desanitized lfs, lfs.tempdir() raised an error.
+      if self.useSRS and lfs then -- use path to mission temp dir
         self.path = lfs.tempdir() .. "Mission\\l10n\\DEFAULT"
       else -- use internal path in miz file
         self.path="l10n/DEFAULT/"
@@ -273357,7 +274046,7 @@ do -- Sound File
 
   --- Set duration how long it takes to play the sound file.
   -- @param #SOUNDFILE self
-  -- @param #string Duration (Optional) Duration in seconds. Default 3 seconds.
+  -- @param #number Duration (Optional) Duration in seconds, can also be a #string. Default 3 seconds.
   -- @return #SOUNDFILE self
   function SOUNDFILE:SetDuration(Duration)
     if Duration and type(Duration)=="string" then
@@ -273385,15 +274074,19 @@ do -- Sound File
   end
   
   --- Set whether sound files should be played via SRS.
+  -- If no explicit path was set, the path is switched to the default for the new mode (mission temp directory for SRS, "l10n/DEFAULT/" in the miz for DCS).
   -- @param #SOUNDFILE self
   -- @param #boolean Switch If true or nil, use SRS. If false, use DCS transmission.
   -- @return #SOUNDFILE self
   function SOUNDFILE:SetPlayWithSRS(Switch)
     self:F( {Switch} )
-    if Switch==true or Switch==nil then
-      self.useSRS=true
-    else
-      self.useSRS=false
+    local useSRS = (Switch==true or Switch==nil)
+    local changed = (useSRS ~= self.useSRS)
+    self.useSRS=useSRS
+    -- Fix: switch a default path to the matching default. SetPlayWithSRS() after New() (the documented way) left the
+    -- miz path "l10n/DEFAULT/", which SRS cannot read from.
+    if changed and self.pathIsDefault then
+      self:SetPath(nil)
     end
     self:T("self.useSRS=".. tostring(self.useSRS))
     return self
@@ -273430,7 +274123,7 @@ do -- Text-To-Speech
   -- 
   -- ## Gender
   -- 
-  -- You can choose a gender ("male" or "femal") with the @{#SOUNDTEXT.SetGender}(*Gender*) function.
+  -- You can choose a gender ("male" or "female") with the @{#SOUNDTEXT.SetGender}(*Gender*) function.
   -- Note that the gender voice needs to be installed on your windows machine for the used culture (see below).
   -- 
   -- ## Culture
@@ -273455,7 +274148,7 @@ do -- Text-To-Speech
   -- * Name: Microsoft Irina Desktop, Culture: ru-RU,  Gender: Female, Age: Adult, Desc: Microsoft Irina Desktop - Russian
   -- * Name: Microsoft Huihui Desktop, Culture: zh-CN,  Gender: Female, Age: Adult, Desc: Microsoft Huihui Desktop - Chinese (Simplified)
   -- 
-  -- Note that this must be installed on your windos machine. Also note that this overrides any culture and gender settings.
+  -- Note that this must be installed on your windows machine. Also note that this overrides any culture and gender settings.
   -- 
   -- @field #SOUNDTEXT
   SOUNDTEXT={
@@ -273473,7 +274166,8 @@ do -- Text-To-Speech
     local self=BASE:Inherit(self, BASE:New()) -- #SOUNDTEXT
 
     self:SetText(Text)
-    self:SetDuration(Duration or MSRS.getSpeechTime(Text))
+    -- Fix: estimate from self.text (with the "Hello World!" default). Was the raw Text, nil gave an arithmetic error.
+    self:SetDuration(Duration or MSRS.getSpeechTime(self.text))
     --self:SetGender()
     --self:SetCulture()
     self:SetSpeed()
@@ -273550,7 +274244,7 @@ do -- Text-To-Speech
     return self
   end
   
-      --- Set to use a specific speaker (PIPER sub-voice).
+  --- Set to use a specific speaker (PIPER sub-voice).
   -- @param #SOUNDTEXT self
   -- @param #string Speaker
   -- @return #SOUNDTEXT self
@@ -273640,14 +274334,15 @@ end--- **Sound** - Radio transmissions.
 --   * Note that if the transmission has a subtitle, it will be readable, regardless of the quality of the transmission.
 --
 -- @type RADIO
--- @field Wrapper.Controllable#CONTROLLABLE Positionable The @{#CONTROLLABLE} that will transmit the radio calls.
+-- @field Wrapper.Positionable#POSITIONABLE Positionable The @{Wrapper.Positionable#POSITIONABLE} that will transmit the radio calls.
 -- @field #string FileName Name of the sound file played.
--- @field #number Frequency Frequency of the transmission in Hz.
+-- @field #number Frequency Frequency of the transmission in MHz.
+-- @field #number HertzFrequency Frequency of the transmission in Hz.
 -- @field #number Modulation Modulation of the transmission (either radio.modulation.AM or radio.modulation.FM).
 -- @field #string Subtitle Subtitle of the transmission.
 -- @field #number SubtitleDuration Duration of the Subtitle in seconds.
 -- @field #number Power Power of the antenna is Watts.
--- @field #boolean Loop Transmission is repeated (default true).
+-- @field #boolean Loop Transmission is repeated (default false).
 -- @field #string alias Name of the radio transmitter.
 -- @extends Core.Base#BASE
 RADIO = {
@@ -273674,7 +274369,8 @@ function RADIO:New(Positionable)
   local self = BASE:Inherit( self, BASE:New() ) -- Sound.Radio#RADIO
   self:F(Positionable)
 
-  if Positionable:GetPointVec2() then -- It's stupid, but the only way I found to make sure positionable is valid
+  -- Fix: nil guard, RADIO:New(nil) raised an error instead of returning nil as documented.
+  if Positionable and Positionable:GetPointVec2() then -- It's stupid, but the only way I found to make sure positionable is valid
     self.Positionable = Positionable
     return self
   end
@@ -273708,8 +274404,9 @@ function RADIO:SetFileName(FileName)
 
   if type(FileName) == "string" then
 
-    if FileName:find(".ogg") or FileName:find(".wav") then
-      if not FileName:find("l10n/DEFAULT/") then
+    -- Fix: plain find. ".ogg" as pattern matched any character before "ogg" (e.g. "Frogg").
+    if FileName:find(".ogg", 1, true) or FileName:find(".wav", 1, true) then
+      if not FileName:find("l10n/DEFAULT/", 1, true) then
         FileName = "l10n/DEFAULT/" .. FileName
       end
 
@@ -273770,8 +274467,11 @@ function RADIO:SetModulation(Modulation)
   self:F2(Modulation)
   if type(Modulation) == "number" then
     if Modulation == radio.modulation.AM or Modulation == radio.modulation.FM then --TODO Maybe make this future proof if ED decides to add an other modulation ?
+      local changed = (Modulation ~= self.Modulation)
       self.Modulation = Modulation
-      if self.moduhasbeenset == false and Modulation == radio.modulation.FM then -- override default
+      -- Fix: re-send the frequency command when the modulation changed and a frequency is set. Was only on the first
+      -- switch to FM, and also when no frequency was set yet, which sent "SetFrequency" with 0 Hz to the unit.
+      if changed and self.Frequency and self.Frequency > 0 then
         self:SetFrequency(self.Frequency)
       end
       self.moduhasbeenset = true
@@ -273824,7 +274524,7 @@ end
 -- local MyUnitRadio = MyUnit:GetRadio()
 --
 -- -- add a subtitle for the next transmission, which will be up for 10s
--- MyUnitRadio:SetSubtitle("My Subtitle, 10)
+-- MyUnitRadio:SetSubtitle("My Subtitle", 10)
 function RADIO:SetSubtitle(Subtitle, SubtitleDuration)
   self:F2({Subtitle, SubtitleDuration})
   if type(Subtitle) == "string" then
@@ -273851,6 +274551,7 @@ end
 -- @param #number Frequency Frequency in MHz.
 -- @param #number Modulation Modulation of frequency, which is either radio.modulation.AM or radio.modulation.FM.
 -- @param #number Power Power in W.
+-- @param #boolean Loop (Optional) If true, loop the transmission.
 -- @return #RADIO self
 function RADIO:NewGenericTransmission(FileName, Frequency, Modulation, Power, Loop)
   self:F({FileName, Frequency, Modulation, Power})
@@ -273939,10 +274640,21 @@ function RADIO:Broadcast(viatrigger)
     -- If the POSITIONABLE is anything else, we revert to the general singleton function
     -- I need to give it a unique name, so that the transmission can be stopped later. I use the class ID
     self:T("Broadcasting from a POSITIONABLE")
-    trigger.action.radioTransmission(self.FileName, self.Positionable:GetPositionVec3(), self.Modulation, self.Loop, self.Frequency, self.Power, tostring(self.ID))
+    -- Fix: frequency in Hz as DCS expects it (as RADIOQUEUE does). Was the MHz value, so 251 MHz went out on 251 Hz.
+    -- Fix: unique transmission name from the ClassID. self.ID does not exist, so all RADIOs used the name "nil" and
+    -- StopBroadcast() of one stopped the transmissions of all.
+    trigger.action.radioTransmission(self.FileName, self.Positionable:GetPositionVec3(), self.Modulation, self.Loop, self.HertzFrequency or self.Frequency*1000000, self.Power, self:_GetTransmissionName())
   end
 
   return self
+end
+
+--- [Internal] Name of the transmission used with trigger.action.radioTransmission() and stopRadioTransmission().
+-- @param #RADIO self
+-- @return #string Unique name of this RADIO's transmission.
+function RADIO:_GetTransmissionName()
+  -- Fix: new. See Broadcast.
+  return "RADIO-" .. tostring(self.ClassID)
 end
 
 
@@ -273960,8 +274672,8 @@ function RADIO:StopBroadcast()
 
     self.Positionable:SetCommand(commandStopTransmission)
   else
-    -- Else, we use the appropriate singleton funciton
-    trigger.action.stopRadioTransmission(tostring(self.ID))
+    -- Else, we use the appropriate singleton function
+    trigger.action.stopRadioTransmission(self:_GetTransmissionName()) -- Fix: same name as in Broadcast (was "nil")
   end
   return self
 end
@@ -274000,11 +274712,12 @@ end
 -- @field #number delay Time delay before starting the radio queue. 
 -- @field #number Tlast Time (abs) when the last transmission finished.
 -- @field Core.Point#COORDINATE sendercoord Coordinate from where transmissions are broadcasted.
--- @field #number sendername Name of the sending unit or static.
+-- @field #string sendername Name of the sending unit or static.
 -- @field #boolean senderinit Set frequency was initialized.
 -- @field #number power Power of radio station in Watts. Default 100 W.
 -- @field #table numbers Table of number transmission parameters.
 -- @field #boolean checking Scheduler is checking the radio queue. 
+-- @field #string RQonceID Schedule ID of the pending queue check in schedonce mode.
 -- @field #boolean schedonce Call ScheduleOnce instead of normal scheduler.
 -- @field Sound.SRS#MSRS msrs Moose SRS class.
 -- @extends Core.Base#BASE
@@ -274097,6 +274810,12 @@ function RADIOQUEUE:Start(delay, dt)
   -- Debug message.
   self:I(self.lid..string.format("Starting RADIOQUEUE %s on Frequency %.2f MHz [modulation=%d] in %.1f seconds (dt=%.3f sec)", self.alias, self.frequency/1000000, self.modulation, self.delay, self.dt))
 
+  -- Release a running queue check, so that it is not called twice.
+  if self.RQid then
+    self.scheduler:Stop(self.RQid, true)
+    self.RQid=nil
+  end
+
   -- Start Scheduler.
   if self.schedonce then
     self:_CheckRadioQueueDelayed(self.delay)
@@ -274112,7 +274831,14 @@ end
 -- @return #RADIOQUEUE self The RADIOQUEUE object.
 function RADIOQUEUE:Stop()
   self:I(self.lid.."Stopping RADIOQUEUE.")
-  self.scheduler:Stop(self.RQid)
+  self.scheduler:Stop(self.RQid, true)
+  self.RQid=nil
+  -- Release a pending check of the schedonce mode.
+  if self.RQonceID then
+    self:ScheduleStop(self.RQonceID, true)
+    self.RQonceID=nil
+  end
+  self.checking=false
   self.queue={}
   return self
 end
@@ -274163,7 +274889,7 @@ end
 -- @param #string filename The name of the sound file.
 -- @param #number duration The duration of the sound file in seconds.
 -- @param #string path (Optional) The directory within the miz file where the sound is located. Default "l10n/DEFAULT/".
--- @param #string subtitle Subtitle of the transmission.
+-- @param #string subtitle (Optional) Subtitle of the transmission.
 -- @param #number subduration (Optional) Duration [sec] of the subtitle being displayed. Default 5 sec.
 -- @return #RADIOQUEUE self The RADIOQUEUE object.
 function RADIOQUEUE:SetDigit(digit, filename, duration, path, subtitle, subduration)
@@ -274172,8 +274898,9 @@ function RADIOQUEUE:SetDigit(digit, filename, duration, path, subtitle, subdurat
   transmission.filename=filename
   transmission.duration=duration
   transmission.path=path or "l10n/DEFAULT/"
-  transmission.subtitle=nil
-  transmission.subduration=nil
+  -- Fix: use the documented subtitle parameters (were always set to nil).
+  transmission.subtitle=subtitle
+  transmission.subduration=subtitle and (subduration or 5) or nil
   
   -- Convert digit to string in case it is given as a number.
   if type(digit)=="number" then
@@ -274212,7 +274939,7 @@ end
 -- @param #RADIOQUEUE self
 -- @param #string filename Name of the sound file. Usually an ogg or wav file type.
 -- @param #number duration Duration in seconds the file lasts.
--- @param #number path (Optional) Directory path inside the miz file where the sound file is located. Default "l10n/DEFAULT/".
+-- @param #string path (Optional) Directory path inside the miz file where the sound file is located. Default "l10n/DEFAULT/".
 -- @param #number tstart (Optional) Start time (abs) seconds. Default now.
 -- @param #number interval (Optional) Interval in seconds after the last transmission finished. Defaults to 0.
 -- @param #string subtitle Subtitle of the transmission.
@@ -274268,7 +274995,10 @@ end
 function RADIOQUEUE:AddSoundFile(soundfile, tstart, interval)
   --env.info(string.format("FF add soundfile: name=%s%s", soundfile:GetPath(), soundfile:GetFileName()))
   local transmission=self:NewTransmission(soundfile:GetFileName(), soundfile.duration, soundfile:GetPath(), tstart, interval, soundfile.subtitle, soundfile.subduration)
-  transmission.soundfile=soundfile
+  -- Fix: nil guard. NewTransmission returns nil on invalid input (logged there), indexing it raised an error.
+  if transmission then
+    transmission.soundfile=soundfile
+  end
   return self
 end
 
@@ -274281,7 +275011,10 @@ end
 function RADIOQUEUE:AddSoundText(soundtext, tstart, interval)
 
   local transmission=self:NewTransmission("SoundText.ogg", soundtext.duration, nil, tstart, interval, soundtext.subtitle, soundtext.subduration)
-  transmission.soundtext=soundtext
+  -- Fix: nil guard, see AddSoundFile.
+  if transmission then
+    transmission.soundtext=soundtext
+  end
   return self
 end
 
@@ -274298,25 +275031,35 @@ function RADIOQUEUE:Number2Transmission(number, delay, interval)
   -- Split string into characters.
   local numbers=UTILS.GetCharacters(number)
 
-  local wait=0    
+  local wait=0
+  local first=true
   for i=1,#numbers do
   
     -- Current number
     local n=numbers[i]
-        
-    -- Radio call.
-    local transmission=UTILS.DeepCopy(self.numbers[n]) --#RADIOQUEUE.Transmission
-    
-    transmission.Tplay=timer.getAbsTime()+(delay or 0)
-    
-    if interval and i==1 then
-      transmission.interval=interval
+
+    -- Fix: skip characters without a digit sound file (e.g. "-" or "."). Was an error on indexing nil.
+    if self.numbers[n] then
+
+      -- Radio call.
+      local transmission=UTILS.DeepCopy(self.numbers[n]) --#RADIOQUEUE.Transmission
+
+      transmission.Tplay=timer.getAbsTime()+(delay or 0)
+
+      -- Interval only for the first digit actually queued.
+      if interval and first then
+        transmission.interval=interval
+      end
+      first=false
+
+      self:AddTransmission(transmission)
+
+      -- Add up duration of the number.
+      wait=wait+(transmission.duration or 0)
+
+    else
+      self:E(self.lid..string.format("WARNING: No sound file for character \"%s\" of number \"%s\" (see SetDigit) - skipped!", tostring(n), tostring(number)))
     end
-    
-    self:AddTransmission(transmission)
-    
-    -- Add up duration of the number.
-    wait=wait+transmission.duration
   end
   
   -- Return the total duration of the call.
@@ -274422,7 +275165,7 @@ function RADIOQUEUE:Broadcast(transmission)
       -- Debug message.
       if self.Debugmode then
         local text=string.format("file=%s, freq=%.2f MHz, duration=%.2f sec, subtitle=%s", filename, self.frequency/1000000, transmission.duration, transmission.subtitle or "")
-        MESSAGE:New(string.format(text, filename, transmission.duration, transmission.subtitle or ""), 5, "RADIOQUEUE "..self.alias):ToAll():ToLog()
+        MESSAGE:New(text, 5, "RADIOQUEUE "..self.alias):ToAll():ToLog() -- Fix: text is already formatted (a "%" in it raised an error)
       end
     else
       self:E("ERROR: Could not get vec3 to determine transmission origin! Did you specify a sender and is it still alive?")
@@ -274449,7 +275192,11 @@ end
 -- @param #number delay Delay in seconds before checking.
 function RADIOQUEUE:_CheckRadioQueueDelayed(delay)
   self.checking=true
-  self:ScheduleOnce(delay or self.dt, RADIOQUEUE._CheckRadioQueue, self)
+  -- Release a pending check, so that at most one check is planned.
+  if self.RQonceID then
+    self:ScheduleStop(self.RQonceID, true)
+  end
+  self.RQonceID=self:ScheduleOnce(delay or self.dt, RADIOQUEUE._CheckRadioQueue, self)
 end
 
 --- Check radio queue for transmissions to be broadcasted.
@@ -274604,7 +275351,7 @@ function RADIOQUEUE:_GetRadioSenderCoord()
     
   return nil
 end
---- **Core** - Makes the radio talk.
+--- **Sound** - Makes the radio talk.
 --
 -- ===
 --
@@ -274819,9 +275566,14 @@ function RADIOSPEECH:New(frequency, modulation)
   return self
 end
 
-function RADIOSPEECH:SetLanguage( Langauge )
-
-  self.Language = Langauge
+--- Set the default language used by @{#RADIOSPEECH.Speak} when no language is given.
+-- @param #RADIOSPEECH self
+-- @param #string Language Language key of the vocabulary, "EN" or "RU". Default "EN".
+-- @return #RADIOSPEECH self
+function RADIOSPEECH:SetLanguage( Language )
+  -- Fix: returns self; Speak() now uses this language (it always defaulted to "EN").
+  self.Language = Language or "EN"
+  return self
 end
 
 
@@ -274834,10 +275586,10 @@ end
 -- @return #RADIOSPEECH self The RADIOSPEECH object.
 function RADIOSPEECH:AddSentenceToSpeech( RemainingSentence, Speech, Sentence, Data )
 
-  self:I( { RemainingSentence, Speech, Sentence, Data } )
+  self:T( { RemainingSentence, Speech, Sentence, Data } )
 
   local Token, RemainingSentence = RemainingSentence:match( "^ *([^ ]+)(.*)" )
-  self:I( { Token = Token, RemainingSentence = RemainingSentence } )
+  self:T( { Token = Token, RemainingSentence = RemainingSentence } )
 
   -- Is there a Token?
   if Token then
@@ -274871,19 +275623,21 @@ end
 -- @param #RADIOSPEECH self
 -- @return #RADIOSPEECH self The RADIOSPEECH object.
 function RADIOSPEECH:BuildTree()
+  -- Fix: all log calls in this class are trace level (self:T) now. They were self:I, so every RADIOSPEECH logged its
+  -- whole vocabulary tree at creation and every word of every Speak() call.
 
   self.Speech = {}
 
   for Language, Sentences in pairs( self.Vocabulary ) do
-    self:I( { Language = Language, Sentences = Sentences })
+    self:T( { Language = Language, Sentences = Sentences })
     self.Speech[Language] = {}
     for Sentence, Data in pairs( Sentences ) do
-      self:I( { Sentence = Sentence, Data = Data } )
+      self:T( { Sentence = Sentence, Data = Data } )
       self:AddSentenceToSpeech( Sentence, self.Speech[Language], Sentence, Data )
     end
   end
 
-  self:I( { Speech = self.Speech } )
+  self:T( { Speech = self.Speech } )
 
   return self
 end
@@ -274900,7 +275654,7 @@ function RADIOSPEECH:SpeakWords( Sentence, Speech, Language )
   -- and then check if the character can be converted to a number or not.
   local Word, RemainderSentence = Sentence:match( "^[., ]*([^ .,]+)(.*)" )
 
-  self:I( { Word = Word, Speech = Speech[Word], RemainderSentence = RemainderSentence } )
+  self:T( { Word = Word, Speech = Speech[Word], RemainderSentence = RemainderSentence } )
 
 
   if Word then
@@ -274911,7 +275665,7 @@ function RADIOSPEECH:SpeakWords( Sentence, Speech, Language )
       if Speech[Word] then
         -- The end of the sentence has been reached. Now Speech.Next should be nil, otherwise there is an error.
         if Speech[Word].Next == nil then
-          self:I( { Sentence = Speech[Word].Sentence, Data = Speech[Word].Data } )
+          self:T( { Sentence = Speech[Word].Sentence, Data = Speech[Word].Data } )
           self:NewTransmission( Speech[Word].Data[1] .. ".wav", Speech[Word].Data[2], Language .. "/" )
         else
           if RemainderSentence and RemainderSentence ~= "" then
@@ -274940,7 +275694,7 @@ function RADIOSPEECH:SpeakDigits( Sentence, Speech, Langauge )
   -- and then check if the character can be converted to a number or not.
   local Digits, RemainderSentence = Sentence:match( "^[., ]*([^ .,]+)(.*)" )
 
-  self:I( { Digits = Digits, Speech = Speech[Digits], RemainderSentence = RemainderSentence } )
+  self:T( { Digits = Digits, Speech = Speech[Digits], RemainderSentence = RemainderSentence } )
 
   if Digits then
     if Digits ~= "" and tonumber( Digits ) ~= nil then
@@ -274960,7 +275714,7 @@ function RADIOSPEECH:SpeakDigits( Sentence, Speech, Langauge )
         end
         Sentence = tostring( Multiple )
         if Speech[Sentence] then
-          self:I( { Speech = Speech[Sentence].Sentence, Data = Speech[Sentence].Data } )
+          self:T( { Speech = Speech[Sentence].Sentence, Data = Speech[Sentence].Data } )
           self:NewTransmission( Speech[Sentence].Data[1] .. ".wav", Speech[Sentence].Data[2], Langauge .. "/" )
         end
         Number = Number - Multiple
@@ -274982,16 +275736,16 @@ end
 -- @param #string Sentence The sentence to be spoken.
 function RADIOSPEECH:Speak( Sentence, Language )
 
-  self:I( { Sentence, Language } )
+  self:T( { Sentence, Language } )
 
-  local Language = Language or "EN"
+  local Language = Language or self.Language or "EN" -- Fix: SetLanguage() had no effect, the default was always "EN"
 
-  self:I( { Language = Language } )
+  self:T( { Language = Language } )
 
   -- If there is no node for Speech, then we start at the first nodes of the language.
   local Speech = self.Speech[Language]
 
-  self:I( { Speech = Speech, Language = Language } )
+  self:T( { Speech = Speech, Language = Language } )
 
   self:NewTransmission( "_In.wav", 0.52, Language .. "/" )
 
@@ -274999,15 +275753,15 @@ function RADIOSPEECH:Speak( Sentence, Language )
 
     Sentence = self:SpeakWords( Sentence, Speech, Language )
 
-    self:I( { Sentence = Sentence } )
+    self:T( { Sentence = Sentence } )
 
     Sentence = self:SpeakDigits( Sentence, Speech, Language )
 
-    self:I( { Sentence = Sentence } )
+    self:T( { Sentence = Sentence } )
 
 --    Sentence = self:SpeakSymbols( Sentence, Speech )
 --
---    self:I( { Sentence = Sentence } )
+--    self:T( { Sentence = Sentence } )
 
   until not Sentence or Sentence == ""
 
@@ -275300,7 +276054,7 @@ MSRS = {
 
 --- MSRS class version.
 -- @field #string version
-MSRS.version="0.3.7"
+MSRS.version="0.3.8"
 
 --- Voices
 -- @type MSRS.Voices
@@ -275737,7 +276491,7 @@ MSRS.Voices = {
 -- @type MSRS.Backend
 -- @field #string SRSEXE Use `DCS-SR-ExternalAudio.exe`.
 -- @field #string GRPC Use DCS-gRPC.
--- @field #string GRPC Use Hound-TTS.
+-- @field #string HOUND Use Hound-TTS.
 MSRS.Backend = {
   SRSEXE = "srsexe",
   GRPC   = "grpc",
@@ -276183,7 +276937,11 @@ function MSRS:SetVoiceProvider(Voice, Provider)
   self:F( {Voice=Voice, Provider=Provider} )
   self.poptions=self.poptions or {}
 
-  self.poptions[Provider or self:GetProvider()].voice=Voice
+  -- Fix: create the provider options if there are none yet. Without a config file or SetProviderOptions*() call,
+  -- SetVoiceWindows/Google/Piper/... raised an error (indexing nil).
+  local provider = Provider or self:GetProvider()
+  self.poptions[provider] = self.poptions[provider] or MSRS._CreateProviderOptions(provider)
+  self.poptions[provider].voice=Voice
 
   return self
 end
@@ -276601,7 +277359,9 @@ function MSRS:PlaySoundText(SoundText, Delay)
     if self.backend==MSRS.Backend.GRPC then
       self:_DCSgRPCtts(SoundText.text, nil, SoundText.gender, SoundText.culture, SoundText.voice, SoundText.volume, SoundText.label, SoundText.coordinate)
     elseif self.backend == MSRS.Backend.HOUND then
-      self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.Speed,SoundText.gender,SoundText.culture,SoundText.voice,nil,SoundText.speaker)
+      -- Fix: SoundText.speed (was SoundText.Speed, which does not exist, so the SOUNDTEXT speed was ignored).
+      local UseGoogle = (self.provider == MSRS.Provider.GOOGLE) and true or nil
+      self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.speed,SoundText.gender,SoundText.culture,SoundText.voice,UseGoogle,SoundText.speaker)
     else
 
       -- Get command.
@@ -276641,7 +277401,10 @@ function MSRS:PlayText(Text, Delay, Coordinate, Speed, Speaker)
     self:T(self.lid.."Transmitting")
     self:_DCSgRPCtts(Text, nil, nil , nil, nil, nil, nil, Coordinate)
   elseif self.backend==MSRS.Backend.HOUND then
-    self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,speaker)
+    -- Fix: speaker in the Speaker slot (13th parameter). It was passed as 10th parameter = Culture, so the Piper
+    -- speaker was sent as culture and the speaker itself got lost.
+    local UseGoogle = (self.provider == MSRS.Provider.GOOGLE) and true or nil
+    self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,nil,nil,UseGoogle,speaker)
   else
     self:PlayTextExt(Text, Delay, nil, nil, nil, nil, nil, nil, nil, Coordinate, Speed, speaker)
   end
@@ -276679,7 +277442,8 @@ function MSRS:PlayTextExt(Text, Delay, Frequencies, Modulations, Gender, Culture
     if self.backend==MSRS.Backend.SRSEXE then
 
       -- Get command line.
-      local command=self:_GetCommand(UTILS.EnsureTable(Frequencies, false), UTILS.EnsureTable(Modulations, false), nil, Gender, Voice, Culture, Volume, nil, nil, Label, Coordinate)
+      -- Fix: pass Speed to _GetCommand (was nil, so the per-call speed was ignored for the exe backend).
+      local command=self:_GetCommand(UTILS.EnsureTable(Frequencies, false), UTILS.EnsureTable(Modulations, false), nil, Gender, Voice, Culture, Volume, Speed, nil, Label, Coordinate)
 
       -- Append text.
       command=command..string.format(" --text=\"%s\"", tostring(Text))
@@ -276787,7 +277551,7 @@ end
 -- @param #string voice Voice.
 -- @param #string culture Culture.
 -- @param #number volume Volume.
--- @param #number speed Speed.
+-- @param #number speed Speed (speech rate), integer -10 to 10, 1 is normal. Passed as `-s` to the exe.
 -- @param #number port Port.
 -- @param #string label (Optional) Label, defaults to "ROBOT" (displayed sender name in the radio overlay of SRS) - No spaces allowed!
 -- @param Core.Point#COORDINATE coordinate Coordinate.
@@ -276839,6 +277603,14 @@ function MSRS:_GetCommand(freqs, modus, coal, gender, voice, culture, volume, sp
     end
   end
 
+  -- Fix: new. Pass the speech rate to the exe (-s, integer -10..10, 1=normal). Before, the speed was read but never used.
+  -- Only added if not the default 1, so default commands stay unchanged. Rounded since the exe expects an integer.
+  if speed and speed~=1 then
+    local s=math.floor(speed+0.5)
+    command=command..string.format(" -s %d", s)
+    pwsh=pwsh..string.format(" -s %d", s)
+  end
+
   -- Set coordinate.
   if coordinate then
     local lat,lon,alt=self:_GetLatLongAlt(coordinate)
@@ -276849,8 +277621,13 @@ function MSRS:_GetCommand(freqs, modus, coal, gender, voice, culture, volume, sp
   -- Set provider options
   if self.provider==MSRS.Provider.GOOGLE then
     local pops=self:GetProviderOptions()
-    command=command..string.format(' --ssml -G "%s"', pops.credentials)
-    pwsh=pwsh..string.format(' --ssml -G "%s"', pops.credentials)
+    -- Fix: nil guard. Without a credentials file (e.g. only an API key set) string.format raised an error.
+    if pops.credentials then
+      command=command..string.format(' --ssml -G "%s"', pops.credentials)
+      pwsh=pwsh..string.format(' --ssml -G "%s"', pops.credentials)
+    else
+      self:E("ERROR: MSRS Google provider without credentials file! Use SetProviderOptionsGoogle(CredentialsFile) or the config file.")
+    end
   elseif self.provider==MSRS.Provider.WINDOWS then
     -- Nothing to do.
   else
@@ -276893,6 +277670,11 @@ function MSRS:_ExecCommand(command)
   end
   
   local script=io.open(filename, "w+")
+  -- Fix: nil guard. If the temp file cannot be created (no TMP, no write access), script:write raised an error.
+  if not script then
+    self:E("ERROR: MSRS could not create the temporary file "..tostring(filename))
+    return 0
+  end
   script:write(batContent)
   script:close()
 
@@ -276907,6 +277689,12 @@ function MSRS:_ExecCommand(command)
 
     -- VBS script
     local script = io.open(filenvbs, "w+")
+    -- Fix: nil guard, see above.
+    if not script then
+      self:E("ERROR: MSRS could not create the temporary file "..tostring(filenvbs))
+      os.remove(filename)
+      return 0
+    end
     script:write(string.format('Dim WinScriptHost\n'))
     script:write(string.format('Set WinScriptHost = CreateObject("WScript.Shell")\n'))
     script:write(string.format('WinScriptHost.Run Chr(34) & "%s" & Chr(34), 0\n', filename))
@@ -277032,9 +277820,11 @@ function MSRS:_DCSgRPCtts(Text, Frequencies, Gender, Culture, Voice, Volume, Lab
   options.srsClientName = Label or self.Label
 
   -- Set position.
-  if self.coordinate then
+  -- Fix: use the Coordinate parameter if given (was ignored, always self.coordinate).
+  local coordinate = Coordinate or self.coordinate
+  if coordinate then
     options.position = {}
-    options.position.lat, options.position.lon, options.position.alt = self:_GetLatLongAlt(self.coordinate)
+    options.position.lat, options.position.lon, options.position.alt = self:_GetLatLongAlt(coordinate)
   end
 
   -- Coalition (gRPC expects lower case)
@@ -277044,32 +277834,38 @@ function MSRS:_DCSgRPCtts(Text, Frequencies, Gender, Culture, Voice, Volume, Lab
   local provider = self.provider or MSRS.Provider.WINDOWS
 
   -- Provider options: voice, credentials
+  -- Fix: shallow copy. GetProviderOptions returns the stored table, so setting the voice below changed the
+  -- provider voice of this MSRS instance permanently (e.g. a per-transmission voice from MSRSQUEUE).
   options.provider = {}
-  options.provider[provider] = self:GetProviderOptions(provider)
+  options.provider[provider] = {}
+  for key, value in pairs(self:GetProviderOptions(provider)) do
+    options.provider[provider][key] = value
+  end
 
   -- Voice
   Voice=Voice or self:GetVoice(self.provider) or self.voice
-  
+
   if Voice then
     -- We use a specific voice
     options.provider[provider].voice = Voice
   else
-  
-    -- DCS-gRPC doesn't directly support language/gender, but can use SSML
 
-    local preTag, genderProp, langProp, postTag = '', '', '', ''
+    -- DCS-gRPC doesn't directly support language/gender, but can use SSML
+    -- Fix: use the Gender/Culture parameters if given (were ignored, always self.gender/self.culture).
+    local Gender = Gender or self.gender
+    local Culture = Culture or self.culture
 
     local gender=""
-    if self.gender then
-      gender=string.format(' gender=\"%s\"', self.gender)
+    if Gender then
+      gender=string.format(' gender=\"%s\"', Gender)
     end
     local language=""
-    if self.culture then
-      language=string.format(' language=\"%s\"', self.culture)
+    if Culture then
+      language=string.format(' language=\"%s\"', Culture)
     end
 
-    if self.gender or self.culture then
-      ssml=string.format("<voice%s%s>%s</voice>", gender, language, Text)
+    if Gender or Culture then
+      ssml=string.format("<voice%s%s>%s</voice>", gender, language, ssml) -- Fix: ssml (Text may be nil)
     end
   end
   
@@ -277224,17 +278020,19 @@ end
 --  @param #number Coalition The coalition to use.
 function MSRS:_HoundTestTone(Frequencies, Modulations, Coalition)
  self:T(self.lid.."_HoundTestTone")
- 
- Frequencies = UTILS.EnsureTable(Frequencies)
- Modulations = UTILS.EnsureTable(Modulations)
- 
+
+ -- Fix: fall back to the instance frequencies/modulations. EnsureTable(nil) returns {}, so the "or self.frequencies"
+ -- below never applied and nil parameters gave an empty frequency list.
+ Frequencies = UTILS.EnsureTable(Frequencies or self.frequencies)
+ Modulations = UTILS.EnsureTable(Modulations or self.modulations)
+
  local ffs = {}
-  for _,_f in pairs(Frequencies or self.frequencies) do
+  for _,_f in pairs(Frequencies) do
     table.insert(ffs,string.format("%.3f",_f))
   end
-  
+
  local freqs = table.concat(ffs, ",")
- local modus = table.concat(Modulations or self.modulations, ",")
+ local modus = table.concat(Modulations, ",")
  -- Replace modulation
  modus=modus:gsub("0", "AM")
  modus=modus:gsub("1", "FM")
@@ -277301,17 +278099,18 @@ end
 -- @return #number ID The Jammer ID to switch the jamming off again with `MSRS.RadioJammerOff()`
 function MSRS:RadioJammerOn(Frequencies, Modulations, Coalition, Noisetype, Volume, Seconds, Label, Vec3, Encrypt, EncKey)
  self:T(self.lid.."RadioJammerOn")
-  
- Frequencies = UTILS.EnsureTable(Frequencies)
- Modulations = UTILS.EnsureTable(Modulations)
- 
+
+ -- Fix: fall back to the instance frequencies/modulations, see _HoundTestTone.
+ Frequencies = UTILS.EnsureTable(Frequencies or self.frequencies)
+ Modulations = UTILS.EnsureTable(Modulations or self.modulations)
+
  local ffs = {}
-  for _,_f in pairs(Frequencies or self.frequencies) do
+  for _,_f in pairs(Frequencies) do
     table.insert(ffs,string.format("%.3f",_f))
   end
-  
+
  local freqs = table.concat(ffs, ",")
- local modus = table.concat(Modulations or self.modulations, ",")
+ local modus = table.concat(Modulations, ",")
  -- Replace modulation
  modus=modus:gsub("0", "AM")
  modus=modus:gsub("1", "FM")
@@ -277422,7 +278221,7 @@ end
 --  4) Use the config in your code like so, variable names are basically the same as in the config file, but all lower case, examples:
 --
 --         -- Needed once only
---         MESSAGE.SetMSRS(MSRS.path,MSRS.port,nil,127,rado.modulation.FM,nil,nil,nil,nil,nil,"TALK")
+--         MESSAGE.SetMSRS(MSRS.path,MSRS.port,nil,127,radio.modulation.FM,nil,nil,nil,nil,nil,"TALK")
 --
 --         -- later on in your code
 --
@@ -277447,7 +278246,7 @@ function MSRS:LoadConfigFile(Path,Filename)
 
   if filexsists and not MSRS.ConfigLoaded then
 
-    env.info("FF reading config file")
+    env.info("MSRS - reading config file "..pathandfile)
 
     -- Load global MSRS_Config
     assert(loadfile(path..file))()
@@ -277503,9 +278302,14 @@ end
 -- @param #number length can also be passed as #string
 -- @param #number speed (Optional) Defaults to 1.0
 -- @param #boolean isGoogle We're using Google TTS
-function MSRS.getSpeechTime(length,speed,isGoogle)
+-- @param #string Backend (Optional) Backend of the MSRS instance, e.g. `msrs:GetBackend()`. Default is the class default `MSRS.backend`.
+-- @return #number Estimated speech time in seconds.
+function MSRS.getSpeechTime(length,speed,isGoogle,Backend)
 
-  if MSRS.backend == MSRS.Backend.HOUND then
+  -- Fix: optional Backend parameter (an instance can use HOUND while the class default is SRSEXE, see MSRSQUEUE),
+  -- and a HoundTTS guard (raised an error if the backend is set but Hound-TTS is not loaded).
+  local backend = Backend or MSRS.backend
+  if backend == MSRS.Backend.HOUND and HoundTTS then
     local speechtime = HoundTTS.getSpeechTime(length, speed, isGoogle)
     return speechtime
   else
@@ -277528,13 +278332,14 @@ function MSRS.getSpeechTime(length,speed,isGoogle)
     end
   
     local wpm = math.ceil( 100 * speedFactor )
-    local cps = math.floor( (wpm * 5) / 60 )
-  
+    -- Fix: at least 1 character per second. A low (Google) speed gave cps=0 and a division by zero.
+    local cps = math.max( math.floor( (wpm * 5) / 60 ), 1 )
+
     if type( length ) == "string" then
       length = string.len( length )
     end
-  
-    return length/cps --math.ceil(length/cps)
+
+    return (length or 0)/cps --math.ceil(length/cps)
   
   end
 end
@@ -277589,8 +278394,8 @@ MSRSQUEUE = {
 -- @field #string label Label to be used
 -- @field Core.Point#COORDINATE coordinate Coordinate for this transmission
 -- @field #number speed Speed of speech 1=100%
--- @field #string speaker PIPER subvoice "speaker" 
--- @field #number speed Speed to be used
+-- @field #string speaker PIPER subvoice "speaker"
+-- @field #number priority Priority [1..100], higher is taken up earlier from the queue. Default 50.
 
 --- Create a new MSRSQUEUE object for a given radio frequency/modulation.
 -- @param #MSRSQUEUE self
@@ -277697,12 +278502,18 @@ function MSRSQUEUE:NewTransmission(text, duration, msrs, tstart, interval, subgr
     self:E(self.lid.."ERROR: Text specified is NOT a string.")
     return nil
   end
+  -- Fix: sanity check. Without an MSRS object the defaults below (msrs.frequencies, ...) raised an error.
+  if not msrs then
+    self:E(self.lid.."ERROR: No MSRS object specified.")
+    return nil
+  end
 
 
   -- Create a new transmission object.
   local transmission={} --#MSRSQUEUE.Transmission
   transmission.text=text
-  transmission.duration=duration or MSRS.getSpeechTime(text)
+  -- Fix: speech time estimate for the backend of this MSRS instance (was the class default backend).
+  transmission.duration=duration or MSRS.getSpeechTime(text, nil, nil, msrs.backend)
   transmission.msrs=msrs
   transmission.Tplay=tstart or timer.getAbsTime()
   transmission.subtitle=subtitle
@@ -277725,7 +278536,7 @@ function MSRSQUEUE:NewTransmission(text, duration, msrs, tstart, interval, subgr
   if speaker then
     transmission.speaker = speaker
   elseif msrs.Speaker then
-   transmission.speaker = msrs.speaker
+   transmission.speaker = msrs.Speaker -- Fix: field is msrs.Speaker (read msrs.speaker = nil; PlayTextExt fell back to self.Speaker)
   end
   transmission.priority = priority or 50
   -- Add transmission to queue.

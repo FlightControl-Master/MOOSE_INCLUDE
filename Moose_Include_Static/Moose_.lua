@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T09:23:25+01:00-4ad41d0b55b4a394511973efe1e34158015aa8e0 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T14:45:46+01:00-788f2c1282ea0eba645d6eec9b5fa0ff96f41106 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -6898,10 +6898,10 @@ Stop,
 )
 return ScheduleID
 end
-function BASE:ScheduleStop(SchedulerID)
-self:F3({"ScheduleStop:"})
+function BASE:ScheduleStop(SchedulerID,Remove)
+self:F3({"ScheduleStop:",SchedulerID,Remove})
 if self.Scheduler then
-_SCHEDULEDISPATCHER:Stop(self.Scheduler,SchedulerID)
+self.Scheduler:Stop(SchedulerID,Remove)
 end
 end
 end
@@ -8069,7 +8069,6 @@ function SCHEDULER:New(MasterObject,SchedulerFunction,SchedulerArguments,Start,R
 local self=BASE:Inherit(self,BASE:New())
 self:F2({Start,Repeat,RandomizeFactor,Stop})
 local ScheduleID=nil
-self.MasterObject=MasterObject
 self.ShowTrace=false
 if SchedulerFunction then
 ScheduleID=self:Schedule(MasterObject,SchedulerFunction,SchedulerArguments,Start,Repeat,RandomizeFactor,Stop,3)
@@ -8084,7 +8083,6 @@ if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
 ObjectName=MasterObject.ClassName..MasterObject.ClassID
 end
 self:F3({"Schedule :",ObjectName,tostring(MasterObject),Start,Repeat,RandomizeFactor,Stop})
-self.MasterObject=MasterObject
 local ScheduleID=_SCHEDULEDISPATCHER:AddSchedule(self,
 SchedulerFunction,
 SchedulerArguments,
@@ -8093,7 +8091,8 @@ Repeat,
 RandomizeFactor,
 Stop,
 TraceLevel or 3,
-Fsm
+Fsm,
+MasterObject
 )
 return ScheduleID
 end
@@ -8102,15 +8101,26 @@ self:F3({ScheduleID})
 self:T(string.format("Starting scheduler ID=%s",tostring(ScheduleID)))
 _SCHEDULEDISPATCHER:Start(self,ScheduleID)
 end
-function SCHEDULER:Stop(ScheduleID)
-self:F3({ScheduleID})
-self:T(string.format("Stopping scheduler ID=%s",tostring(ScheduleID)))
+function SCHEDULER:Stop(ScheduleID,Remove)
+self:F3({ScheduleID,Remove})
+self:T(string.format("Stopping scheduler ID=%s Remove=%s",tostring(ScheduleID),tostring(Remove)))
+if Remove then
+if ScheduleID then
+_SCHEDULEDISPATCHER:RemoveSchedule(self,ScheduleID)
+else
+_SCHEDULEDISPATCHER:Clear(self)
+end
+else
 _SCHEDULEDISPATCHER:Stop(self,ScheduleID)
+end
 end
 function SCHEDULER:Remove(ScheduleID)
 self:F3({ScheduleID})
 self:T(string.format("Removing scheduler ID=%s",tostring(ScheduleID)))
 _SCHEDULEDISPATCHER:RemoveSchedule(self,ScheduleID)
+end
+function SCHEDULER:HasSchedule(ScheduleID)
+return _SCHEDULEDISPATCHER:HasSchedule(self,ScheduleID)
 end
 function SCHEDULER:Clear()
 self:F3()
@@ -8135,18 +8145,19 @@ local self=BASE:Inherit(self,BASE:New())
 self:F3()
 return self
 end
-function SCHEDULEDISPATCHER:AddSchedule(Scheduler,ScheduleFunction,ScheduleArguments,Start,Repeat,Randomize,Stop,TraceLevel,Fsm)
+function SCHEDULEDISPATCHER:AddSchedule(Scheduler,ScheduleFunction,ScheduleArguments,Start,Repeat,Randomize,Stop,TraceLevel,Fsm,MasterObject)
 self:F2({Scheduler,ScheduleFunction,ScheduleArguments,Start,Repeat,Randomize,Stop,TraceLevel,Fsm})
+Start=Start or 0
 self.CallID=self.CallID+1
-local CallID=self.CallID.."#"..(Scheduler.MasterObject and Scheduler.MasterObject.GetClassNameAndID and Scheduler.MasterObject:GetClassNameAndID()or"")or""
+local CallID=self.CallID.."#"..(MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID()or"")or""
 self:T2(string.format("Adding schedule #%d CallID=%s",self.CallID,CallID))
 self.PersistentSchedulers=self.PersistentSchedulers or{}
 self.ObjectSchedulers=self.ObjectSchedulers or setmetatable({},{__mode="v"})
-if Scheduler.MasterObject then
+if MasterObject then
 self.ObjectSchedulers[CallID]=Scheduler
 self.KeepAlive=self.KeepAlive or{}
 self.KeepAlive[Scheduler]=true
-self:F3({CallID=CallID,ObjectScheduler=tostring(self.ObjectSchedulers[CallID]),MasterObject=tostring(Scheduler.MasterObject)})
+self:F3({CallID=CallID,ObjectScheduler=tostring(self.ObjectSchedulers[CallID]),MasterObject=tostring(MasterObject)})
 else
 self.PersistentSchedulers[CallID]=Scheduler
 self:F3({CallID=CallID,PersistentScheduler=self.PersistentSchedulers[CallID]})
@@ -8154,9 +8165,10 @@ end
 self.Schedule=self.Schedule or setmetatable({},{__mode="k"})
 self.Schedule[Scheduler]=self.Schedule[Scheduler]or{}
 self.Schedule[Scheduler][CallID]={}
+self.Schedule[Scheduler][CallID].MasterObject=MasterObject
 self.Schedule[Scheduler][CallID].Function=ScheduleFunction
 self.Schedule[Scheduler][CallID].Arguments=ScheduleArguments
-self.Schedule[Scheduler][CallID].StartTime=timer.getTime()+(Start or 0)
+self.Schedule[Scheduler][CallID].StartTime=timer.getTime()+Start
 self.Schedule[Scheduler][CallID].Start=Start+0.001
 self.Schedule[Scheduler][CallID].Repeat=Repeat or 0
 self.Schedule[Scheduler][CallID].Randomize=Randomize or 0
@@ -8178,7 +8190,7 @@ local Source=Info.source or"?"
 local Line=Info.currentline or"?"
 local Name=Info.name or"?"
 local ErrorHandler=function(errmsg)
-env.info("Error in timer function: "..errmsg or"")
+env.info("Error in timer function: "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -8191,8 +8203,8 @@ end
 local Schedules=Scheduler and self.Schedule and self.Schedule[Scheduler]
 local Schedule=Schedules and Schedules[CallID]
 if Scheduler and Schedule then
-local MasterObject=tostring(Scheduler.MasterObject)
-local SchedulerObject=Scheduler.MasterObject
+local MasterObject=tostring(Schedule.MasterObject)
+local SchedulerObject=Schedule.MasterObject
 local ShowTrace=Scheduler.ShowTrace
 local ScheduleFunction=Schedule.Function
 local ScheduleArguments=Schedule.Arguments or{}
@@ -8223,17 +8235,17 @@ end
 local CurrentTime=timer.getTime()
 local StartTime=Schedule.StartTime
 self:F3({CallID=CallID,ScheduleID=ScheduleID,Master=MasterObject,CurrentTime=CurrentTime,StartTime=StartTime,Start=Start,Repeat=Repeat,Randomize=Randomize,Stop=Stop})
-if Status and((Result==nil)or(Result and Result~=false))then
-if Repeat~=0 and((Stop==0)or(Stop~=0 and CurrentTime<=StartTime+Stop))then
-local ScheduleTime=CurrentTime+Repeat+math.random(-(Randomize*Repeat/2),(Randomize*Repeat/2))+0.0001
-return ScheduleTime
-elseif Repeat==0 then
+if Schedules[CallID]~=Schedule or Schedule.ScheduleID~=ScheduleID then
+if Repeat==0 and Schedules[CallID]==Schedule and not Schedule.ScheduleID then
 self:_Reclaim(Scheduler,CallID)
-else
-self:Stop(Scheduler,CallID)
 end
-elseif Repeat==0 then
+return nil
+end
+if Repeat==0 or(Stop~=0 and CurrentTime>StartTime+Stop)then
 self:_Reclaim(Scheduler,CallID)
+elseif Status and Result~=false then
+local ScheduleTime=CurrentTime+Repeat+(math.random()-0.5)*Randomize*Repeat+0.0001
+return ScheduleTime
 else
 self:Stop(Scheduler,CallID)
 end
@@ -8286,6 +8298,10 @@ self:Stop(Scheduler,CallID)
 end
 end
 end
+function SCHEDULEDISPATCHER:HasSchedule(Scheduler,CallID)
+local Schedules=self.Schedule and self.Schedule[Scheduler]
+return(Schedules and CallID and Schedules[CallID])~=nil
+end
 function SCHEDULEDISPATCHER:Clear(Scheduler)
 self:F2({Scheduler=Scheduler})
 local Schedules=self.Schedule and self.Schedule[Scheduler]
@@ -8307,18 +8323,17 @@ self:F2({Scheduler=Scheduler})
 Scheduler.ShowTrace=false
 end
 function SCHEDULEDISPATCHER:_Reclaim(Scheduler,CallID)
-self:Stop(Scheduler,CallID)
 local Schedules=self.Schedule and self.Schedule[Scheduler]
+if not(Schedules and Schedules[CallID])then
+return
+end
+self:Stop(Scheduler,CallID)
 if Schedules then
 Schedules[CallID]=nil
 if next(Schedules)==nil then
 self.Schedule[Scheduler]=nil
-local master=self.KeepAlive and self.KeepAlive[Scheduler]and Scheduler.MasterObject
-if master and type(master.Is)=="function"then
-local ok,stopped=pcall(master.Is,master,"Stopped")
-if ok and stopped then
+if self.KeepAlive then
 self.KeepAlive[Scheduler]=nil
-end
 end
 end
 end
@@ -12400,7 +12415,10 @@ end
 return self
 end
 function ZONE_ELASTIC:StartUpdate(Tstart,dT,Tstop,Draw)
-self.updateID=self:ScheduleRepeat(Tstart,dT,0,Tstop,ZONE_ELASTIC.Update,self,0,Draw)
+if self.updateID then
+self:ScheduleStop(self.updateID,true)
+end
+self.updateID=self:ScheduleRepeat(Tstart,dT or 60,0,Tstop,ZONE_ELASTIC.Update,self,0,Draw)
 return self
 end
 function ZONE_ELASTIC:StopUpdate(Delay)
@@ -12408,7 +12426,7 @@ if Delay and Delay>0 then
 self:ScheduleOnce(Delay,ZONE_ELASTIC.StopUpdate,self)
 else
 if self.updateID then
-self:ScheduleStop(self.updateID)
+self:ScheduleStop(self.updateID,true)
 self.updateID=nil
 end
 end
@@ -20690,9 +20708,8 @@ end
 function FSM:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 if self[handler]then
-self._EventSchedules[EventName]=nil
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..errmsg)
+env.info("Error in SCHEDULER function:"..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -20794,8 +20811,18 @@ local CallID=0
 if DelaySeconds~=nil then
 if DelaySeconds<0 then
 DelaySeconds=math.abs(DelaySeconds)
+local PendingID=self._EventSchedules[EventName]
+if PendingID and not self.CallScheduler:HasSchedule(PendingID)then
+self._EventSchedules[EventName]=nil
+end
 if not self._EventSchedules[EventName]then
-CallID=self.CallScheduler:Schedule(self,self._handler,{EventName,...},DelaySeconds or 1,nil,nil,nil,4,true)
+local function DelayedHandler(Fsm,...)
+if Fsm._EventSchedules[EventName]==CallID then
+Fsm._EventSchedules[EventName]=nil
+end
+return Fsm._handler(Fsm,...)
+end
+CallID=self.CallScheduler:Schedule(self,DelayedHandler,{EventName,...},DelaySeconds or 1,nil,nil,nil,4,true)
 self._EventSchedules[EventName]=CallID
 self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s",EventName,DelaySeconds,tostring(CallID)))
 else
@@ -20897,7 +20924,7 @@ end
 function FSM_CONTROLLABLE:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..errmsg)
+env.info("Error in SCHEDULER function:"..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -20905,7 +20932,6 @@ return errmsg
 end
 if self[handler]then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** TaskUnit: "..self.Controllable:GetName())
-self._EventSchedules[EventName]=nil
 local Result,Value=xpcall(function()
 return self[handler](self,self.Controllable,unpack(params))
 end,ErrorHandler)
@@ -20926,7 +20952,7 @@ end
 function FSM_PROCESS:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 local ErrorHandler=function(errmsg)
-env.info("Error in FSM_PROCESS call handler:"..errmsg)
+env.info("Error in FSM_PROCESS call handler:"..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -20936,7 +20962,6 @@ if self[handler]then
 if handler~="onstatechange"then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** Task: "..self.Task:GetName()..", TaskUnit: "..self.Controllable:GetName())
 end
-self._EventSchedules[EventName]=nil
 local Result,Value
 if self.Controllable and self.Controllable:IsAlive()==true then
 Result,Value=xpcall(function()
@@ -21036,7 +21061,7 @@ end
 function FSM_TASK:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..errmsg)
+env.info("Error in SCHEDULER function:"..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -21044,7 +21069,6 @@ return errmsg
 end
 if self[handler]then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** Task: "..self.TaskName)
-self._EventSchedules[EventName]=nil
 local Result,Value=xpcall(function()
 return self[handler](self,unpack(params))
 end,ErrorHandler)
@@ -21074,7 +21098,6 @@ function FSM_SET:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 if self[handler]then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3])
-self._EventSchedules[EventName]=nil
 return self[handler](self,self.Set,unpack(params))
 end
 end
@@ -24336,7 +24359,7 @@ end
 if not self.Generic and self.active==false then
 if Function~=nil then
 local ErrorHandler=function(errmsg)
-env.info("MOOSE Error in CLIENTMENU COMMAND function: "..errmsg)
+env.info("MOOSE Error in CLIENTMENU COMMAND function: "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
@@ -33001,7 +33024,7 @@ self:F()
 self.ClientCallBack=CallBackFunction
 self.ClientParameters={...}
 if self.AliveCheckScheduler then
-self.AliveCheckScheduler:Stop()
+self.AliveCheckScheduler:Stop(nil,true)
 end
 self.AliveCheckScheduler=SCHEDULER:New(self,self._AliveCheckScheduler,{"Client Alive "..self.ClientName},0.1,5,0.5)
 self.AliveCheckScheduler:NoTrace()
@@ -43535,15 +43558,6 @@ self:T2(self.lid..string.format("Stopping RAT in %d sec!",delay))
 self:ScheduleOnce(delay,RAT.Stop,self)
 else
 self:T(self.lid.."Stopping RAT: Clearing schedulers and unhandling events!")
-if self.sid_Activate then
-self.Scheduler:ScheduleStop(self.sid_Activate)
-end
-if self.sid_Spawn then
-self.Scheduler:ScheduleStop(self.sid_Spawn)
-end
-if self.sid_Status then
-self.Scheduler:ScheduleStop(self.sid_Status)
-end
 if self.Scheduler then
 self.Scheduler:Clear()
 end
@@ -49063,19 +49077,28 @@ function ZONE_CAPTURE_COALITION:Start(StartInterval,RepeatInterval)
 self.StartInterval=StartInterval or 1
 self.RepeatInterval=RepeatInterval or 15
 if self.ScheduleStatusZone then
-self:ScheduleStop(self.ScheduleStatusZone)
+self:ScheduleStop(self.ScheduleStatusZone,true)
 end
 self.ScheduleStatusZone=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusZone,self)
+if self.SmokeRestart then
+self.SmokeRestart=nil
+if self.SmokeZone and not self.SmokeScheduler then
+self.SmokeScheduler=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusSmoke,self)
+end
+end
 self:HandleEvent(EVENTS.Hit,self.OnEventHit)
 self:Mark()
 return self
 end
 function ZONE_CAPTURE_COALITION:Stop()
 if self.ScheduleStatusZone then
-self:ScheduleStop(self.ScheduleStatusZone)
+self:ScheduleStop(self.ScheduleStatusZone,true)
+self.ScheduleStatusZone=nil
 end
 if self.SmokeScheduler then
-self:ScheduleStop(self.SmokeScheduler)
+self:ScheduleStop(self.SmokeScheduler,true)
+self.SmokeScheduler=nil
+self.SmokeRestart=true
 end
 self:UnHandleEvent(EVENTS.Hit)
 end
@@ -52749,7 +52772,7 @@ local text=string.format("Player %s (callsign %s) of group %s just left unit %s.
 self:T(PSEUDOATC.id..text)
 MESSAGE:New(text,30):ToAllIf(self.Debug)
 if self.group[GID].player[UID].schedulerid then
-self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid)
+self.group[GID].player[UID].scheduler:Stop(self.group[GID].player[UID].schedulerid,true)
 end
 self:AltitudeTimerStop(GID,UID)
 if self.group[GID].player[UID].menu_own then
@@ -52962,7 +52985,7 @@ function PSEUDOATC:AltitudeTimerStop(GID,UID)
 self:F({GID=GID,UID=UID})
 self:T(PSEUDOATC.id..string.format("Stopping altitude report timer for player ID %d.",UID))
 if self.group[GID].player[UID].altimerid then
-self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid)
+self.group[GID].player[UID].altimer:Stop(self.group[GID].player[UID].altimerid,true)
 end
 self.group[GID].player[UID].altimer=nil
 self.group[GID].player[UID].altimerid=nil
@@ -66405,7 +66428,7 @@ return tx
 end
 REDGCI={}
 REDGCI.ClassName="REDGCI"
-REDGCI.version="2.0.6"
+REDGCI.version="2.0.7"
 REDGCI.WP_DISTANCE_FACTOR=5.0
 REDGCI.RadioChannels={
 [1]=125,
@@ -66639,6 +66662,11 @@ self:T(self.lid.."SetSRSProvider "..tostring(Provider))
 self.SRSProvider=Provider or MSRS.Provider.GOOGLE
 return self
 end
+function REDGCI:SetSRSBackend(Backend)
+self:T(self.lid.."SetSRSBackend "..tostring(Backend))
+self.SRSBackend=Backend
+return self
+end
 function REDGCI:SetSRSPiperSpeaker(Speaker)
 self:T(self.lid.."SetSRSPiperSpeaker "..tostring(Speaker))
 self.SRSSpeaker=Speaker
@@ -66759,7 +66787,7 @@ end
 end
 end
 function REDGCI:_InitSRS()
-self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
+self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod,self.SRSBackend)
 self._msrs:SetPort(self.SRSPort)
 self._msrs:SetLabel("GCI")
 self._msrs:SetCulture(self.SRSCulture)
@@ -66776,7 +66804,7 @@ self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
 end
 self._srs_queue=MSRSQUEUE:New("REDGCI_"..self.Callsign)
 if self.PilotCallsign then
-self._pilot_msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
+self._pilot_msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod,self.SRSBackend)
 self._pilot_msrs:SetPort(self.SRSPort)
 self._pilot_msrs:SetLabel("PILOT")
 self._pilot_msrs:SetCulture(self.PilotSRSCulture)
@@ -67561,7 +67589,7 @@ self:T(self.lid.."Stopped.")
 end
 REDGCI2v2={}
 REDGCI2v2.ClassName="REDGCI2v2"
-REDGCI2v2.version="1.0.4"
+REDGCI2v2.version="1.0.5"
 REDGCI2v2.TacticWeights={
 ["PINCER"]=35,
 ["HIGH_LOW"]=25,
@@ -67672,6 +67700,10 @@ function REDGCI2v2:SetSRSProvider(Provider)
 self.SRSProvider=Provider or MSRS.Provider.GOOGLE
 return self
 end
+function REDGCI2v2:SetSRSBackend(Backend)
+self.SRSBackend=Backend
+return self
+end
 function REDGCI2v2:SetSRSPiperSpeaker(Speaker)
 self.SRSSpeaker=Speaker or 0
 return self
@@ -67761,6 +67793,9 @@ gci:SetSRSPiperSpeaker(self.SRSSpeaker)
 end
 if self.SRSProvider then
 gci:SetSRSProvider(self.SRSProvider)
+end
+if self.SRSBackend then
+gci:SetSRSBackend(self.SRSBackend)
 end
 if self.translateEnabled==true then
 gci:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
@@ -68117,7 +68152,7 @@ self:T(self.lid.."Stopped.")
 end
 REDGCIDISPATCHER={
 ClassName="REDGCIDISPATCHER",
-version="2.0.4",
+version="2.0.6",
 }
 REDGCIDISPATCHER.TICK_INTERVAL=30.0
 REDGCIDISPATCHER.UNITS_PER_PAIR=2
@@ -68186,6 +68221,8 @@ self.SRSVoice=MSRS.Voices.Google.Standard.ru_RU_Standard_D
 self.SRSPort=5002
 self.SRSSpeed=1
 self.SRSProvider=nil
+self.SRSBackend=nil
+self.SRSSpeaker=nil
 self.SRSGCIFrequency=125
 self.SRSGCIVoice=nil
 self.ClientSet=nil
@@ -68268,23 +68305,32 @@ end
 function REDGCIDISPATCHER:SetSRSGCIDetails(StartFrequency,Voice)
 self:T({F=StartFrequency,V=Voice})
 self.SRSGCIFrequency=StartFrequency or 125
-self.SRSGCIVoice=Voice or self.SRSVoice or MSRS.Voices.Google.Wavenet.de_DE_Wavenet_B
+self.SRSGCIVoice=Voice
 return self
 end
 function REDGCIDISPATCHER:SetSRSProvider(Provider)
 self.SRSProvider=Provider
 return self
 end
+function REDGCIDISPATCHER:SetSRSBackend(Backend)
+self.SRSBackend=Backend
+return self
+end
+function REDGCIDISPATCHER:SetSRSPiperSpeaker(Speaker,GCISpeaker)
+self.SRSSpeaker=Speaker
+self.SRSGCISpeaker=GCISpeaker
+return self
+end
 function REDGCIDISPATCHER:SetPilotOneSRS(PilotCallsign,Culture,Voice,Speaker)
 self.PilotOneCallsign=PilotCallsign
-self.PilotOneSRSCulture=Culture or self.SRSCulture
+self.PilotOneSRSCulture=Culture
 self.PilotOneSRSVoice=Voice or MSRS.Voices.Google.Standard.ru_RU_Standard_B
 self.PilotOneSRSSpeaker=Speaker
 return self
 end
 function REDGCIDISPATCHER:SetPilotTwoSRS(PilotCallsign,Culture,Voice,Speaker)
 self.PilotTwoCallsign=PilotCallsign
-self.PilotTwoSRSCulture=Culture or self.SRSCulture
+self.PilotTwoSRSCulture=Culture
 self.PilotTwoSRSVoice=Voice or MSRS.Voices.Google.Standard.ru_RU_Standard_B
 self.PilotTwoSRSSpeaker=Speaker
 return self
@@ -68305,6 +68351,10 @@ return self
 end
 function REDGCIDISPATCHER:SetGCIStartDelay(Seconds)
 self.GCIStartDelay=Seconds or 15
+return self
+end
+function REDGCIDISPATCHER:SetTacticWeights(Weights)
+self.TacticWeights=Weights
 return self
 end
 function REDGCIDISPATCHER:SetMissileFiringFlag(Flag)
@@ -68353,7 +68403,7 @@ srstext,nil,self._msrs,Delay or 3.0,2,
 #subgroups>0 and subgroups or nil,
 text,8,
 nil,nil,nil,nil,nil,nil,"DISPATCH",
-nil,nil,nil,75)
+nil,self.SRSSpeed,nil,75)
 self:_Log("[TX/"..Key.."] "..text)
 end
 function REDGCIDISPATCHER:_ChannelForFreq(Frequency)
@@ -68403,7 +68453,7 @@ srstext,nil,self._msrs,2.0,2,
 #subgroups>0 and subgroups or nil,
 text,8,
 nil,nil,nil,nil,nil,nil,"DISPATCH",
-nil,nil,nil,100)
+nil,self.SRSSpeed,nil,100)
 self:_Log("[TX_ALL/"..Key.."] "..text)
 end
 function REDGCIDISPATCHER:_GetCallsign(Grp)
@@ -68433,12 +68483,13 @@ end
 return false
 end
 function REDGCIDISPATCHER:_InitSRS()
-self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
+self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod,self.SRSBackend)
 self._msrs:SetPort(self.SRSPort)
 self._msrs:SetLabel("DISPATCH")
 self._msrs:SetCulture(self.SRSCulture)
 self._msrs:SetVoice(self.SRSVoice)
 self._msrs:SetCoalition(self.Coalition)
+if self.SRSSpeaker then self._msrs:SetSpeakerPiper(self.SRSSpeaker)end
 if self.translateEnabled==true then
 self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
 end
@@ -68733,11 +68784,12 @@ gci2v2=REDGCI2v2:New(f1,f2,t1,t2,cs1,self.Coalition)
 gci2v2:SetCallsigns(cs1,cs2)
 gci2v2:SetAIMode(true,self.HomeBaseName)
 gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+if self.TacticWeights then gci2v2:SetTacticWeights(self.TacticWeights)end
 if self.PilotOneCallsign then
-gci2v2:SetPilotOneSRS(self.PilotOneCallsign,self.PilotOneSRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
+gci2v2:SetPilotOneSRS(self.PilotOneCallsign,self.PilotOneSRSCulture or self.SRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
 end
 if self.PilotTwoCallsign then
-gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign,self.PilotTwoSRSCulture,self.PilotTwoSRSVoice,self.PilotTwoSRSSpeaker)
+gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign,self.PilotTwoSRSCulture or self.SRSCulture,self.PilotTwoSRSVoice,self.PilotTwoSRSSpeaker)
 end
 else
 local grp=GROUP:FindByName(f1)
@@ -68746,13 +68798,16 @@ gci2v2=REDGCI:New(f1,t1,cs1,self.Coalition)
 gci2v2:SetAIMode(isAI,self.HomeBaseName)
 gci2v2:SetMissileFiringFlag(self._missilerangeflag)
 if self.PilotOneCallsign then
-gci2v2:SetPilotSRS(cs1,self.PilotOneSRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
+gci2v2:SetPilotSRS(cs1,self.PilotOneSRSCulture or self.SRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
 end
 end
 gci2v2:SetLocale(self.Locale)
 gci2v2:SetSRS(self.SRSPath,gcifreq,self.SRSMod,
 self.SRSCulture,gcivoice,self.SRSPort,self.SRSSpeed)
 if self.SRSProvider then gci2v2:SetSRSProvider(self.SRSProvider)end
+if self.SRSBackend then gci2v2:SetSRSBackend(self.SRSBackend)end
+local gcispeaker=self.SRSGCISpeaker or self.SRSSpeaker
+if gcispeaker then gci2v2:SetSRSPiperSpeaker(gcispeaker)end
 if self.translateEnabled==true then
 gci2v2:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
 end
@@ -69473,7 +69528,7 @@ return tx
 end
 REDGCI={}
 REDGCI.ClassName="REDGCI"
-REDGCI.version="2.0.6"
+REDGCI.version="2.0.7"
 REDGCI.WP_DISTANCE_FACTOR=5.0
 REDGCI.RadioChannels={
 [1]=125,
@@ -69707,6 +69762,11 @@ self:T(self.lid.."SetSRSProvider "..tostring(Provider))
 self.SRSProvider=Provider or MSRS.Provider.GOOGLE
 return self
 end
+function REDGCI:SetSRSBackend(Backend)
+self:T(self.lid.."SetSRSBackend "..tostring(Backend))
+self.SRSBackend=Backend
+return self
+end
 function REDGCI:SetSRSPiperSpeaker(Speaker)
 self:T(self.lid.."SetSRSPiperSpeaker "..tostring(Speaker))
 self.SRSSpeaker=Speaker
@@ -69827,7 +69887,7 @@ end
 end
 end
 function REDGCI:_InitSRS()
-self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
+self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod,self.SRSBackend)
 self._msrs:SetPort(self.SRSPort)
 self._msrs:SetLabel("GCI")
 self._msrs:SetCulture(self.SRSCulture)
@@ -69844,7 +69904,7 @@ self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
 end
 self._srs_queue=MSRSQUEUE:New("REDGCI_"..self.Callsign)
 if self.PilotCallsign then
-self._pilot_msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
+self._pilot_msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod,self.SRSBackend)
 self._pilot_msrs:SetPort(self.SRSPort)
 self._pilot_msrs:SetLabel("PILOT")
 self._pilot_msrs:SetCulture(self.PilotSRSCulture)
@@ -70629,7 +70689,7 @@ self:T(self.lid.."Stopped.")
 end
 REDGCI2v2={}
 REDGCI2v2.ClassName="REDGCI2v2"
-REDGCI2v2.version="1.0.4"
+REDGCI2v2.version="1.0.5"
 REDGCI2v2.TacticWeights={
 ["PINCER"]=35,
 ["HIGH_LOW"]=25,
@@ -70740,6 +70800,10 @@ function REDGCI2v2:SetSRSProvider(Provider)
 self.SRSProvider=Provider or MSRS.Provider.GOOGLE
 return self
 end
+function REDGCI2v2:SetSRSBackend(Backend)
+self.SRSBackend=Backend
+return self
+end
 function REDGCI2v2:SetSRSPiperSpeaker(Speaker)
 self.SRSSpeaker=Speaker or 0
 return self
@@ -70829,6 +70893,9 @@ gci:SetSRSPiperSpeaker(self.SRSSpeaker)
 end
 if self.SRSProvider then
 gci:SetSRSProvider(self.SRSProvider)
+end
+if self.SRSBackend then
+gci:SetSRSBackend(self.SRSBackend)
 end
 if self.translateEnabled==true then
 gci:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
@@ -71185,7 +71252,7 @@ self:T(self.lid.."Stopped.")
 end
 REDGCIDISPATCHER={
 ClassName="REDGCIDISPATCHER",
-version="2.0.4",
+version="2.0.6",
 }
 REDGCIDISPATCHER.TICK_INTERVAL=30.0
 REDGCIDISPATCHER.UNITS_PER_PAIR=2
@@ -71254,6 +71321,8 @@ self.SRSVoice=MSRS.Voices.Google.Standard.ru_RU_Standard_D
 self.SRSPort=5002
 self.SRSSpeed=1
 self.SRSProvider=nil
+self.SRSBackend=nil
+self.SRSSpeaker=nil
 self.SRSGCIFrequency=125
 self.SRSGCIVoice=nil
 self.ClientSet=nil
@@ -71336,23 +71405,32 @@ end
 function REDGCIDISPATCHER:SetSRSGCIDetails(StartFrequency,Voice)
 self:T({F=StartFrequency,V=Voice})
 self.SRSGCIFrequency=StartFrequency or 125
-self.SRSGCIVoice=Voice or self.SRSVoice or MSRS.Voices.Google.Wavenet.de_DE_Wavenet_B
+self.SRSGCIVoice=Voice
 return self
 end
 function REDGCIDISPATCHER:SetSRSProvider(Provider)
 self.SRSProvider=Provider
 return self
 end
+function REDGCIDISPATCHER:SetSRSBackend(Backend)
+self.SRSBackend=Backend
+return self
+end
+function REDGCIDISPATCHER:SetSRSPiperSpeaker(Speaker,GCISpeaker)
+self.SRSSpeaker=Speaker
+self.SRSGCISpeaker=GCISpeaker
+return self
+end
 function REDGCIDISPATCHER:SetPilotOneSRS(PilotCallsign,Culture,Voice,Speaker)
 self.PilotOneCallsign=PilotCallsign
-self.PilotOneSRSCulture=Culture or self.SRSCulture
+self.PilotOneSRSCulture=Culture
 self.PilotOneSRSVoice=Voice or MSRS.Voices.Google.Standard.ru_RU_Standard_B
 self.PilotOneSRSSpeaker=Speaker
 return self
 end
 function REDGCIDISPATCHER:SetPilotTwoSRS(PilotCallsign,Culture,Voice,Speaker)
 self.PilotTwoCallsign=PilotCallsign
-self.PilotTwoSRSCulture=Culture or self.SRSCulture
+self.PilotTwoSRSCulture=Culture
 self.PilotTwoSRSVoice=Voice or MSRS.Voices.Google.Standard.ru_RU_Standard_B
 self.PilotTwoSRSSpeaker=Speaker
 return self
@@ -71373,6 +71451,10 @@ return self
 end
 function REDGCIDISPATCHER:SetGCIStartDelay(Seconds)
 self.GCIStartDelay=Seconds or 15
+return self
+end
+function REDGCIDISPATCHER:SetTacticWeights(Weights)
+self.TacticWeights=Weights
 return self
 end
 function REDGCIDISPATCHER:SetMissileFiringFlag(Flag)
@@ -71421,7 +71503,7 @@ srstext,nil,self._msrs,Delay or 3.0,2,
 #subgroups>0 and subgroups or nil,
 text,8,
 nil,nil,nil,nil,nil,nil,"DISPATCH",
-nil,nil,nil,75)
+nil,self.SRSSpeed,nil,75)
 self:_Log("[TX/"..Key.."] "..text)
 end
 function REDGCIDISPATCHER:_ChannelForFreq(Frequency)
@@ -71471,7 +71553,7 @@ srstext,nil,self._msrs,2.0,2,
 #subgroups>0 and subgroups or nil,
 text,8,
 nil,nil,nil,nil,nil,nil,"DISPATCH",
-nil,nil,nil,100)
+nil,self.SRSSpeed,nil,100)
 self:_Log("[TX_ALL/"..Key.."] "..text)
 end
 function REDGCIDISPATCHER:_GetCallsign(Grp)
@@ -71501,12 +71583,13 @@ end
 return false
 end
 function REDGCIDISPATCHER:_InitSRS()
-self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod)
+self._msrs=MSRS:New(self.SRSPath,self.SRSFreq,self.SRSMod,self.SRSBackend)
 self._msrs:SetPort(self.SRSPort)
 self._msrs:SetLabel("DISPATCH")
 self._msrs:SetCulture(self.SRSCulture)
 self._msrs:SetVoice(self.SRSVoice)
 self._msrs:SetCoalition(self.Coalition)
+if self.SRSSpeaker then self._msrs:SetSpeakerPiper(self.SRSSpeaker)end
 if self.translateEnabled==true then
 self._msrs:SetAutoTranslate(self.translateProvider,self.translateLanguage)
 end
@@ -71801,11 +71884,12 @@ gci2v2=REDGCI2v2:New(f1,f2,t1,t2,cs1,self.Coalition)
 gci2v2:SetCallsigns(cs1,cs2)
 gci2v2:SetAIMode(true,self.HomeBaseName)
 gci2v2:SetMissileFiringFlag(self._missilerangeflag)
+if self.TacticWeights then gci2v2:SetTacticWeights(self.TacticWeights)end
 if self.PilotOneCallsign then
-gci2v2:SetPilotOneSRS(self.PilotOneCallsign,self.PilotOneSRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
+gci2v2:SetPilotOneSRS(self.PilotOneCallsign,self.PilotOneSRSCulture or self.SRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
 end
 if self.PilotTwoCallsign then
-gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign,self.PilotTwoSRSCulture,self.PilotTwoSRSVoice,self.PilotTwoSRSSpeaker)
+gci2v2:SetPilotTwoSRS(self.PilotTwoCallsign,self.PilotTwoSRSCulture or self.SRSCulture,self.PilotTwoSRSVoice,self.PilotTwoSRSSpeaker)
 end
 else
 local grp=GROUP:FindByName(f1)
@@ -71814,13 +71898,16 @@ gci2v2=REDGCI:New(f1,t1,cs1,self.Coalition)
 gci2v2:SetAIMode(isAI,self.HomeBaseName)
 gci2v2:SetMissileFiringFlag(self._missilerangeflag)
 if self.PilotOneCallsign then
-gci2v2:SetPilotSRS(cs1,self.PilotOneSRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
+gci2v2:SetPilotSRS(cs1,self.PilotOneSRSCulture or self.SRSCulture,self.PilotOneSRSVoice,self.PilotOneSRSSpeaker)
 end
 end
 gci2v2:SetLocale(self.Locale)
 gci2v2:SetSRS(self.SRSPath,gcifreq,self.SRSMod,
 self.SRSCulture,gcivoice,self.SRSPort,self.SRSSpeed)
 if self.SRSProvider then gci2v2:SetSRSProvider(self.SRSProvider)end
+if self.SRSBackend then gci2v2:SetSRSBackend(self.SRSBackend)end
+local gcispeaker=self.SRSGCISpeaker or self.SRSSpeaker
+if gcispeaker then gci2v2:SetSRSPiperSpeaker(gcispeaker)end
 if self.translateEnabled==true then
 gci2v2:EnableSRSAutoTranslate(self.translateLanguage,self.translateProvider)
 end
@@ -73473,6 +73560,29 @@ self:UnHandleEvent(EVENTS.Ejection)
 self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
 self:UnHandleEvent(EVENTS.MissionEnd)
 self.CallScheduler:Clear()
+self.radiotimer:Stop(nil,true)
+self.RQLid=nil
+self.RQMid=nil
+for i=#self.RQLSO,1,-1 do
+self.RQLSO[i]=nil
+end
+for i=#self.RQMarshal,1,-1 do
+self.RQMarshal[i]=nil
+end
+if self.SRSQ then
+self.SRSQ:Clear()
+end
+for debriefID in pairs(self.debriefIDs or{})do
+self:ScheduleStop(debriefID,true)
+end
+self.debriefIDs={}
+for _,_playerData in pairs(self.players)do
+local playerData=_playerData
+if playerData.debriefschedulerID then
+self:ScheduleStop(playerData.debriefschedulerID,true)
+playerData.debriefschedulerID=nil
+end
+end
 end
 function AIRBOSS:_InitStennis()
 self.carrierparam.sterndist=-153
@@ -75619,6 +75729,13 @@ playerData.step==AIRBOSS.PatternStep.GROOVE_IW then
 self:_Groove(playerData)
 elseif playerData.step==AIRBOSS.PatternStep.DEBRIEF then
 playerData.debriefschedulerID=self:ScheduleOnce(5,self._Debrief,self,playerData)
+self.debriefIDs=self.debriefIDs or{}
+for debriefID in pairs(self.debriefIDs)do
+if not self.Scheduler:HasSchedule(debriefID)then
+self.debriefIDs[debriefID]=nil
+end
+end
+self.debriefIDs[playerData.debriefschedulerID]=true
 playerData.step=AIRBOSS.PatternStep.UNDEFINED
 else
 self:E(self.lid..string.format("ERROR: Unknown player step %s. Please report!",tostring(playerData.step)))
@@ -79164,11 +79281,11 @@ function AIRBOSS:_CheckRadioQueue(radioqueue,name)
 if#radioqueue==0 then
 if name=="LSO"then
 self:T(self.lid..string.format("Stopping LSO radio queue."))
-self.radiotimer:Stop(self.RQLid)
+self.radiotimer:Stop(self.RQLid,true)
 self.RQLid=nil
 elseif name=="MARSHAL"then
 self:T(self.lid..string.format("Stopping Marshal radio queue."))
-self.radiotimer:Stop(self.RQMid)
+self.radiotimer:Stop(self.RQMid,true)
 self.RQMid=nil
 end
 return
@@ -80068,8 +80185,8 @@ if playerData then
 local text="roger, status reset executed! You have been removed from all queues."
 self:MessageToPlayer(playerData,text,"AIRBOSS")
 self:_RemoveFlight(playerData)
-if playerData.debriefschedulerID and self.Scheduler then
-self.Scheduler:Stop(playerData.debriefschedulerID)
+if playerData.debriefschedulerID then
+self:ScheduleStop(playerData.debriefschedulerID,true)
 end
 self:_InitPlayer(playerData)
 end
@@ -82364,7 +82481,12 @@ usemarker=nil,
 markerid=nil,
 relHumidity=nil,
 ReportmBar=false,
-TransmitOnlyWithPlayers=false,
+TransmitOnlyWithPlayers=true,
+PlayerSet=nil,
+weatherInterval=900,
+weatherSnapshot=nil,
+weatherTime=nil,
+markertext=nil,
 ATISforFARPs=false,
 locale="en",
 }
@@ -82750,7 +82872,7 @@ DELIMITER="Décimal",
 }
 ATIS.locale="en"
 _ATIS={}
-ATIS.version="1.0.1"
+ATIS.version="1.1.0"
 function ATIS:New(AirbaseName,Frequency,Modulation)
 local self=BASE:Inherit(self,FSM:New())
 self.airbasename=AirbaseName
@@ -82856,11 +82978,48 @@ self.towerfrequency=freqs
 return self
 end
 function ATIS:SetTransmitOnlyWithPlayers(Switch)
-self.TransmitOnlyWithPlayers=Switch
+self.TransmitOnlyWithPlayers=Switch and true or false
+if not self.TransmitOnlyWithPlayers and self.PlayerSet then
+self.PlayerSet:FilterStop()
+self.PlayerSet=nil
+end
 if self.msrsQ then
-self.msrsQ:SetTransmitOnlyWithPlayers(Switch)
+self.msrsQ:SetTransmitOnlyWithPlayers(self.TransmitOnlyWithPlayers)
 end
 return self
+end
+function ATIS:_ShouldTransmit()
+if not self.TransmitOnlyWithPlayers then
+return true
+end
+if not self.PlayerSet then
+self.PlayerSet=SET_CLIENT:New():FilterStart()
+end
+return self.PlayerSet:CountAlive()>0
+end
+function ATIS:SetWeatherUpdateInterval(Minutes)
+self.weatherInterval=math.max(0,(Minutes or 15)*60)
+self.weatherSnapshot=nil
+return self
+end
+function ATIS:_GetWeather(coord,height)
+local Tnow=timer.getAbsTime()
+local wx=self.weatherSnapshot
+if wx and self.weatherInterval>0 and self.weatherTime and Tnow-self.weatherTime<self.weatherInterval then
+return wx
+end
+wx={}
+wx.qfe=coord:GetPressure(height)
+wx.qnh=coord:GetPressure(0)
+wx.T0=coord:GetTemperature(0)
+wx.windFrom,wx.windSpeed=coord:GetWind(height+10)
+wx.temperature=coord:GetTemperature(height+5)
+wx.fogvis=world.weather.getFogVisibilityDistance()
+wx.fogheight=world.weather.getFogThickness()
+self.weatherSnapshot=wx
+self.weatherTime=Tnow
+self:T(self.lid..string.format("Weather snapshot: QFE=%.1f hPa, wind %03d at %.1f m/s, T=%.1f C",wx.qfe,wx.windFrom,wx.windSpeed,wx.temperature))
+return wx
 end
 function ATIS:SetActiveRunway(runway)
 self.activerunway=tostring(runway)
@@ -83099,6 +83258,7 @@ return self
 end
 function ATIS:SetQueueUpdateTime(TimeInterval)
 self.dTQueueCheck=TimeInterval or 5
+return self
 end
 function ATIS:GetCoalition()
 local coal=self.airbase and self.airbase:GetCoalition()or nil
@@ -83181,7 +83341,11 @@ end
 function ATIS:onafterCheckQueue(From,Event,To)
 self:T({From,Event,To})
 if not self:Is("Stopped")then
-if self.useSRS then
+local dT=math.abs(self.dTQueueCheck)
+if not self:_ShouldTransmit()then
+self:T2(self.lid.."No alive players. Skipping broadcast.")
+dT=math.min(dT,10)
+elseif self.useSRS then
 self:Broadcast()
 else
 if#self.radioqueue.queue==0 then
@@ -83191,21 +83355,22 @@ else
 self:T2(self.lid..string.format("Radio queue %d transmissions queued.",#self.radioqueue.queue))
 end
 end
-self:__CheckQueue(math.abs(self.dTQueueCheck))
+self:__CheckQueue(dT)
 end
 end
 function ATIS:onafterBroadcast(From,Event,To)
 self:T({From,Event,To})
 local coord=self.airbase:GetCoordinate()
 local height=coord:GetLandHeight()
-local qfe=coord:GetPressure(height)
-local qnh=coord:GetPressure(0)
+local wx=self:_GetWeather(coord,height)
+local qfe=wx.qfe
+local qnh=wx.qnh
 if self.altimeterQNH then
 local L=-0.0065
 local R=8.31446
 local g=9.80665
 local M=0.0289644
-local T0=coord:GetTemperature(0)+273.15
+local T0=wx.T0+273.15
 local TS=288.15
 local q=qnh*100
 local P=q*(1+L*height/T0)^(-g*M/(R*L))
@@ -83236,7 +83401,7 @@ QFE=UTILS.Split(string.format("%.1f",qfe),".")
 QNH=UTILS.Split(string.format("%.1f",qnh),".")
 end
 end
-local windFrom,windSpeed=coord:GetWind(height+10)
+local windFrom,windSpeed=wx.windFrom,wx.windSpeed
 local magvar=self.magvar
 if self.windtrue then
 magvar=0
@@ -83306,7 +83471,7 @@ SUNSET=string.format("%s %s %s",sunset[1],sunset[2],hours)
 end
 NorthPolar=false
 end
-local temperature=coord:GetTemperature(height+5)
+local temperature=wx.temperature
 local dewpoint=temperature-(100-self.relHumidity)/5
 if self.TDegF then
 temperature=UTILS.CelsiusToFahrenheit(temperature)
@@ -83323,8 +83488,8 @@ dust=true
 visibility=math.min(visibility,dustdens)
 end
 else
-local fvis=world.weather.getFogVisibilityDistance()
-local fheight=world.weather.getFogThickness()
+local fvis=wx.fogvis
+local fheight=wx.fogheight
 if fvis>0 and fheight>height+25 then
 fog=true
 visibility=math.min(visibility,fvis)
@@ -84095,9 +84260,6 @@ end
 end
 end
 function ATIS:UpdateMarker(information,runact,wind,altimeter,temperature)
-if self.markerid then
-self.airbase:GetCoordinate():RemoveMark(self.markerid)
-end
 local text=""
 if type(self.frequency)=="table"then
 local frequency=table.concat(self.frequency,"/")
@@ -84113,7 +84275,14 @@ text=text..string.format("%s\n",tostring(runact))
 text=text..string.format("%s\n",tostring(wind))
 text=text..string.format("%s\n",tostring(altimeter))
 text=text..string.format("%s",tostring(temperature))
+if self.markerid and self.markertext==text then
+return self.markerid
+end
+if self.markerid then
+self.airbase:GetCoordinate():RemoveMark(self.markerid)
+end
 self.markerid=self.airbase:GetCoordinate():MarkToAll(text,true)
+self.markertext=text
 return self.markerid
 end
 function ATIS:GetActiveRunway(Takeoff)
@@ -114735,6 +114904,7 @@ alias=nil,
 filterCategory={},
 detectionset=nil,
 Contacts={},
+ContactsByName={},
 ContactsLost={},
 ContactsUnknown={},
 Clusters={},
@@ -114761,7 +114931,7 @@ NAVAL="Naval",
 AIRCRAFT="Aircraft",
 STRUCTURE="Structure"
 }
-INTEL.version="0.3.11"
+INTEL.version="0.3.13"
 INTEL.RCS_Table={
 ["A-10C"]=8.0,
 ["A-10C_2"]=8.0,
@@ -114869,9 +115039,10 @@ elseif Coalition=="neutral"then
 Coalition=coalition.side.NEUTRAL
 else
 self:E("ERROR: Unknown coalition in INTEL!")
+Coalition=nil
 end
 end
-self.coalition=Coalition or DetectionSet:CountAlive()>0 and DetectionSet:GetFirst():GetCoalition()or nil
+self.coalition=Coalition or self.detectionset:CountAlive()>0 and self.detectionset:GetFirst():GetCoalition()or nil
 if self.coalition then
 local coalitionname=UTILS.GetCoalitionName(self.coalition):lower()
 self.detectionset:FilterCoalitions(coalitionname)
@@ -115052,6 +115223,19 @@ function INTEL:SetVerbosity(Verbosity)
 self.verbose=Verbosity or 2
 return self
 end
+function INTEL:SetStatusInterval(Seconds)
+self.statusupdate=-math.max(1,math.abs(Seconds or 60))
+return self
+end
+function INTEL:SetDetectionBatching(BatchSize,Interval)
+if BatchSize and BatchSize>0 then
+self._detectionBatchSize=math.max(1,math.floor(BatchSize))
+self._detectionBatchInterval=math.max(0.05,Interval or 0.5)
+else
+self._detectionBatchSize=nil
+end
+return self
+end
 function INTEL:AddMissionToContact(Contact,Mission)
 if Mission and Contact then
 Contact.mission=Mission
@@ -115116,6 +115300,9 @@ self:__Status(-math.random(10))
 return self
 end
 function INTEL:onafterStatus(From,Event,To)
+if self:Is("Stopped")then
+return self
+end
 local batched=self._detectionSweep or self._detectionBatchSize
 if not batched then
 self.ContactsLost={}
@@ -115234,75 +115421,27 @@ self._detectionSweep=nil
 self.ContactsLost={}
 self.ContactsUnknown={}
 end
+local nConflict=self.conflictzoneset:Count()
+local nAccept=self.acceptzoneset:Count()
+local nReject=self.rejectzoneset:Count()
+local nCorridor=self.corridorzoneset:Count()
+local function inAnyZone(zoneset,vec3)
+if not vec3 then return false end
+for _,_zone in pairs(zoneset.Set)do
+local zone=_zone
+if zone:IsVec3InZone(vec3)then
+return true,zone
+end
+end
+return false
+end
 local remove={}
 for unitname,_unit in pairs(DetectedUnits)do
 local unit=_unit
 if sweep and(not unit:IsAlive()or unit:GetDCSObject().id_~=DetectedObjects[unitname])then
 table.insert(remove,unitname)
 else
-local inconflictzone=false
-if self.conflictzoneset:Count()>0 then
-for _,_zone in pairs(self.conflictzoneset.Set)do
-local zone=_zone
-if unit:IsInZone(zone)then
-inconflictzone=true
-break
-end
-end
-end
-if self.acceptzoneset:Count()>0 then
-local inzone=false
-for _,_zone in pairs(self.acceptzoneset.Set)do
-local zone=_zone
-if unit:IsInZone(zone)then
-inzone=true
-break
-end
-end
-if(not inzone)and(not inconflictzone)then
-table.insert(remove,unitname)
-end
-end
-if self.rejectzoneset:Count()>0 then
-local inzone=false
-for _,_zone in pairs(self.rejectzoneset.Set)do
-local zone=_zone
-if unit:IsInZone(zone)then
-inzone=true
-break
-end
-end
-if inzone and(not inconflictzone)then
-table.insert(remove,unitname)
-end
-end
-if self.corridorzoneset:Count()>0 then
-self:T("Corridorzone Check for unit "..unit:GetName())
-local inzone=false
-for _,_zone in pairs(self.corridorzoneset.Set)do
-local zone=_zone
-if unit:IsInZone(zone)then
-local corridorfloor=zone:GetProperty("CorridorFloor")or self.corridorfloor
-local corridorceiling=zone:GetProperty("CorridorCeiling")or self.corridorceiling
-local debugtext="Corridorzone Check for unit "..unit:GetName().."\n"
-debugtext=debugtext..string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
-corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor))or"none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling))or"none")
-MESSAGE:New(debugtext,15,"INTEL"):ToAllIf(self.verbose>1):ToLogIf(self.verbose>1)
-if unit:IsAir()and(corridorfloor~=nil or corridorceiling~=nil)then
-local alt=unit:GetAltitude()
-if corridorfloor and alt>corridorfloor then inzone=true end
-if(inzone==true or corridorfloor==nil)and(corridorceiling==nil or alt<corridorceiling)then inzone=true else inzone=false end
-if inzone==true then break end
-else
-inzone=true
-break
-end
-end
-end
-if inzone then
-table.insert(remove,unitname)
-end
-end
+local removed=false
 if#self.filterCategory>0 and unit:IsInstanceOf("UNIT")then
 local unitcategory=unit:GetUnitCategory()
 local keepit=false
@@ -115314,8 +115453,58 @@ end
 end
 if not keepit then
 self:T(self.lid..string.format("Removing unit %s category=%d",unitname,unit:GetCategory()))
-table.insert(remove,unitname)
+removed=true
 end
+end
+local vec3=nil
+if(not removed)and(nAccept>0 or nReject>0 or nCorridor>0)then
+vec3=unit:GetVec3()
+end
+local inconflictzone=false
+if(not removed)and nConflict>0 and(nAccept>0 or nReject>0)then
+inconflictzone=inAnyZone(self.conflictzoneset,vec3)
+end
+if(not removed)and nAccept>0 then
+if(not inAnyZone(self.acceptzoneset,vec3))and(not inconflictzone)then
+removed=true
+end
+end
+if(not removed)and nReject>0 then
+if inAnyZone(self.rejectzoneset,vec3)and(not inconflictzone)then
+removed=true
+end
+end
+if(not removed)and nCorridor>0 then
+self:T("Corridorzone Check for unit "..unitname)
+local inzone=false
+for _,_zone in pairs(self.corridorzoneset.Set)do
+local zone=_zone
+if vec3 and zone:IsVec3InZone(vec3)then
+local corridorfloor=zone:GetProperty("CorridorFloor")or self.corridorfloor
+local corridorceiling=zone:GetProperty("CorridorCeiling")or self.corridorceiling
+if self.verbose>1 then
+local debugtext="Corridorzone Check for unit "..unit:GetName().."\n"
+debugtext=debugtext..string.format("IsAir %s | Alt %dft | Floor %s | Ceil %s",tostring(unit:IsAir()),tonumber(UTILS.MetersToFeet(unit:GetAltitude())),
+corridorfloor and string.format("%dft",UTILS.MetersToFeet(corridorfloor))or"none",corridorceiling and string.format("%dft",UTILS.MetersToFeet(corridorceiling))or"none")
+MESSAGE:New(debugtext,15,"INTEL"):ToAll():ToLog()
+end
+if unit:IsAir()and(corridorfloor~=nil or corridorceiling~=nil)then
+local alt=vec3.y
+if corridorfloor and alt>corridorfloor then inzone=true end
+if(inzone==true or corridorfloor==nil)and(corridorceiling==nil or alt<corridorceiling)then inzone=true else inzone=false end
+if inzone==true then break end
+else
+inzone=true
+break
+end
+end
+end
+if inzone then
+removed=true
+end
+end
+if removed then
+table.insert(remove,unitname)
 end
 end
 end
@@ -115382,21 +115571,24 @@ else
 if Contact.group and Contact.group:IsAlive()then
 Contact.Tdetected=timer.getAbsTime()
 Contact.position=Contact.group:GetCoordinate()
-Contact.velocity=Contact.group:GetVelocityVec3()
-Contact.speed=Contact.group:GetVelocityMPS()
-if Contact.group:IsAir()then
+local vel=Contact.group:GetVelocityVec3()
+Contact.velocity=vel
+Contact.speed=vel and math.sqrt(vel.x*vel.x+vel.y*vel.y+vel.z*vel.z)or 0
+if Contact.ctype==INTEL.Ctype.AIRCRAFT then
 Contact.altitude=Contact.group:GetAltitude()
-local oldheading=Contact.heading or 1
-local newheading=Contact.group:GetHeading()
-if newheading==0 then newheading=1 end
-local changeh=math.abs(((oldheading-newheading)+360)%360)
+local newheading=Contact.group:GetHeading()or 0
+local oldheading=Contact.heading or newheading
+local changeh=math.abs(oldheading-newheading)%360
+if changeh>180 then changeh=360-changeh end
 Contact.heading=newheading
 if changeh>10 then
 Contact.maneuvering=true
 else
 Contact.maneuvering=false
 end
+if not Contact.rcs then
 Contact.rcs=self:_GetBaseRCS(Contact.group)
+end
 end
 end
 end
@@ -115485,37 +115677,37 @@ end
 end
 return self
 end
-function INTEL:GetDetectedUnits(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects)
+function INTEL:GetDetectedUnits(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects,KnownUnits)
 local reccename=Unit:GetName()
-local reccecoord
+local reccevec3
+local known=KnownUnits or DetectedUnits
 local detectedtargets=Unit:GetDetectedTargets(DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK)
 for DetectionObjectID,Detection in pairs(detectedtargets or{})do
 local DetectedObject=Detection.object
 if DetectedObject and DetectedObject:isExist()and DetectedObject.id_<50000000 then
-local status,name=pcall(
-function()
-local name=DetectedObject:getName()
-return name
-end)
-if status then
+local status,name=pcall(DetectedObject.getName,DetectedObject)
+if status and name and not known[name]then
 local unit=UNIT:FindByName(name)
 if unit and unit:IsAlive()then
 local DetectionAccepted=true
-local coord,dist
+local vec3,dist
 if self.RadarAcceptRange then
-reccecoord=reccecoord or Unit:GetCoord()
-coord=unit:GetCoord()
-dist=math.floor(coord:Get2DDistance(reccecoord)/1000)
+reccevec3=reccevec3 or Unit:GetVec3()
+vec3=unit:GetVec3()
+if reccevec3 and vec3 then
+local dx,dz=vec3.x-reccevec3.x,vec3.z-reccevec3.z
+dist=math.floor(math.sqrt(dx*dx+dz*dz)/1000)
 if dist>self.RadarAcceptRangeKilometers then DetectionAccepted=false end
 end
+end
 if self.RadarBlur then
-reccecoord=reccecoord or Unit:GetCoord()
-coord=coord or unit:GetCoord()
+reccevec3=reccevec3 or Unit:GetVec3()
+vec3=vec3 or unit:GetVec3()
 if not dist then
-local dx,dz=coord.x-reccecoord.x,coord.z-reccecoord.z
+local dx,dz=vec3.x-reccevec3.x,vec3.z-reccevec3.z
 dist=math.floor(math.sqrt(dx*dx+dz*dz)/1000)
 end
-local AGL=coord.y-coord:GetLandHeight()
+local AGL=vec3.y-land.getHeight({x=vec3.x,y=vec3.z})
 local minheight=self.RadarBlurMinHeight or 250
 local thresheight=self.RadarBlurThresHeight or 90
 local thresblur=self.RadarBlurThresBlur or 85
@@ -115550,7 +115742,7 @@ RecceDetecting[name]=reccename
 end
 end
 end
-else
+elseif not status then
 self:T(self.lid..string.format("WARNING: Could not get name of detected object ID=%s! Detected by %s",DetectedObject.id_,reccename))
 end
 end
@@ -115643,6 +115835,10 @@ end
 return self
 end
 function INTEL:GetContactByName(groupname)
+local contact=self.ContactsByName and self.ContactsByName[groupname]
+if contact then
+return contact
+end
 for i,_contact in pairs(self.Contacts)do
 local contact=_contact
 if contact.groupname==groupname then
@@ -115652,13 +115848,7 @@ end
 return nil
 end
 function INTEL:_IsContactKnown(Contact)
-for i,_contact in pairs(self.Contacts)do
-local contact=_contact
-if contact.groupname==Contact.groupname then
-return true
-end
-end
-return false
+return self:GetContactByName(Contact.groupname)~=nil
 end
 function INTEL:AddContact(Contact)
 if self:_IsContactKnown(Contact)then
@@ -115666,15 +115856,22 @@ self:E(self.lid..string.format("WARNING: Contact %s is already in the contact ta
 else
 self:T(self.lid..string.format("Adding new Contact %s to table",tostring(Contact.groupname)))
 table.insert(self.Contacts,Contact)
+self.ContactsByName=self.ContactsByName or{}
+if Contact.groupname then
+self.ContactsByName[Contact.groupname]=Contact
+end
 end
 return self
 end
 function INTEL:RemoveContact(Contact)
-for i,_contact in pairs(self.Contacts)do
-local contact=_contact
+for i=#self.Contacts,1,-1 do
+local contact=self.Contacts[i]
 if contact.groupname==Contact.groupname then
 table.remove(self.Contacts,i)
 end
+end
+if self.ContactsByName and Contact.groupname then
+self.ContactsByName[Contact.groupname]=nil
 end
 return self
 end
@@ -115697,6 +115894,8 @@ elseif Contact.category==Group.Category.SHIP then
 dTforget=60*60
 elseif Contact.category==Group.Category.TRAIN then
 dTforget=60*60
+else
+dTforget=60*60
 end
 if dT>dTforget then
 return true
@@ -115706,6 +115905,7 @@ end
 end
 function INTEL:PaintPicture()
 self:F(self.lid.."Painting Picture!")
+self._unitCountCache={}
 for _,_contact in pairs(self.ContactsLost)do
 local contact=_contact
 local cluster=self:GetClusterOfContact(contact)
@@ -115768,9 +115968,10 @@ if self.verbose>=1 then
 BASE:I("Updating cluster marker and future position")
 end
 self:UpdateClusterMarker(cluster)
-self:CalcClusterFuturePosition(cluster,300)
+self:CalcClusterFuturePosition(cluster,self.prediction)
 end
 end
+self._unitCountCache=nil
 return self
 end
 function INTEL:_CreateCluster()
@@ -115801,6 +116002,9 @@ function INTEL:AddContactToCluster(contact,cluster)
 if contact and cluster then
 table.insert(cluster.Contacts,contact)
 cluster.threatlevelSum=cluster.threatlevelSum+contact.threatlevel
+if contact.threatlevel>(cluster.threatlevelMax or 0)then
+cluster.threatlevelMax=contact.threatlevel
+end
 cluster.size=cluster.size+1
 self:GetClusterAltitude(cluster,true)
 self:T(self.lid..string.format("Adding contact %s to cluster #%d [%s] ==> New size=%d",contact.groupname,cluster.index,cluster.ctype,cluster.size))
@@ -115815,6 +116019,7 @@ if Contact.groupname==contact.groupname then
 cluster.threatlevelSum=cluster.threatlevelSum-contact.threatlevel
 cluster.size=cluster.size-1
 table.remove(cluster.Contacts,i)
+self:CalcClusterThreatlevelMax(cluster)
 self:T(self.lid..string.format("Removing contact %s from cluster #%d ==> New cluster size=%d",contact.groupname,cluster.index,cluster.size))
 return self
 end
@@ -115833,7 +116038,11 @@ return threatlevel
 end
 function INTEL:CalcClusterThreatlevelAverage(cluster)
 local threatlevel=self:CalcClusterThreatlevelSum(cluster)
+if cluster.size>0 then
 threatlevel=threatlevel/cluster.size
+else
+threatlevel=0
+end
 cluster.threatlevelAve=threatlevel
 return threatlevel
 end
@@ -115849,23 +116058,29 @@ cluster.threatlevelMax=threatlevel
 return threatlevel
 end
 function INTEL:CalcClusterDirection(cluster)
-local direction=0
-local speedsum=0
+local sx,sy=0,0
+local ux,uy=0,0
 local n=0
 for _,_contact in pairs(cluster.Contacts)do
 local contact=_contact
-if(not contact.isStatic)and contact.group:IsAlive()then
-local speed=contact.group:GetVelocityKNOTS()
-direction=direction+(contact.group:GetHeading()*speed)
+if(not contact.isStatic)and contact.group and contact.group:IsAlive()then
+local speed=contact.group:GetVelocityKNOTS()or 0
+local hdg=math.rad(contact.group:GetHeading()or 0)
+sx=sx+speed*math.cos(hdg)
+sy=sy+speed*math.sin(hdg)
+ux=ux+math.cos(hdg)
+uy=uy+math.sin(hdg)
 n=n+1
-speedsum=speedsum+speed
 end
 end
 if n==0 then
 return 0
-else
-return math.floor(direction/(speedsum*n))
 end
+local x,y=sx,sy
+if math.abs(x)<1e-6 and math.abs(y)<1e-6 then
+x,y=ux,uy
+end
+return math.floor(math.deg(math.atan2(y,x))%360)
 end
 function INTEL:CalcClusterSpeed(cluster)
 local velocity=0;local n=0
@@ -115884,14 +116099,23 @@ end
 end
 function INTEL:CalcClusterVelocityVec3(cluster)
 local v={x=0,y=0,z=0}
+local n=0
 for _,_contact in pairs(cluster.Contacts)do
 local contact=_contact
-if(not contact.isStatic)and contact.group:IsAlive()then
+if(not contact.isStatic)and contact.group and contact.group:IsAlive()then
 local vec=contact.group:GetVelocityVec3()
+if vec then
 v.x=v.x+vec.x
 v.y=v.y+vec.y
-v.z=v.y+vec.z
+v.z=v.z+vec.z
+n=n+1
 end
+end
+end
+if n>0 then
+v.x=v.x/n
+v.y=v.y/n
+v.z=v.z/n
 end
 return v
 end
@@ -115942,7 +116166,7 @@ return true,dist
 end
 end
 end
-return false
+return false,math.huge
 end
 function INTEL:IsContactPartOfAnyClusters(contact)
 for _,_cluster in pairs(self.Clusters)do
@@ -116071,20 +116295,24 @@ end
 return self
 end
 function INTEL:ContactCountUnits(Contact)
+local cache=self._unitCountCache
+if cache and cache[Contact]~=nil then
+return cache[Contact]
+end
+local n=0
 if Contact.isStatic then
 if Contact.group and Contact.group:IsAlive()then
-return 1
-else
-return 0
+n=1
 end
 else
 if Contact.group then
-local n=Contact.group:CountAliveUnits()
+n=Contact.group:CountAliveUnits()or 0
+end
+end
+if cache then
+cache[Contact]=n
+end
 return n
-else
-return 0
-end
-end
 end
 function INTEL:ClusterCountUnits(Cluster)
 local unitcount=0
@@ -116221,22 +116449,24 @@ return true
 end
 function INTEL:GetDetectedUnitsDoppler(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects)
 self:T(self.lid.."GetDetectedUnitsDoppler")
-self:GetDetectedUnits(Unit,DetectedUnits,RecceDetecting,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,DetectedObjects)
-if self.DopplerRadar==false then return end
-if DetectRadar==false then return end
-local remove={}
-for name,unit in pairs(DetectedUnits)do
+local found,foundRecce={},{}
+local foundObjects=DetectedObjects and{}or nil
+self:GetDetectedUnits(Unit,found,foundRecce,DetectVisual,DetectOptical,DetectRadar,DetectIRST,DetectRWR,DetectDLINK,foundObjects,DetectedUnits)
+if self.DopplerRadar~=false and DetectRadar~=false then
+for name,unit in pairs(found)do
 if unit:IsInstanceOf("UNIT")and unit:IsAir()then
 local ok,reason=self:_CheckDopplerDetection(unit,Unit)
 if not ok then
-table.insert(remove,name)
+found[name]=nil
 self:T(string.format("%sDoppler: suppressed %s [%s] by %s",self.lid,name,reason,Unit:GetName()))
 end
 end
 end
-for _,name in ipairs(remove)do
-DetectedUnits[name]=nil
-RecceDetecting[name]=nil
+end
+for name,unit in pairs(found)do
+DetectedUnits[name]=unit
+RecceDetecting[name]=foundRecce[name]
+if DetectedObjects then DetectedObjects[name]=foundObjects[name]end
 end
 end
 INTEL_DLINK={
@@ -116250,7 +116480,7 @@ contacts={},
 clusters={},
 contactcoords={},
 }
-INTEL_DLINK.version="0.0.2"
+INTEL_DLINK.version="0.0.3"
 function INTEL_DLINK:New(Intels,Alias,Interval,Cachetime)
 local self=BASE:Inherit(self,FSM:New())
 self.intels=Intels or{}
@@ -116293,6 +116523,9 @@ return self
 end
 function INTEL_DLINK:onbeforeCollect(From,Event,To)
 self:T({From,Event,To})
+if self:Is("Stopped")then
+return false
+end
 self:T("Contacts Data Gathering")
 local newcontacts={}
 local intels=self.intels
@@ -136936,31 +137169,37 @@ function SHAPE_BASE:New()
 local self=BASE:Inherit(self,BASE:New())
 return self
 end
+function SHAPE_BASE._GetDrawingLayers()
+local drawings=env.mission and env.mission.drawings
+return(drawings and drawings.layers)or{}
+end
 function SHAPE_BASE:FindOnMap(shape_name)
 local self=BASE:Inherit(self,BASE:New())
 local found=false
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
 if object["name"]==shape_name then
 self.Name=object["name"]
 self.CenterVec2={x=object["mapX"],y=object["mapY"]}
 self.ColorString=object["colorString"]
+if self.ColorString then
 self.ColorRGBA=UTILS.HexToRGBA(self.ColorString)
+end
 found=true
 end
 end
 end
 if not found then
-self:E("Can't find a shape with name "..shape_name)
+self:E("Can't find a shape with name "..tostring(shape_name))
 end
 return self
 end
 function SHAPE_BASE:GetAllShapes(filter)
 filter=filter or""
 local return_shapes={}
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
-if string.contains(object["name"],filter)then
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
+if object["name"]and string.contains(object["name"],filter)then
 table.add(return_shapes,object)
 end
 end
@@ -136968,12 +137207,39 @@ end
 return return_shapes
 end
 function SHAPE_BASE:Offset(new_vec2)
+if not self.CenterVec2 or not new_vec2 or self.ClassName=="CUBE"then
+self:E("SHAPE_BASE:Offset - shape has no 2D center or no new position given")
+return
+end
 local offset_vec2=UTILS.Vec2Subtract(new_vec2,self.CenterVec2)
-self.CenterVec2=new_vec2
-if self.ClassName=="POLYGON"then
-for _,point in pairs(self.Points)do
+self.CenterVec2={x=new_vec2.x,y=new_vec2.y}
+local moved={}
+local function move_points(points)
+for _,point in pairs(points or{})do
+if not moved[point]then
 point.x=point.x+offset_vec2.x
 point.y=point.y+offset_vec2.y
+moved[point]=true
+end
+end
+end
+local function rebuild_coords(shape)
+shape.Coords={}
+for _,point in ipairs(shape.Points or{})do
+table.insert(shape.Coords,COORDINATE:NewFromVec2(point))
+end
+end
+if self.Points and#self.Points>0 then
+move_points(self.Points)
+rebuild_coords(self)
+end
+if self.ClassName=="POLYGON"then
+for _,triangle in pairs(self.Triangles or{})do
+move_points(triangle.Points)
+if triangle.CenterVec2 then
+triangle.CenterVec2=UTILS.Vec2Add(triangle.CenterVec2,offset_vec2)
+end
+rebuild_coords(triangle)
 end
 end
 end
@@ -137050,19 +137316,22 @@ Radius=nil,
 }
 function CIRCLE:FindOnMap(shape_name)
 local self=BASE:Inherit(self,SHAPE_BASE:FindOnMap(shape_name))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
-if string.find(object["name"],shape_name,1,true)then
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
+if object["name"]==shape_name then
 if object["polygonMode"]=="circle"then
 self.Radius=object["radius"]
 end
 end
 end
 end
+if not self.Radius then
+return nil
+end
 return self
 end
 function CIRCLE:Find(shape_name)
-return _DATABASE:FindShape(shape_name)
+return CIRCLE:FindOnMap(shape_name)
 end
 function CIRCLE:New(vec2,radius)
 local self=BASE:Inherit(self,SHAPE_BASE:New())
@@ -137107,15 +137376,26 @@ end
 function CIRCLE:UnitInSector(unit_name,sector_start,sector_end,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-if self:PointInSector(UNIT:FindByName(unit_name):GetVec2(),sector_start,sector_end,center,radius)then
+local unit=UNIT:FindByName(unit_name)
+if unit==nil or not unit:IsAlive()then
+return false
+end
+if self:PointInSector(unit:GetVec2(),sector_start,sector_end,center,radius)then
 return true
 end
 return false
 end
+function CIRCLE:_GetGroupUnits(group_name)
+local group=GROUP:FindByName(group_name)
+if group==nil or not group:IsAlive()then
+return{}
+end
+return group:GetUnits()or{}
+end
 function CIRCLE:AnyOfGroupInSector(group_name,sector_start,sector_end,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-for _,unit in pairs(GROUP:FindByName(group_name):GetUnits())do
+for _,unit in pairs(self:_GetGroupUnits(group_name))do
 if self:PointInSector(unit:GetVec2(),sector_start,sector_end,center,radius)then
 return true
 end
@@ -137125,7 +137405,11 @@ end
 function CIRCLE:AllOfGroupInSector(group_name,sector_start,sector_end,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-for _,unit in pairs(GROUP:FindByName(group_name):GetUnits())do
+local units=self:_GetGroupUnits(group_name)
+if#units==0 then
+return false
+end
+for _,unit in pairs(units)do
 if not self:PointInSector(unit:GetVec2(),sector_start,sector_end,center,radius)then
 return false
 end
@@ -137135,7 +137419,11 @@ end
 function CIRCLE:UnitInRadius(unit_name,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-if UTILS.IsInRadius(center,UNIT:FindByName(unit_name):GetVec2(),radius)then
+local unit=UNIT:FindByName(unit_name)
+if unit==nil or not unit:IsAlive()then
+return false
+end
+if UTILS.IsInRadius(center,unit:GetVec2(),radius)then
 return true
 end
 return false
@@ -137143,7 +137431,7 @@ end
 function CIRCLE:AnyOfGroupInRadius(group_name,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-for _,unit in pairs(GROUP:FindByName(group_name):GetUnits())do
+for _,unit in pairs(self:_GetGroupUnits(group_name))do
 if UTILS.IsInRadius(center,unit:GetVec2(),radius)then
 return true
 end
@@ -137153,7 +137441,11 @@ end
 function CIRCLE:AllOfGroupInRadius(group_name,center,radius)
 center=center or self.CenterVec2
 radius=radius or self.Radius
-for _,unit in pairs(GROUP:FindByName(group_name):GetUnits())do
+local units=self:_GetGroupUnits(group_name)
+if#units==0 then
+return false
+end
+for _,unit in pairs(units)do
 if not UTILS.IsInRadius(center,unit:GetVec2(),radius)then
 return false
 end
@@ -137165,8 +137457,9 @@ math.random()
 math.random()
 math.random()
 local angle=math.random()*2*math.pi
-local rx=math.random(0,self.Radius)*math.cos(angle)+self.CenterVec2.x
-local ry=math.random(0,self.Radius)*math.sin(angle)+self.CenterVec2.y
+local r=self.Radius*math.sqrt(math.random())
+local rx=r*math.cos(angle)+self.CenterVec2.x
+local ry=r*math.sin(angle)+self.CenterVec2.y
 return{x=rx,y=ry}
 end
 function CIRCLE:GetRandomVec2OnBorder()
@@ -137184,7 +137477,7 @@ local min_y=self.CenterVec2.y-self.Radius
 local max_x=self.CenterVec2.x+self.Radius
 local max_y=self.CenterVec2.y+self.Radius
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+{x=min_x,y=min_y},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
 }
 end
 CUBE={
@@ -137193,9 +137486,10 @@ Points={},
 Coords={}
 }
 function CUBE:New(p1,p2,p3,p4,p5,p6,p7,p8)
-local self=BASE:Inherit(self,SHAPE_BASE)
+local self=BASE:Inherit(self,SHAPE_BASE:New())
 self.Points={p1,p2,p3,p4,p5,p6,p7,p8}
-for _,point in spairs(self.Points)do
+self.Coords={}
+for _,point in UTILS.spairs(self.Points)do
 table.insert(self.Coords,COORDINATE:NewFromVec3(point))
 end
 return self
@@ -137233,8 +137527,8 @@ Coords={},
 }
 function LINE:FindOnMap(line_name)
 local self=BASE:Inherit(self,SHAPE_BASE:FindOnMap(line_name))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
 if object["name"]==line_name then
 if object["primitiveType"]=="Line"then
 for _,point in UTILS.spairs(object["points"])do
@@ -137248,7 +137542,7 @@ end
 end
 end
 end
-self:I(#self.Points)
+self:T(#self.Points)
 if#self.Points==0 then
 return nil
 end
@@ -137256,12 +137550,12 @@ self.MarkIDs={}
 return self
 end
 function LINE:Find(shape_name)
-return _DATABASE:FindShape(shape_name)
+return LINE:FindOnMap(shape_name)
 end
 function LINE:New(...)
 local self=BASE:Inherit(self,SHAPE_BASE:New())
 self.Points={...}
-self:I(self.Points)
+self:T(self.Points)
 for _,point in UTILS.spairs(self.Points)do
 table.insert(self.Coords,COORDINATE:NewFromVec2(point))
 end
@@ -137310,13 +137604,6 @@ total_length=total_length+segment_length
 end
 return total_length
 end
-function LINE:GetRandomPoint(points)
-points=points or self.Points
-local rand=math.random()
-local random_x=points[1].x+rand*(points[2].x-points[1].x)
-local random_y=points[1].y+rand*(points[2].y-points[1].y)
-return{x=random_x,y=random_y}
-end
 function LINE:GetHeading(points)
 points=points or self.Points
 local angle=math.atan2(points[2].y-points[1].y,points[2].x-points[1].x)
@@ -137329,7 +137616,7 @@ end
 function LINE:GetIndividualParts()
 local parts={}
 if#self.Points==2 then
-parts={self}
+return{self}
 end
 for i=1,#self.Points-1 do
 local p1=self.Points[i]
@@ -137382,20 +137669,22 @@ frequency=frequency or 1
 phase=phase or 0
 amplitude=amplitude or 100
 local points={}
-local function sine_wave(x)
-return amplitude*math.sin(2*math.pi*frequency*(x-start_point.x)+phase)
+local dx=end_point.x-start_point.x
+local dy=end_point.y-start_point.y
+local length=math.sqrt(dx*dx+dy*dy)
+if length==0 or amount<1 then
+return points
 end
-local x=start_point.x
-local step=(end_point.x-start_point.x)/20
-for _=1,amount do
-local y=sine_wave(x)
-x=x+step
-table.add(points,{x=x,y=y})
+local nx,ny=-dy/length,dx/length
+for i=1,amount do
+local t=(amount>1)and(i-1)/(amount-1)or 0
+local offset=amplitude*math.sin(2*math.pi*frequency*t+phase)
+table.add(points,{x=start_point.x+dx*t+nx*offset,y=start_point.y+dy*t+ny*offset})
 end
 return points
 end
 function LINE:GetBoundingBox()
-local min_x,min_y,max_x,max_y=self.Points[1].x,self.Points[1].y,self.Points[2].x,self.Points[2].y
+local min_x,min_y,max_x,max_y=self.Points[1].x,self.Points[1].y,self.Points[1].x,self.Points[1].y
 for i=2,#self.Points do
 local x,y=self.Points[i].x,self.Points[i].y
 if x<min_x then
@@ -137412,7 +137701,7 @@ max_y=y
 end
 end
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+{x=min_x,y=min_y},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
 }
 end
 function LINE:Draw()
@@ -137436,22 +137725,25 @@ DrawPoly=nil
 }
 function OVAL:FindOnMap(shape_name)
 local self=BASE:Inherit(self,SHAPE_BASE:FindOnMap(shape_name))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
-if string.find(object["name"],shape_name,1,true)then
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
+if object["name"]==shape_name then
 if object["polygonMode"]=="oval"then
 self.CenterVec2={x=object["mapX"],y=object["mapY"]}
 self.MajorAxis=object["r1"]
 self.MinorAxis=object["r2"]
-self.Angle=object["angle"]
+self.Angle=object["angle"]or 0
 end
 end
 end
+end
+if not self.MajorAxis then
+return nil
 end
 return self
 end
 function OVAL:Find(shape_name)
-return _DATABASE:FindShape(shape_name)
+return OVAL:FindOnMap(shape_name)
 end
 function OVAL:New(vec2,major_axis,minor_axis,angle)
 local self=BASE:Inherit(self,SHAPE_BASE:New())
@@ -137480,11 +137772,12 @@ function OVAL:SetAngle(value)
 self.Angle=value
 end
 function OVAL:ContainsPoint(point)
-local cos,sin=math.cos,math.sin
+local angle=math.rad(self.Angle or 0)
+local cos,sin=math.cos(angle),math.sin(angle)
 local dx=point.x-self.CenterVec2.x
 local dy=point.y-self.CenterVec2.y
-local rx=dx*cos(self.Angle)+dy*sin(self.Angle)
-local ry=-dx*sin(self.Angle)+dy*cos(self.Angle)
+local rx=dx*cos+dy*sin
+local ry=-dx*sin+dy*cos
 return rx*rx/(self.MajorAxis*self.MajorAxis)+ry*ry/(self.MinorAxis*self.MinorAxis)<=1
 end
 function OVAL:GetRandomVec2()
@@ -137500,29 +137793,36 @@ local ry=(x_e*math.sin(theta)+y_e*math.cos(theta))+self.CenterVec2.y
 return{x=rx,y=ry}
 end
 function OVAL:GetBoundingBox()
-local min_x=self.CenterVec2.x-self.MajorAxis
-local min_y=self.CenterVec2.y-self.MinorAxis
-local max_x=self.CenterVec2.x+self.MajorAxis
-local max_y=self.CenterVec2.y+self.MinorAxis
+local angle=math.rad(self.Angle or 0)
+local a,b=self.MajorAxis,self.MinorAxis
+local half_x=math.sqrt((a*math.cos(angle))^2+(b*math.sin(angle))^2)
+local half_y=math.sqrt((a*math.sin(angle))^2+(b*math.cos(angle))^2)
+local min_x=self.CenterVec2.x-half_x
+local min_y=self.CenterVec2.y-half_y
+local max_x=self.CenterVec2.x+half_x
+local max_y=self.CenterVec2.y+half_y
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+{x=min_x,y=min_y},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
 }
 end
 function OVAL:Draw()
-self.DrawPoly=POLYGON:NewFromPoints(self:PointsOnEdge(20))
-self.DrawPoly:Draw(true)
+self.DrawPoly=POLYGON:New(unpack(self:PointsOnEdge(20)))
+self.DrawPoly:Draw()
 end
 function OVAL:RemoveDraw()
+if self.DrawPoly then
 self.DrawPoly:RemoveDraw()
+end
 end
 function OVAL:PointsOnEdge(num_points)
 num_points=num_points or 20
 local points={}
 local dtheta=2*math.pi/num_points
+local angle=math.rad(self.Angle or 0)
 for i=0,num_points-1 do
 local theta=i*dtheta
-local x=self.CenterVec2.x+self.MajorAxis*math.cos(theta)*math.cos(self.Angle)-self.MinorAxis*math.sin(theta)*math.sin(self.Angle)
-local y=self.CenterVec2.y+self.MajorAxis*math.cos(theta)*math.sin(self.Angle)+self.MinorAxis*math.sin(theta)*math.cos(self.Angle)
+local x=self.CenterVec2.x+self.MajorAxis*math.cos(theta)*math.cos(angle)-self.MinorAxis*math.sin(theta)*math.sin(angle)
+local y=self.CenterVec2.y+self.MajorAxis*math.cos(theta)*math.sin(angle)+self.MinorAxis*math.sin(theta)*math.cos(angle)
 table.insert(points,{x=x,y=y})
 end
 return points
@@ -137540,8 +137840,8 @@ Heading=nil
 }
 function POLYGON:FindOnMap(shape_name)
 local self=BASE:Inherit(self,SHAPE_BASE:FindOnMap(shape_name))
-for _,layer in pairs(env.mission.drawings.layers)do
-for _,object in pairs(layer["objects"])do
+for _,layer in pairs(SHAPE_BASE._GetDrawingLayers())do
+for _,object in pairs(layer["objects"]or{})do
 if object["name"]==shape_name then
 if(object["primitiveType"]=="Line"and object["closed"]==true)or(object["polygonMode"]=="free")then
 for _,point in UTILS.spairs(object["points"])do
@@ -137590,12 +137890,15 @@ end
 function POLYGON:FromZone(zone_name)
 for _,zone in pairs(env.mission.triggers.zones)do
 if zone["name"]==zone_name then
-return POLYGON:New(unpack(zone["verticies"]or{}))
+if zone["verticies"]==nil or#zone["verticies"]<3 then
+return nil
+end
+return POLYGON:New(unpack(zone["verticies"]))
 end
 end
 end
 function POLYGON:Find(shape_name)
-return _DATABASE:FindShape(shape_name)
+return POLYGON:FindOnMap(shape_name)
 end
 function POLYGON:New(...)
 local self=BASE:Inherit(self,SHAPE_BASE:New())
@@ -137603,6 +137906,9 @@ self.Points={...}
 self.Coords={}
 for _,point in UTILS.spairs(self.Points)do
 table.insert(self.Coords,COORDINATE:NewFromVec2(point))
+end
+if#self.Points>0 then
+self.CenterVec2=self:GetCentroid()
 end
 self.Triangles=self:Triangulate()
 self.SurfaceArea=self:__CalculateSurfaceArea()
@@ -137669,7 +137975,7 @@ max_y=y
 end
 end
 return{
-{x=min_x,y=min_x},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
+{x=min_x,y=min_y},{x=max_x,y=min_y},{x=max_x,y=max_y},{x=min_x,y=max_y}
 }
 end
 function POLYGON:Triangulate(points)
@@ -137745,16 +138051,20 @@ divide_recursively(points)
 return triangles
 end
 function POLYGON:CovarianceMatrix()
-local cx,cy=self:GetCentroid()
+local centroid=self:GetCentroid()
+local cx,cy=centroid.x,centroid.y
 local covXX,covYY,covXY=0,0,0
-for _,p in ipairs(self.points)do
+local n=#self.Points
+for _,p in ipairs(self.Points)do
 covXX=covXX+(p.x-cx)^2
 covYY=covYY+(p.y-cy)^2
 covXY=covXY+(p.x-cx)*(p.y-cy)
 end
-covXX=covXX/(#self.points-1)
-covYY=covYY/(#self.points-1)
-covXY=covXY/(#self.points-1)
+if n>1 then
+covXX=covXX/(n-1)
+covYY=covYY/(n-1)
+covXY=covXY/(n-1)
+end
 return covXX,covYY,covXY
 end
 function POLYGON:Direction()
@@ -137763,20 +138073,24 @@ local theta=0.5*math.atan2(2*covXY,covXX-covYY)
 return math.cos(theta),math.sin(theta)
 end
 function POLYGON:GetRandomVec2()
-local weights={}
-for _,triangle in pairs(self.Triangles)do
-weights[triangle]=triangle.SurfaceArea/self.SurfaceArea
+local n=#self.Triangles
+if n==0 then
+return nil
 end
-local random_weight=math.random()
-local accumulated_weight=0
-for triangle,weight in pairs(weights)do
-accumulated_weight=accumulated_weight+weight
-if accumulated_weight>=random_weight then
+local random_area=math.random()*self.SurfaceArea
+local accumulated_area=0
+for _,triangle in ipairs(self.Triangles)do
+accumulated_area=accumulated_area+triangle.SurfaceArea
+if accumulated_area>=random_area then
 return triangle:GetRandomVec2()
 end
 end
+return self.Triangles[n]:GetRandomVec2()
 end
 function POLYGON:GetRandomNonWeightedVec2()
+if#self.Triangles==0 then
+return nil
+end
 return self.Triangles[math.random(1,#self.Triangles)]:GetRandomVec2()
 end
 function POLYGON:ContainsPoint(point,polygon_points)
@@ -137847,9 +138161,9 @@ points=points or self.Points
 local function sign(p1,p2,p3)
 return(p1.x-p3.x)*(p2.y-p3.y)-(p2.x-p3.x)*(p1.y-p3.y)
 end
-local d1=sign(pt,self.Points[1],self.Points[2])
-local d2=sign(pt,self.Points[2],self.Points[3])
-local d3=sign(pt,self.Points[3],self.Points[1])
+local d1=sign(pt,points[1],points[2])
+local d2=sign(pt,points[2],points[3])
+local d3=sign(pt,points[3],points[1])
 local has_neg=(d1<0)or(d2<0)or(d3<0)
 local has_pos=(d1>0)or(d2>0)or(d3>0)
 return not(has_neg and has_pos)
@@ -137909,7 +138223,10 @@ Delay=Delay or 0
 if Delay>0 then
 SCHEDULER:New(nil,USERSOUND.ToGroup,{self,Group},Delay)
 else
-trigger.action.outSoundForGroup(Group:GetID(),self.UserSoundFileName)
+local GroupID=Group and Group:GetID()
+if GroupID then
+trigger.action.outSoundForGroup(GroupID,self.UserSoundFileName)
+end
 end
 return self
 end
@@ -137918,7 +138235,10 @@ Delay=Delay or 0
 if Delay>0 then
 SCHEDULER:New(nil,USERSOUND.ToUnit,{self,Unit},Delay)
 else
-trigger.action.outSoundForUnit(Unit:GetID(),self.UserSoundFileName)
+local UnitID=Unit and Unit:GetID()
+if UnitID then
+trigger.action.outSoundForUnit(UnitID,self.UserSoundFileName)
+end
 end
 return self
 end
@@ -137927,7 +138247,10 @@ Delay=Delay or 0
 if Delay>0 then
 SCHEDULER:New(nil,USERSOUND.ToClient,{self,Client},Delay)
 else
-trigger.action.outSoundForUnit(Client:GetID(),self.UserSoundFileName)
+local UnitID=Client and Client:GetID()
+if UnitID then
+trigger.action.outSoundForUnit(UnitID,self.UserSoundFileName)
+end
 end
 return self
 end
@@ -137956,11 +138279,11 @@ speedFactor=1/speedFactor
 end
 end
 local wpm=math.ceil(100*speedFactor)
-local cps=math.floor((wpm*5)/60)
+local cps=math.max(math.floor((wpm*5)/60),1)
 if type(length)=="string"then
 length=string.len(length)
 end
-return math.ceil(length/cps)
+return math.ceil((length or 0)/cps)
 end
 end
 do
@@ -137984,8 +138307,9 @@ return self
 end
 function SOUNDFILE:SetPath(Path)
 self:F({Path})
+self.pathIsDefault=(Path==nil)
 if not Path then
-if self.useSRS then
+if self.useSRS and lfs then
 self.path=lfs.tempdir().."Mission\\l10n\\DEFAULT"
 else
 self.path="l10n/DEFAULT/"
@@ -138031,10 +138355,11 @@ return name
 end
 function SOUNDFILE:SetPlayWithSRS(Switch)
 self:F({Switch})
-if Switch==true or Switch==nil then
-self.useSRS=true
-else
-self.useSRS=false
+local useSRS=(Switch==true or Switch==nil)
+local changed=(useSRS~=self.useSRS)
+self.useSRS=useSRS
+if changed and self.pathIsDefault then
+self:SetPath(nil)
 end
 self:T("self.useSRS="..tostring(self.useSRS))
 return self
@@ -138047,7 +138372,7 @@ ClassName="SOUNDTEXT",
 function SOUNDTEXT:New(Text,Duration)
 local self=BASE:Inherit(self,BASE:New())
 self:SetText(Text)
-self:SetDuration(Duration or MSRS.getSpeechTime(Text))
+self:SetDuration(Duration or MSRS.getSpeechTime(self.text))
 self:SetSpeed()
 self:T(string.format("New SOUNDTEXT: text=%s, duration=%.1f sec",self.text,self.duration))
 return self
@@ -138096,7 +138421,7 @@ moduhasbeenset=false,
 function RADIO:New(Positionable)
 local self=BASE:Inherit(self,BASE:New())
 self:F(Positionable)
-if Positionable:GetPointVec2()then
+if Positionable and Positionable:GetPointVec2()then
 self.Positionable=Positionable
 return self
 end
@@ -138113,8 +138438,8 @@ end
 function RADIO:SetFileName(FileName)
 self:F2(FileName)
 if type(FileName)=="string"then
-if FileName:find(".ogg")or FileName:find(".wav")then
-if not FileName:find("l10n/DEFAULT/")then
+if FileName:find(".ogg",1,true)or FileName:find(".wav",1,true)then
+if not FileName:find("l10n/DEFAULT/",1,true)then
 FileName="l10n/DEFAULT/"..FileName
 end
 self.FileName=FileName
@@ -138149,8 +138474,9 @@ function RADIO:SetModulation(Modulation)
 self:F2(Modulation)
 if type(Modulation)=="number"then
 if Modulation==radio.modulation.AM or Modulation==radio.modulation.FM then
+local changed=(Modulation~=self.Modulation)
 self.Modulation=Modulation
-if self.moduhasbeenset==false and Modulation==radio.modulation.FM then
+if changed and self.Frequency and self.Frequency>0 then
 self:SetFrequency(self.Frequency)
 end
 self.moduhasbeenset=true
@@ -138236,9 +138562,12 @@ self:T3(commandTransmitMessage)
 self.Positionable:SetCommand(commandTransmitMessage)
 else
 self:T("Broadcasting from a POSITIONABLE")
-trigger.action.radioTransmission(self.FileName,self.Positionable:GetPositionVec3(),self.Modulation,self.Loop,self.Frequency,self.Power,tostring(self.ID))
+trigger.action.radioTransmission(self.FileName,self.Positionable:GetPositionVec3(),self.Modulation,self.Loop,self.HertzFrequency or self.Frequency*1000000,self.Power,self:_GetTransmissionName())
 end
 return self
+end
+function RADIO:_GetTransmissionName()
+return"RADIO-"..tostring(self.ClassID)
 end
 function RADIO:StopBroadcast()
 self:F()
@@ -138246,7 +138575,7 @@ if self.Positionable.ClassName=="UNIT"or self.Positionable.ClassName=="GROUP"the
 local commandStopTransmission={id="StopTransmission",params={}}
 self.Positionable:SetCommand(commandStopTransmission)
 else
-trigger.action.stopRadioTransmission(tostring(self.ID))
+trigger.action.stopRadioTransmission(self:_GetTransmissionName())
 end
 return self
 end
@@ -138290,6 +138619,10 @@ function RADIOQUEUE:Start(delay,dt)
 self.delay=delay or 1
 self.dt=dt or 0.01
 self:I(self.lid..string.format("Starting RADIOQUEUE %s on Frequency %.2f MHz [modulation=%d] in %.1f seconds (dt=%.3f sec)",self.alias,self.frequency/1000000,self.modulation,self.delay,self.dt))
+if self.RQid then
+self.scheduler:Stop(self.RQid,true)
+self.RQid=nil
+end
 if self.schedonce then
 self:_CheckRadioQueueDelayed(self.delay)
 else
@@ -138299,7 +138632,13 @@ return self
 end
 function RADIOQUEUE:Stop()
 self:I(self.lid.."Stopping RADIOQUEUE.")
-self.scheduler:Stop(self.RQid)
+self.scheduler:Stop(self.RQid,true)
+self.RQid=nil
+if self.RQonceID then
+self:ScheduleStop(self.RQonceID,true)
+self.RQonceID=nil
+end
+self.checking=false
 self.queue={}
 return self
 end
@@ -138327,8 +138666,8 @@ local transmission={}
 transmission.filename=filename
 transmission.duration=duration
 transmission.path=path or"l10n/DEFAULT/"
-transmission.subtitle=nil
-transmission.subduration=nil
+transmission.subtitle=subtitle
+transmission.subduration=subtitle and(subduration or 5)or nil
 if type(digit)=="number"then
 digit=tostring(digit)
 end
@@ -138379,26 +138718,36 @@ return transmission
 end
 function RADIOQUEUE:AddSoundFile(soundfile,tstart,interval)
 local transmission=self:NewTransmission(soundfile:GetFileName(),soundfile.duration,soundfile:GetPath(),tstart,interval,soundfile.subtitle,soundfile.subduration)
+if transmission then
 transmission.soundfile=soundfile
+end
 return self
 end
 function RADIOQUEUE:AddSoundText(soundtext,tstart,interval)
 local transmission=self:NewTransmission("SoundText.ogg",soundtext.duration,nil,tstart,interval,soundtext.subtitle,soundtext.subduration)
+if transmission then
 transmission.soundtext=soundtext
+end
 return self
 end
 function RADIOQUEUE:Number2Transmission(number,delay,interval)
 local numbers=UTILS.GetCharacters(number)
 local wait=0
+local first=true
 for i=1,#numbers do
 local n=numbers[i]
+if self.numbers[n]then
 local transmission=UTILS.DeepCopy(self.numbers[n])
 transmission.Tplay=timer.getAbsTime()+(delay or 0)
-if interval and i==1 then
+if interval and first then
 transmission.interval=interval
 end
+first=false
 self:AddTransmission(transmission)
-wait=wait+transmission.duration
+wait=wait+(transmission.duration or 0)
+else
+self:E(self.lid..string.format("WARNING: No sound file for character \"%s\" of number \"%s\" (see SetDigit) - skipped!",tostring(n),tostring(number)))
+end
 end
 return wait
 end
@@ -138454,7 +138803,7 @@ self:T({filename=filename,vec3=vec3,modulation=self.modulation,frequency=self.fr
 trigger.action.radioTransmission(filename,vec3,self.modulation,false,self.frequency,self.power)
 if self.Debugmode then
 local text=string.format("file=%s, freq=%.2f MHz, duration=%.2f sec, subtitle=%s",filename,self.frequency/1000000,transmission.duration,transmission.subtitle or"")
-MESSAGE:New(string.format(text,filename,transmission.duration,transmission.subtitle or""),5,"RADIOQUEUE "..self.alias):ToAll():ToLog()
+MESSAGE:New(text,5,"RADIOQUEUE "..self.alias):ToAll():ToLog()
 end
 else
 self:E("ERROR: Could not get vec3 to determine transmission origin! Did you specify a sender and is it still alive?")
@@ -138470,7 +138819,10 @@ end
 end
 function RADIOQUEUE:_CheckRadioQueueDelayed(delay)
 self.checking=true
-self:ScheduleOnce(delay or self.dt,RADIOQUEUE._CheckRadioQueue,self)
+if self.RQonceID then
+self:ScheduleStop(self.RQonceID,true)
+end
+self.RQonceID=self:ScheduleOnce(delay or self.dt,RADIOQUEUE._CheckRadioQueue,self)
 end
 function RADIOQUEUE:_CheckRadioQueue()
 self:T("_CheckRadioQueue")
@@ -138709,13 +139061,14 @@ self.Language="EN"
 self:BuildTree()
 return self
 end
-function RADIOSPEECH:SetLanguage(Langauge)
-self.Language=Langauge
+function RADIOSPEECH:SetLanguage(Language)
+self.Language=Language or"EN"
+return self
 end
 function RADIOSPEECH:AddSentenceToSpeech(RemainingSentence,Speech,Sentence,Data)
-self:I({RemainingSentence,Speech,Sentence,Data})
+self:T({RemainingSentence,Speech,Sentence,Data})
 local Token,RemainingSentence=RemainingSentence:match("^ *([^ ]+)(.*)")
-self:I({Token=Token,RemainingSentence=RemainingSentence})
+self:T({Token=Token,RemainingSentence=RemainingSentence})
 if Token then
 if not Speech[Token]then
 Speech[Token]={}
@@ -138732,26 +139085,26 @@ end
 function RADIOSPEECH:BuildTree()
 self.Speech={}
 for Language,Sentences in pairs(self.Vocabulary)do
-self:I({Language=Language,Sentences=Sentences})
+self:T({Language=Language,Sentences=Sentences})
 self.Speech[Language]={}
 for Sentence,Data in pairs(Sentences)do
-self:I({Sentence=Sentence,Data=Data})
+self:T({Sentence=Sentence,Data=Data})
 self:AddSentenceToSpeech(Sentence,self.Speech[Language],Sentence,Data)
 end
 end
-self:I({Speech=self.Speech})
+self:T({Speech=self.Speech})
 return self
 end
 function RADIOSPEECH:SpeakWords(Sentence,Speech,Language)
 local OriginalSentence=Sentence
 local Word,RemainderSentence=Sentence:match("^[., ]*([^ .,]+)(.*)")
-self:I({Word=Word,Speech=Speech[Word],RemainderSentence=RemainderSentence})
+self:T({Word=Word,Speech=Speech[Word],RemainderSentence=RemainderSentence})
 if Word then
 if Word~=""and tonumber(Word)==nil then
 Word=Word:lower()
 if Speech[Word]then
 if Speech[Word].Next==nil then
-self:I({Sentence=Speech[Word].Sentence,Data=Speech[Word].Data})
+self:T({Sentence=Speech[Word].Sentence,Data=Speech[Word].Data})
 self:NewTransmission(Speech[Word].Data[1]..".wav",Speech[Word].Data[2],Language.."/")
 else
 if RemainderSentence and RemainderSentence~=""then
@@ -138769,7 +139122,7 @@ end
 function RADIOSPEECH:SpeakDigits(Sentence,Speech,Langauge)
 local OriginalSentence=Sentence
 local Digits,RemainderSentence=Sentence:match("^[., ]*([^ .,]+)(.*)")
-self:I({Digits=Digits,Speech=Speech[Digits],RemainderSentence=RemainderSentence})
+self:T({Digits=Digits,Speech=Speech[Digits],RemainderSentence=RemainderSentence})
 if Digits then
 if Digits~=""and tonumber(Digits)~=nil then
 local Number=tonumber(Digits)
@@ -138786,7 +139139,7 @@ Multiple=Number
 end
 Sentence=tostring(Multiple)
 if Speech[Sentence]then
-self:I({Speech=Speech[Sentence].Sentence,Data=Speech[Sentence].Data})
+self:T({Speech=Speech[Sentence].Sentence,Data=Speech[Sentence].Data})
 self:NewTransmission(Speech[Sentence].Data[1]..".wav",Speech[Sentence].Data[2],Langauge.."/")
 end
 Number=Number-Multiple
@@ -138800,17 +139153,17 @@ return""
 end
 end
 function RADIOSPEECH:Speak(Sentence,Language)
-self:I({Sentence,Language})
-local Language=Language or"EN"
-self:I({Language=Language})
+self:T({Sentence,Language})
+local Language=Language or self.Language or"EN"
+self:T({Language=Language})
 local Speech=self.Speech[Language]
-self:I({Speech=Speech,Language=Language})
+self:T({Speech=Speech,Language=Language})
 self:NewTransmission("_In.wav",0.52,Language.."/")
 repeat
 Sentence=self:SpeakWords(Sentence,Speech,Language)
-self:I({Sentence=Sentence})
+self:T({Sentence=Sentence})
 Sentence=self:SpeakDigits(Sentence,Speech,Language)
-self:I({Sentence=Sentence})
+self:T({Sentence=Sentence})
 until not Sentence or Sentence==""
 self:NewTransmission("_Out.wav",0.28,Language.."/")
 end
@@ -138837,7 +139190,7 @@ ConfigLoaded=false,
 poptions={},
 UsePowerShell=false,
 }
-MSRS.version="0.3.7"
+MSRS.version="0.3.8"
 MSRS.Voices={
 Amazon={
 Generative={
@@ -139437,7 +139790,9 @@ end
 function MSRS:SetVoiceProvider(Voice,Provider)
 self:F({Voice=Voice,Provider=Provider})
 self.poptions=self.poptions or{}
-self.poptions[Provider or self:GetProvider()].voice=Voice
+local provider=Provider or self:GetProvider()
+self.poptions[provider]=self.poptions[provider]or MSRS._CreateProviderOptions(provider)
+self.poptions[provider].voice=Voice
 return self
 end
 function MSRS:SetVoiceWindows(Voice)
@@ -139640,7 +139995,8 @@ else
 if self.backend==MSRS.Backend.GRPC then
 self:_DCSgRPCtts(SoundText.text,nil,SoundText.gender,SoundText.culture,SoundText.voice,SoundText.volume,SoundText.label,SoundText.coordinate)
 elseif self.backend==MSRS.Backend.HOUND then
-self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.Speed,SoundText.gender,SoundText.culture,SoundText.voice,nil,SoundText.speaker)
+local UseGoogle=(self.provider==MSRS.Provider.GOOGLE)and true or nil
+self:_HoundTextToSpeech(SoundText.text,nil,nil,SoundText.volume,SoundText.label,self.coalition,SoundText.coordinate,SoundText.speed,SoundText.gender,SoundText.culture,SoundText.voice,UseGoogle,SoundText.speaker)
 else
 local command=self:_GetCommand(nil,nil,nil,SoundText.gender,SoundText.voice,SoundText.culture,SoundText.volume,SoundText.speed)
 command=command..string.format(" --text=\"%s\"",tostring(SoundText.text))
@@ -139659,7 +140015,8 @@ if self.backend==MSRS.Backend.GRPC then
 self:T(self.lid.."Transmitting")
 self:_DCSgRPCtts(Text,nil,nil,nil,nil,nil,nil,Coordinate)
 elseif self.backend==MSRS.Backend.HOUND then
-self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,speaker)
+local UseGoogle=(self.provider==MSRS.Provider.GOOGLE)and true or nil
+self:_HoundTextToSpeech(Text,nil,nil,nil,nil,nil,Coordinate,Speed,nil,nil,nil,UseGoogle,speaker)
 else
 self:PlayTextExt(Text,Delay,nil,nil,nil,nil,nil,nil,nil,Coordinate,Speed,speaker)
 end
@@ -139674,7 +140031,7 @@ else
 Frequencies=Frequencies or self:GetFrequencies()
 Modulations=Modulations or self:GetModulations()
 if self.backend==MSRS.Backend.SRSEXE then
-local command=self:_GetCommand(UTILS.EnsureTable(Frequencies,false),UTILS.EnsureTable(Modulations,false),nil,Gender,Voice,Culture,Volume,nil,nil,Label,Coordinate)
+local command=self:_GetCommand(UTILS.EnsureTable(Frequencies,false),UTILS.EnsureTable(Modulations,false),nil,Gender,Voice,Culture,Volume,Speed,nil,Label,Coordinate)
 command=command..string.format(" --text=\"%s\"",tostring(Text))
 self:_ExecCommand(command)
 elseif self.backend==MSRS.Backend.GRPC then
@@ -139749,6 +140106,11 @@ command=command..string.format(" -l %s",tostring(culture))
 pwsh=pwsh..string.format(" -l %s",tostring(culture))
 end
 end
+if speed and speed~=1 then
+local s=math.floor(speed+0.5)
+command=command..string.format(" -s %d",s)
+pwsh=pwsh..string.format(" -s %d",s)
+end
 if coordinate then
 local lat,lon,alt=self:_GetLatLongAlt(coordinate)
 command=command..string.format(" -L %.4f -O %.4f -A %d",lat,lon,alt)
@@ -139756,8 +140118,12 @@ pwsh=pwsh..string.format(" -L %.4f -O %.4f -A %d",lat,lon,alt)
 end
 if self.provider==MSRS.Provider.GOOGLE then
 local pops=self:GetProviderOptions()
+if pops.credentials then
 command=command..string.format(' --ssml -G "%s"',pops.credentials)
 pwsh=pwsh..string.format(' --ssml -G "%s"',pops.credentials)
+else
+self:E("ERROR: MSRS Google provider without credentials file! Use SetProviderOptionsGoogle(CredentialsFile) or the config file.")
+end
 elseif self.provider==MSRS.Provider.WINDOWS then
 else
 self:E("ERROR: SRS only supports WINDOWS and GOOGLE as TTS providers! Use DCS-gRPC backend for other providers such as AWS and Azure.")
@@ -139784,6 +140150,10 @@ batContent=command.."\'"
 self:T({batContent=batContent})
 end
 local script=io.open(filename,"w+")
+if not script then
+self:E("ERROR: MSRS could not create the temporary file "..tostring(filename))
+return 0
+end
 script:write(batContent)
 script:close()
 self:T("MSRS batch file created: "..filename)
@@ -139792,6 +140162,11 @@ local res=nil
 if self.UsePowerShell~=true then
 local filenvbs=os.getenv('TMP').."\\MSRS-"..MSRS.uuid()..".vbs"
 local script=io.open(filenvbs,"w+")
+if not script then
+self:E("ERROR: MSRS could not create the temporary file "..tostring(filenvbs))
+os.remove(filename)
+return 0
+end
 script:write(string.format('Dim WinScriptHost\n'))
 script:write(string.format('Set WinScriptHost = CreateObject("WScript.Shell")\n'))
 script:write(string.format('WinScriptHost.Run Chr(34) & "%s" & Chr(34), 0\n',filename))
@@ -139827,29 +140202,34 @@ local ssml=Text or''
 Frequencies=UTILS.EnsureTable(Frequencies,true)or self:GetFrequencies()
 options.plaintext=Text
 options.srsClientName=Label or self.Label
-if self.coordinate then
+local coordinate=Coordinate or self.coordinate
+if coordinate then
 options.position={}
-options.position.lat,options.position.lon,options.position.alt=self:_GetLatLongAlt(self.coordinate)
+options.position.lat,options.position.lon,options.position.alt=self:_GetLatLongAlt(coordinate)
 end
 options.coalition=UTILS.GetCoalitionName(self.coalition):lower()
 local provider=self.provider or MSRS.Provider.WINDOWS
 options.provider={}
-options.provider[provider]=self:GetProviderOptions(provider)
+options.provider[provider]={}
+for key,value in pairs(self:GetProviderOptions(provider))do
+options.provider[provider][key]=value
+end
 Voice=Voice or self:GetVoice(self.provider)or self.voice
 if Voice then
 options.provider[provider].voice=Voice
 else
-local preTag,genderProp,langProp,postTag='','','',''
+local Gender=Gender or self.gender
+local Culture=Culture or self.culture
 local gender=""
-if self.gender then
-gender=string.format(' gender=\"%s\"',self.gender)
+if Gender then
+gender=string.format(' gender=\"%s\"',Gender)
 end
 local language=""
-if self.culture then
-language=string.format(' language=\"%s\"',self.culture)
+if Culture then
+language=string.format(' language=\"%s\"',Culture)
 end
-if self.gender or self.culture then
-ssml=string.format("<voice%s%s>%s</voice>",gender,language,Text)
+if Gender or Culture then
+ssml=string.format("<voice%s%s>%s</voice>",gender,language,ssml)
 end
 end
 for _,freq in pairs(Frequencies)do
@@ -139923,14 +140303,14 @@ return speechtime
 end
 function MSRS:_HoundTestTone(Frequencies,Modulations,Coalition)
 self:T(self.lid.."_HoundTestTone")
-Frequencies=UTILS.EnsureTable(Frequencies)
-Modulations=UTILS.EnsureTable(Modulations)
+Frequencies=UTILS.EnsureTable(Frequencies or self.frequencies)
+Modulations=UTILS.EnsureTable(Modulations or self.modulations)
 local ffs={}
-for _,_f in pairs(Frequencies or self.frequencies)do
+for _,_f in pairs(Frequencies)do
 table.insert(ffs,string.format("%.3f",_f))
 end
 local freqs=table.concat(ffs,",")
-local modus=table.concat(Modulations or self.modulations,",")
+local modus=table.concat(Modulations,",")
 modus=modus:gsub("0","AM")
 modus=modus:gsub("1","FM")
 local coal=Coalition or self.coalition
@@ -139959,14 +140339,14 @@ return
 end
 function MSRS:RadioJammerOn(Frequencies,Modulations,Coalition,Noisetype,Volume,Seconds,Label,Vec3,Encrypt,EncKey)
 self:T(self.lid.."RadioJammerOn")
-Frequencies=UTILS.EnsureTable(Frequencies)
-Modulations=UTILS.EnsureTable(Modulations)
+Frequencies=UTILS.EnsureTable(Frequencies or self.frequencies)
+Modulations=UTILS.EnsureTable(Modulations or self.modulations)
 local ffs={}
-for _,_f in pairs(Frequencies or self.frequencies)do
+for _,_f in pairs(Frequencies)do
 table.insert(ffs,string.format("%.3f",_f))
 end
 local freqs=table.concat(ffs,",")
-local modus=table.concat(Modulations or self.modulations,",")
+local modus=table.concat(Modulations,",")
 modus=modus:gsub("0","AM")
 modus=modus:gsub("1","FM")
 local coal=Coalition or self.coalition or coalition.side.RED
@@ -140001,7 +140381,7 @@ local file=Filename or MSRS.ConfigFileName or"Moose_MSRS.lua"
 local pathandfile=path..file
 local filexsists=UTILS.FileExists(pathandfile)
 if filexsists and not MSRS.ConfigLoaded then
-env.info("FF reading config file")
+env.info("MSRS - reading config file "..pathandfile)
 assert(loadfile(path..file))()
 if MSRS_Config then
 local Self=self or MSRS
@@ -140034,8 +140414,9 @@ return false
 end
 return true
 end
-function MSRS.getSpeechTime(length,speed,isGoogle)
-if MSRS.backend==MSRS.Backend.HOUND then
+function MSRS.getSpeechTime(length,speed,isGoogle,Backend)
+local backend=Backend or MSRS.backend
+if backend==MSRS.Backend.HOUND and HoundTTS then
 local speechtime=HoundTTS.getSpeechTime(length,speed,isGoogle)
 return speechtime
 else
@@ -140054,11 +140435,11 @@ speedFactor=1/speedFactor
 end
 end
 local wpm=math.ceil(100*speedFactor)
-local cps=math.floor((wpm*5)/60)
+local cps=math.max(math.floor((wpm*5)/60),1)
 if type(length)=="string"then
 length=string.len(length)
 end
-return length/cps
+return(length or 0)/cps
 end
 end
 MSRSQUEUE={
@@ -140120,9 +140501,13 @@ if type(text)~="string"then
 self:E(self.lid.."ERROR: Text specified is NOT a string.")
 return nil
 end
+if not msrs then
+self:E(self.lid.."ERROR: No MSRS object specified.")
+return nil
+end
 local transmission={}
 transmission.text=text
-transmission.duration=duration or MSRS.getSpeechTime(text)
+transmission.duration=duration or MSRS.getSpeechTime(text,nil,nil,msrs.backend)
 transmission.msrs=msrs
 transmission.Tplay=tstart or timer.getAbsTime()
 transmission.subtitle=subtitle
@@ -140145,7 +140530,7 @@ transmission.speed=speed or 1.0
 if speaker then
 transmission.speaker=speaker
 elseif msrs.Speaker then
-transmission.speaker=msrs.speaker
+transmission.speaker=msrs.Speaker
 end
 transmission.priority=priority or 50
 self:AddTransmission(transmission)
