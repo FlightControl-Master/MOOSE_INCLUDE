@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T18:24:18+01:00-519f994aabd72f2853b9a44746faf4a2f1d0169d ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T19:52:00+01:00-cc7196c04fde71b9760056c8c7730b86a093e1fe ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -20617,9 +20617,8 @@ ClassName="FSM",
 }
 function FSM:New()
 self=BASE:Inherit(self,BASE:New())
-self.options=options or{}
-self.options.subs=self.options.subs or{}
-self.current=self.options.initial or'none'
+self.options={}
+self.current="none"
 self.Events={}
 self.subs={}
 self.endstates={}
@@ -20630,6 +20629,8 @@ self._Processes={}
 self._EndStates={}
 self._Scores={}
 self._EventSchedules={}
+self._StateEpoch=0
+self._RunID=0
 self.CallScheduler=SCHEDULER:New(self)
 return self
 end
@@ -20652,6 +20653,9 @@ function FSM:GetTransitions()
 return self._Transitions or{}
 end
 function FSM:AddProcess(From,Event,Process,ReturnEvents)
+if type(From)~="string"or From=="*"then
+error("FSM:AddProcess() requires a single From state name, got "..tostring(From).." for event "..tostring(Event))
+end
 local Sub={}
 Sub.From=From
 Sub.Event=Event
@@ -20710,7 +20714,7 @@ function FSM:GetScores()
 return self._Scores or{}
 end
 function FSM:GetSubs()
-return self.options.subs
+return self.subs
 end
 function FSM:LoadCallBacks(CallBackTable)
 for name,callback in pairs(CallBackTable or{})do
@@ -20728,25 +20732,23 @@ end
 function FSM:_submap(subs,sub,name)
 subs[sub.From]=subs[sub.From]or{}
 subs[sub.From][sub.Event]=subs[sub.From][sub.Event]or{}
-subs[sub.From][sub.Event][sub]={}
-subs[sub.From][sub.Event][sub].fsm=sub.fsm
-subs[sub.From][sub.Event][sub].StartEvent=sub.StartEvent
-subs[sub.From][sub.Event][sub].ReturnEvents=sub.ReturnEvents or{}
-subs[sub.From][sub.Event][sub].name=name
-subs[sub.From][sub.Event][sub].fsmparent=self
+sub.ReturnEvents=sub.ReturnEvents or{}
+sub.name=name
+sub.fsmparent=self
+subs[sub.From][sub.Event][sub]=sub
 end
 function FSM:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 if self[handler]then
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..tostring(errmsg))
+env.info("Error in FSM handler "..handler..": "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
 return errmsg
 end
 local Result,Value=xpcall(function()
-return self[handler](self,unpack(params))
+return self[handler](self,unpack(params,1,params.n or#params))
 end,ErrorHandler)
 return Value
 end
@@ -20758,7 +20760,13 @@ To=self.current
 end
 if Can then
 local From=self.current
-local Params={From,EventName,To,...}
+for _,sub in pairs(self:_gosub(From,EventName))do
+if sub.fsm:_IsSubProcessRunning()then
+self:T("*** FSM ***    Cancel *** "..From.." --> "..EventName.." *** sub-process is still running in state "..tostring(sub.fsm.current))
+return false
+end
+end
+local Params={n=3+select("#",...),From,EventName,To,...}
 if self["onleave"..From]or
 self["OnLeave"..From]or
 self["onbefore"..EventName]or
@@ -20791,27 +20799,37 @@ local ClassName=self:GetClassName()
 if ClassName=="FSM"then
 self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To)
 end
-if ClassName=="FSM_TASK"then
-self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To.." *** Task: "..self.TaskName)
-end
 if ClassName=="FSM_CONTROLLABLE"then
-self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To.." *** TaskUnit: "..self.Controllable.ControllableName.." *** ")
-end
-if ClassName=="FSM_PROCESS"then
-self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To.." *** Task: "..self.Task:GetName()..", TaskUnit: "..self.Controllable.ControllableName.." *** ")
+self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To.." *** TaskUnit: "..tostring(self.Controllable and self.Controllable.ControllableName).." *** ")
 end
 end
 self.current=To
+if To~=From then
+self._StateEpoch=self._StateEpoch+1
+end
+if EventName=="Stop"and self._ClearSchedulesOnStop then
+self:_ClearSchedules()
+end
+local SubStart=self._SubStartPending
+if SubStart and EventName==SubStart.StartEvent then
+self._SubStartPending=nil
+self:_ClearSchedules()
+self._RunID=self._RunID+1
+self.fsmparent=SubStart.Parent
+self.fsmparentfrom=SubStart.From
+self.fsmparentepoch=SubStart.Epoch
+self.ReturnEvents=SubStart.ReturnEvents
+end
 local execute=true
 local subtable=self:_gosub(From,EventName)
 for _,sub in pairs(subtable)do
 self:T("*** FSM ***    Sub *** "..sub.StartEvent)
-sub.fsm.fsmparent=self
-sub.fsm.ReturnEvents=sub.ReturnEvents
+sub.fsm._SubStartPending={StartEvent=sub.StartEvent,Parent=self,From=From,Epoch=self._StateEpoch,ReturnEvents=sub.ReturnEvents}
 sub.fsm[sub.StartEvent](sub.fsm)
+sub.fsm._SubStartPending=nil
 execute=false
 end
-local fsmparent,Event=self:_isendstate(To)
+local fsmparent,Event,ParentFrom,ParentEpoch,RunID=self:_isendstate(To)
 if fsmparent and Event then
 self:T("*** FSM ***    End *** "..Event)
 self:_call_handler("onenter",To,Params,EventName)
@@ -20819,7 +20837,13 @@ self:_call_handler("OnEnter",To,Params,EventName)
 self:_call_handler("onafter",EventName,Params,EventName)
 self:_call_handler("OnAfter",EventName,Params,EventName)
 self:_call_handler("onstate","change",Params,EventName)
+if self._RunID==RunID and self:_IsParentWaiting(fsmparent,ParentFrom,ParentEpoch)then
+fsmparent.current=To
+fsmparent._StateEpoch=fsmparent._StateEpoch+1
 fsmparent[Event](fsmparent)
+else
+self:T("*** FSM ***    No return *** parent changed its state during the end state handlers")
+end
 execute=false
 end
 if execute then
@@ -20837,6 +20861,7 @@ end
 function FSM:_delayed_transition(EventName)
 return function(self,DelaySeconds,...)
 self:T3("Delayed Event: "..EventName)
+local Args={n=select("#",...),...}
 local CallID=0
 if DelaySeconds~=nil then
 if DelaySeconds<0 then
@@ -20846,26 +20871,29 @@ if PendingID and not self.CallScheduler:HasSchedule(PendingID)then
 self._EventSchedules[EventName]=nil
 end
 if not self._EventSchedules[EventName]then
-local function DelayedHandler(Fsm,...)
+local function DelayedHandler(Fsm,Event,EventArgs)
 if Fsm._EventSchedules[EventName]==CallID then
 Fsm._EventSchedules[EventName]=nil
 end
-return Fsm._handler(Fsm,...)
+return Fsm:_delayed_handler(Event,EventArgs)
 end
-CallID=self.CallScheduler:Schedule(self,DelayedHandler,{EventName,...},DelaySeconds or 1,nil,nil,nil,4,true)
+CallID=self.CallScheduler:Schedule(self,DelayedHandler,{EventName,Args},DelaySeconds or 1,nil,nil,nil,4,true)
 self._EventSchedules[EventName]=CallID
 self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s",EventName,DelaySeconds,tostring(CallID)))
 else
 self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.",EventName,DelaySeconds))
 end
 else
-CallID=self.CallScheduler:Schedule(self,self._handler,{EventName,...},DelaySeconds or 1,nil,nil,nil,4,true)
+CallID=self.CallScheduler:Schedule(self,self._delayed_handler,{EventName,Args},DelaySeconds or 1,nil,nil,nil,4,true)
 self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s",EventName,DelaySeconds,tostring(CallID)))
 end
 else
 error("FSM: An asynchronous event trigger requires a DelaySeconds parameter!!! This can be positive or negative! Sorry, but will not process this.")
 end
 end
+end
+function FSM:_delayed_handler(EventName,Args)
+return self._handler(self,EventName,unpack(Args,1,Args.n))
 end
 function FSM:_create_transition(EventName)
 return function(self,...)
@@ -20878,6 +20906,10 @@ self.CallScheduler:Remove(self._EventSchedules[EventName])
 self._EventSchedules[EventName]=nil
 end
 end
+function FSM:_ClearSchedules()
+self.CallScheduler:Clear()
+self._EventSchedules={}
+end
 function FSM:_gosub(ParentFrom,ParentEvent)
 local fsmtable={}
 if self.subs[ParentFrom]and self.subs[ParentFrom][ParentEvent]then
@@ -20889,15 +20921,22 @@ end
 function FSM:_isendstate(Current)
 local FSMParent=self.fsmparent
 if FSMParent and self.endstates[Current]then
-FSMParent.current=Current
-local ParentFrom=FSMParent.current
 local Event=self.ReturnEvents[Current]
+if Event and not self:_IsParentWaiting(FSMParent,self.fsmparentfrom,self.fsmparentepoch)then
+self:T("*** FSM ***    No return *** parent left state "..tostring(self.fsmparentfrom).." and is in state "..tostring(FSMParent.current))
+return nil
+end
 if Event then
-return FSMParent,Event
-else
+return FSMParent,Event,self.fsmparentfrom,self.fsmparentepoch,self._RunID
 end
 end
 return nil
+end
+function FSM:_IsParentWaiting(FSMParent,ParentFrom,ParentEpoch)
+return FSMParent~=nil and FSMParent.current==ParentFrom and FSMParent._StateEpoch==ParentEpoch
+end
+function FSM:_IsSubProcessRunning()
+return self.current~=self._StartState and not self.endstates[self.current]
 end
 function FSM:_add_to_map(Map,Event)
 self:F3({Map,Event})
@@ -20923,7 +20962,7 @@ return self.current==state
 end
 function FSM:can(e)
 local Event=self.Events[e]
-local To=Event and Event.map[self.current]or Event.map['*']
+local To=Event and(Event.map[self.current]or Event.map["*"])
 return To~=nil,To
 end
 function FSM:cannot(e)
@@ -20940,13 +20979,14 @@ if Controllable then
 self:SetControllable(Controllable)
 end
 self:AddTransition("*","Stop","Stopped")
+self._ClearSchedulesOnStop=true
 return self
 end
 function FSM_CONTROLLABLE:OnAfterStop(Controllable,From,Event,To)
-self.CallScheduler:Clear()
 end
 function FSM_CONTROLLABLE:SetControllable(FSMControllable)
 self.Controllable=FSMControllable
+return self
 end
 function FSM_CONTROLLABLE:GetControllable()
 return self.Controllable
@@ -20954,153 +20994,16 @@ end
 function FSM_CONTROLLABLE:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..tostring(errmsg))
+env.info("Error in FSM handler "..handler..": "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
 return errmsg
 end
 if self[handler]then
-self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** TaskUnit: "..self.Controllable:GetName())
+self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** TaskUnit: "..tostring(self.Controllable and self.Controllable:GetName()))
 local Result,Value=xpcall(function()
-return self[handler](self,self.Controllable,unpack(params))
-end,ErrorHandler)
-return Value
-end
-end
-end
-do
-FSM_PROCESS={ClassName="FSM_PROCESS"}
-function FSM_PROCESS:New(Controllable,Task)
-local self=BASE:Inherit(self,FSM_CONTROLLABLE:New())
-self:Assign(Controllable,Task)
-return self
-end
-function FSM_PROCESS:Init(FsmProcess)
-self:T("No Initialisation")
-end
-function FSM_PROCESS:_call_handler(step,trigger,params,EventName)
-local handler=step..trigger
-local ErrorHandler=function(errmsg)
-env.info("Error in FSM_PROCESS call handler:"..tostring(errmsg))
-if BASE.Debug~=nil then
-env.info(BASE.Debug.traceback())
-end
-return errmsg
-end
-if self[handler]then
-if handler~="onstatechange"then
-self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** Task: "..self.Task:GetName()..", TaskUnit: "..self.Controllable:GetName())
-end
-local Result,Value
-if self.Controllable and self.Controllable:IsAlive()==true then
-Result,Value=xpcall(function()
-return self[handler](self,self.Controllable,self.Task,unpack(params))
-end,ErrorHandler)
-end
-return Value
-end
-end
-function FSM_PROCESS:Copy(Controllable,Task)
-local NewFsm=self:New(Controllable,Task)
-NewFsm:Assign(Controllable,Task)
-NewFsm:Init(self)
-NewFsm:SetStartState(self:GetStartState())
-for TransitionID,Transition in pairs(self:GetTransitions())do
-NewFsm:AddTransition(Transition.From,Transition.Event,Transition.To)
-end
-for ProcessID,Process in pairs(self:GetProcesses())do
-local FsmProcess=NewFsm:AddProcess(Process.From,Process.Event,Process.fsm:Copy(Controllable,Task),Process.ReturnEvents)
-end
-for EndStateID,EndState in pairs(self:GetEndStates())do
-NewFsm:AddEndState(EndState)
-end
-for ScoreID,Score in pairs(self:GetScores())do
-NewFsm:AddScore(ScoreID,Score.ScoreText,Score.Score)
-end
-return NewFsm
-end
-function FSM_PROCESS:Remove()
-self:F({self:GetClassNameAndID()})
-self:F("Clearing Schedules")
-self.CallScheduler:Clear()
-for ProcessID,Process in pairs(self:GetProcesses())do
-if Process.fsm then
-Process.fsm:Remove()
-Process.fsm=nil
-end
-end
-return self
-end
-function FSM_PROCESS:SetTask(Task)
-self.Task=Task
-return self
-end
-function FSM_PROCESS:GetTask()
-return self.Task
-end
-function FSM_PROCESS:GetMission()
-return self.Task.Mission
-end
-function FSM_PROCESS:GetCommandCenter()
-return self:GetTask():GetMission():GetCommandCenter()
-end
-function FSM_PROCESS:Message(Message)
-self:F({Message=Message})
-local CC=self:GetCommandCenter()
-local TaskGroup=self.Controllable:GetGroup()
-local PlayerName=self.Controllable:GetPlayerName()
-PlayerName=PlayerName and" ("..PlayerName..")"or""
-local Callsign=self.Controllable:GetCallsign()
-local Prefix=Callsign and" @ "..Callsign..PlayerName or""
-Message=Prefix..": "..Message
-CC:MessageToGroup(Message,TaskGroup)
-end
-function FSM_PROCESS:Assign(ProcessUnit,Task)
-self:SetControllable(ProcessUnit)
-self:SetTask(Task)
-return self
-end
-function FSM_PROCESS:onenterFailed(ProcessUnit,Task,From,Event,To)
-self:T("*** FSM ***    Failed *** "..Task:GetName().."/"..ProcessUnit:GetName().." *** "..From.." --> "..Event.." --> "..To)
-self.Task:Fail()
-end
-function FSM_PROCESS:onstatechange(ProcessUnit,Task,From,Event,To)
-if From~=To then
-self:T("*** FSM ***    Change *** "..Task:GetName().."/"..ProcessUnit:GetName().." *** "..From.." --> "..Event.." --> "..To)
-end
-if self._Scores[To]then
-local Task=self.Task
-local Scoring=Task:GetScoring()
-if Scoring then
-Scoring:_AddMissionTaskScore(Task.Mission,ProcessUnit,self._Scores[To].ScoreText,self._Scores[To].Score)
-end
-end
-end
-end
-do
-FSM_TASK={
-ClassName="FSM_TASK",
-}
-function FSM_TASK:New(TaskName)
-local self=BASE:Inherit(self,FSM_CONTROLLABLE:New())
-self["onstatechange"]=self.OnStateChange
-self.TaskName=TaskName
-return self
-end
-function FSM_TASK:_call_handler(step,trigger,params,EventName)
-local handler=step..trigger
-local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..tostring(errmsg))
-if BASE.Debug~=nil then
-env.info(BASE.Debug.traceback())
-end
-return errmsg
-end
-if self[handler]then
-self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** Task: "..self.TaskName)
-local Result,Value=xpcall(function()
-return self[handler](self,unpack(params))
+return self[handler](self,self.Controllable,unpack(params,1,params.n or#params))
 end,ErrorHandler)
 return Value
 end
@@ -21119,16 +21022,17 @@ return self
 end
 function FSM_SET:Set(FSMSet)
 self:F(FSMSet)
-self.Set=FSMSet
+self.FSMSet=FSMSet
+return self
 end
 function FSM_SET:Get()
-return self.Set
+return self.FSMSet
 end
 function FSM_SET:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 if self[handler]then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3])
-return self[handler](self,self.Set,unpack(params))
+return self[handler](self,self.FSMSet,unpack(params,1,params.n or#params))
 end
 end
 end
