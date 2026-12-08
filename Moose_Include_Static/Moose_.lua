@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:01:18+01:00-cfd1ad6f9f1de506c1322becd0c2578eda67bb26 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:12:34+01:00-4c08c21a908bf36edcaa86d77d63974e4cddeb82 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -37727,12 +37727,13 @@ ClassName="SCORING",
 ClassID=0,
 Players={},
 AutoSave=true,
-version="1.18.5",
+version="1.18.6",
 ScoringScenery=nil,
 SceneryHitsInZone=false,
 LoadSave=false,
 }
 local _SCORINGCoalition={
+[0]="Neutral",
 [1]="Red",
 [2]="Blue",
 }
@@ -37798,12 +37799,17 @@ local filename=self.GameName or"PlayerScoresSummary"
 filename=filename..".csv"
 if UTILS.CheckFileExists(path,filename)then
 local ok,data=UTILS.LoadFromFile(path,filename)
+if not ok or type(data)~="table"then
+self:E("SCORING: Could not load player summary scores from "..tostring(filename))
+return self
+end
 table.remove(data,1)
 for _,_data in pairs(data)do
 local line=UTILS.Split(_data,";;")
-local playername=tostring(line[1])
+local playername=line[1]
 local score=tonumber(line[2])
 local penalty=tonumber(line[3])
+if playername and playername~=""and score and penalty then
 self:I(string.format("Player %s Score %d Penalty %d",playername,score,penalty))
 local PlayerData=self.Players[playername]
 if not PlayerData then
@@ -37824,6 +37830,7 @@ PlayerData.Score=score
 PlayerData.Penalty=penalty
 self.Players[playername]=PlayerData
 PlayerData.Goals[self.GameName]={Score=score,Penalty=penalty}
+end
 end
 end
 end
@@ -37865,30 +37872,19 @@ self.ScoringObjects[StaticName]=Score
 return self
 end
 function SCORING:AddScoreScenery(ScoreScenery,Score)
-if ScoreScenery==nil then
-self:E("SCORING.ScoreScenery: Parameter ScoreScenery is nil!")
-return self
-end
-if not self.ScoringScenery then
-self.ScoringScenery=SET_SCENERY:New()
-end
-local StaticName=ScoreScenery:GetName()
-self:T("Scenery name = "..StaticName)
-self.ScoringScenery:AddScenery(ScoreScenery)
+self:E("SCORING: Scenery scoring is disabled, AddScoreScenery() is ignored.")
 return self
 end
 function SCORING:RemoveSceneryScore(ScoreScenery)
 local StaticName=ScoreScenery:GetName()
 self.ScoringObjects[StaticName]=nil
+if self.ScoringScenery then
+self.ScoringScenery:Remove(StaticName,true)
+end
 return self
 end
 function SCORING:AddScoreSetScenery(Set,Score)
-local set=Set.Set
-for _,_static in pairs(set)do
-if _static~=nil then
-self:AddScoreScenery(_static,Score)
-end
-end
+self:E("SCORING: Scenery scoring is disabled, AddScoreSetScenery() is ignored.")
 return self
 end
 function SCORING:RemoveStaticScore(ScoreStatic)
@@ -37942,7 +37938,8 @@ self.ScoringZones[ZoneName].Score=Score
 return self
 end
 function SCORING:EnableSceneryHitsinZones()
-self.SceneryHitsInZone=true
+self:E("SCORING: Scenery scoring is disabled, EnableSceneryHitsinZones() is ignored.")
+self.SceneryHitsInZone=false
 return self
 end
 function SCORING:DisableSceneryHitsinZones()
@@ -38057,13 +38054,15 @@ if not self.Players[PlayerName].UnitCoalition then
 self.Players[PlayerName].UnitCoalition=UnitCoalition
 else
 if self.Players[PlayerName].UnitCoalition~=UnitCoalition and self.penaltyoncoalitionchange then
-self.Players[PlayerName].Penalty=self.Players[PlayerName].Penalty+self.CoalitionChangePenalty or 50
+local CoalitionChangePenalty=self.CoalitionChangePenalty or 50
+self.Players[PlayerName].Penalty=self.Players[PlayerName].Penalty+CoalitionChangePenalty
 self.Players[PlayerName].PenaltyCoalition=self.Players[PlayerName].PenaltyCoalition+1
-MESSAGE:NewType(self.DisplayMessagePrefix.."Player '"..PlayerName.."' changed coalition from ".._SCORINGCoalition[self.Players[PlayerName].UnitCoalition].." to ".._SCORINGCoalition[UnitCoalition]..
-"(changed "..self.Players[PlayerName].PenaltyCoalition.." times the coalition). "..self.CoalitionChangePenalty.." penalty points added.",
+self.Players[PlayerName].PenaltyCoalitionPoints=(self.Players[PlayerName].PenaltyCoalitionPoints or 0)+CoalitionChangePenalty
+MESSAGE:NewType(self.DisplayMessagePrefix.."Player '"..PlayerName.."' changed coalition from "..tostring(_SCORINGCoalition[self.Players[PlayerName].UnitCoalition]).." to "..tostring(_SCORINGCoalition[UnitCoalition])..
+"(changed "..self.Players[PlayerName].PenaltyCoalition.." times the coalition). "..CoalitionChangePenalty.." penalty points added.",
 MESSAGE.Type.Information
 ):ToAll()
-self:ScoreCSV(PlayerName,"","COALITION_PENALTY",1,-1*self.CoalitionChangePenalty,self.Players[PlayerName].UnitName,_SCORINGCoalition[self.Players[PlayerName].UnitCoalition],_SCORINGCategory[self.Players[PlayerName].UnitCategory],self.Players[PlayerName].UnitType,
+self:ScoreCSV(PlayerName,"","COALITION_PENALTY",1,-1*CoalitionChangePenalty,self.Players[PlayerName].UnitName,_SCORINGCoalition[self.Players[PlayerName].UnitCoalition],_SCORINGCategory[self.Players[PlayerName].UnitCategory],self.Players[PlayerName].UnitType,
 UnitName,_SCORINGCoalition[UnitCoalition],_SCORINGCategory[UnitCategory],UnitData:GetTypeName())
 end
 end
@@ -38123,7 +38122,13 @@ function SCORING:AddGoalScore(PlayerUnit,GoalTag,Text,Score)
 local PlayerName=PlayerUnit:GetPlayerName()
 self:T2({PlayerUnit.UnitName,PlayerName,GoalTag,Text,Score})
 if PlayerName then
+if not self.Players[PlayerName]then
+self:_AddPlayerFromUnit(PlayerUnit)
+end
 local PlayerData=self.Players[PlayerName]
+if not PlayerData then
+return
+end
 PlayerData.Goals[GoalTag]=PlayerData.Goals[GoalTag]or{Score=0}
 PlayerData.Goals[GoalTag].Score=PlayerData.Goals[GoalTag].Score+Score
 PlayerData.Score=PlayerData.Score+Score
@@ -38140,7 +38145,13 @@ local PlayerName=PlayerUnit:GetPlayerName()
 local MissionName=Mission:GetName()
 self:F({Mission:GetName(),PlayerUnit.UnitName,PlayerName,Text,Score})
 if PlayerName then
+if not self.Players[PlayerName]then
+self:_AddPlayerFromUnit(PlayerUnit)
+end
 local PlayerData=self.Players[PlayerName]
+if not PlayerData then
+return
+end
 if not PlayerData.Mission[MissionName]then
 PlayerData.Mission[MissionName]={}
 PlayerData.Mission[MissionName].ScoreTask=0
@@ -38163,6 +38174,10 @@ local MissionName=Mission:GetName()
 self:F({Mission:GetName(),PlayerName,Text,Score})
 if PlayerName then
 local PlayerData=self.Players[PlayerName]
+if not PlayerData then
+self:E("SCORING: _AddMissionGoalScore - unknown player "..tostring(PlayerName))
+return
+end
 if not PlayerData.Mission[MissionName]then
 PlayerData.Mission[MissionName]={}
 PlayerData.Mission[MissionName].ScoreTask=0
@@ -38204,7 +38219,9 @@ local PlayerName=Event.IniUnit:GetPlayerName()
 Event.IniUnit.BirthTime=timer.getTime()
 if PlayerName then
 self:_AddPlayerFromUnit(Event.IniUnit)
+if self.Players[PlayerName]then
 self.Players[PlayerName].PlayerKills=0
+end
 self:SetScoringMenu(Event.IniGroup)
 end
 end
@@ -38218,6 +38235,9 @@ end
 end
 end
 function SCORING:_EventOnHit(Event)
+if Event.TgtObjectCategory==Object.Category.SCENERY then
+return
+end
 local InitUnit=nil
 local InitUNIT=nil
 local InitUnitName=""
@@ -38276,7 +38296,7 @@ TargetSceneryObject=TargetUNIT
 self:T("***** Target is Scenery and TargetUNIT is SCENERY object!")
 end
 TargetUnitCoalition=_SCORINGCoalition[TargetCoalition]
-TargetUnitCategory=_SCORINGCategory[TargetCategory]
+TargetUnitCategory=_SCORINGCategory[TargetCategory]or"Unknown"
 TargetUnitType=TargetType
 end
 if InitPlayerName~=nil then
@@ -38304,8 +38324,8 @@ PlayerHit.ThreatLevel=1
 PlayerHit.ThreatType="Unknown"
 end
 else
-PlayerHit.ThreatLevel=PlayerHit.UNIT.ThreatLevel
-PlayerHit.ThreatType=PlayerHit.UNIT.ThreatType
+PlayerHit.ThreatLevel=PlayerHit.UNIT and PlayerHit.UNIT.ThreatLevel or 1
+PlayerHit.ThreatType=PlayerHit.UNIT and PlayerHit.UNIT.ThreatType or"Unknown"
 end
 if timer.getTime()-PlayerHit.TimeStamp>1 then
 PlayerHit.TimeStamp=timer.getTime()
@@ -38373,7 +38393,7 @@ if Event.WeaponPlayerName~=nil or TargetIsScenery==true then
 local playername=Event.WeaponPlayerName or Event.IniPlayerName or"Ghost"
 if self.Players[playername]then
 self:T("Hitting Scenery or Static")
-if Event.TgtObjectCategory then
+if Event.TgtObjectCategory and TargetCategory~=nil and TargetUnitName then
 local Player=self.Players[playername]
 Player.Hit[TargetCategory]=Player.Hit[TargetCategory]or{}
 Player.Hit[TargetCategory][TargetUnitName]=Player.Hit[TargetCategory][TargetUnitName]or{}
@@ -38398,7 +38418,7 @@ if timer.getTime()-PlayerHit.TimeStamp>1 then
 PlayerHit.TimeStamp=timer.getTime()
 local Score=0
 local TgtName=Event.TgtDCSUnit and Event.TgtDCSUnit.getName and Event.TgtDCSUnit:getName()or"Unknown"
-if TargetIsScenery==true and self.ScoringScenery:IsInSet(TargetSceneryObject)then
+if TargetIsScenery==true and self.ScoringScenery and self.ScoringScenery:IsInSet(TargetSceneryObject)then
 Player.Score=Player.Score+self.ScoreIncrementOnHit
 PlayerHit.Score=PlayerHit.Score+self.ScoreIncrementOnHit
 PlayerHit.ScoreHit=PlayerHit.ScoreHit+1
@@ -38419,7 +38439,7 @@ MESSAGE.Type.Update)
 :ToCoalitionIf(Event.WeaponCoalition,self:IfMessagesHit()and self:IfMessagesToCoalition())
 self:ScoreCSV(playername,TargetPlayerName,"HIT_SCORE",1,1,Event.WeaponName,Event.WeaponCoalition,Event.WeaponCategory,Event.WeaponTypeName,TargetUnitName,TargetUnitCoalition,TargetUnitCategory,TargetUnitType)
 else
-self:E("Hit unregistered scenery or static object - NO target! ("..TgtName..")")
+self:T("Hit unregistered scenery or static object - NO target! ("..TgtName..")")
 end
 end
 end
@@ -38448,6 +38468,9 @@ end
 end
 function SCORING:_EventOnDeadOrCrash(Event)
 self:F({Event})
+if Event.IniObjectCategory==Object.Category.SCENERY then
+return
+end
 local TargetUnit=nil
 local TargetGroup=nil
 local TargetUnitName=""
@@ -38469,7 +38492,7 @@ TargetCoalition=Event.IniCoalition
 TargetCategory=Event.IniCategory
 TargetType=Event.IniTypeName
 TargetUnitCoalition=_SCORINGCoalition[TargetCoalition]
-TargetUnitCategory=_SCORINGCategory[TargetCategory]
+TargetUnitCategory=_SCORINGCategory[TargetCategory]or"Unknown"
 TargetUnitType=TargetType
 self:T({TargetUnitName,TargetGroupName,TargetPlayerName,TargetCoalition,TargetCategory,TargetType})
 end
@@ -38703,9 +38726,10 @@ local InitUnitCategory=_SCORINGCategory[PlayerData.UnitCategory]
 local InitUnitType=PlayerData.UnitType
 local InitUnitName=PlayerData.UnitName
 local ScoreMessageCoalitionChangePenalties=""
-if PlayerData.PenaltyCoalition~=0 then
-ScoreMessageCoalitionChangePenalties=ScoreMessageCoalitionChangePenalties..string.format(" -%d (%d changed)",PlayerData.Penalty,PlayerData.PenaltyCoalition)
-PlayerPenalty=PlayerPenalty+PlayerData.Penalty
+if PlayerData.PenaltyCoalition and PlayerData.PenaltyCoalition~=0 then
+local CoalitionPenalty=PlayerData.PenaltyCoalitionPoints or PlayerData.PenaltyCoalition*(self.CoalitionChangePenalty or 0)
+ScoreMessageCoalitionChangePenalties=ScoreMessageCoalitionChangePenalties..string.format(" -%d (%d changed)",CoalitionPenalty,PlayerData.PenaltyCoalition)
+PlayerPenalty=PlayerPenalty+CoalitionPenalty
 end
 if ScoreMessageCoalitionChangePenalties~=""then
 ScoreMessage=ScoreMessage.."Coalition Penalties: "..ScoreMessageCoalitionChangePenalties
@@ -38730,6 +38754,7 @@ local ScoreTask=0
 for GoalName,GoalData in pairs(PlayerData.Goals)do
 ScoreGoal=ScoreGoal+GoalData.Score
 ScoreMessageGoal=ScoreMessageGoal.."'"..GoalName.."':"..GoalData.Score.."; "
+PlayerPenalty=PlayerPenalty+(GoalData.Penalty or 0)
 end
 PlayerScore=PlayerScore+ScoreGoal
 if ScoreMessageGoal~=""then
@@ -38900,7 +38925,7 @@ local path=self.AutoSavePath or lfs.writedir()..[[Logs\]]
 local fdir=path..self.ScoringCSV.." "..os.date("%Y-%m-%d %H-%M-%S")..".csv"
 self.CSVFile,self.err=io.open(fdir,"w+")
 if not self.CSVFile then
-error("Error: Cannot open CSV file in "..lfs.writedir())
+error("Error: Cannot open CSV file "..fdir.." ("..tostring(self.err)..")")
 end
 self.CSVFile:write('"GameName","RunTime","Time","PlayerName","TargetPlayerName","ScoreType","PlayerUnitCoalition","PlayerUnitCategory","PlayerUnitType","PlayerUnitName","TargetUnitCoalition","TargetUnitCategory","TargetUnitType","TargetUnitName","Times","Score"\n')
 self.RunTime=os.date("%y-%m-%d_%H-%M-%S")
@@ -38914,7 +38939,7 @@ return self
 end
 function SCORING:ScoreCSV(PlayerName,TargetPlayerName,ScoreType,ScoreTimes,ScoreAmount,PlayerUnitName,PlayerUnitCoalition,PlayerUnitCategory,PlayerUnitType,TargetUnitName,TargetUnitCoalition,TargetUnitCategory,TargetUnitType)
 local ScoreTime=self:SecondsToClock(timer.getTime())
-PlayerName=PlayerName:gsub('"','_')
+PlayerName=tostring(PlayerName or""):gsub('"','_')
 TargetPlayerName=TargetPlayerName or""
 TargetPlayerName=TargetPlayerName:gsub('"','_')
 if PlayerUnitName and PlayerUnitName~=''then
@@ -38982,9 +39007,11 @@ UTILS.SaveToFile(path,filename,text)
 end
 end
 function SCORING:CloseCSV()
-if lfs and io and os and self.AutoSave then
+if lfs and io and os and self.AutoSave and self.CSVFile then
 self.CSVFile:close()
+self.CSVFile=nil
 end
+return self
 end
 function SCORING:SwitchAutoSave(OnOff)
 self.AutoSave=OnOff
