@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:14:54+01:00-22bc96201a477f7e43888deebb03b535e6d56716 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:54:06+01:00-852b2a2392b1858b1fd295fac98c46790aa8971c ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -39975,9 +39975,9 @@ self:MenuFollowAt(100)
 self:MenuFollowAt(200)
 self:MenuFollowAt(300)
 self:MenuFollowAt(400)
-self:MenuScanForTargets(100,60)
-self:MenuHoldAtEscortPosition(30)
-self:MenuHoldAtLeaderPosition(30)
+self:MenuScanForTargets(nil,60)
+self:MenuHoldAtEscortPosition(3000)
+self:MenuHoldAtLeaderPosition(3000)
 self:MenuFlare()
 self:MenuSmoke()
 self:MenuReportTargets(60)
@@ -40008,7 +40008,7 @@ if not self.EscortMenuHold then
 self.EscortMenuHold=MENU_GROUP:New(self.EscortClient:GetGroup(),"Hold position",self.EscortMenu)
 end
 if not Height then
-Height=30
+Height=3000
 end
 if not Seconds then
 Seconds=0
@@ -40051,7 +40051,7 @@ if not self.EscortMenuHold then
 self.EscortMenuHold=MENU_GROUP:New(self.EscortClient:GetGroup(),"Hold position",self.EscortMenu)
 end
 if not Height then
-Height=30
+Height=3000
 end
 if not Seconds then
 Seconds=0
@@ -40079,40 +40079,32 @@ self.EscortClient:GetGroup(),
 MenuText,
 self.EscortMenuHold,
 ESCORT._HoldPosition,
-{ParamSelf=self,
-ParamOrbitGroup=self.EscortClient,
-ParamHeight=Height,
-ParamSeconds=Seconds
-}
+self,
+self.EscortClient,
+Height,
+Seconds
 )
 end
 return self
 end
-function ESCORT:MenuScanForTargets(Height,Seconds,MenuTextFormat)
-self:F({Height,Seconds,MenuTextFormat})
+function ESCORT:MenuScanForTargets(Unused,Seconds,MenuTextFormat)
+self:F({Seconds,MenuTextFormat})
 if self.EscortGroup:IsAir()then
 if not self.EscortMenuScan then
 self.EscortMenuScan=MENU_GROUP:New(self.EscortClient:GetGroup(),"Scan for targets",self.EscortMenu)
 end
-if not Height then
-Height=100
-end
-if not Seconds then
+if not Seconds or Seconds<=0 then
 Seconds=30
 end
 local MenuText=""
 if not MenuTextFormat then
-if Seconds==0 then
-MenuText=string.format("At %d meter",Height)
+MenuText=string.format("Scan for %d seconds",Seconds)
 else
-MenuText=string.format("At %d meter for %d seconds",Height,Seconds)
+local ok,Text=pcall(string.format,MenuTextFormat,Seconds)
+if not ok then
+ok,Text=pcall(string.format,MenuTextFormat,Unused or 100,Seconds)
 end
-else
-if Seconds==0 then
-MenuText=string.format(MenuTextFormat,Height)
-else
-MenuText=string.format(MenuTextFormat,Height,Seconds)
-end
+MenuText=ok and Text or MenuTextFormat
 end
 if not self.EscortMenuScanForTargets then
 self.EscortMenuScanForTargets={}
@@ -40124,7 +40116,7 @@ MenuText,
 self.EscortMenuScan,
 ESCORT._ScanTargets,
 self,
-30
+Seconds
 )
 end
 return self
@@ -40162,7 +40154,7 @@ else
 MenuText=MenuTextFormat
 end
 if not self.EscortMenuSmoke then
-self.EscortMenuSmoke=MENU_GROUP:New(self.EscortClient:GetGroup(),"Smoke",self.EscortMenuReportNavigation,ESCORT._Smoke,self)
+self.EscortMenuSmoke=MENU_GROUP:New(self.EscortClient:GetGroup(),MenuText,self.EscortMenuReportNavigation,ESCORT._Smoke,self)
 self.EscortMenuSmokeGreen=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Release green smoke",self.EscortMenuSmoke,ESCORT._Smoke,self,SMOKECOLOR.Green,"Releasing green smoke!")
 self.EscortMenuSmokeRed=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Release red smoke",self.EscortMenuSmoke,ESCORT._Smoke,self,SMOKECOLOR.Red,"Releasing red smoke!")
 self.EscortMenuSmokeWhite=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Release white smoke",self.EscortMenuSmoke,ESCORT._Smoke,self,SMOKECOLOR.White,"Releasing white smoke!")
@@ -40180,6 +40172,7 @@ end
 if not Seconds then
 Seconds=30
 end
+self.ReportTargetsInterval=Seconds
 self.EscortMenuReportNearbyTargetsNow=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Report targets now!",self.EscortMenuReportNearbyTargets,ESCORT._ReportNearbyTargetsNow,self)
 self.EscortMenuReportNearbyTargetsOn=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Report targets on",self.EscortMenuReportNearbyTargets,ESCORT._SwitchReportNearbyTargets,self,true)
 self.EscortMenuReportNearbyTargetsOff=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Report targets off",self.EscortMenuReportNearbyTargets,ESCORT._SwitchReportNearbyTargets,self,false)
@@ -40196,17 +40189,18 @@ function ESCORT:MenuROE(MenuTextFormat)
 self:F(MenuTextFormat)
 if not self.EscortMenuROE then
 self.EscortMenuROE=MENU_GROUP:New(self.EscortClient:GetGroup(),"ROE",self.EscortMenu)
-if self.EscortGroup:OptionROEHoldFirePossible()then
-self.EscortMenuROEHoldFire=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Hold Fire",self.EscortMenuROE,ESCORT._ROE,self,self.EscortGroup:OptionROEHoldFire(),"Holding weapons!")
+local EscortGroup=self.EscortGroup
+if EscortGroup:OptionROEHoldFirePossible()then
+self.EscortMenuROEHoldFire=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Hold Fire",self.EscortMenuROE,ESCORT._ROE,self,function()EscortGroup:OptionROEHoldFire()end,"Holding weapons!")
 end
-if self.EscortGroup:OptionROEReturnFirePossible()then
-self.EscortMenuROEReturnFire=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Return Fire",self.EscortMenuROE,ESCORT._ROE,self,self.EscortGroup:OptionROEReturnFire(),"Returning fire!")
+if EscortGroup:OptionROEReturnFirePossible()then
+self.EscortMenuROEReturnFire=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Return Fire",self.EscortMenuROE,ESCORT._ROE,self,function()EscortGroup:OptionROEReturnFire()end,"Returning fire!")
 end
-if self.EscortGroup:OptionROEOpenFirePossible()then
-self.EscortMenuROEOpenFire=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Open Fire",self.EscortMenuROE,ESCORT._ROE,self,self.EscortGroup:OptionROEOpenFire(),"Opening fire on designated targets!!")
+if EscortGroup:OptionROEOpenFirePossible()then
+self.EscortMenuROEOpenFire=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Open Fire",self.EscortMenuROE,ESCORT._ROE,self,function()EscortGroup:OptionROEOpenFire()end,"Opening fire on designated targets!!")
 end
-if self.EscortGroup:OptionROEWeaponFreePossible()then
-self.EscortMenuROEWeaponFree=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Weapon Free",self.EscortMenuROE,ESCORT._ROE,self,self.EscortGroup:OptionROEWeaponFree(),"Opening fire on targets of opportunity!")
+if EscortGroup:OptionROEWeaponFreePossible()then
+self.EscortMenuROEWeaponFree=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Weapon Free",self.EscortMenuROE,ESCORT._ROE,self,function()EscortGroup:OptionROEWeaponFree()end,"Opening fire on targets of opportunity!")
 end
 end
 return self
@@ -40216,17 +40210,18 @@ self:F(MenuTextFormat)
 if self.EscortGroup:IsAir()then
 if not self.EscortMenuEvasion then
 self.EscortMenuEvasion=MENU_GROUP:New(self.EscortClient:GetGroup(),"Evasion",self.EscortMenu)
-if self.EscortGroup:OptionROTNoReactionPossible()then
-self.EscortMenuEvasionNoReaction=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Fight until death",self.EscortMenuEvasion,ESCORT._ROT,self,self.EscortGroup:OptionROTNoReaction(),"Fighting until death!")
+local EscortGroup=self.EscortGroup
+if EscortGroup:OptionROTNoReactionPossible()then
+self.EscortMenuEvasionNoReaction=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Fight until death",self.EscortMenuEvasion,ESCORT._ROT,self,function()EscortGroup:OptionROTNoReaction()end,"Fighting until death!")
 end
-if self.EscortGroup:OptionROTPassiveDefensePossible()then
-self.EscortMenuEvasionPassiveDefense=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Use flares, chaff and jammers",self.EscortMenuEvasion,ESCORT._ROT,self,self.EscortGroup:OptionROTPassiveDefense(),"Defending using jammers, chaff and flares!")
+if EscortGroup:OptionROTPassiveDefensePossible()then
+self.EscortMenuEvasionPassiveDefense=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Use flares, chaff and jammers",self.EscortMenuEvasion,ESCORT._ROT,self,function()EscortGroup:OptionROTPassiveDefense()end,"Defending using jammers, chaff and flares!")
 end
-if self.EscortGroup:OptionROTEvadeFirePossible()then
-self.EscortMenuEvasionEvadeFire=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Evade enemy fire",self.EscortMenuEvasion,ESCORT._ROT,self,self.EscortGroup:OptionROTEvadeFire(),"Evading on enemy fire!")
+if EscortGroup:OptionROTEvadeFirePossible()then
+self.EscortMenuEvasionEvadeFire=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Evade enemy fire",self.EscortMenuEvasion,ESCORT._ROT,self,function()EscortGroup:OptionROTEvadeFire()end,"Evading on enemy fire!")
 end
-if self.EscortGroup:OptionROTVerticalPossible()then
-self.EscortMenuOptionEvasionVertical=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Go below radar and evade fire",self.EscortMenuEvasion,ESCORT._ROT,self,self.EscortGroup:OptionROTVertical(),"Evading on enemy fire with vertical manoeuvres!")
+if EscortGroup:OptionROTVerticalPossible()then
+self.EscortMenuOptionEvasionVertical=MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),"Go below radar and evade fire",self.EscortMenuEvasion,ESCORT._ROT,self,function()EscortGroup:OptionROTVertical()end,"Evading on enemy fire with vertical manoeuvres!")
 end
 end
 end
@@ -40237,15 +40232,44 @@ self:F()
 if not self.EscortMenuResumeMission then
 self.EscortMenuResumeMission=MENU_GROUP:New(self.EscortClient:GetGroup(),"Resume mission from",self.EscortMenu)
 end
+self:_RefreshResumeMissionMenu()
 return self
+end
+function ESCORT:_RefreshResumeMissionMenu()
+if not self.EscortMenuResumeMission then
+return
+end
+self.EscortMenuResumeMission:RemoveSubMenus()
+local TaskPoints=self:RegisterRoute()
+local EscortUnit=self.EscortGroup:GetFirstUnitAlive()
+if TaskPoints==nil or EscortUnit==nil then
+return
+end
+local EscortVec3=EscortUnit:GetVec3()
+for WayPointID,WayPoint in ipairs(TaskPoints)do
+if WayPointID>1 then
+local WayPointNumber=WayPointID-1
+local Distance=((WayPoint.x-EscortVec3.x)^2+(WayPoint.y-EscortVec3.z)^2)^0.5/1000
+MENU_GROUP_COMMAND:New(self.EscortClient:GetGroup(),string.format("Waypoint %d at %.1f km",WayPointNumber,Distance),self.EscortMenuResumeMission,ESCORT._ResumeMission,self,WayPointNumber)
+end
+end
 end
 function ESCORT:_HoldPosition(OrbitGroup,OrbitHeight,OrbitSeconds)
 local EscortGroup=self.EscortGroup
 local EscortClient=self.EscortClient
-local OrbitUnit=OrbitGroup:GetUnit(1)
+local OrbitUnit
+if OrbitGroup:IsInstanceOf("CLIENT")then
+OrbitUnit=OrbitGroup:GetClientGroupUnit()
+else
+OrbitUnit=OrbitGroup:GetFirstUnitAlive()
+end
+local EscortUnit=EscortGroup:GetFirstUnitAlive()
+if OrbitUnit==nil or EscortUnit==nil then
+return
+end
 self.FollowScheduler:Stop(self.FollowSchedule)
 local PointFrom={}
-local GroupVec3=EscortGroup:GetUnit(1):GetVec3()
+local GroupVec3=EscortUnit:GetVec3()
 PointFrom={}
 PointFrom.x=GroupVec3.x
 PointFrom.y=GroupVec3.z
@@ -40280,6 +40304,8 @@ self.FollowScheduler:Stop(self.FollowSchedule)
 EscortGroup:OptionROEHoldFire()
 EscortGroup:OptionROTPassiveDefense()
 self.EscortMode=ESCORT.MODE.FOLLOW
+Distance=Distance or self.FollowDistance
+self.FollowDistance=Distance
 self.CT1=0
 self.GT1=0
 self.FollowScheduler:Start(self.FollowSchedule)
@@ -40288,14 +40314,20 @@ end
 function ESCORT:_Flare(Color,Message)
 local EscortGroup=self.EscortGroup
 local EscortClient=self.EscortClient
-EscortGroup:GetUnit(1):Flare(Color)
+local EscortUnit=EscortGroup:GetFirstUnitAlive()
+if EscortUnit then
+EscortUnit:Flare(Color)
 EscortGroup:MessageToClient(Message,10,EscortClient)
+end
 end
 function ESCORT:_Smoke(Color,Message)
 local EscortGroup=self.EscortGroup
 local EscortClient=self.EscortClient
-EscortGroup:GetUnit(1):Smoke(Color)
+local EscortUnit=EscortGroup:GetFirstUnitAlive()
+if EscortUnit then
+EscortUnit:Smoke(Color)
 EscortGroup:MessageToClient(Message,10,EscortClient)
+end
 end
 function ESCORT:_ReportNearbyTargetsNow()
 local EscortGroup=self.EscortGroup
@@ -40308,11 +40340,13 @@ local EscortClient=self.EscortClient
 self.ReportTargets=ReportTargets
 if self.ReportTargets then
 if not self.ReportTargetsScheduler then
-self.ReportTargetsScheduler:Schedule(self,self._ReportTargetsScheduler,{},1,30)
+self.ReportTargetsScheduler,self.ReportTargetsSchedulerID=SCHEDULER:New(self,self._ReportTargetsScheduler,{},1,self.ReportTargetsInterval or 30)
 end
 else
+if self.ReportTargetsScheduler then
 self.ReportTargetsScheduler:Remove(self.ReportTargetsSchedulerID)
 self.ReportTargetsScheduler=nil
+end
 end
 end
 function ESCORT:_ScanTargets(ScanDuration)
@@ -40340,15 +40374,19 @@ end
 function _Resume(EscortGroup)
 env.info('_Resume')
 local Escort=EscortGroup:GetState(EscortGroup,"Escort")
-env.info("EscortMode = "..Escort.EscortMode)
+if Escort==nil then return end
+env.info("EscortMode = "..tostring(Escort.EscortMode))
 if Escort.EscortMode==ESCORT.MODE.FOLLOW then
-Escort:JoinUpAndFollow(EscortGroup,Escort.EscortClient,Escort.Distance)
+Escort:JoinUpAndFollow(EscortGroup,Escort.EscortClient,Escort.Distance or Escort.FollowDistance)
 end
 end
 function ESCORT:_AttackTarget(DetectedItem)
 local EscortGroup=self.EscortGroup
 self:F(EscortGroup)
 local EscortClient=self.EscortClient
+if self.Detection:GetDetectedItemSet(DetectedItem)==nil then
+return
+end
 self.FollowScheduler:Stop(self.FollowSchedule)
 if EscortGroup:IsAir()then
 EscortGroup:OptionROEOpenFire()
@@ -40390,6 +40428,9 @@ end
 function ESCORT:_AssistTarget(EscortGroupAttack,DetectedItem)
 local EscortGroup=self.EscortGroup
 local EscortClient=self.EscortClient
+if self.Detection:GetDetectedItemSet(DetectedItem)==nil or not EscortGroupAttack:IsAlive()then
+return
+end
 self.FollowScheduler:Stop(self.FollowSchedule)
 if EscortGroupAttack:IsAir()then
 EscortGroupAttack:OptionROEOpenFire()
@@ -40442,9 +40483,13 @@ end
 function ESCORT:_ResumeMission(WayPoint)
 local EscortGroup=self.EscortGroup
 local EscortClient=self.EscortClient
-self.FollowScheduler:Stop(self.FollowSchedule)
 local WayPoints=EscortGroup:GetTaskRoute()
 self:T(WayPoint,WayPoints)
+if WayPoints==nil then
+return
+end
+self.FollowScheduler:Stop(self.FollowSchedule)
+self.EscortMode=ESCORT.MODE.MISSION
 for WayPointIgnore=1,WayPoint do
 table.remove(WayPoints,1)
 end
@@ -40463,7 +40508,10 @@ self:F({self.FollowDistance})
 self:T({self.EscortClient.UnitName,self.EscortGroup.GroupName})
 if self.EscortGroup:IsAlive()and self.EscortClient:IsAlive()then
 local ClientUnit=self.EscortClient:GetClientGroupUnit()
-local GroupUnit=self.EscortGroup:GetUnit(1)
+local GroupUnit=self.EscortGroup:GetFirstUnitAlive()
+if ClientUnit==nil or GroupUnit==nil then
+return true
+end
 local FollowDistance=self.FollowDistance
 self:T({ClientUnit.UnitName,GroupUnit.UnitName})
 if self.CT1==0 and self.GT1==0 then
@@ -40480,7 +40528,7 @@ local CV2=ClientUnit:GetVec3()
 self.CT1=CT2
 self.CV1=CV2
 local CD=((CV2.x-CV1.x)^2+(CV2.y-CV1.y)^2+(CV2.z-CV1.z)^2)^0.5
-local CT=CT2-CT1
+local CT=math.max(CT2-CT1,0.01)
 local CS=(3600/CT)*(CD/1000)
 self:T2({"Client:",CS,CD,CT,CV2,CV1,CT2,CT1})
 local GT1=self.GT1
@@ -40490,7 +40538,7 @@ local GV2=GroupUnit:GetVec3()
 self.GT1=GT2
 self.GV1=GV2
 local GD=((GV2.x-GV1.x)^2+(GV2.y-GV1.y)^2+(GV2.z-GV1.z)^2)^0.5
-local GT=GT2-GT1
+local GT=math.max(GT2-GT1,0.01)
 local GS=(3600/GT)*(GD/1000)
 self:T2({"Group:",GS,GD,GT,GV2,GV1,GT2,GT1})
 local GV={x=GV2.x-CV2.x,y=GV2.y-CV2.y,z=GV2.z-CV2.z}
@@ -40535,8 +40583,10 @@ local DetectedItems=self.Detection:GetDetectedItems()
 self:F(DetectedItems)
 local DetectedTargets=false
 local DetectedMsgs={}
+self:_RefreshResumeMissionMenu()
 for ClientEscortGroupName,EscortGroupData in pairs(self.EscortClient._EscortGroups)do
 local ClientEscortTargets=EscortGroupData.Detection
+if EscortGroupData.EscortGroup and EscortGroupData.EscortGroup:IsAlive()then
 for DetectedItemIndex,DetectedItem in pairs(DetectedItems)do
 self:F({DetectedItemIndex,DetectedItem})
 local DetectedItemReportSummary=self.Detection:DetectedItemReportSummary(DetectedItem,EscortGroupData.EscortGroup,_DATABASE:GetPlayerSettings(self.EscortClient:GetPlayerName()))
@@ -40567,6 +40617,7 @@ DetectedItem
 end
 end
 DetectedTargets=true
+end
 end
 end
 self:F(DetectedMsgs)
@@ -41695,7 +41746,7 @@ local FoundUnitCategory=FoundDCSUnit:getDesc().category
 local FoundUnitName=FoundDCSUnit:getName()
 local FoundUnitGroupName=FoundDCSUnit:getGroup():getName()
 local EnemyUnitName=DetectedUnit:GetName()
-local FoundUnitInReportSetGroup=ReportSetGroup:FindGroup(FoundUnitGroupName)~=nil
+local FoundUnitInReportSetGroup=(ReportSetGroup~=nil and ReportSetGroup:FindGroup(FoundUnitGroupName)~=nil)or false
 if FoundUnitInReportSetGroup==true then
 for PrefixID,Prefix in pairs(self.FriendlyPrefixes or{})do
 if string.find(FoundUnitName,Prefix:gsub("-","%%-"),1)then
@@ -42633,7 +42684,7 @@ local DetectedItemsCount=DetectedSet:Count()
 local DetectedItemsTypes=DetectedSet:GetTypeNames()
 local Report=REPORT:New()
 Report:Add(DetectedItemID..", "..DetectedItemCoordText)
-Report:Add(string.format("Threat: [%s]",string.rep("■",ThreatLevelA2G),string.rep("□",10-ThreatLevelA2G)))
+Report:Add(string.format("Threat: [%s%s]",string.rep("■",ThreatLevelA2G),string.rep("□",10-ThreatLevelA2G)))
 Report:Add(string.format("Type: %2d of %s",DetectedItemsCount,DetectedItemsTypes))
 Report:Add(string.format("Detected: %s",DetectedItem.IsDetected and"yes"or"no"))
 return Report
@@ -42686,13 +42737,13 @@ self:F(DetectedItem)
 local MT={}
 for ChangeCode,ChangeData in pairs(DetectedItem.Changes)do
 if ChangeCode=="AA"then
-MT[#MT+1]="Detected new area "..ChangeData.ID..". The center target is a "..ChangeData.ItemUnitType.."."
+MT[#MT+1]="Detected new area "..ChangeData.ID..". The center target is a "..tostring(ChangeData.ItemUnitType).."."
 end
 if ChangeCode=="RAU"then
 MT[#MT+1]="Changed area "..ChangeData.ID..". Removed the center target."
 end
 if ChangeCode=="AAU"then
-MT[#MT+1]="Changed area "..ChangeData.ID..". The new center target is a "..ChangeData.ItemUnitType.."."
+MT[#MT+1]="Changed area "..ChangeData.ID..". The new center target is a "..tostring(ChangeData.ItemUnitType).."."
 end
 if ChangeCode=="RA"then
 MT[#MT+1]="Removed old area "..ChangeData.ID..". No more targets in this area."
@@ -42729,17 +42780,28 @@ end
 local DetectedItemSetUnit=self:GetDetectedItemSet(DetectedItem)
 DetectionZone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
 local ZoneUnits=DetectionZone:GetScannedUnits()
+local ScannedNames={}
 for DCSUnitID,DCSUnit in pairs(ZoneUnits)do
 local UnitName=DCSUnit:getName()
 local ZoneUnit=UNIT:FindByName(UnitName)
-local ZoneUnitCoalition=ZoneUnit:GetCoalition()
-if ZoneUnitCoalition==self.DetectionCoalition then
+if ZoneUnit and ZoneUnit:GetCoalition()==self.DetectionCoalition then
+ScannedNames[UnitName]=true
 if DetectedItemSetUnit:FindUnit(UnitName)==nil and DetectedUnits:FindUnit(UnitName)==nil then
 self:F("Adding "..UnitName)
 DetectedItemSetUnit:AddUnit(ZoneUnit)
 DetectedUnits:AddUnit(ZoneUnit)
 end
 end
+end
+local RemoveNames={}
+for UnitName,_ in pairs(DetectedItemSetUnit:GetSet())do
+if not ScannedNames[UnitName]then
+table.insert(RemoveNames,UnitName)
+end
+end
+for _,UnitName in ipairs(RemoveNames)do
+self:F("Removing "..UnitName)
+DetectedItemSetUnit:Remove(UnitName,true)
 end
 end
 for DetectedItemID,DetectedItemData in pairs(self.DetectedItems)do
@@ -42751,7 +42813,7 @@ local DetectedZoneCoord=DetectedZone:GetCoordinate()
 self:SetDetectedItemCoordinate(DetectedItem,DetectedZoneCoord,DetectedFirstUnit)
 self:CalculateIntercept(DetectedItem)
 local OldFriendliesNearbyGround=self:IsFriendliesNearBy(DetectedItem,Unit.Category.GROUND_UNIT)
-self:ReportFriendliesNearBy({DetectedItem=DetectedItem,ReportSetGroup=self.DetectionSetGroup})
+self:ReportFriendliesNearBy({DetectedItem=DetectedItem,ReportSetGroup=nil})
 local NewFriendliesNearbyGround=self:IsFriendliesNearBy(DetectedItem,Unit.Category.GROUND_UNIT)
 if OldFriendliesNearbyGround~=NewFriendliesNearbyGround then
 DetectedItem.Changed=true
@@ -42773,13 +42835,13 @@ end
 end
 )
 if DETECTION_ZONES._FlareDetectedZones or self._FlareDetectedZones then
-DetectedZone:FlareZone(SMOKECOLOR.White,30,math.random(0,90))
+DetectedZone:FlareZone(FLARECOLOR.White,30,math.random(0,90))
 end
 if DETECTION_ZONES._SmokeDetectedZones or self._SmokeDetectedZones then
 DetectedZone:SmokeZone(SMOKECOLOR.White,30)
 end
-if DETECTION_ZONES._BoundDetectedZones or self._BoundDetectedZones then
-self.CountryID=DetectedSet:GetFirst():GetCountry()
+if(DETECTION_ZONES._BoundDetectedZones or self._BoundDetectedZones)and DetectedFirstUnit then
+self.CountryID=DetectedFirstUnit:GetCountry()
 DetectedZone:BoundZone(12,self.CountryID)
 end
 end
@@ -42846,6 +42908,7 @@ return self
 end
 function DESIGNATE:SetFlashStatusMenu(FlashMenu)
 self.FlashStatusMenu={}
+self.FlashStatusMenuDefault=FlashMenu and true or false
 self.AttackSet:ForEachGroupAlive(
 function(AttackGroup)
 self.FlashStatusMenu[AttackGroup]=FlashMenu
@@ -42855,12 +42918,27 @@ return self
 end
 function DESIGNATE:SetFlashDetectionMessages(FlashDetectionMessage)
 self.FlashDetectionMessage={}
+self.FlashDetectionMessageDefault=FlashDetectionMessage and true or false
 self.AttackSet:ForEachGroupAlive(
 function(AttackGroup)
 self.FlashDetectionMessage[AttackGroup]=FlashDetectionMessage
 end
 )
 return self
+end
+function DESIGNATE:_IsFlashStatus(AttackGroup)
+local Flash=self.FlashStatusMenu[AttackGroup]
+if Flash==nil then
+Flash=self.FlashStatusMenuDefault
+end
+return Flash==true
+end
+function DESIGNATE:_IsFlashDetection(AttackGroup)
+local Flash=self.FlashDetectionMessage[AttackGroup]
+if Flash==nil then
+Flash=self.FlashDetectionMessageDefault
+end
+return Flash==true
 end
 function DESIGNATE:SetMaximumDesignations(MaximumDesignations)
 self.MaximumDesignations=MaximumDesignations
@@ -42989,16 +43067,16 @@ else
 self.Designating[DesignateIndex]=nil
 end
 end
-if DetectedItemCount<5 then
+if DetectedItemCount<(self.MaximumDesignations or 5)then
 for DesignateIndex,DetectedItem in pairs(DetectedItems)do
 local IsDetected=self.Detection:IsDetectedItemDetected(DetectedItem)
 if IsDetected==true then
 self:F({DistanceRecce=DetectedItem.DistanceRecce})
-if DetectedItem.DistanceRecce<=self.MaximumDistanceDesignations then
+if DetectedItem.DistanceRecce==nil or DetectedItem.DistanceRecce<=self.MaximumDistanceDesignations then
 if self.Designating[DesignateIndex]==nil then
 self.AttackSet:ForEachGroupAlive(
 function(AttackGroup)
-if self.FlashDetectionMessage[AttackGroup]==true then
+if self:_IsFlashDetection(AttackGroup)then
 local DetectionText=self.Detection:DetectedItemReportSummary(DetectedItem,AttackGroup):Text(", ")
 MESSAGE:New("Targets detected at \n"..DetectionText,10,self.DesignateName):ToGroup(AttackGroup)
 end
@@ -43028,7 +43106,7 @@ end
 function DESIGNATE:SendStatus(MenuAttackGroup)
 self.AttackSet:ForEachGroupAlive(
 function(AttackGroup)
-if self.FlashStatusMenu[AttackGroup]or(MenuAttackGroup and(AttackGroup:GetName()==MenuAttackGroup:GetName()))then
+if self:_IsFlashStatus(AttackGroup)or(MenuAttackGroup and(AttackGroup:GetName()==MenuAttackGroup:GetName()))then
 local DetectedReport=REPORT:New("Targets ready for Designation:")
 local DetectedItems=self.Detection:GetDetectedItemsByIndex()
 for DesignateIndex,Designating in pairs(self.Designating)do
@@ -43052,16 +43130,19 @@ MESSAGE:New(DetectedReport:Text("\n"),15,self.DesignateName):ToGroup(AttackGroup
 local DesignationReport=REPORT:New("Marking Targets:")
 self.RecceSet:ForEachGroupAlive(
 function(RecceGroup)
-local RecceUnits=RecceGroup:GetUnits()
+local RecceUnits=RecceGroup:GetUnits()or{}
 for UnitID,RecceData in pairs(RecceUnits)do
 local Recce=RecceData
 if Recce:IsLasing()then
-DesignationReport:Add(" - "..Recce:GetMessageText("Marking "..Recce:GetSpot().Target:GetTypeName().." with laser "..Recce:GetSpot().LaserCode.."."))
+local Spot=Recce:GetSpot()
+local TargetTypeName=Spot and Spot.Target and Spot.Target:GetTypeName()or"target"
+local LaserCode=Spot and Spot.LaserCode or Recce:GetLaserCode()
+DesignationReport:Add(" - "..Recce:GetMessageText("Marking "..TargetTypeName.." with laser "..tostring(LaserCode).."."))
 end
 end
 end
 )
-CC:MessageTypeToGroup(DesignationReport:Text(),MESSAGE.Type.Information,AttackGroup,self.DesignateName)
+MESSAGE:New(DesignationReport:Text(),15,self.DesignateName):ToGroup(AttackGroup)
 end
 end
 )
@@ -43080,7 +43161,7 @@ MENU_GROUP_COMMAND_DELAYED:New(AttackGroup,"Auto Lase On",MenuDesignate,self.Men
 end
 local StatusMenu=MENU_GROUP_DELAYED:New(AttackGroup,"Status",MenuDesignate):SetTime(MenuTime):SetTag(self.DesignateName)
 MENU_GROUP_COMMAND_DELAYED:New(AttackGroup,"Report Status",StatusMenu,self.MenuStatus,self,AttackGroup):SetTime(MenuTime):SetTag(self.DesignateName)
-if self.FlashStatusMenu[AttackGroup]then
+if self:_IsFlashStatus(AttackGroup)then
 MENU_GROUP_COMMAND_DELAYED:New(AttackGroup,"Flash Status Report Off",StatusMenu,self.MenuFlashStatus,self,AttackGroup,false):SetTime(MenuTime):SetTag(self.DesignateName)
 else
 MENU_GROUP_COMMAND_DELAYED:New(AttackGroup,"Flash Status Report On",StatusMenu,self.MenuFlashStatus,self,AttackGroup,true):SetTime(MenuTime):SetTag(self.DesignateName)
@@ -43157,6 +43238,9 @@ self:SetAutoLase(AutoLase,true)
 end
 function DESIGNATE:MenuSmoke(Index,Color)
 self:F("Designate through Smoke")
+if self.Designating[Index]==nil then
+return
+end
 if string.find(self.Designating[Index],"S")==nil then
 self.Designating[Index]=self.Designating[Index].."S"
 end
@@ -43165,6 +43249,9 @@ self:SetDesignateMenu()
 end
 function DESIGNATE:MenuIlluminate(Index)
 self:F("Designate through Illumination")
+if self.Designating[Index]==nil then
+return
+end
 if string.find(self.Designating[Index],"I",1,true)==nil then
 self.Designating[Index]=self.Designating[Index].."I"
 end
@@ -43183,11 +43270,16 @@ self:SetDesignateMenu()
 end
 function DESIGNATE:MenuLaseOff(Index,Duration)
 self:F("Lasing off")
+if self.Designating[Index]then
 self.Designating[Index]=string.gsub(self.Designating[Index],"L","")
+end
 self:__LaseOff(1,Index)
 self:SetDesignateMenu()
 end
 function DESIGNATE:onafterLaseOn(From,Event,To,Index,Duration,LaserCode)
+if self.Designating[Index]==nil then
+return
+end
 if string.find(self.Designating[Index],"L",1,true)==nil then
 self.Designating[Index]=self.Designating[Index].."L"
 self.LaseStart=timer.getTime()
@@ -43242,19 +43334,20 @@ if RecceUnit:IsLasing()==false then
 if RecceUnit:IsDetected(TargetUnit)and RecceUnit:IsLOS(TargetUnit)then
 local LaserCodeIndex=math.random(1,#self.LaserCodes)
 local LaserCode=self.LaserCodes[LaserCodeIndex]
-if LaserCodeRequested and LaserCodeRequested~=LaserCode then
+if LaserCodeRequested then
 LaserCode=LaserCodeRequested
 LaserCodeRequested=nil
 end
 if not self.LaserCodesUsed[LaserCode]then
-self.LaserCodesUsed[LaserCode]=LaserCodeIndex
 local Spot=RecceUnit:LaseUnit(TargetUnit,LaserCode,Duration)
 local AttackSet=self.AttackSet
 local DesignateName=self.DesignateName
 local typename=TargetUnit:GetTypeName()
+if Spot then
+self.LaserCodesUsed[LaserCode]=LaserCodeIndex
 function Spot:OnAfterDestroyed(From,Event,To)
 self.Recce:MessageToSetGroup("Target "..typename.." destroyed. "..TargetSetUnit:CountAlive().." targets left.",
-5,AttackSet,self.DesignateName)
+5,AttackSet,DesignateName)
 end
 self.Recces[TargetUnit]=RecceUnit
 MarkingCount=MarkingCount+1
@@ -43265,6 +43358,7 @@ if not MarkedTypes[TargetUnitType]then
 MarkedTypes[TargetUnitType]=true
 end
 return
+end
 end
 else
 end
@@ -43319,13 +43413,15 @@ end
 Recces=nil
 self.Recces={}
 self.LaserCodesUsed={}
+if self.Designating[Index]then
 self.Designating[Index]=string.gsub(self.Designating[Index],"L","")
+end
 self:SetDesignateMenu()
 end
 function DESIGNATE:onafterSmoke(From,Event,To,Index,Color)
 local DetectedItem=self.Detection:GetDetectedItemByIndex(Index)
 local TargetSetUnit=self.Detection:GetDetectedItemSet(DetectedItem)
-local TargetSetUnitCount=TargetSetUnit:Count()
+if TargetSetUnit==nil then return end
 local MarkedCount=0
 TargetSetUnit:ForEachUnitPerThreatLevel(10,0,
 function(SmokeUnit)
@@ -43333,7 +43429,7 @@ if MarkedCount<self.MaximumMarkings then
 MarkedCount=MarkedCount+1
 self:F("Smoking ...")
 local RecceGroup=self.RecceSet:FindNearestGroupFromPointVec2(SmokeUnit:GetPointVec2())
-local RecceUnit=RecceGroup:GetUnit(1)
+local RecceUnit=RecceGroup and RecceGroup:GetUnit(1)
 if RecceUnit then
 RecceUnit:MessageToSetGroup("Smoking "..SmokeUnit:GetTypeName()..".",5,self.AttackSet,self.DesignateName)
 if SmokeUnit:IsAlive()then
@@ -43352,10 +43448,11 @@ end
 function DESIGNATE:onafterIlluminate(From,Event,To,Index)
 local DetectedItem=self.Detection:GetDetectedItemByIndex(Index)
 local TargetSetUnit=self.Detection:GetDetectedItemSet(DetectedItem)
+if TargetSetUnit==nil then return end
 local TargetUnit=TargetSetUnit:GetFirst()
 if TargetUnit then
 local RecceGroup=self.RecceSet:FindNearestGroupFromPointVec2(TargetUnit:GetPointVec2())
-local RecceUnit=RecceGroup:GetUnit(1)
+local RecceUnit=RecceGroup and RecceGroup:GetUnit(1)
 if RecceUnit then
 RecceUnit:MessageToSetGroup("Illuminating "..TargetUnit:GetTypeName()..".",5,self.AttackSet,self.DesignateName)
 if TargetUnit:IsAlive()then
@@ -43377,8 +43474,10 @@ self:SetDesignateMenu()
 end
 end
 function DESIGNATE:onafterDoneIlluminating(From,Event,To,Index)
+if self.Designating[Index]~=nil then
 self.Designating[Index]=string.gsub(self.Designating[Index],"I","")
 self:SetDesignateMenu()
+end
 end
 end
 RAT={
@@ -65824,8 +65923,7 @@ self:AddTransition("*","FormationBox","*")
 self:AddTransition("*","Follow","Following")
 self:FormationLeftLine(500,0,250,250)
 self.FollowName=FollowName
-self.CT1=0
-self.GT1=0
+self.OptionsSet={}
 return self
 end
 function FORMATION:SetFollowTimeInterval(dt)
@@ -65838,12 +65936,13 @@ return self
 end
 function FORMATION:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,YSpace,ZStart,ZSpace,Formation)
 self:F({FollowGroupSet,From,Event,To,XStart,XSpace,YStart,YSpace,ZStart,ZSpace,Formation})
-XStart=XStart or self.XStart
-XSpace=XSpace or self.XSpace
-YStart=YStart or self.YStart
-YSpace=YSpace or self.YSpace
-ZStart=ZStart or self.ZStart
-ZSpace=ZSpace or self.ZSpace
+XStart=XStart or self.XStart or 0
+XSpace=XSpace or self.XSpace or 0
+YStart=YStart or self.YStart or 0
+YSpace=YSpace or self.YSpace or 0
+ZStart=ZStart or self.ZStart or 0
+ZSpace=ZSpace or self.ZSpace or 0
+self.XStart,self.XSpace,self.YStart,self.YSpace,self.ZStart,self.ZSpace=XStart,XSpace,YStart,YSpace,ZStart,ZSpace
 local FollowSet=FollowGroupSet:GetSet()
 local i=1
 for FollowID,FollowGroup in pairs(FollowSet)do
@@ -65867,7 +65966,7 @@ self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,YSpa
 return self
 end
 function FORMATION:onafterFormationLeftLine(FollowGroupSet,From,Event,To,XStart,YStart,ZStart,ZSpace)
-self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,0,YStart,0,-ZStart,-ZSpace,self.Formation.LeftLine)
+self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,0,YStart,0,-(ZStart or 0),-(ZSpace or 0),self.Formation.LeftLine)
 return self
 end
 function FORMATION:onafterFormationRightLine(FollowGroupSet,From,Event,To,XStart,YStart,ZStart,ZSpace)
@@ -65875,7 +65974,7 @@ self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,0,YStart,0,ZStart,
 return self
 end
 function FORMATION:onafterFormationLeftWing(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,ZStart,ZSpace)
-self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,0,-ZStart,-ZSpace,self.Formation.LeftWing)
+self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,0,-(ZStart or 0),-(ZSpace or 0),self.Formation.LeftWing)
 return self
 end
 function FORMATION:onafterFormationRightWing(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,ZStart,ZSpace)
@@ -65883,6 +65982,11 @@ self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,0,ZS
 return self
 end
 function FORMATION:onafterFormationCenterWing(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,YSpace,ZStart,ZSpace)
+XStart=XStart or 0
+XSpace=XSpace or 0
+YStart=YStart or 0
+ZStart=ZStart or 0
+ZSpace=ZSpace or 0
 local FollowSet=FollowGroupSet:GetSet()
 local i=0
 for FollowID,FollowGroup in pairs(FollowSet)do
@@ -65904,6 +66008,13 @@ self:onafterFormationCenterWing(FollowGroupSet,From,Event,To,XStart,XSpace,YStar
 return self
 end
 function FORMATION:onafterFormationBox(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,YSpace,ZStart,ZSpace,ZLevels)
+XStart=XStart or 0
+XSpace=XSpace or 0
+YStart=YStart or 0
+YSpace=YSpace or 0
+ZStart=ZStart or 0
+ZSpace=ZSpace or 0
+ZLevels=math.max(math.floor(ZLevels or 1),1)
 local FollowSet=FollowGroupSet:GetSet()
 local i=0
 for FollowID,FollowGroup in pairs(FollowSet)do
@@ -65922,11 +66033,11 @@ end
 return self
 end
 function FORMATION:SetFlightRandomization(FlightRandomization)
-self.FlightRandomization=FlightRandomization
+self.FlightRandomization=FlightRandomization or 0
 return self
 end
 function FORMATION:onafterStop(FollowGroupSet,From,Event,To)
-self:E("Stopping formation.")
+self:I("Stopping formation.")
 end
 function FORMATION:onbeforeFollow(FollowGroupSet,From,Event,To)
 if From=="Stopped"then
@@ -65963,43 +66074,40 @@ end
 function FORMATION:FollowMe(FollowGroup,ClientUnit,CT1,CV1,CT2,CV2)
 if not self:Is("Stopped")then
 self:T({Mode=FollowGroup:GetState(FollowGroup,"Mode")})
+local GroupName=FollowGroup:GetName()
+local GroupID=FollowGroup:GetID()
+if self.OptionsSet[GroupName]~=GroupID then
 FollowGroup:OptionROTEvadeFire()
 FollowGroup:OptionROEReturnFire()
-local GroupUnit=FollowGroup:GetUnit(1)
+self.OptionsSet[GroupName]=GroupID
+end
+local GroupUnit=FollowGroup:GetFirstUnitAlive()
+if GroupUnit==nil then return end
 local GuVec3=GroupUnit:GetVec3()
 local FollowFormation=FollowGroup:GetState(self,"FormationVec3")
 if FollowFormation then
-local FollowDistance=FollowFormation.x
 local GT1=GroupUnit:GetState(self,"GT1")
 if CT1==nil or CT1==0 or GT1==nil or GT1==0 then
-GroupUnit:SetState(self,"GV1",GuVec3)
 GroupUnit:SetState(self,"GT1",timer.getTime())
 else
 local CD=((CV2.x-CV1.x)^2+(CV2.y-CV1.y)^2+(CV2.z-CV1.z)^2)^0.5
-local CT=CT2-CT1
+local CT=math.max(CT2-CT1,0.01)
 local CS=(3600/CT)*(CD/1000)/3.6
 local CDv={x=CV2.x-CV1.x,y=CV2.y-CV1.y,z=CV2.z-CV1.z}
 local Ca=math.atan2(CDv.x,CDv.z)
-local GT1=GroupUnit:GetState(self,"GT1")
 local GT2=timer.getTime()
-local GV1=GroupUnit:GetState(self,"GV1")
 local GV2=GuVec3
 GV2.x=GV2.x+math.random(-self.FlightRandomization/2,self.FlightRandomization/2)
 GV2.y=GV2.y+math.random(-self.FlightRandomization/2,self.FlightRandomization/2)
 GV2.z=GV2.z+math.random(-self.FlightRandomization/2,self.FlightRandomization/2)
 GroupUnit:SetState(self,"GT1",GT2)
-GroupUnit:SetState(self,"GV1",GV2)
-local GD=((GV2.x-GV1.x)^2+(GV2.y-GV1.y)^2+(GV2.z-GV1.z)^2)^0.5
-local GT=GT2-GT1
 local GDv={x=GV2.x-CV2.x,y=GV2.y-CV2.y,z=GV2.z-CV2.z}
 local Alpha_T=math.atan2(GDv.x,GDv.z)-math.atan2(CDv.x,CDv.z)
 local Alpha_R=(Alpha_T<0)and Alpha_T+2*math.pi or Alpha_T
 local Position=math.cos(Alpha_R)
 local GD=((GDv.x)^2+(GDv.z)^2)^0.5
 local Distance=GD*Position
-local GV={x=GV2.x-CV2.x,y=GV2.y-CV2.y,z=GV2.z-CV2.z}
 local GH2={x=GV2.x,y=CV2.y+FollowFormation.y,z=GV2.z}
-local alpha=math.atan2(GV.x,GV.z)
 local GVx=FollowFormation.z*math.cos(Ca)+FollowFormation.x*math.sin(Ca)
 local GVz=FollowFormation.x*math.cos(Ca)-FollowFormation.z*math.sin(Ca)
 local Inclination=(Distance+FollowFormation.x)/10
@@ -66013,11 +66121,7 @@ x=CV2.x+LookAheadDistance*math.sin(Ca),
 y=GH2.y+Inclination,
 z=CV2.z+LookAheadDistance*math.cos(Ca),
 }
-local DV={x=CV2.x-CVI.x,y=CV2.y-CVI.y,z=CV2.z-CVI.z}
-local DVu={x=DV.x/FollowDistance,y=DV.y,z=DV.z/FollowDistance}
-local GDV={x=CVI.x,y=CVI.y,z=CVI.z}
-local ADDx=FollowFormation.x*math.cos(alpha)-FollowFormation.z*math.sin(alpha)
-local ADDz=FollowFormation.z*math.cos(alpha)+FollowFormation.x*math.sin(alpha)
+local GDV=CVI
 local GDV_Formation={
 x=GDV.x-GVx,
 y=GDV.y,

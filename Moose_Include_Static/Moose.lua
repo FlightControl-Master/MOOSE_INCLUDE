@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:14:54+01:00-22bc96201a477f7e43888deebb03b535e6d56716 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:54:06+01:00-852b2a2392b1858b1fd295fac98c46790aa8971c ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -79192,7 +79192,7 @@ end
 -- 
 -- Escort group navigation functions:
 --
---   * **"Join-Up and Follow at x meters":** The escort group fill follow you at about x meters, and they will follow you.
+--   * **"Join-Up and Follow at x meters":** The escort group will join up and follow you at about x meters.
 --   * **"Flare":** Provides menu commands to let the escort group shoot a flare in the air in a color.
 --   * **"Smoke":** Provides menu commands to let the escort group smoke the air in a color. Note that smoking is only available for ground and naval troops.
 --
@@ -79200,12 +79200,12 @@ end
 -- 
 -- Escort group navigation functions:
 --
---   * **"At current location":** Stops the escort group and they will hover 30 meters above the ground at the position they stopped.
---   * **"At client location":** Stops the escort group and they will hover 30 meters above the ground at the position they stopped.
+--   * **"Hold at x meter":** Stops the escort group and they will orbit at x meters (baro) at the position they stopped.
+--   * **"Rejoin and hold at x meter":** The escort group flies to the client location and orbits there at x meters (baro).
 --
 -- ## Report targets ...:
--- 
--- Report targets will make the escort group to report any target that it identifies within a 8km range. Any detected target can be attacked using the 4. Attack nearby targets function. (see below).
+--
+-- Report targets will make the escort group to report any target that it identifies within a 15km range. Any detected target can be attacked using the Attack targets menu (see below).
 --
 --   * **"Report now":** Will report the current detected targets.
 --   * **"Report targets on":** Will make the escort group to report detected targets and will fill the "Attack nearby targets" menu list.
@@ -79215,8 +79215,7 @@ end
 -- 
 -- Menu items to pop-up the escort group for target scanning. After scanning, the escort group will resume with the mission or defined task.
 --
---   * **"Scan targets 30 seconds":** Scan 30 seconds for targets.
---   * **"Scan targets 60 seconds":** Scan 60 seconds for targets.
+--   * **"Scan for y seconds":** Orbit and scan y seconds for targets (see @{#ESCORT.MenuScanForTargets}, the default menu scans 60 seconds).
 --
 -- ## Attack targets ...:
 -- 
@@ -79244,12 +79243,13 @@ end
 --
 --   * **"Fight until death":** The escort group will have no reaction to threats.
 --   * **"Use flares, chaff and jammers":** The escort group will use passive defense using flares and jammers. No evasive manoeuvres are executed.
---   * **"Evade enemy fire":** The rescort group will evade enemy fire before firing.
+--   * **"Evade enemy fire":** The escort group will evade enemy fire before firing.
 --   * **"Go below radar and evade fire":** The escort group will perform evasive vertical manoeuvres.
 --
 -- ## Resume Mission ...:
 -- 
--- Escort groups can have their own mission. This menu item will allow the escort group to resume their Mission from a given waypoint.
+-- Escort groups can have their own mission. This menu item will allow the escort group to resume their Mission from a given waypoint (mission editor numbering).
+-- The waypoint list is built from the route of the escort group template and refreshed with every target report.
 -- Note that this is really fantastic, as you now have the dynamic of taking control of the escort groups, and allowing them to resume their path or mission.
 --
 -- ===
@@ -79272,17 +79272,20 @@ end
 -- @field Core.Scheduler#SCHEDULER FollowScheduler The instance of the SCHEDULER class.
 -- @field #number FollowDistance The current follow distance.
 -- @field #boolean ReportTargets If true, nearby targets are reported.
--- @Field DCS#AI.Option.Air.val.ROE OptionROE Which ROE is set to the EscortGroup.
--- @field DCS#AI.Option.Air.val.REACTION_ON_THREAT OptionReactionOnThreat Which REACTION_ON_THREAT is set to the EscortGroup.
--- @field FunctionalMENU_GROUPDETECTION_BASE Detection
+-- @field DCS#AI.Option.Air.val.ROE OptionROE Not used at the moment.
+-- @field DCS#AI.Option.Air.val.REACTION_ON_THREAT OptionReactionOnThreat Not used at the moment.
+-- @field Functional.Detection#DETECTION_BASE Detection The detection object of the escort group (DETECTION_UNITS with 15 km by default).
+-- @field #number ReportTargetsInterval Interval in seconds of the automatic target reports.
 
 --- ESCORT class
--- 
+--
 -- # ESCORT construction methods.
--- 
--- Create a new SPAWN object with the @{#ESCORT.New} method:
+--
+-- Create a new ESCORT object with the @{#ESCORT.New} method:
 --
 --  * @{#ESCORT.New}: Creates a new ESCORT object from a @{Wrapper.Group#GROUP} for a @{Wrapper.Client#CLIENT}, with an optional briefing text.
+--
+-- Then call @{#ESCORT.Menus}() to create the default menus, or add the menus you need with the Menu... methods.
 --
 -- @usage
 -- -- Declare a new EscortPlanes object as follows:
@@ -79437,10 +79440,11 @@ function ESCORT:Menus()
   self:MenuFollowAt( 300 )
   self:MenuFollowAt( 400 )
 
-  self:MenuScanForTargets( 100, 60 )
+  self:MenuScanForTargets( nil, 60 )
 
-  self:MenuHoldAtEscortPosition( 30 )
-  self:MenuHoldAtLeaderPosition( 30 )
+  -- Fix: hold height was 30 m baro, dangerous for planes and over high terrain. Now 3000 m baro.
+  self:MenuHoldAtEscortPosition( 3000 )
+  self:MenuHoldAtLeaderPosition( 3000 )
 
   self:MenuFlare()
   self:MenuSmoke()
@@ -79485,7 +79489,7 @@ end
 --- Defines a menu slot to let the escort hold at their current position and stay low with a specified height during a specified time in seconds.
 -- This menu will appear under **Hold position**.
 -- @param #ESCORT self
--- @param DCS#Distance Height (Optional) parameter that sets the height in meters to let the escort orbit at the current location. The default value is 30 meters.
+-- @param DCS#Distance Height (Optional) parameter that sets the height in meters (baro) to let the escort orbit at the current location. The default value is 3000 meters.
 -- @param DCS#Time Seconds (Optional) parameter that lets the escort orbit at the current position for a specified time. (not implemented yet). The default value is 0 seconds, meaning, that the escort will orbit forever until a sequent command is given.
 -- @param #string MenuTextFormat (Optional) parameter that shows the menu option text. The text string is formatted, and should contain two %d tokens in the string. The first for the Height, the second for the Time (if given). If no text is given, the default text will be displayed.
 -- @return #ESCORT
@@ -79499,8 +79503,9 @@ function ESCORT:MenuHoldAtEscortPosition( Height, Seconds, MenuTextFormat )
       self.EscortMenuHold = MENU_GROUP:New( self.EscortClient:GetGroup(), "Hold position", self.EscortMenu )
     end
 
+    -- Fix: default was 30 m baro, dangerous for planes and over high terrain. Now 3000 m baro.
     if not Height then
-      Height = 30
+      Height = 3000
     end
 
     if not Seconds then
@@ -79546,7 +79551,7 @@ end
 --- Defines a menu slot to let the escort hold at the client position and stay low with a specified height during a specified time in seconds.
 -- This menu will appear under **Navigation**.
 -- @param #ESCORT self
--- @param DCS#Distance Height (Optional)  parameter that sets the height in meters to let the escort orbit at the current location. The default value is 30 meters.
+-- @param DCS#Distance Height (Optional)  parameter that sets the height in meters (baro) to let the escort orbit at the client location. The default value is 3000 meters.
 -- @param DCS#Time Seconds (Optional)  parameter that lets the escort orbit at the current position for a specified time. (not implemented yet). The default value is 0 seconds, meaning, that the escort will orbit forever until a sequent command is given.
 -- @param #string MenuTextFormat (Optional)  parameter that shows the menu option text. The text string is formatted, and should contain one or two %d tokens in the string. The first for the Height, the second for the Time (if given). If no text is given, the default text will be displayed.
 -- @return #ESCORT
@@ -79560,8 +79565,9 @@ function ESCORT:MenuHoldAtLeaderPosition( Height, Seconds, MenuTextFormat )
       self.EscortMenuHold = MENU_GROUP:New( self.EscortClient:GetGroup(), "Hold position", self.EscortMenu )
     end
 
+    -- Fix: default was 30 m baro, dangerous for planes and over high terrain. Now 3000 m baro.
     if not Height then
-      Height = 30
+      Height = 3000
     end
 
     if not Seconds then
@@ -79592,54 +79598,49 @@ function ESCORT:MenuHoldAtLeaderPosition( Height, Seconds, MenuTextFormat )
         self.EscortClient:GetGroup(),
         MenuText,
         self.EscortMenuHold,
+        -- Fix: passed an old style MENUPARAM table as self, so _HoldPosition had no EscortGroup and raised an error. Now the same parameters as MenuHoldAtEscortPosition.
         ESCORT._HoldPosition,
-        { ParamSelf = self,
-          ParamOrbitGroup = self.EscortClient,
-          ParamHeight = Height,
-          ParamSeconds = Seconds
-        }
+        self,
+        self.EscortClient,
+        Height,
+        Seconds
       )
   end
 
   return self
 end
 
---- Defines a menu slot to let the escort scan for targets at a certain height for a certain time in seconds.
--- This menu will appear under **Scan targets**.
+--- Defines a menu slot to let the escort scan for targets for a certain time in seconds.
+-- The escort orbits 20 m (helicopter) or 500 m (plane) above its current position while scanning.
+-- This menu will appear under **Scan for targets**.
 -- @param #ESCORT self
--- @param DCS#Distance Height (Optional) parameter that sets the height in meters to let the escort orbit at the current location. The default value is 30 meters.
--- @param DCS#Time Seconds (Optional) parameter that lets the escort orbit at the current position for a specified time. (not implemented yet). The default value is 0 seconds, meaning, that the escort will orbit forever until a sequent command is given.
--- @param #string MenuTextFormat (Optional) parameter that shows the menu option text. The text string is formatted, and should contain one or two %d tokens in the string. The first for the Height, the second for the Time (if given). If no text is given, the default text will be displayed.
+-- @param #number Unused Not used any more (was the height, which only appeared in the menu text). Kept for compatibility of the parameter order, pass nil.
+-- @param DCS#Time Seconds (Optional) The time in seconds the escort scans for targets. The default value is 30 seconds.
+-- @param #string MenuTextFormat (Optional) parameter that shows the menu option text. The text string is formatted, and should contain one %d token for the seconds. If no text is given, the default text will be displayed.
 -- @return #ESCORT
-function ESCORT:MenuScanForTargets( Height, Seconds, MenuTextFormat )
-  self:F( { Height, Seconds, MenuTextFormat } )
+function ESCORT:MenuScanForTargets( Unused, Seconds, MenuTextFormat )
+  self:F( { Seconds, MenuTextFormat } )
 
   if self.EscortGroup:IsAir() then
     if not self.EscortMenuScan then
       self.EscortMenuScan = MENU_GROUP:New( self.EscortClient:GetGroup(), "Scan for targets", self.EscortMenu )
     end
 
-    if not Height then
-      Height = 100
-    end
-
-    if not Seconds then
+    -- Fix: the height was only shown in the menu text, the orbit height is fixed in _ScanTargets. Removed from the menu text, the parameter is ignored.
+    if not Seconds or Seconds <= 0 then
       Seconds = 30
     end
 
     local MenuText = ""
     if not MenuTextFormat then
-      if Seconds == 0 then
-        MenuText = string.format( "At %d meter", Height )
-      else
-        MenuText = string.format( "At %d meter for %d seconds", Height, Seconds )
-      end
+      MenuText = string.format( "Scan for %d seconds", Seconds )
     else
-      if Seconds == 0 then
-        MenuText = string.format( MenuTextFormat, Height )
-      else
-        MenuText = string.format( MenuTextFormat, Height, Seconds )
+      -- Old formats may contain two %d tokens (height, seconds). Fall back to that if the one token format fails.
+      local ok, Text = pcall( string.format, MenuTextFormat, Seconds )
+      if not ok then
+        ok, Text = pcall( string.format, MenuTextFormat, Unused or 100, Seconds )
       end
+      MenuText = ok and Text or MenuTextFormat
     end
 
     if not self.EscortMenuScanForTargets then
@@ -79653,7 +79654,8 @@ function ESCORT:MenuScanForTargets( Height, Seconds, MenuTextFormat )
         self.EscortMenuScan,
         ESCORT._ScanTargets,
         self,
-        30
+        -- Fix: was hard coded to 30, the scan time of the menu (e.g. 60 s in Menus()) was ignored.
+        Seconds
       )
   end
 
@@ -79716,7 +79718,8 @@ function ESCORT:MenuSmoke( MenuTextFormat )
     end
 
     if not self.EscortMenuSmoke then
-      self.EscortMenuSmoke = MENU_GROUP:New( self.EscortClient:GetGroup(), "Smoke", self.EscortMenuReportNavigation, ESCORT._Smoke, self )
+      -- Fix: the menu text was hard coded to "Smoke", MenuTextFormat was ignored.
+      self.EscortMenuSmoke = MENU_GROUP:New( self.EscortClient:GetGroup(), MenuText, self.EscortMenuReportNavigation, ESCORT._Smoke, self )
       self.EscortMenuSmokeGreen  = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Release green smoke",  self.EscortMenuSmoke, ESCORT._Smoke, self, SMOKECOLOR.Green,  "Releasing green smoke!"   )
       self.EscortMenuSmokeRed    = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Release red smoke",    self.EscortMenuSmoke, ESCORT._Smoke, self, SMOKECOLOR.Red,    "Releasing red smoke!"     )
       self.EscortMenuSmokeWhite  = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Release white smoke",  self.EscortMenuSmoke, ESCORT._Smoke, self, SMOKECOLOR.White,  "Releasing white smoke!"   )
@@ -79744,6 +79747,8 @@ function ESCORT:MenuReportTargets( Seconds )
   if not Seconds then
     Seconds = 30
   end
+  -- Fix: new. Remember the interval, "Report targets on" used a fixed 30 s.
+  self.ReportTargetsInterval = Seconds
 
   -- Report Targets
   self.EscortMenuReportNearbyTargetsNow = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Report targets now!", self.EscortMenuReportNearbyTargets, ESCORT._ReportNearbyTargetsNow, self )
@@ -79784,17 +79789,20 @@ function ESCORT:MenuROE( MenuTextFormat )
   if not self.EscortMenuROE then
     -- Rules of Engagement
     self.EscortMenuROE = MENU_GROUP:New( self.EscortClient:GetGroup(), "ROE", self.EscortMenu )
-    if self.EscortGroup:OptionROEHoldFirePossible() then
-      self.EscortMenuROEHoldFire = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Hold Fire", self.EscortMenuROE, ESCORT._ROE, self, self.EscortGroup:OptionROEHoldFire(), "Holding weapons!" )
+    -- Fix: the option functions were called while building the menu (ROE ended as weapon free) and their return value (the GROUP) was passed
+    -- instead of a function, so the menu commands did nothing (the error was hidden by pcall). Now functions are passed and executed on selection.
+    local EscortGroup = self.EscortGroup -- Wrapper.Group#GROUP
+    if EscortGroup:OptionROEHoldFirePossible() then
+      self.EscortMenuROEHoldFire = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Hold Fire", self.EscortMenuROE, ESCORT._ROE, self, function() EscortGroup:OptionROEHoldFire() end, "Holding weapons!" )
     end
-    if self.EscortGroup:OptionROEReturnFirePossible() then
-      self.EscortMenuROEReturnFire = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Return Fire", self.EscortMenuROE, ESCORT._ROE, self, self.EscortGroup:OptionROEReturnFire(), "Returning fire!" )
+    if EscortGroup:OptionROEReturnFirePossible() then
+      self.EscortMenuROEReturnFire = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Return Fire", self.EscortMenuROE, ESCORT._ROE, self, function() EscortGroup:OptionROEReturnFire() end, "Returning fire!" )
     end
-    if self.EscortGroup:OptionROEOpenFirePossible() then
-      self.EscortMenuROEOpenFire = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Open Fire", self.EscortMenuROE, ESCORT._ROE, self, self.EscortGroup:OptionROEOpenFire(), "Opening fire on designated targets!!" )
+    if EscortGroup:OptionROEOpenFirePossible() then
+      self.EscortMenuROEOpenFire = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Open Fire", self.EscortMenuROE, ESCORT._ROE, self, function() EscortGroup:OptionROEOpenFire() end, "Opening fire on designated targets!!" )
     end
-    if self.EscortGroup:OptionROEWeaponFreePossible() then
-      self.EscortMenuROEWeaponFree = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Weapon Free", self.EscortMenuROE, ESCORT._ROE, self, self.EscortGroup:OptionROEWeaponFree(), "Opening fire on targets of opportunity!" )
+    if EscortGroup:OptionROEWeaponFreePossible() then
+      self.EscortMenuROEWeaponFree = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Weapon Free", self.EscortMenuROE, ESCORT._ROE, self, function() EscortGroup:OptionROEWeaponFree() end, "Opening fire on targets of opportunity!" )
     end
   end
 
@@ -79813,17 +79821,19 @@ function ESCORT:MenuEvasion( MenuTextFormat )
     if not self.EscortMenuEvasion then
       -- Reaction to Threats
       self.EscortMenuEvasion = MENU_GROUP:New( self.EscortClient:GetGroup(), "Evasion", self.EscortMenu )
-      if self.EscortGroup:OptionROTNoReactionPossible() then
-        self.EscortMenuEvasionNoReaction = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Fight until death", self.EscortMenuEvasion, ESCORT._ROT, self, self.EscortGroup:OptionROTNoReaction(), "Fighting until death!" )
+      -- Fix: same as MenuROE, the option functions were called while building the menu and the menu commands did nothing. Now functions are passed.
+      local EscortGroup = self.EscortGroup -- Wrapper.Group#GROUP
+      if EscortGroup:OptionROTNoReactionPossible() then
+        self.EscortMenuEvasionNoReaction = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Fight until death", self.EscortMenuEvasion, ESCORT._ROT, self, function() EscortGroup:OptionROTNoReaction() end, "Fighting until death!" )
       end
-      if self.EscortGroup:OptionROTPassiveDefensePossible() then
-        self.EscortMenuEvasionPassiveDefense = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Use flares, chaff and jammers", self.EscortMenuEvasion, ESCORT._ROT, self, self.EscortGroup:OptionROTPassiveDefense(), "Defending using jammers, chaff and flares!" )
+      if EscortGroup:OptionROTPassiveDefensePossible() then
+        self.EscortMenuEvasionPassiveDefense = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Use flares, chaff and jammers", self.EscortMenuEvasion, ESCORT._ROT, self, function() EscortGroup:OptionROTPassiveDefense() end, "Defending using jammers, chaff and flares!" )
       end
-      if self.EscortGroup:OptionROTEvadeFirePossible() then
-        self.EscortMenuEvasionEvadeFire = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Evade enemy fire", self.EscortMenuEvasion, ESCORT._ROT, self, self.EscortGroup:OptionROTEvadeFire(), "Evading on enemy fire!" )
+      if EscortGroup:OptionROTEvadeFirePossible() then
+        self.EscortMenuEvasionEvadeFire = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Evade enemy fire", self.EscortMenuEvasion, ESCORT._ROT, self, function() EscortGroup:OptionROTEvadeFire() end, "Evading on enemy fire!" )
       end
-      if self.EscortGroup:OptionROTVerticalPossible() then
-        self.EscortMenuOptionEvasionVertical = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Go below radar and evade fire", self.EscortMenuEvasion, ESCORT._ROT, self, self.EscortGroup:OptionROTVertical(), "Evading on enemy fire with vertical manoeuvres!" )
+      if EscortGroup:OptionROTVerticalPossible() then
+        self.EscortMenuOptionEvasionVertical = MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), "Go below radar and evade fire", self.EscortMenuEvasion, ESCORT._ROT, self, function() EscortGroup:OptionROTVertical() end, "Evading on enemy fire with vertical manoeuvres!" )
       end
     end
   end
@@ -79843,22 +79853,70 @@ function ESCORT:MenuResumeMission()
     self.EscortMenuResumeMission = MENU_GROUP:New( self.EscortClient:GetGroup(), "Resume mission from", self.EscortMenu )
   end
 
+  -- Fix: new. The menu stayed empty, the waypoint commands were never created. Now filled from the group route.
+  self:_RefreshResumeMissionMenu()
+
   return self
 end
 
+--- [Internal] (Re-)builds the "Resume mission from" menu with the waypoints of the escort group route (mission editor numbering, without the start point).
+-- @param #ESCORT self
+function ESCORT:_RefreshResumeMissionMenu()
 
--- @param #MENUPARAM MenuParam
+  -- Fix: new. See MenuResumeMission.
+  if not self.EscortMenuResumeMission then
+    return
+  end
+
+  self.EscortMenuResumeMission:RemoveSubMenus()
+
+  local TaskPoints = self:RegisterRoute()
+  local EscortUnit = self.EscortGroup:GetFirstUnitAlive()
+
+  if TaskPoints == nil or EscortUnit == nil then
+    return
+  end
+
+  local EscortVec3 = EscortUnit:GetVec3()
+
+  for WayPointID, WayPoint in ipairs( TaskPoints ) do
+    -- Index 1 is the start point (WP 0 in the mission editor).
+    if WayPointID > 1 then
+      local WayPointNumber = WayPointID - 1
+      local Distance = ( ( WayPoint.x - EscortVec3.x )^2 + ( WayPoint.y - EscortVec3.z )^2 ) ^ 0.5 / 1000
+      MENU_GROUP_COMMAND:New( self.EscortClient:GetGroup(), string.format( "Waypoint %d at %.1f km", WayPointNumber, Distance ), self.EscortMenuResumeMission, ESCORT._ResumeMission, self, WayPointNumber )
+    end
+  end
+
+end
+
+
+--- [Internal] Let the escort orbit at the position of the OrbitGroup.
+-- @param #ESCORT self
+-- @param Wrapper.Controllable#CONTROLLABLE OrbitGroup The escort group itself or the client to orbit at.
+-- @param DCS#Distance OrbitHeight Orbit height in meters (baro).
+-- @param DCS#Time OrbitSeconds Not implemented.
 function ESCORT:_HoldPosition( OrbitGroup, OrbitHeight, OrbitSeconds )
 
   local EscortGroup = self.EscortGroup
   local EscortClient = self.EscortClient
 
-  local OrbitUnit = OrbitGroup:GetUnit(1) -- Wrapper.Unit#UNIT
+  -- Fix: CLIENT has no GetUnit(), and GetUnit(1) is nil if the first unit is dead. Now uses the client unit or the first alive unit, and returns if none is found.
+  local OrbitUnit -- Wrapper.Unit#UNIT
+  if OrbitGroup:IsInstanceOf( "CLIENT" ) then
+    OrbitUnit = OrbitGroup:GetClientGroupUnit()
+  else
+    OrbitUnit = OrbitGroup:GetFirstUnitAlive()
+  end
+  local EscortUnit = EscortGroup:GetFirstUnitAlive()
+  if OrbitUnit == nil or EscortUnit == nil then
+    return
+  end
 
   self.FollowScheduler:Stop( self.FollowSchedule )
 
   local PointFrom = {}
-  local GroupVec3 = EscortGroup:GetUnit(1):GetVec3()
+  local GroupVec3 = EscortUnit:GetVec3()
   PointFrom = {}
   PointFrom.x = GroupVec3.x
   PointFrom.y = GroupVec3.z
@@ -79913,6 +79971,10 @@ function ESCORT:JoinUpAndFollow( EscortGroup, EscortClient, Distance )
 
   self.EscortMode = ESCORT.MODE.FOLLOW
 
+  -- Fix: the follow scheduler uses self.FollowDistance, which stayed at 100 m. The distance selected in the menu had no effect.
+  Distance = Distance or self.FollowDistance
+  self.FollowDistance = Distance
+
   self.CT1 = 0
   self.GT1 = 0
   self.FollowScheduler:Start( self.FollowSchedule )
@@ -79926,8 +79988,12 @@ function ESCORT:_Flare( Color, Message )
   local EscortGroup = self.EscortGroup
   local EscortClient = self.EscortClient
 
-  EscortGroup:GetUnit(1):Flare( Color )
-  EscortGroup:MessageToClient( Message, 10, EscortClient )
+  -- Fix: GetUnit(1) is nil if the first unit is dead, :Flare raised an error. Now the first alive unit.
+  local EscortUnit = EscortGroup:GetFirstUnitAlive()
+  if EscortUnit then
+    EscortUnit:Flare( Color )
+    EscortGroup:MessageToClient( Message, 10, EscortClient )
+  end
 end
 
 -- @param #MENUPARAM MenuParam
@@ -79936,8 +80002,12 @@ function ESCORT:_Smoke( Color, Message )
   local EscortGroup = self.EscortGroup
   local EscortClient = self.EscortClient
 
-  EscortGroup:GetUnit(1):Smoke( Color )
-  EscortGroup:MessageToClient( Message, 10, EscortClient )
+  -- Fix: GetUnit(1) is nil if the first unit is dead, :Smoke raised an error. Now the first alive unit.
+  local EscortUnit = EscortGroup:GetFirstUnitAlive()
+  if EscortUnit then
+    EscortUnit:Smoke( Color )
+    EscortGroup:MessageToClient( Message, 10, EscortClient )
+  end
 end
 
 
@@ -79958,13 +80028,17 @@ function ESCORT:_SwitchReportNearbyTargets( ReportTargets )
 
   self.ReportTargets = ReportTargets
 
+  -- Fix: "on" after "off" called :Schedule on the nil scheduler, and "off" twice called :Remove on nil, both raised an error.
+  -- Now a new scheduler is created with the menu interval, and removing is nil-safe.
   if self.ReportTargets then
     if not self.ReportTargetsScheduler then
-      self.ReportTargetsScheduler:Schedule( self, self._ReportTargetsScheduler, {}, 1, 30 )
+      self.ReportTargetsScheduler, self.ReportTargetsSchedulerID = SCHEDULER:New( self, self._ReportTargetsScheduler, {}, 1, self.ReportTargetsInterval or 30 )
     end
   else
-    self.ReportTargetsScheduler:Remove(self.ReportTargetsSchedulerID)
-    self.ReportTargetsScheduler = nil
+    if self.ReportTargetsScheduler then
+      self.ReportTargetsScheduler:Remove( self.ReportTargetsSchedulerID )
+      self.ReportTargetsScheduler = nil
+    end
   end
 end
 
@@ -80003,9 +80077,11 @@ function _Resume( EscortGroup )
   env.info( '_Resume' )
 
   local Escort = EscortGroup:GetState( EscortGroup, "Escort" )
-  env.info( "EscortMode = "  .. Escort.EscortMode )
+  -- Fix: nil guard, and Escort.Distance is nil if "Join-Up and Follow" was never selected (string concat with nil raised an error). Falls back to FollowDistance.
+  if Escort == nil then return end
+  env.info( "EscortMode = "  .. tostring( Escort.EscortMode ) )
   if Escort.EscortMode == ESCORT.MODE.FOLLOW then
-    Escort:JoinUpAndFollow( EscortGroup, Escort.EscortClient, Escort.Distance )
+    Escort:JoinUpAndFollow( EscortGroup, Escort.EscortClient, Escort.Distance or Escort.FollowDistance )
   end
 
 end
@@ -80018,6 +80094,11 @@ function ESCORT:_AttackTarget( DetectedItem )
   self:F( EscortGroup )
   
   local EscortClient = self.EscortClient
+
+  -- Fix: nil guard. The detected item can be gone since the menu was built, DetectedSet:ForEachUnit raised an error then.
+  if self.Detection:GetDetectedItemSet( DetectedItem ) == nil then
+    return
+  end
 
   self.FollowScheduler:Stop( self.FollowSchedule )
 
@@ -80074,13 +80155,19 @@ function ESCORT:_AttackTarget( DetectedItem )
 
 end
 
---- 
+---
 -- @param #ESCORT self
+-- @param Wrapper.Group#GROUP EscortGroupAttack The other escort group that attacks the target.
 -- @param Functional.Detection#DETECTION_BASE.DetectedItem DetectedItem
 function ESCORT:_AssistTarget( EscortGroupAttack, DetectedItem )
 
   local EscortGroup = self.EscortGroup
   local EscortClient = self.EscortClient
+
+  -- Fix: nil guard (see _AttackTarget), also if the assisting group is dead.
+  if self.Detection:GetDetectedItemSet( DetectedItem ) == nil or not EscortGroupAttack:IsAlive() then
+    return
+  end
 
   self.FollowScheduler:Stop( self.FollowSchedule )
 
@@ -80161,10 +80248,17 @@ function ESCORT:_ResumeMission( WayPoint )
   local EscortGroup = self.EscortGroup
   local EscortClient = self.EscortClient
 
-  self.FollowScheduler:Stop( self.FollowSchedule )
-
   local WayPoints = EscortGroup:GetTaskRoute()
   self:T( WayPoint, WayPoints )
+
+  -- Fix: nil guard, GetTaskRoute returns nil without a group template route (table.remove raised an error).
+  if WayPoints == nil then
+    return
+  end
+
+  self.FollowScheduler:Stop( self.FollowSchedule )
+  -- Fix: the mode stayed FOLLOW, so a later scan or attack restarted following instead of continuing the mission.
+  self.EscortMode = ESCORT.MODE.MISSION
 
   for WayPointIgnore = 1, WayPoint do
     table.remove( WayPoints, 1 )
@@ -80198,9 +80292,13 @@ function ESCORT:_FollowScheduler()
   if self.EscortGroup:IsAlive() and self.EscortClient:IsAlive() then
 
     local ClientUnit = self.EscortClient:GetClientGroupUnit()
-    local GroupUnit = self.EscortGroup:GetUnit( 1 )
+    -- Fix: GetUnit(1) is nil if the first unit is dead while the group is alive, GetVec3 raised an error every 0.5 s. Now the first alive unit, skip if none.
+    local GroupUnit = self.EscortGroup:GetFirstUnitAlive()
+    if ClientUnit == nil or GroupUnit == nil then
+      return true
+    end
     local FollowDistance = self.FollowDistance
-    
+
     self:T( {ClientUnit.UnitName, GroupUnit.UnitName } )
 
     if self.CT1 == 0 and self.GT1 == 0 then
@@ -80218,7 +80316,8 @@ function ESCORT:_FollowScheduler()
       self.CV1 = CV2
 
       local CD = ( ( CV2.x - CV1.x )^2 + ( CV2.y - CV1.y )^2 + ( CV2.z - CV1.z )^2 ) ^ 0.5
-      local CT = CT2 - CT1
+      -- Fix: guard against CT = 0 (division gave inf/nan speeds for RouteToVec3).
+      local CT = math.max( CT2 - CT1, 0.01 )
 
       local CS = ( 3600 / CT ) * ( CD / 1000 )
 
@@ -80232,7 +80331,8 @@ function ESCORT:_FollowScheduler()
       self.GV1 = GV2
 
       local GD = ( ( GV2.x - GV1.x )^2 + ( GV2.y - GV1.y )^2 + ( GV2.z - GV1.z )^2 ) ^ 0.5
-      local GT = GT2 - GT1
+      -- Fix: guard against GT = 0 (see CT).
+      local GT = math.max( GT2 - GT1, 0.01 )
 
       local GS = ( 3600 / GT ) * ( GD / 1000 )
 
@@ -80321,11 +80421,16 @@ function ESCORT:_ReportTargetsScheduler()
   
       local DetectedMsgs = {}
       
+      -- Fix: new. Refresh the waypoint list (distances) of the resume mission menu, like the old MENU_CLIENT version did.
+      self:_RefreshResumeMissionMenu()
+
       for ClientEscortGroupName, EscortGroupData in pairs( self.EscortClient._EscortGroups ) do
 
         local ClientEscortTargets = EscortGroupData.Detection
         --local EscortUnit = EscortGroupData:GetUnit( 1 )
 
+        -- Fix: dead escort groups stayed in the list and were offered for assistance. Now skipped.
+        if EscortGroupData.EscortGroup and EscortGroupData.EscortGroup:IsAlive() then
         for DetectedItemIndex, DetectedItem in pairs( DetectedItems ) do
           self:F( { DetectedItemIndex, DetectedItem } )
           -- Remove the sub menus of the Attack menu of the Escort for the EscortGroup.
@@ -80365,8 +80470,9 @@ function ESCORT:_ReportTargetsScheduler()
           end
           
           DetectedTargets = true
-                  
+
         end
+        end -- if EscortGroup alive
       end
       self:F( DetectedMsgs )
       if DetectedTargets then
@@ -83528,7 +83634,8 @@ do -- DETECTION_BASE
           local FoundUnitGroupName = FoundDCSUnit:getGroup():getName()
           local EnemyUnitName = DetectedUnit:GetName()
 
-          local FoundUnitInReportSetGroup = ReportSetGroup:FindGroup( FoundUnitGroupName ) ~= nil
+          -- Fix: nil-safe. DETECTION_ZONES has no recce group set, ReportSetGroup:FindGroup raised an error for every unit found by the search.
+          local FoundUnitInReportSetGroup = ( ReportSetGroup ~= nil and ReportSetGroup:FindGroup( FoundUnitGroupName ) ~= nil ) or false
           -- self:T( { "Friendlies search:", FoundUnitName, FoundUnitCoalition, EnemyUnitName, EnemyCoalition, FoundUnitInReportSetGroup } )
 
           if FoundUnitInReportSetGroup == true then
@@ -85152,16 +85259,17 @@ end
 
 do -- DETECTION_ZONES
 
-  -- @type DETECTION_ZONES
-  -- @field DCS#Distance DetectionZoneRange The range till which targets are grouped upon the first detected target.
+  --- @type DETECTION_ZONES
+  -- @field Core.Set#SET_ZONE DetectionSetZone The set of zones that are scanned.
+  -- @field #number DetectionCoalition Coalition of the units that are detected (the targets) within the zones.
+  -- @field DCS#Distance DetectionZoneRange (Not used) The range till which targets are grouped upon the first detected target.
   -- @field #DETECTION_BASE.DetectedItems DetectedItems A list of areas containing the set of @{Wrapper.Unit}s, @{Core.Zone}s, the center @{Wrapper.Unit} within the zone, and ID of each area that was detected within a DetectionZoneRange.
   -- @extends Functional.Detection#DETECTION_BASE
 
-  --- (old, to be revised ) Detect units within the battle zone for a list of @{Core.Zone}s detecting targets following (a) detection method(s), 
-  -- and will build a list (table) of @{Core.Set#SET_UNIT}s containing the @{Wrapper.Unit#UNIT}s detected.
-  -- The class is group the detected units within zones given a DetectedZoneRange parameter.
-  -- A set with multiple detected zones will be created as there are groups of units detected.
-  -- 
+  --- Detect ground units within a set of @{Core.Zone}s. Unlike the other DETECTION classes, no recce groups are used:
+  -- each zone is scanned for ground units of the given coalition (no line of sight check), and every zone with units becomes one detected item.
+  -- Units that leave a zone or die are removed from the item, a zone without units is removed from the detected items.
+  --
   -- ## 4.1) Retrieve the Detected Unit Sets and Detected Zones
   -- 
   -- The methods to manage the DetectedItems[].Set(s) are implemented in @{Functional.Detection#DECTECTION_BASE} and 
@@ -85175,15 +85283,15 @@ do -- DETECTION_ZONES
   -- 
   -- ## 4.4) Flare or Smoke detected units
   -- 
-  -- Use the methods @{Functional.Detection#DETECTION_ZONES.FlareDetectedUnits}() or @{Functional.Detection#DETECTION_ZONES.SmokeDetectedUnits}() to flare or smoke the detected units when a new detection has taken place.
+  -- Use the methods @{#DETECTION_ZONES.FlareDetectedUnits}() or @{#DETECTION_ZONES.SmokeDetectedUnits}() to flare or smoke the detected units when a new detection has taken place.
   -- 
   -- ## 4.5) Flare or Smoke or Bound detected zones
   -- 
   -- Use the methods:
   -- 
-  --   * @{Functional.Detection#DETECTION_ZONES.FlareDetectedZones}() to flare in a color 
-  --   * @{Functional.Detection#DETECTION_ZONES.SmokeDetectedZones}() to smoke in a color
-  --   * @{Functional.Detection#DETECTION_ZONES.SmokeDetectedZones}() to bound with a tire with a white flag
+  --   * @{#DETECTION_ZONES.FlareDetectedZones}() to flare in a color
+  --   * @{#DETECTION_ZONES.SmokeDetectedZones}() to smoke in a color
+  --   * @{#DETECTION_ZONES.BoundDetectedZones}() to bound with a tire with a white flag
   --   
   -- the detected zones when a new detection has taken place.
   -- 
@@ -85196,9 +85304,14 @@ do -- DETECTION_ZONES
 
   --- DETECTION_ZONES constructor.
   -- @param #DETECTION_ZONES self
-  -- @param Core.Set#SET_ZONE DetectionSetZone The @{Core.Set} of ZONE_RADIUS.
-  -- @param DCS#Coalition.side DetectionCoalition The coalition of the detection.
+  -- @param Core.Set#SET_ZONE DetectionSetZone The @{Core.Set} of zones to scan.
+  -- @param DCS#Coalition.side DetectionCoalition The coalition of the units to detect (the targets) within the zones, e.g. `coalition.side.RED`.
   -- @return #DETECTION_ZONES
+  -- @usage
+  --   -- Detect red ground units in all zones with prefix "Battle".
+  --   local ZoneSet = SET_ZONE:New():FilterPrefixes( "Battle" ):FilterOnce()
+  --   local Detection = DETECTION_ZONES:New( ZoneSet, coalition.side.RED )
+  --   Detection:Start()
   function DETECTION_ZONES:New( DetectionSetZone, DetectionCoalition )
 
     -- Inherits from DETECTION_BASE
@@ -85216,15 +85329,19 @@ do -- DETECTION_ZONES
     return self
   end
 
+  --- Returns the number of "recce", i.e. the number of zones (each zone is scanned like a recce).
   -- @param #DETECTION_ZONES self
-  -- @param #number The amount of alive recce.
+  -- @return #number The number of zones.
   function DETECTION_ZONES:CountAliveRecce()
 
     return self.DetectionSetZone:Count()
 
   end    
   
+  --- Calls the iterator function for each zone (each zone is scanned like a recce).
   -- @param #DETECTION_ZONES self
+  -- @param #function IteratorFunction The function called with each zone.
+  -- @return #DETECTION_ZONES self
   function DETECTION_ZONES:ForEachAliveRecce( IteratorFunction, ... )
     self:F2( arg )
     
@@ -85258,7 +85375,8 @@ do -- DETECTION_ZONES
       
       local Report = REPORT:New()
       Report:Add(DetectedItemID .. ", " .. DetectedItemCoordText)
-      Report:Add( string.format( "Threat: [%s]", string.rep(  "■", ThreatLevelA2G ), string.rep(  "□", 10-ThreatLevelA2G ) ) )
+      -- Fix: the format had only one %s, so the empty part of the threat bar ("□") was dropped.
+      Report:Add( string.format( "Threat: [%s%s]", string.rep(  "■", ThreatLevelA2G ), string.rep(  "□", 10-ThreatLevelA2G ) ) )
       Report:Add( string.format("Type: %2d of %s", DetectedItemsCount, DetectedItemsTypes ) )
       Report:Add( string.format("Detected: %s", DetectedItem.IsDetected and "yes" or "no" ) )
       
@@ -85376,16 +85494,17 @@ do -- DETECTION_ZONES
     
     for ChangeCode, ChangeData in pairs( DetectedItem.Changes ) do
   
+      -- Fix: tostring() for ItemUnitType, zone items have no center unit type and the nil concatenation raised an error.
       if ChangeCode == "AA" then
-        MT[#MT+1] = "Detected new area " .. ChangeData.ID .. ". The center target is a " .. ChangeData.ItemUnitType .. "."
+        MT[#MT+1] = "Detected new area " .. ChangeData.ID .. ". The center target is a " .. tostring( ChangeData.ItemUnitType ) .. "."
       end
-  
+
       if ChangeCode == "RAU" then
         MT[#MT+1] = "Changed area " .. ChangeData.ID .. ". Removed the center target."
       end
-      
+
       if ChangeCode == "AAU" then
-        MT[#MT+1] = "Changed area " .. ChangeData.ID .. ". The new center target is a " .. ChangeData.ItemUnitType .. "."
+        MT[#MT+1] = "Changed area " .. ChangeData.ID .. ". The new center target is a " .. tostring( ChangeData.ItemUnitType ) .. "."
       end
       
       if ChangeCode == "RA" then
@@ -85440,24 +85559,39 @@ do -- DETECTION_ZONES
       end
 
       local DetectedItemSetUnit = self:GetDetectedItemSet( DetectedItem )
-      
+
       -- Scan the zone
       DetectionZone:Scan( { Object.Category.UNIT }, { Unit.Category.GROUND_UNIT } )
-      
+
       -- For all the units in the zone,
       -- check if they are of the same coalition to be included.
       local ZoneUnits = DetectionZone:GetScannedUnits()
+      local ScannedNames = {}
       for DCSUnitID, DCSUnit in pairs( ZoneUnits ) do
         local UnitName = DCSUnit:getName()
         local ZoneUnit = UNIT:FindByName( UnitName )
-        local ZoneUnitCoalition = ZoneUnit:GetCoalition()
-        if ZoneUnitCoalition == self.DetectionCoalition then
+        -- Fix: nil guard. Units not in the MOOSE database (e.g. spawned without registration) returned nil and ZoneUnit:GetCoalition() raised an error.
+        if ZoneUnit and ZoneUnit:GetCoalition() == self.DetectionCoalition then
+          ScannedNames[UnitName] = true
           if DetectedItemSetUnit:FindUnit( UnitName ) == nil and DetectedUnits:FindUnit( UnitName ) == nil then
             self:F( "Adding " .. UnitName )
             DetectedItemSetUnit:AddUnit( ZoneUnit )
             DetectedUnits:AddUnit( ZoneUnit )
           end
         end
+      end
+
+      -- Fix: new. Remove units that left the zone or are dead. Before, units were only added, so a unit that drove out of the zone (or was destroyed
+      -- without being removed elsewhere) stayed in the detected item forever. An item without units is removed by CleanDetectionItem.
+      local RemoveNames = {}
+      for UnitName, _ in pairs( DetectedItemSetUnit:GetSet() ) do
+        if not ScannedNames[UnitName] then
+          table.insert( RemoveNames, UnitName )
+        end
+      end
+      for _, UnitName in ipairs( RemoveNames ) do
+        self:F( "Removing " .. UnitName )
+        DetectedItemSetUnit:Remove( UnitName, true )
       end
     end
             
@@ -85483,7 +85617,9 @@ do -- DETECTION_ZONES
       -- If there were friendlies nearby, and now there aren't any friendlies nearby, we flag the area as "changed".
       -- This is for the A2G dispatcher to detect if there is a change in the tactical situation.
       local OldFriendliesNearbyGround = self:IsFriendliesNearBy( DetectedItem, Unit.Category.GROUND_UNIT )
-      self:ReportFriendliesNearBy( { DetectedItem = DetectedItem, ReportSetGroup = self.DetectionSetGroup } ) -- Fill the Friendlies table
+      -- Fix: self.DetectionSetGroup does not exist (always nil), which made ReportFriendliesNearBy raise an error. Zones have no recce groups
+      -- to exclude, so no ReportSetGroup is passed (handled nil-safe in DETECTION_BASE:ReportFriendliesNearBy).
+      self:ReportFriendliesNearBy( { DetectedItem = DetectedItem, ReportSetGroup = nil } ) -- Fill the Friendlies table
       local NewFriendliesNearbyGround = self:IsFriendliesNearBy( DetectedItem, Unit.Category.GROUND_UNIT  )
       if OldFriendliesNearbyGround ~= NewFriendliesNearbyGround then
         DetectedItem.Changed = true
@@ -85514,25 +85650,28 @@ do -- DETECTION_ZONES
         end
       )
       if DETECTION_ZONES._FlareDetectedZones or self._FlareDetectedZones then
-        DetectedZone:FlareZone( SMOKECOLOR.White, 30, math.random( 0,90 ) )
+        -- Fix: FLARECOLOR instead of SMOKECOLOR (same value 2 for white, so no behaviour change).
+        DetectedZone:FlareZone( FLARECOLOR.White, 30, math.random( 0,90 ) )
       end
       if DETECTION_ZONES._SmokeDetectedZones or self._SmokeDetectedZones then
         DetectedZone:SmokeZone( SMOKECOLOR.White, 30 )
       end
 
-      if DETECTION_ZONES._BoundDetectedZones or self._BoundDetectedZones then
-        self.CountryID = DetectedSet:GetFirst():GetCountry()
+      -- Fix: nil guard. DetectedSet:GetFirst() is nil for an empty item (removed later by CleanDetectionItem), :GetCountry() raised an error.
+      if ( DETECTION_ZONES._BoundDetectedZones or self._BoundDetectedZones ) and DetectedFirstUnit then
+        self.CountryID = DetectedFirstUnit:GetCountry()
         DetectedZone:BoundZone( 12, self.CountryID )
       end
     end
   
   end
 
+  --- On after "Detection" event. Called for each zone, the detected items are created/updated after the last zone of a run.
   -- @param #DETECTION_ZONES self
   -- @param #string From The From State string.
   -- @param #string Event The Event string.
   -- @param #string To The To State string.
-  -- @param Detection The element on which the detection is based.
+  -- @param Core.Zone#ZONE_BASE Detection The zone of this detection call.
   -- @param #number DetectionTimeStamp Time stamp of detection event.
   function DETECTION_ZONES:onafterDetection( From, Event, To, Detection, DetectionTimeStamp  )
 
@@ -86088,6 +86227,8 @@ do -- DESIGNATE
   function DESIGNATE:SetFlashStatusMenu( FlashMenu ) --R2.1
 
     self.FlashStatusMenu = {}
+    -- Fix: new. Default for groups that were not alive when this was called (e.g. players joining later). Before, those never got the flash.
+    self.FlashStatusMenuDefault = FlashMenu and true or false
 
     self.AttackSet:ForEachGroupAlive(
     
@@ -86117,6 +86258,9 @@ do -- DESIGNATE
   function DESIGNATE:SetFlashDetectionMessages( FlashDetectionMessage )
 
     self.FlashDetectionMessage = {}
+    -- Fix: new. Default for groups that were not alive when this was called. Before, players joining after the DESIGNATE was created
+    -- never got detection messages, although the default is on.
+    self.FlashDetectionMessageDefault = FlashDetectionMessage and true or false
 
     self.AttackSet:ForEachGroupAlive(
     
@@ -86129,6 +86273,32 @@ do -- DESIGNATE
     return self
   end
 
+
+  --- [Internal] Returns if the status report is flashed for an attack group (per group setting, otherwise the default).
+  -- @param #DESIGNATE self
+  -- @param Wrapper.Group#GROUP AttackGroup The attack group.
+  -- @return #boolean
+  function DESIGNATE:_IsFlashStatus( AttackGroup )
+    -- Fix: new. See SetFlashStatusMenu.
+    local Flash = self.FlashStatusMenu[AttackGroup]
+    if Flash == nil then
+      Flash = self.FlashStatusMenuDefault
+    end
+    return Flash == true
+  end
+
+  --- [Internal] Returns if detection messages are flashed for an attack group (per group setting, otherwise the default).
+  -- @param #DESIGNATE self
+  -- @param Wrapper.Group#GROUP AttackGroup The attack group.
+  -- @return #boolean
+  function DESIGNATE:_IsFlashDetection( AttackGroup )
+    -- Fix: new. See SetFlashDetectionMessages.
+    local Flash = self.FlashDetectionMessage[AttackGroup]
+    if Flash == nil then
+      Flash = self.FlashDetectionMessageDefault
+    end
+    return Flash == true
+  end
 
   --- Set the maximum amount of designations (target groups). This will put a limit on the amount of designations in scope.
   -- Using the menu system, the player can "forget" a designation, so that gradually a new designation can be put in scope when detected.
@@ -86412,17 +86582,20 @@ do -- DESIGNATE
       end
     end
     
-    if DetectedItemCount < 5 then
+    -- Fix: limit was hard coded to 5, SetMaximumDesignations() had no effect. Now uses self.MaximumDesignations (default 5).
+    if DetectedItemCount < ( self.MaximumDesignations or 5 ) then
       for DesignateIndex, DetectedItem in pairs( DetectedItems ) do
         local IsDetected = self.Detection:IsDetectedItemDetected( DetectedItem )
         if IsDetected == true then
           self:F( { DistanceRecce = DetectedItem.DistanceRecce } )
-          if DetectedItem.DistanceRecce <= self.MaximumDistanceDesignations then
+          -- Fix: nil-safe. DistanceRecce is not set by every detection type (e.g. DETECTION_ZONES), the comparison with nil raised an error. Unknown distance is accepted.
+          if DetectedItem.DistanceRecce == nil or DetectedItem.DistanceRecce <= self.MaximumDistanceDesignations then
             if self.Designating[DesignateIndex] == nil then
               -- ok, we added one item to the designate scope.
               self.AttackSet:ForEachGroupAlive(
                 function( AttackGroup )
-                  if self.FlashDetectionMessage[AttackGroup] == true then
+                  -- Fix: use per group setting or default (see SetFlashDetectionMessages).
+                  if self:_IsFlashDetection( AttackGroup ) then
                     local DetectionText = self.Detection:DetectedItemReportSummary( DetectedItem, AttackGroup ):Text( ", " )
                     --self.CC:GetPositionable():MessageToGroup( "Targets detected at \n" .. DetectionText, 10, AttackGroup, self.DesignateName )
                     MESSAGE:New( "Targets detected at \n" .. DetectionText,10,self.DesignateName):ToGroup(AttackGroup)
@@ -86476,7 +86649,8 @@ do -- DESIGNATE
       -- @param Wrapper.Group#GROUP GroupReport
       function( AttackGroup )
       
-        if self.FlashStatusMenu[AttackGroup] or ( MenuAttackGroup and ( AttackGroup:GetName() == MenuAttackGroup:GetName() ) ) then
+        -- Fix: use per group setting or default (see SetFlashStatusMenu).
+        if self:_IsFlashStatus( AttackGroup ) or ( MenuAttackGroup and ( AttackGroup:GetName() == MenuAttackGroup:GetName() ) ) then
 
           local DetectedReport = REPORT:New( "Targets ready for Designation:" )
           local DetectedItems = self.Detection:GetDetectedItemsByIndex()
@@ -86508,17 +86682,23 @@ do -- DESIGNATE
       
           self.RecceSet:ForEachGroupAlive(
             function( RecceGroup )
-              local RecceUnits = RecceGroup:GetUnits()
+              local RecceUnits = RecceGroup:GetUnits() or {}
               for UnitID, RecceData in pairs( RecceUnits ) do
                 local Recce = RecceData -- Wrapper.Unit#UNIT
                 if Recce:IsLasing() then
-                  DesignationReport:Add( " - " .. Recce:GetMessageText( "Marking " .. Recce:GetSpot().Target:GetTypeName() .. " with laser " .. Recce:GetSpot().LaserCode .. "." ) )
+                  -- Fix: nil-safe spot target. A spot lasing a coordinate (or a target that just died) has no Target, :GetTypeName() raised an error.
+                  local Spot = Recce:GetSpot() -- Core.Spot#SPOT
+                  local TargetTypeName = Spot and Spot.Target and Spot.Target:GetTypeName() or "target"
+                  local LaserCode = Spot and Spot.LaserCode or Recce:GetLaserCode()
+                  DesignationReport:Add( " - " .. Recce:GetMessageText( "Marking " .. TargetTypeName .. " with laser " .. tostring( LaserCode ) .. "." ) )
                 end
               end
             end
           )
-      
-          CC:MessageTypeToGroup( DesignationReport:Text(), MESSAGE.Type.Information, AttackGroup, self.DesignateName )
+
+          -- Fix: CC is not defined (the command center was removed, see the commented code above), so every status report raised an error.
+          -- Now sent as MESSAGE like the detected report.
+          MESSAGE:New( DesignationReport:Text(), 15, self.DesignateName ):ToGroup( AttackGroup )
         end
       end
     )
@@ -86557,7 +86737,8 @@ do -- DESIGNATE
     local StatusMenu = MENU_GROUP_DELAYED:New( AttackGroup, "Status", MenuDesignate ):SetTime( MenuTime ):SetTag( self.DesignateName )
     MENU_GROUP_COMMAND_DELAYED:New( AttackGroup, "Report Status", StatusMenu, self.MenuStatus, self, AttackGroup ):SetTime( MenuTime ):SetTag( self.DesignateName )
     
-    if self.FlashStatusMenu[AttackGroup] then
+    -- Fix: use per group setting or default (see SetFlashStatusMenu).
+    if self:_IsFlashStatus( AttackGroup ) then
       MENU_GROUP_COMMAND_DELAYED:New( AttackGroup, "Flash Status Report Off", StatusMenu, self.MenuFlashStatus, self, AttackGroup, false ):SetTime( MenuTime ):SetTag( self.DesignateName )
     else
        MENU_GROUP_COMMAND_DELAYED:New( AttackGroup, "Flash Status Report On", StatusMenu, self.MenuFlashStatus, self, AttackGroup, true ):SetTime( MenuTime ):SetTag( self.DesignateName )
@@ -86688,6 +86869,11 @@ do -- DESIGNATE
 
     self:F("Designate through Smoke")
 
+    -- Fix: nil guard. The item can be out of scope since the menu was built (menus are refreshed with delay), string.find(nil) raised an error.
+    if self.Designating[Index] == nil then
+      return
+    end
+
     if string.find( self.Designating[Index], "S" ) == nil then
       self.Designating[Index] = self.Designating[Index] .. "S"
     end
@@ -86700,6 +86886,11 @@ do -- DESIGNATE
   function DESIGNATE:MenuIlluminate( Index )
 
     self:F("Designate through Illumination")
+
+    -- Fix: nil guard (see MenuSmoke).
+    if self.Designating[Index] == nil then
+      return
+    end
 
     if string.find( self.Designating[Index], "I", 1, true ) == nil then
       self.Designating[Index] = self.Designating[Index] .. "I"
@@ -86737,15 +86928,23 @@ do -- DESIGNATE
 
     self:F("Lasing off")
 
-    self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
-    self:__LaseOff( 1, Index ) 
+    -- Fix: nil guard (see MenuSmoke). The lase is still switched off.
+    if self.Designating[Index] then
+      self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
+    end
+    self:__LaseOff( 1, Index )
     self:SetDesignateMenu()
   end
 
   --- 
   -- @param #DESIGNATE self
   function DESIGNATE:onafterLaseOn( From, Event, To, Index, Duration, LaserCode )
-  
+
+    -- Fix: nil guard (see MenuSmoke), string.find(nil) raised an error.
+    if self.Designating[Index] == nil then
+      return
+    end
+
     if string.find( self.Designating[Index], "L", 1, true ) == nil then
       self.Designating[Index] = self.Designating[Index] .. "L"
       self.LaseStart = timer.getTime()
@@ -86837,24 +87036,31 @@ do -- DESIGNATE
                         local LaserCode = self.LaserCodes[LaserCodeIndex]
                         --self:F( { LaserCode = LaserCode, LaserCodeUsed = self.LaserCodesUsed[LaserCode] } )
     
-                        if LaserCodeRequested and LaserCodeRequested ~= LaserCode then
+                        -- Fix: the requested code was only consumed if it differed from the random code. If both were equal, LaserCodeRequested stayed set,
+                        -- was passed to the next __Lasing call and every following Lasing run switched off one active lase. Now it is always consumed.
+                        if LaserCodeRequested then
                           LaserCode = LaserCodeRequested
                           LaserCodeRequested = nil
                         end
-    
+
                         if not self.LaserCodesUsed[LaserCode] then
-    
-                          self.LaserCodesUsed[LaserCode] = LaserCodeIndex
+
                           local Spot = RecceUnit:LaseUnit( TargetUnit, LaserCode, Duration )
                           local AttackSet = self.AttackSet
                           local DesignateName = self.DesignateName
                           local typename = TargetUnit:GetTypeName()
-    
+
+                          -- Fix: nil guard. LaseUnit returns nil if the running spot could not be switched off, defining Spot:OnAfterDestroyed raised an error then.
+                          if Spot then
+
+                          self.LaserCodesUsed[LaserCode] = LaserCodeIndex
+
                           function Spot:OnAfterDestroyed( From, Event, To )
-                            self.Recce:MessageToSetGroup( "Target " ..typename .. " destroyed. " .. TargetSetUnit:CountAlive() .. " targets left.", 
-                                                          5, AttackSet, self.DesignateName )
+                            -- Fix: self.DesignateName is a field of DESIGNATE, not of the SPOT (self here), so the message had no sender name. Uses the local copy now.
+                            self.Recce:MessageToSetGroup( "Target " ..typename .. " destroyed. " .. TargetSetUnit:CountAlive() .. " targets left.",
+                                                          5, AttackSet, DesignateName )
                           end
-    
+
                           self.Recces[TargetUnit] = RecceUnit
                           -- OK. We have assigned for the Recce a TargetUnit. We can exit the function.
                           MarkingCount = MarkingCount + 1
@@ -86867,6 +87073,7 @@ do -- DESIGNATE
                           end
                           --ReportLaserCodes:Add(RecceUnit.LaserCode)
                           return
+                          end -- if Spot
                         end
                       else
                         --RecceUnit:MessageToSetGroup( "Can't mark " .. TargetUnit:GetTypeName(), 5, self.AttackSet )
@@ -86955,7 +87162,10 @@ do -- DESIGNATE
     self.Recces = {}
     self.LaserCodesUsed = {}
 
-    self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
+    -- Fix: nil guard, the item can be out of scope already (string.gsub(nil) raised an error).
+    if self.Designating[Index] then
+      self.Designating[Index] = string.gsub( self.Designating[Index], "L", "" )
+    end
     self:SetDesignateMenu()
   end
 
@@ -86967,8 +87177,9 @@ do -- DESIGNATE
   
     local DetectedItem = self.Detection:GetDetectedItemByIndex( Index )
     local TargetSetUnit = self.Detection:GetDetectedItemSet( DetectedItem )
-    local TargetSetUnitCount = TargetSetUnit:Count()
-  
+    -- Fix: nil guard. The item can be gone between menu selection and the event, TargetSetUnit:Count() raised an error then.
+    if TargetSetUnit == nil then return end
+
     local MarkedCount = 0
   
     TargetSetUnit:ForEachUnitPerThreatLevel( 10, 0,
@@ -86982,7 +87193,8 @@ do -- DESIGNATE
           self:F( "Smoking ..." )
 
           local RecceGroup = self.RecceSet:FindNearestGroupFromPointVec2(SmokeUnit:GetPointVec2())
-          local RecceUnit = RecceGroup:GetUnit( 1 ) -- Wrapper.Unit#UNIT
+          -- Fix: nil-safe. FindNearestGroupFromPointVec2 returns nil if no recce group is alive, RecceGroup:GetUnit raised an error then.
+          local RecceUnit = RecceGroup and RecceGroup:GetUnit( 1 ) -- Wrapper.Unit#UNIT
 
           if RecceUnit then
 
@@ -87012,11 +87224,14 @@ do -- DESIGNATE
   
     local DetectedItem = self.Detection:GetDetectedItemByIndex( Index )
     local TargetSetUnit = self.Detection:GetDetectedItemSet( DetectedItem )
+    -- Fix: nil guard. The item can be gone between menu selection and the event, TargetSetUnit:GetFirst() raised an error then.
+    if TargetSetUnit == nil then return end
     local TargetUnit = TargetSetUnit:GetFirst()
-  
+
     if TargetUnit then
       local RecceGroup = self.RecceSet:FindNearestGroupFromPointVec2(TargetUnit:GetPointVec2())
-      local RecceUnit = RecceGroup:GetUnit( 1 )
+      -- Fix: nil-safe. FindNearestGroupFromPointVec2 returns nil if no recce group is alive, RecceGroup:GetUnit raised an error then.
+      local RecceUnit = RecceGroup and RecceGroup:GetUnit( 1 )
       if RecceUnit then
         RecceUnit:MessageToSetGroup( "Illuminating " .. TargetUnit:GetTypeName() .. ".", 5, self.AttackSet, self.DesignateName )
         if TargetUnit:IsAlive() then
@@ -87048,8 +87263,11 @@ do -- DESIGNATE
   -- @return #DESIGNATE
   function DESIGNATE:onafterDoneIlluminating( From, Event, To, Index )
 
-    self.Designating[Index] = string.gsub( self.Designating[Index], "I", "" )
-    self:SetDesignateMenu()
+    -- Fix: nil guard like onafterDoneSmoking, the item can be out of scope after 60-90 s.
+    if self.Designating[Index] ~= nil then
+      self.Designating[Index] = string.gsub( self.Designating[Index], "I", "" )
+      self:SetDesignateMenu()
+    end
   end
 
 end
@@ -132114,9 +132332,11 @@ end
 -- @field #string FollowName
 -- @field Core.Scheduler#SCHEDULER FollowScheduler The instance of the SCHEDULER class.
 -- @field #number FollowDistance The current follow distance.
--- @field DCS#AI.Option.Air.val.ROE OptionROE Which ROE is set to the FollowGroup.
--- @field DCS#AI.Option.Air.val.REACTION_ON_THREAT OptionReactionOnThreat Which REACTION_ON_THREAT is set to the FollowGroup.
+-- @field DCS#AI.Option.Air.val.ROE OptionROE Not used at the moment, the follow groups are always set to ROE return fire.
+-- @field DCS#AI.Option.Air.val.REACTION_ON_THREAT OptionReactionOnThreat Not used at the moment, the follow groups are always set to reaction evade fire.
 -- @field #number dtFollow Time step between position updates.
+-- @field #number FlightRandomization Range in meters for the random formation flying errors.
+-- @field #boolean SmokeDirectionVector If true, the calculated destination points are smoked (test only).
 
 
 --- Build (large) formations, make AI follow a @{Wrapper.Client#CLIENT} (player) leader or a @{Wrapper.Unit#UNIT} (AI) leader.
@@ -132143,33 +132363,40 @@ end
 --
 -- ## FORMATION construction
 --
--- Create a new SPAWN object with the @{#FORMATION.New} method:
+-- Create a new FORMATION object with the @{#FORMATION.New} method:
 --
---   * @{#FORMATION.New}(): Creates a new FORMATION object from a @{Wrapper.Group#GROUP} for a @{Wrapper.Client#CLIENT} or a @{Wrapper.Unit#UNIT}, with an optional briefing text.
+--   * @{#FORMATION.New}(): Creates a new FORMATION object for a set of AI groups following a @{Wrapper.Unit#UNIT} (AI or player).
+--
+-- By default, a left line formation is set (`FormationLeftLine( 500, 0, 250, 250 )`). Start the formation with @{#FORMATION.Start}() or @{#FORMATION.__Start}(),
+-- stop it with @{#FORMATION.Stop}(). The formation is updated every @{#FORMATION.dtFollow} seconds, see @{#FORMATION.SetFollowTimeInterval}().
+-- If the leader is dead, the formation updates stop.
 --
 -- ## Formation methods
 --
--- The following methods can be used to set or change the formation:
+-- The following methods can be used to set or change the formation. The axis are relative to the leader: X is behind (positive) the leader,
+-- Y is the height, Z is the side (positive is right). Parameters that are not given keep their last value (or 0) in @{#FORMATION.FormationLine}.
 --
 --  * @{#FORMATION.FormationLine}(): Form a line formation (core formation function).
 --  * @{#FORMATION.FormationTrail}(): Form a trail formation.
+--  * @{#FORMATION.FormationStack}(): Form a stacked trail formation.
 --  * @{#FORMATION.FormationLeftLine}(): Form a left line formation.
 --  * @{#FORMATION.FormationRightLine}(): Form a right line formation.
 --  * @{#FORMATION.FormationRightWing}(): Form a right wing formation.
 --  * @{#FORMATION.FormationLeftWing}(): Form a left wing formation.
 --  * @{#FORMATION.FormationCenterWing}(): Form a center wing formation.
---  * @{#FORMATION.FormationCenterVic}(): Form a Vic formation (same as CenterWing).
---  * @{#FORMATION.FormationCenterBoxed}(): Form a center boxed formation.
+--  * @{#FORMATION.FormationVic}(): Form a Vic formation (same as CenterWing).
+--  * @{#FORMATION.FormationBox}(): Form a box formation.
 --
 -- ## Randomization
 --
--- Use the method @{FORMATION#FORMATION.SetFlightRandomization}() to simulate the formation flying errors that pilots make while in formation. Is a range set in meters.
+-- Use the method @{#FORMATION.SetFlightRandomization}() to simulate the formation flying errors that pilots make while in formation. Is a range set in meters.
 --
 -- @usage
 -- local FollowGroupSet = SET_GROUP:New():FilterCategories("plane"):FilterCoalitions("blue"):FilterPrefixes("Follow"):FilterStart()
 -- local LeaderUnit = UNIT:FindByName( "Leader" )
--- local LargeFormation = FORMATION:New( LeaderUnit, FollowGroupSet, "Center Wing Formation", "Briefing" )
--- LargeFormation:FormationCenterWing( 500, 50, 0, 250, 250 )
+-- local LargeFormation = FORMATION:New( LeaderUnit, FollowGroupSet, "Center Wing Formation" )
+-- -- XStart, XSpace, YStart, YSpace, ZStart, ZSpace
+-- LargeFormation:FormationCenterWing( 500, 50, 0, 0, 250, 250 )
 -- LargeFormation:__Start( 1 )
 --
 -- @field #FORMATION
@@ -132589,8 +132816,8 @@ function FORMATION:New( FollowUnit, FollowGroupSet, FollowName )
 
   self.FollowName = FollowName
 
-  self.CT1 = 0
-  self.GT1 = 0
+  -- Fix: removed unused self.CT1/self.GT1 (the times are kept as unit states). New: OptionsSet, DCS group ID per group name for which ROT/ROE were set.
+  self.OptionsSet = {}
 
   return self
 end
@@ -132631,12 +132858,14 @@ end
 function FORMATION:onafterFormationLine( FollowGroupSet, From , Event , To, XStart, XSpace, YStart, YSpace, ZStart, ZSpace, Formation )
   self:F( { FollowGroupSet, From , Event ,To, XStart, XSpace, YStart, YSpace, ZStart, ZSpace, Formation } )
 
-  XStart = XStart or self.XStart
-  XSpace = XSpace or self.XSpace
-  YStart = YStart or self.YStart
-  YSpace = YSpace or self.YSpace
-  ZStart = ZStart or self.ZStart
-  ZSpace = ZSpace or self.ZSpace
+  -- Fix: self.XStart etc. were never set, so a missing parameter raised an arithmetic error on nil. Now falls back to the last used value or 0, and stores the values.
+  XStart = XStart or self.XStart or 0
+  XSpace = XSpace or self.XSpace or 0
+  YStart = YStart or self.YStart or 0
+  YSpace = YSpace or self.YSpace or 0
+  ZStart = ZStart or self.ZStart or 0
+  ZSpace = ZSpace or self.ZSpace or 0
+  self.XStart, self.XSpace, self.YStart, self.YSpace, self.ZStart, self.ZSpace = XStart, XSpace, YStart, YSpace, ZStart, ZSpace
 
   local FollowSet = FollowGroupSet:GetSet()
 
@@ -132709,7 +132938,8 @@ end
 -- @return #FORMATION
 function FORMATION:onafterFormationLeftLine( FollowGroupSet, From , Event , To, XStart, YStart, ZStart, ZSpace )
 
-  self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,0,YStart,0,-ZStart,-ZSpace, self.Formation.LeftLine )
+  -- Fix: nil-safe, -nil raised an arithmetic error if ZStart or ZSpace was not given.
+  self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,0,YStart,0,-(ZStart or 0),-(ZSpace or 0), self.Formation.LeftLine )
 
   return self
 end
@@ -132745,13 +132975,13 @@ end
 -- @param #number ZSpace The space between groups on the Z-axis in meters for each sequent group.
 function FORMATION:onafterFormationLeftWing( FollowGroupSet, From , Event , To, XStart, XSpace, YStart, ZStart, ZSpace )
 
-  self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,0,-ZStart,-ZSpace,self.Formation.LeftWing)
+  -- Fix: nil-safe, -nil raised an arithmetic error if ZStart or ZSpace was not given.
+  self:onafterFormationLine(FollowGroupSet,From,Event,To,XStart,XSpace,YStart,0,-(ZStart or 0),-(ZSpace or 0),self.Formation.LeftWing)
 
   return self
 end
 
 --- FormationRightWing Handler OnAfter for FORMATION
--- @function [parent=#FORMATION] OnAfterFormationRightWing
 -- @param #FORMATION self
 -- @param Core.Set#SET_GROUP FollowGroupSet The group AI escorting the FollowUnit.
 -- @param #string From
@@ -132778,10 +133008,17 @@ end
 -- @param #number XStart The start position on the X-axis in meters for the first group.
 -- @param #number XSpace The space between groups on the X-axis in meters for each sequent group.
 -- @param #number YStart The start position on the Y-axis in meters for the first group.
--- @param #number YSpace The space between groups on the Y-axis in meters for each sequent group.
+-- @param #number YSpace Not used. All groups fly at YStart.
 -- @param #number ZStart The start position on the Z-axis in meters for the first group.
 -- @param #number ZSpace The space between groups on the Z-axis in meters for each sequent group.
 function FORMATION:onafterFormationCenterWing( FollowGroupSet, From , Event , To, XStart, XSpace, YStart, YSpace, ZStart, ZSpace )
+
+  -- Fix: nil-safe defaults, a missing parameter raised an arithmetic error on nil.
+  XStart = XStart or 0
+  XSpace = XSpace or 0
+  YStart = YStart or 0
+  ZStart = ZStart or 0
+  ZSpace = ZSpace or 0
 
   local FollowSet = FollowGroupSet:GetSet()
 
@@ -132841,6 +133078,15 @@ end
 -- @return #FORMATION
 function FORMATION:onafterFormationBox( FollowGroupSet, From , Event , To, XStart, XSpace, YStart, YSpace, ZStart, ZSpace, ZLevels )
 
+  -- Fix: nil-safe defaults, a missing parameter raised an arithmetic error on nil (i % nil for ZLevels). ZLevels is at least 1.
+  XStart = XStart or 0
+  XSpace = XSpace or 0
+  YStart = YStart or 0
+  YSpace = YSpace or 0
+  ZStart = ZStart or 0
+  ZSpace = ZSpace or 0
+  ZLevels = math.max( math.floor( ZLevels or 1 ), 1 )
+
   local FollowSet = FollowGroupSet:GetSet()
 
   local i = 0
@@ -132868,10 +133114,11 @@ end
 
 --- Use the method @{FORMATION#FORMATION.SetFlightRandomization}() to make the air units in your formation randomize their flight a bit while in formation.
 -- @param #FORMATION self
--- @param #number FlightRandomization The formation flying errors that pilots can make while in formation. Is a range set in meters.
+-- @param #number FlightRandomization (Optional) The formation flying errors that pilots can make while in formation. Is a range set in meters. Default 0 (no randomization).
 -- @return #FORMATION
 function FORMATION:SetFlightRandomization( FlightRandomization )
-  self.FlightRandomization = FlightRandomization
+  -- Fix: nil-safe, nil raised an arithmetic error in FollowMe on every update. Now 0.
+  self.FlightRandomization = FlightRandomization or 0
   return self
 end
 
@@ -132882,7 +133129,8 @@ end
 -- @param #string Event Event.
 -- @param #string To The to state.
 function FORMATION:onafterStop(FollowGroupSet, From, Event, To)
-  self:E("Stopping formation.")
+  -- Fix: was logged as error (self:E), a normal stop is info only.
+  self:I("Stopping formation.")
 end
 
 --- Follow event fuction. Check if coming from state "stopped". If so the transition is rejected.
@@ -132956,36 +133204,43 @@ function FORMATION:FollowMe(FollowGroup, ClientUnit, CT1, CV1, CT2, CV2)
 
     self:T({Mode=FollowGroup:GetState( FollowGroup, "Mode" )})
 
-    FollowGroup:OptionROTEvadeFire()
-    FollowGroup:OptionROEReturnFire()
+    -- Fix: ROT/ROE were set for every group on every update (every dtFollow seconds). Now only once per spawned group,
+    -- the DCS group ID changes on respawn, so respawned groups get the options again.
+    local GroupName = FollowGroup:GetName()
+    local GroupID = FollowGroup:GetID()
+    if self.OptionsSet[GroupName] ~= GroupID then
+      FollowGroup:OptionROTEvadeFire()
+      FollowGroup:OptionROEReturnFire()
+      self.OptionsSet[GroupName] = GroupID
+    end
 
-    local GroupUnit = FollowGroup:GetUnit( 1 )
+    -- Fix: used GetUnit(1), which is nil if the first unit is dead while the group is alive, GetVec3 raised an error then. Now the first alive unit.
+    local GroupUnit = FollowGroup:GetFirstUnitAlive()
+    if GroupUnit == nil then return end
 
     local GuVec3=GroupUnit:GetVec3()
 
     local FollowFormation = FollowGroup:GetState( self, "FormationVec3" )
 
     if FollowFormation then
-      local FollowDistance = FollowFormation.x
 
+      -- Fix: removed unused code (FollowDistance, GV1 state, GD path length, GT, GV, alpha, DV, DVu, ADDx, ADDz). DVu divided by FollowFormation.x, which is 0 for the first group of some formations.
       local GT1 = GroupUnit:GetState( self, "GT1" )
 
       if CT1 == nil or CT1 == 0 or GT1 == nil or GT1 == 0 then
-        GroupUnit:SetState( self, "GV1", GuVec3)
         GroupUnit:SetState( self, "GT1", timer.getTime() )
       else
         local CD = ( ( CV2.x - CV1.x )^2 + ( CV2.y - CV1.y )^2 + ( CV2.z - CV1.z )^2 ) ^ 0.5
-        local CT = CT2 - CT1
+        -- Fix: guard against CT = 0 (e.g. SetFollowTimeInterval(0)), the division gave inf/nan speeds for RouteToVec3.
+        local CT = math.max( CT2 - CT1, 0.01 )
 
         local CS = ( 3600 / CT ) * ( CD / 1000 ) / 3.6
 
         local CDv = { x = CV2.x - CV1.x, y = CV2.y - CV1.y, z = CV2.z - CV1.z }
         local Ca = math.atan2( CDv.x, CDv.z )
 
-        local GT1 = GroupUnit:GetState( self, "GT1" )
         local GT2 = timer.getTime()
 
-        local GV1 = GroupUnit:GetState( self, "GV1" )
         local GV2 = GuVec3
 
         GV2.x=GV2.x+math.random( -self.FlightRandomization / 2, self.FlightRandomization / 2 )
@@ -132993,10 +133248,6 @@ function FORMATION:FollowMe(FollowGroup, ClientUnit, CT1, CV1, CT2, CV2)
         GV2.z=GV2.z+math.random( -self.FlightRandomization / 2, self.FlightRandomization / 2 )
 
         GroupUnit:SetState( self, "GT1", GT2 )
-        GroupUnit:SetState( self, "GV1", GV2 )
-
-        local GD = ( ( GV2.x - GV1.x )^2 + ( GV2.y - GV1.y )^2 + ( GV2.z - GV1.z )^2 ) ^ 0.5
-        local GT = GT2 - GT1
 
         -- Compare positions from the same sample so the formation offset does not
         -- depend on the update interval. Previous leader data is only used for motion.
@@ -133007,20 +133258,14 @@ function FORMATION:FollowMe(FollowGroup, ClientUnit, CT1, CV1, CT2, CV2)
         local GD = ( ( GDv.x )^2 + ( GDv.z )^2 ) ^ 0.5
         local Distance = GD * Position
 
-        -- Calculate the group direction vector
-        local GV = { x = GV2.x - CV2.x, y = GV2.y - CV2.y, z = GV2.z - CV2.z  }
-
-        -- Calculate GH2, GH2 with the same height as CV2.
+        -- Calculate GH2, GH2 with the same height as CV2 plus the formation height.
         local GH2 = { x = GV2.x, y = CV2.y + FollowFormation.y, z = GV2.z }
 
-        -- Calculate the angle of GV to the orthonormal plane
-        local alpha = math.atan2( GV.x, GV.z )
-
+        -- Formation offset rotated into the leader heading.
         local GVx = FollowFormation.z * math.cos( Ca ) + FollowFormation.x * math.sin( Ca )
         local GVz = FollowFormation.x * math.cos( Ca ) - FollowFormation.z * math.sin( Ca )
 
-        -- Now we calculate the intersecting vector between the circle around CV2 with radius FollowDistance and GH2.
-        -- From the GeoGebra model: CVI = (x(CV2) + FollowDistance cos(alpha), y(GH2) + FollowDistance sin(alpha), z(CV2))
+        -- Climb/descend depending on the position in the formation, at most 30 m down.
         local Inclination = ( Distance + FollowFormation.x ) / 10
         if Inclination < -30 then
           Inclination = - 30
@@ -133037,19 +133282,8 @@ function FORMATION:FollowMe(FollowGroup, ClientUnit, CT1, CV1, CT2, CV2)
           z = CV2.z + LookAheadDistance * math.cos(Ca),
         }
 
-        -- Calculate the direction vector DV of the escort group. We use CVI as the base and CV2 as the direction.
-        local DV = { x = CV2.x - CVI.x, y = CV2.y - CVI.y, z = CV2.z - CVI.z }
-
-        -- We now calculate the unary direction vector DVu, so that we can multiply DVu with the speed, which is expressed in meters / s.
-        -- We need to calculate this vector to predict the point the escort group needs to fly to according its speed.
-        -- The distance of the destination point should be far enough not to have the aircraft starting to swipe left to right...
-        local DVu = { x = DV.x / FollowDistance, y = DV.y, z = DV.z / FollowDistance }
-
-        -- Now we can calculate the group destination vector GDV.
-        local GDV = { x = CVI.x, y = CVI.y, z = CVI.z }
-
-        local ADDx = FollowFormation.x * math.cos(alpha) - FollowFormation.z * math.sin(alpha)
-        local ADDz = FollowFormation.z * math.cos(alpha) + FollowFormation.x * math.sin(alpha)
+        -- The group destination vector GDV is the look ahead point of the leader, GDV_Formation adds the formation offset.
+        local GDV = CVI
 
         local GDV_Formation = {
           x = GDV.x - GVx,
