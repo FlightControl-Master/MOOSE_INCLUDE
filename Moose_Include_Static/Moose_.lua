@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:51:22+01:00-5d9485cb65ecae0312e89e35ed02ceb6cca33217 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T18:24:18+01:00-519f994aabd72f2853b9a44746faf4a2f1d0169d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -26001,7 +26001,7 @@ PositionableHeading=PositionableHeading*180/math.pi
 return PositionableHeading
 end
 end
-self:E({"Cannot GetHeading",Positionable=self,Alive=self:IsAlive()})
+self:T({"Cannot GetHeading",Positionable=self,Alive=self:IsAlive()})
 return nil
 end
 function POSITIONABLE:IsAir()
@@ -30905,7 +30905,7 @@ end
 return math.floor(mean)%360
 end
 end
-BASE:E({"Cannot GetHeading",Group=self,Alive=self:IsAlive()})
+BASE:T({"Cannot GetHeading",Group=self,Alive=self:IsAlive()})
 return nil
 end
 function GROUP:GetFuelMin()
