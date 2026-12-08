@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T14:45:46+01:00-788f2c1282ea0eba645d6eec9b5fa0ff96f41106 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:14:54+01:00-22bc96201a477f7e43888deebb03b535e6d56716 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -75457,8 +75457,9 @@ end
 -- Use the method @{#SCORING.RemoveZoneScore}() to remove a @{Core.Zone} for additional scoring.
 -- There are interesting variations that can be achieved with this functionality. For example, if the @{Core.Zone} is a @{Core.Zone#ZONE_UNIT},
 -- then the zone is a moving zone, and anything destroyed within that @{Core.Zone} will generate points.
--- The other implementation could be to designate a scenery target (a building) in the mission editor surrounded by a @{Core.Zone},
--- just large enough around that building.
+--
+-- **Note:** Scenery objects (buildings etc.) are not scored. Scenery scoring is disabled, @{#SCORING.AddScoreScenery}(), @{#SCORING.AddScoreSetScenery}()
+-- and @{#SCORING.EnableSceneryHitsinZones}() only log a warning.
 --
 -- # Add extra Goal scores upon an event or a condition:
 --
@@ -75471,7 +75472,7 @@ end
 --
 -- When a player commits too much damage to friendlies, his penalty score will reach a certain level.
 -- Use the method @{#SCORING.SetFratricide}() to define the level when a player gets kicked.
--- By default, the fratricide level is the default penalty multiplier * 2 for the penalty score.
+-- By default, the fratricide level is the default penalty multiplier * 3 for the penalty score.
 --
 -- # Penalty score when a player changes the coalition.
 --
@@ -75481,12 +75482,12 @@ end
 --
 -- # Define output CSV files.
 --
--- The CSV file is given the name of the string given in the @{#SCORING.New}{} constructor, followed by the .csv extension.
--- The file is incrementally saved in the **<User>\\Saved Games\\DCS\\Logs** folder, and has a time stamp indicating each mission run.
+-- The CSV file is given the name of the string given in the @{#SCORING.New}() constructor, followed by a time stamp indicating each mission run and the .csv extension.
+-- The file is incrementally saved in the folder given as SavePath, e.g. the **<User>\\Saved Games\\DCS\\Logs** folder. Without a SavePath, no CSV file is written.
 -- See the following example:
 --
---     local ScoringFirstMission = SCORING:New( "FirstMission" )
---     local ScoringSecondMission = SCORING:New( "SecondMission" )
+--     local ScoringFirstMission = SCORING:New( "FirstMission", lfs.writedir() .. [[Logs\]] )
+--     local ScoringSecondMission = SCORING:New( "SecondMission", lfs.writedir() .. [[Logs\]] )
 --
 -- The above documents that 2 Scoring objects are created, ScoringFirstMission and ScoringSecondMission. 
 --
@@ -75528,9 +75529,9 @@ end
 --
 -- Use the following methods to configure when to send messages. By default, all messages are sent.
 --
---   * @{#SCORING.SetMessagesHit}(): Configure to send messages after a target has been hit.
+--   * @{#SCORING.SetMessagesHit}(): Configure to send messages after a target has been hit (default off).
 --   * @{#SCORING.SetMessagesDestroy}(): Configure to send messages after a target has been destroyed.
---   * @{#SCORING.SetMessagesAddon}(): Configure to send messages for additional score, after a target has been destroyed.
+--   * @{#SCORING.SetMessagesScore}(): Configure to send messages for additional score, after a target has been destroyed.
 --   * @{#SCORING.SetMessagesZone}(): Configure to send messages for additional score, after a target has been destroyed within a given zone.
 --
 -- ## Configure the audience of the messages.
@@ -75548,13 +75549,15 @@ SCORING = {
   ClassID = 0,
   Players = {},
   AutoSave = true,
-  version = "1.18.5",
+  version = "1.18.6",
   ScoringScenery = nil, -- Core.Set#SET_SCENERY
   SceneryHitsInZone = false,
   LoadSave = false,
 }
 
 local _SCORINGCoalition = {
+  -- Fix: neutral coalition was missing, the coalition change message concatenated nil and raised an error for neutral units.
+  [0] = "Neutral",
   [1] = "Red",
   [2] = "Blue",
 }
@@ -75570,7 +75573,7 @@ local _SCORINGCategory = {
 --- Creates a new SCORING object to administer the scoring achieved by players.
 -- @param #SCORING self
 -- @param #string GameName The name of the game. This name is also logged in the CSV score file.
--- @param #string SavePath (Optional) Path where to save the CSV files, defaults to your **<User>\\Saved Games\\DCS\\Logs** folder. See next two options.
+-- @param #string SavePath (Optional) Path where to save the CSV files. **The detailed CSV log is only written if a path is given.** The summary file of LoadSave defaults to your **<User>\\Saved Games\\DCS\\Logs** folder. See next two options.
 -- @param #boolean AutoSave (Optional) If passed as `false`, then swith autosave off. This stores a detailed table which will never be loaded again by SCORING (for e.g. Discord purposes).
 -- @param #boolean LoadSave (Optional) If passed as `true` save summary scores per player, and load at restart of the mission.
 -- @return #SCORING self
@@ -75675,33 +75678,41 @@ function SCORING:_LoadPlayerSummaryScore()
     filename = filename..".csv"
     if UTILS.CheckFileExists(path,filename) then
       local ok, data = UTILS.LoadFromFile(path,filename)
+      -- Fix: data is nil if loading failed, table.remove(nil) raised an error.
+      if not ok or type(data) ~= "table" then
+        self:E("SCORING: Could not load player summary scores from "..tostring(filename))
+        return self
+      end
       -- Playername;;Score;;Penalty
       table.remove(data,1)
       for _,_data in pairs(data) do
         local line = UTILS.Split(_data,";;")
-        local playername = tostring(line[1])
+        local playername = line[1]
         local score = tonumber(line[2])
         local penalty = tonumber(line[3])
-        self:I(string.format("Player %s Score %d Penalty %d",playername,score,penalty))
-        local PlayerData = self.Players[playername]
-        if not PlayerData then
-          PlayerData = {}
-          PlayerData.Hit = {}
-          PlayerData.Destroy = {}
-          PlayerData.Goals = {}
-          PlayerData.Goals[self.GameName] = {Score = score, Penalty = penalty}
-          PlayerData.Mission = {}
-          PlayerData.HitPlayers = {}
-          PlayerData.Score = score
-          PlayerData.Penalty = penalty
-          PlayerData.PenaltyCoalition = 0
-          PlayerData.PenaltyWarning = 0 
-          self.Players[playername] = PlayerData
-        else
-          PlayerData.Score = score
-          PlayerData.Penalty =penalty
-          self.Players[playername] = PlayerData
-          PlayerData.Goals[self.GameName] = {Score = score, Penalty = penalty}
+        -- Fix: empty or broken lines gave nil score/penalty and string.format("%d", nil) raised an error. Such lines are skipped now.
+        if playername and playername ~= "" and score and penalty then
+          self:I(string.format("Player %s Score %d Penalty %d",playername,score,penalty))
+          local PlayerData = self.Players[playername]
+          if not PlayerData then
+            PlayerData = {}
+            PlayerData.Hit = {}
+            PlayerData.Destroy = {}
+            PlayerData.Goals = {}
+            PlayerData.Goals[self.GameName] = {Score = score, Penalty = penalty}
+            PlayerData.Mission = {}
+            PlayerData.HitPlayers = {}
+            PlayerData.Score = score
+            PlayerData.Penalty = penalty
+            PlayerData.PenaltyCoalition = 0
+            PlayerData.PenaltyWarning = 0
+            self.Players[playername] = PlayerData
+          else
+            PlayerData.Score = score
+            PlayerData.Penalty =penalty
+            self.Players[playername] = PlayerData
+            PlayerData.Goals[self.GameName] = {Score = score, Penalty = penalty}
+          end
         end
       end
     end
@@ -75712,7 +75723,7 @@ end
 
 --- Set a prefix string that will be displayed at each scoring message sent.
 -- @param #SCORING self
--- @param #string DisplayMessagePrefix (Optional) (Default="Scoring: ") The scoring prefix string.
+-- @param #string DisplayMessagePrefix (Optional) (Default="") The scoring prefix string, e.g. "Scoring: ".
 -- @return #SCORING
 function SCORING:SetDisplayMessagePrefix( DisplayMessagePrefix )
   self.DisplayMessagePrefix = DisplayMessagePrefix or ""
@@ -75724,6 +75735,7 @@ end
 -- The scale magnifies the scores given to the players.
 -- @param #SCORING self
 -- @param #number Scale The scale of the score given.
+-- @return #SCORING self
 function SCORING:SetScaleDestroyScore( Scale )
   self.ScaleDestroyScore = Scale
   return self
@@ -75803,27 +75815,16 @@ function SCORING:AddScoreStatic( ScoreStatic, Score )
   return self
 end
 
---- Add a @{Wrapper.Scenery} for additional scoring when the @{Wrapper.Scenery} is destroyed.
+--- **DISABLED** - Scenery scoring is switched off, this function does nothing except logging a warning.
+-- Scenery handling caused DCS to activate many unknown scenery objects and led to problems.
 -- @param #SCORING self
--- @param Wrapper.Scenery#SCENERY ScoreScenery The @{Wrapper.Scenery} for which the Score needs to be given.
--- @param #number Score The Score value.
+-- @param Wrapper.Scenery#SCENERY ScoreScenery The @{Wrapper.Scenery} (not used).
+-- @param #number Score The Score value (not used).
 -- @return #SCORING
 function SCORING:AddScoreScenery( ScoreScenery, Score )
-
-  if ScoreScenery == nil then
-    self:E("SCORING.ScoreScenery: Parameter ScoreScenery is nil!")
-    return self
-  end
-  
-  if not self.ScoringScenery then
-    self.ScoringScenery = SET_SCENERY:New() -- Core.Set#SET_SCENERY
-  end
-  
-  local StaticName = ScoreScenery:GetName()
-  self:T("Scenery name = ".. StaticName)
-
-  self.ScoringScenery:AddScenery(ScoreScenery)
-
+  -- Fix: scenery scoring disabled. Before, the scenery was added to self.ScoringScenery and hits on it were scored. Scenery handling led to many
+  -- unknown scenery objects being activated by DCS and caused problems, so scenery is no longer scored.
+  self:E("SCORING: Scenery scoring is disabled, AddScoreScenery() is ignored.")
   return self
 end
 
@@ -75835,25 +75836,23 @@ function SCORING:RemoveSceneryScore( ScoreScenery )
 
   local StaticName = ScoreScenery:GetName()
 
+  -- Fix: scenery is stored in self.ScoringScenery (see AddScoreScenery), not in self.ScoringObjects. Removing from ScoringObjects had no effect.
   self.ScoringObjects[StaticName] = nil
+  if self.ScoringScenery then
+    self.ScoringScenery:Remove( StaticName, true )
+  end
 
   return self
 end
 
---- Specify a special additional score for a @{Core.Set#SET_SCENERY}.
+--- **DISABLED** - Scenery scoring is switched off, this function does nothing except logging a warning. See @{#SCORING.AddScoreScenery}().
 -- @param #SCORING self
--- @param Core.Set#SET_SCENERY Set The @{Core.Set#SET_SCENERY} for which each @{Wrapper.Scenery} in the SET a Score is given.
--- @param #number Score The Score value.
+-- @param Core.Set#SET_SCENERY Set The @{Core.Set#SET_SCENERY} (not used).
+-- @param #number Score The Score value (not used).
 -- @return #SCORING
 function SCORING:AddScoreSetScenery(Set, Score)
-  local set = Set.Set
-  
-  for _,_static in pairs (set) do
-    if _static ~= nil then
-      self:AddScoreScenery(_static,Score)
-    end
-  end
- 
+  -- Fix: scenery scoring disabled (see AddScoreScenery). Before, every scenery object of the set was added.
+  self:E("SCORING: Scenery scoring is disabled, AddScoreSetScenery() is ignored.")
   return self
 end
 
@@ -75956,11 +75955,13 @@ function SCORING:AddZoneScore( ScoreZone, Score )
   return self
 end
 
---- Allow Scenery hits in Zones to count (no specific(!) scenery targets). NOTE - Allowing this can spam your scoring display!
+--- **DISABLED** - Scenery scoring is switched off, this function does nothing except logging a warning. See @{#SCORING.AddScoreScenery}().
 -- @param #SCORING self
 -- @return #SCORING self
 function SCORING:EnableSceneryHitsinZones()
-  self.SceneryHitsInZone = true
+  -- Fix: scenery scoring disabled (see AddScoreScenery). Before, destroyed scenery in scoring zones was scored.
+  self:E("SCORING: Scenery scoring is disabled, EnableSceneryHitsinZones() is ignored.")
+  self.SceneryHitsInZone = false
   return self
 end
 
@@ -76123,7 +76124,7 @@ end
 
 --- When a player commits too much damage to friendlies, his penalty score will reach a certain level.
 -- Use this method to define the level when a player gets kicked.
--- By default, the fratricide level is the default penalty multiplier * 2 for the penalty score.
+-- By default, the fratricide level is the default penalty multiplier * 3 for the penalty score.
 -- @param #SCORING self
 -- @param #number Fratricide The amount of maximum penalty that may be inflicted by a friendly player before he gets kicked. 
 -- @return #SCORING
@@ -76165,6 +76166,7 @@ end
 
 --- Sets the scoring menu.
 -- @param #SCORING self
+-- @param Wrapper.Group#GROUP ScoringGroup The player group that gets the F10 scoring menu.
 -- @return #SCORING
 function SCORING:SetScoringMenu( ScoringGroup )
   local Menu = MENU_GROUP:New( ScoringGroup, 'Scoring and Statistics' )
@@ -76215,13 +76217,17 @@ function SCORING:_AddPlayerFromUnit( UnitData )
     else
       -- TODO: switch for coalition changes, make penalty alterable
       if self.Players[PlayerName].UnitCoalition ~= UnitCoalition and self.penaltyoncoalitionchange then
-        self.Players[PlayerName].Penalty = self.Players[PlayerName].Penalty + self.CoalitionChangePenalty or 50
+        -- Fix: "Penalty + self.CoalitionChangePenalty or 50" added first, so the default 50 never applied and nil raised an error. Now the default is used if not set.
+        local CoalitionChangePenalty = self.CoalitionChangePenalty or 50
+        self.Players[PlayerName].Penalty = self.Players[PlayerName].Penalty + CoalitionChangePenalty
         self.Players[PlayerName].PenaltyCoalition = self.Players[PlayerName].PenaltyCoalition + 1
-        MESSAGE:NewType( self.DisplayMessagePrefix .. "Player '" .. PlayerName .. "' changed coalition from " .. _SCORINGCoalition[self.Players[PlayerName].UnitCoalition] .. " to " .. _SCORINGCoalition[UnitCoalition] ..
-          "(changed " .. self.Players[PlayerName].PenaltyCoalition .. " times the coalition). ".. self.CoalitionChangePenalty .." penalty points added.",
+        -- Fix: new. Sum of the coalition change penalty points. The report used the total penalty (incl. hit and destroy penalties), which counted these twice.
+        self.Players[PlayerName].PenaltyCoalitionPoints = (self.Players[PlayerName].PenaltyCoalitionPoints or 0) + CoalitionChangePenalty
+        MESSAGE:NewType( self.DisplayMessagePrefix .. "Player '" .. PlayerName .. "' changed coalition from " .. tostring(_SCORINGCoalition[self.Players[PlayerName].UnitCoalition]) .. " to " .. tostring(_SCORINGCoalition[UnitCoalition]) ..
+          "(changed " .. self.Players[PlayerName].PenaltyCoalition .. " times the coalition). ".. CoalitionChangePenalty .." penalty points added.",
           MESSAGE.Type.Information
         ):ToAll()
-        self:ScoreCSV( PlayerName, "", "COALITION_PENALTY",  1, -1*self.CoalitionChangePenalty, self.Players[PlayerName].UnitName, _SCORINGCoalition[self.Players[PlayerName].UnitCoalition], _SCORINGCategory[self.Players[PlayerName].UnitCategory], self.Players[PlayerName].UnitType,
+        self:ScoreCSV( PlayerName, "", "COALITION_PENALTY",  1, -1*CoalitionChangePenalty, self.Players[PlayerName].UnitName, _SCORINGCoalition[self.Players[PlayerName].UnitCoalition], _SCORINGCategory[self.Players[PlayerName].UnitCategory], self.Players[PlayerName].UnitType,
           UnitName, _SCORINGCoalition[UnitCoalition], _SCORINGCategory[UnitCategory], UnitData:GetTypeName() )
       end
     end
@@ -76315,7 +76321,14 @@ function SCORING:AddGoalScore( PlayerUnit, GoalTag, Text, Score )
 
   -- PlayerName can be nil, if the Unit with the player crashed or due to another reason.
   if PlayerName then
+    -- Fix: register the player if unknown. Before, self.Players[PlayerName] was nil for a player not yet registered and indexing raised an error.
+    if not self.Players[PlayerName] then
+      self:_AddPlayerFromUnit( PlayerUnit )
+    end
     local PlayerData = self.Players[PlayerName]
+    if not PlayerData then
+      return
+    end
 
     PlayerData.Goals[GoalTag] = PlayerData.Goals[GoalTag] or { Score = 0 }
     PlayerData.Goals[GoalTag].Score = PlayerData.Goals[GoalTag].Score + Score
@@ -76345,7 +76358,14 @@ function SCORING:_AddMissionTaskScore( Mission, PlayerUnit, Text, Score )
 
   -- PlayerName can be nil, if the Unit with the player crashed or due to another reason.
   if PlayerName then
+    -- Fix: register the player if unknown (see AddGoalScore), indexing nil player data raised an error.
+    if not self.Players[PlayerName] then
+      self:_AddPlayerFromUnit( PlayerUnit )
+    end
     local PlayerData = self.Players[PlayerName]
+    if not PlayerData then
+      return
+    end
 
     if not PlayerData.Mission[MissionName] then
       PlayerData.Mission[MissionName] = {}
@@ -76383,6 +76403,11 @@ function SCORING:_AddMissionGoalScore( Mission, PlayerName, Text, Score )
   -- PlayerName can be nil, if the Unit with the player crashed or due to another reason.
   if PlayerName then
     local PlayerData = self.Players[PlayerName]
+    -- Fix: nil guard, an unknown player name raised an error.
+    if not PlayerData then
+      self:E( "SCORING: _AddMissionGoalScore - unknown player " .. tostring( PlayerName ) )
+      return
+    end
 
     if not PlayerData.Mission[MissionName] then
       PlayerData.Mission[MissionName] = {}
@@ -76457,7 +76482,10 @@ function SCORING:OnEventBirth( Event )
       Event.IniUnit.BirthTime = timer.getTime()
       if PlayerName then
         self:_AddPlayerFromUnit( Event.IniUnit )
-        self.Players[PlayerName].PlayerKills = 0
+        -- Fix: nil-safe, _AddPlayerFromUnit does not register a unit that is not alive.
+        if self.Players[PlayerName] then
+          self.Players[PlayerName].PlayerKills = 0
+        end
         self:SetScoringMenu( Event.IniGroup )
       end
     end
@@ -76482,6 +76510,12 @@ end
 -- @param Core.Event#EVENTDATA Event
 function SCORING:_EventOnHit( Event )
   --self:F( { Event } )
+
+  -- Fix: scenery scoring disabled (see AddScoreScenery). Hits on scenery objects are ignored now. The scenery branches below are unreachable
+  -- but kept for a possible later re-activation.
+  if Event.TgtObjectCategory == Object.Category.SCENERY then
+    return
+  end
 
   local InitUnit = nil
   local InitUNIT = nil
@@ -76564,7 +76598,8 @@ function SCORING:_EventOnHit( Event )
     end
     
     TargetUnitCoalition = _SCORINGCoalition[TargetCoalition]
-    TargetUnitCategory = _SCORINGCategory[TargetCategory]
+    -- Fix: fallback "Unknown" for categories not in _SCORINGCategory (e.g. some statics/cargo), the hit messages concatenated nil and raised an error.
+    TargetUnitCategory = _SCORINGCategory[TargetCategory] or "Unknown"
     TargetUnitType = TargetType
 
     --self:T( { TargetUnitName=TargetUnitName, TargetGroupName=TargetGroupName, TargetPlayerName=TargetPlayerName, TargetCoalition=TargetCoalition, TargetCategory=TargetCategory, TargetType=TargetType, TargetUnitCoalition=TargetUnitCoalition, TargetUnitCategory=TargetUnitCategory, TargetUnitType=TargetUnitType } )
@@ -76608,8 +76643,9 @@ function SCORING:_EventOnHit( Event )
             PlayerHit.ThreatType = "Unknown"
           end
         else
-          PlayerHit.ThreatLevel = PlayerHit.UNIT.ThreatLevel
-          PlayerHit.ThreatType = PlayerHit.UNIT.ThreatType
+          -- Fix: nil-safe like the static/scenery branch below. PlayerHit.UNIT is nil if the target has no MOOSE object, indexing raised an error.
+          PlayerHit.ThreatLevel = PlayerHit.UNIT and PlayerHit.UNIT.ThreatLevel or 1
+          PlayerHit.ThreatType = PlayerHit.UNIT and PlayerHit.UNIT.ThreatType or "Unknown"
         end
         
         -- Only grant hit scores if there was more than one second between the last hit.        
@@ -76696,7 +76732,8 @@ function SCORING:_EventOnHit( Event )
       self:T( "Hitting Scenery or Static" )
 
       -- What is he hitting?
-      if Event.TgtObjectCategory then
+      -- Fix: also require a target category and name, Player.Hit[nil] raised "table index is nil" if the target data was not set by EVENT.
+      if Event.TgtObjectCategory and TargetCategory ~= nil and TargetUnitName then
 
         -- A scenery or static got hit, score it.
         -- Player contains the score data from self.Players[WeaponPlayerName]
@@ -76739,7 +76776,8 @@ function SCORING:_EventOnHit( Event )
           local TgtName = Event.TgtDCSUnit and Event.TgtDCSUnit.getName and Event.TgtDCSUnit:getName() or "Unknown"
           
           --if InitCoalition then -- A coalition object was hit, probably a static.
-            if TargetIsScenery == true and self.ScoringScenery:IsInSet(TargetSceneryObject) then
+            -- Fix: self.ScoringScenery is nil until AddScoreScenery() was called. A player hitting a registered scenery object then raised an error.
+            if TargetIsScenery == true and self.ScoringScenery and self.ScoringScenery:IsInSet(TargetSceneryObject) then
               Player.Score = Player.Score + self.ScoreIncrementOnHit
               PlayerHit.Score = PlayerHit.Score + self.ScoreIncrementOnHit
               PlayerHit.ScoreHit = PlayerHit.ScoreHit + 1
@@ -76763,7 +76801,8 @@ function SCORING:_EventOnHit( Event )
               self:ScoreCSV( playername, TargetPlayerName, "HIT_SCORE", 1, 1, Event.WeaponName, Event.WeaponCoalition, Event.WeaponCategory, Event.WeaponTypeName, TargetUnitName, TargetUnitCoalition, TargetUnitCategory, TargetUnitType )
             
             else
-              self:E("Hit unregistered scenery or static object - NO target! ("..TgtName..")")
+              -- Fix: log level E -> T. This is a normal case (hit on a scenery/static that is not a scoring target) and flooded the log with errors.
+              self:T("Hit unregistered scenery or static object - NO target! ("..TgtName..")")
             end
           --end
         end
@@ -76804,6 +76843,11 @@ function SCORING:_EventOnHit( Event )
 function SCORING:_EventOnDeadOrCrash( Event )
   self:F( { Event } )
 
+  -- Fix: scenery scoring disabled (see AddScoreScenery). Dead scenery objects are ignored now (before, every dead scenery object looped over all players).
+  if Event.IniObjectCategory == Object.Category.SCENERY then
+    return
+  end
+
   local TargetUnit = nil
   local TargetGroup = nil
   local TargetUnitName = ""
@@ -76831,7 +76875,8 @@ function SCORING:_EventOnDeadOrCrash( Event )
     TargetType = Event.IniTypeName
 
     TargetUnitCoalition = _SCORINGCoalition[TargetCoalition]
-    TargetUnitCategory = _SCORINGCategory[TargetCategory]
+    -- Fix: fallback "Unknown" (see _EventOnHit), the destroy messages concatenated nil and raised an error.
+    TargetUnitCategory = _SCORINGCategory[TargetCategory] or "Unknown"
     TargetUnitType = TargetType
 
     self:T( { TargetUnitName, TargetGroupName, TargetPlayerName, TargetCoalition, TargetCategory, TargetType } )
@@ -77138,9 +77183,12 @@ function SCORING:ReportDetailedPlayerCoalitionChanges( PlayerName )
     local InitUnitName = PlayerData.UnitName
 
     local ScoreMessageCoalitionChangePenalties = ""
-    if PlayerData.PenaltyCoalition ~= 0 then
-      ScoreMessageCoalitionChangePenalties = ScoreMessageCoalitionChangePenalties .. string.format( " -%d (%d changed)", PlayerData.Penalty, PlayerData.PenaltyCoalition )
-      PlayerPenalty = PlayerPenalty + PlayerData.Penalty
+    -- Fix: used PlayerData.Penalty, which is the total penalty including hit and destroy penalties. Those are already counted in the hit/destroy reports,
+    -- so they were counted twice as soon as the player changed coalition once. Now only the coalition change penalty points are used.
+    if PlayerData.PenaltyCoalition and PlayerData.PenaltyCoalition ~= 0 then
+      local CoalitionPenalty = PlayerData.PenaltyCoalitionPoints or PlayerData.PenaltyCoalition * ( self.CoalitionChangePenalty or 0 )
+      ScoreMessageCoalitionChangePenalties = ScoreMessageCoalitionChangePenalties .. string.format( " -%d (%d changed)", CoalitionPenalty, PlayerData.PenaltyCoalition )
+      PlayerPenalty = PlayerPenalty + CoalitionPenalty
     end
     if ScoreMessageCoalitionChangePenalties ~= "" then
       ScoreMessage = ScoreMessage .. "Coalition Penalties: " .. ScoreMessageCoalitionChangePenalties
@@ -77176,6 +77224,8 @@ function SCORING:ReportDetailedPlayerGoals( PlayerName )
     for GoalName, GoalData in pairs( PlayerData.Goals ) do
       ScoreGoal = ScoreGoal + GoalData.Score
       ScoreMessageGoal = ScoreMessageGoal .. "'" .. GoalName .. "':" .. GoalData.Score .. "; "
+      -- Fix: the penalty loaded from the summary file (LoadSave) is stored as goal penalty but was never counted, so penalties were lost after each mission restart.
+      PlayerPenalty = PlayerPenalty + ( GoalData.Penalty or 0 )
     end
     PlayerScore = PlayerScore + ScoreGoal
 
@@ -77427,7 +77477,8 @@ function SCORING:OpenCSV( ScoringCSV )
 
       self.CSVFile, self.err = io.open( fdir, "w+" )
       if not self.CSVFile then
-        error( "Error: Cannot open CSV file in " .. lfs.writedir() )
+        -- Fix: the error named lfs.writedir() even if a custom SavePath was used. Now shows the actual file path and the io error.
+        error( "Error: Cannot open CSV file " .. fdir .. " (" .. tostring( self.err ) .. ")" )
       end
 
       self.CSVFile:write( '"GameName","RunTime","Time","PlayerName","TargetPlayerName","ScoreType","PlayerUnitCoalition","PlayerUnitCategory","PlayerUnitType","PlayerUnitName","TargetUnitCoalition","TargetUnitCategory","TargetUnitType","TargetUnitName","Times","Score"\n' )
@@ -77461,7 +77512,8 @@ end
 function SCORING:ScoreCSV( PlayerName, TargetPlayerName, ScoreType, ScoreTimes, ScoreAmount, PlayerUnitName, PlayerUnitCoalition, PlayerUnitCategory, PlayerUnitType, TargetUnitName, TargetUnitCoalition, TargetUnitCategory, TargetUnitType )
   -- write statistic information to file
   local ScoreTime = self:SecondsToClock( timer.getTime() )
-  PlayerName = PlayerName:gsub( '"', '_' )
+  -- Fix: nil-safe, PlayerName:gsub raised an error for a nil player name.
+  PlayerName = tostring( PlayerName or "" ):gsub( '"', '_' )
 
   TargetPlayerName = TargetPlayerName or ""
   TargetPlayerName = TargetPlayerName:gsub( '"', '_' )
@@ -77545,9 +77597,12 @@ end
 -- @param #SCORING self
 -- @return #SCORING self
 function SCORING:CloseCSV()
-  if lfs and io and os and self.AutoSave then
+  -- Fix: nil guard, CloseCSV() raised an error if no CSV file was opened (e.g. no SavePath given). File handle is reset after closing.
+  if lfs and io and os and self.AutoSave and self.CSVFile then
     self.CSVFile:close()
+    self.CSVFile = nil
   end
+  return self
 end
 
 --- Registers a score for a player.
@@ -93439,6 +93494,7 @@ end
 -- @field Core.Menu#MENU_MISSION menuF10root Specific user defined root F10 menu.
 -- @field #number ceilingaltitude Range ceiling altitude in ft MSL.  Aircraft above this altitude are not considered to be in the range. Default is 20000 ft.
 -- @field #boolean ceilingenabled Range has a ceiling and is not unlimited.  Default is false.
+-- @field #table timersCheckZone Strafe pit check timers of the players, indexed by unit ID.
 -- @extends Core.Fsm#FSM
 
 --- *Don't only practice your art, but force your way into its secrets; art deserves that, for it and knowledge can raise man to the Divine.* - Ludwig van Beethoven
@@ -93587,6 +93643,11 @@ end
 -- * `RollingIn` when a player rolls in on a strafing target. See @{#RANGE.OnAfterRollingIn}
 -- * `StrafeResult` when a player finishes a strafing run. See @{#RANGE.OnAfterStrafeResult}
 --
+-- # Stopping the Range
+--
+-- The range can be stopped with @{#RANGE.Stop}(). This removes the event handlers, stops the strafe pit checks and clears the radio queues.
+-- Player settings and results are kept. The range can be started again with @{#RANGE.Start}(), players that are already airborne are picked up again.
+--
 -- # Examples
 --
 -- ## Goldwater Range
@@ -93696,6 +93757,7 @@ RANGE = {
   Coalition = nil,
   ceilingaltitude = 20000,
   ceilingenabled = false,
+  timersCheckZone = {},
   }
 
 --- Default range parameters.
@@ -93932,7 +93994,7 @@ RANGE.MenuF10Root = nil
 
 --- Range script version.
 -- @field #string version
-RANGE.version = "2.8.1"
+RANGE.version = "2.8.2"
 
 -- TODO list:
 -- TODO: Verbosity level for messages.
@@ -93985,6 +94047,8 @@ function RANGE:New( RangeName, Coalition )
   -- Add FSM transitions.
   --                 From State   -->   Event        -->     To State
   self:AddTransition("Stopped",         "Start",             "Running")     -- Start RANGE script.
+  -- Fix: new. The Stop event was documented but never added as transition, so myrange:Stop() raised an error.
+  self:AddTransition("*",               "Stop",              "Stopped")     -- Stop RANGE script.
   self:AddTransition("*",               "Status",            "*")           -- Status of RANGE script.
   self:AddTransition("*",               "Impact",            "*")           -- Impact of bomb/rocket/missile.
   self:AddTransition("*",               "RollingIn",         "*")           -- Player rolling in on strafe target.
@@ -94008,6 +94072,7 @@ function RANGE:New( RangeName, Coalition )
   -- @param #number delay Delay in seconds.
 
   --- Triggers the FSM event "Stop". Stops the RANGE and all its event handlers.
+  -- @function [parent=#RANGE] Stop
   -- @param #RANGE self
 
   --- Triggers the FSM event "Stop" after a delay. Stops the RANGE and all its event handlers.
@@ -94216,34 +94281,45 @@ function RANGE:onafterStart()
     -- Start range control radio queue.
     self.rangecontrol:Start( 1, 0.1 )
 
-    -- Init range control.
-    if self.instructorfreq and not self.useSRS then
+  end
 
-      -- Radio queue.
-      self.instructor = RADIOQUEUE:New( self.instructorfreq, nil, self.rangename )
-      self.instructor.schedonce = true
+  -- Init instructor radio.
+  -- Fix: this block was nested inside the range control block, so SetInstructorRadio() without SetRangeControl() never created the instructor
+  -- radio queue (and the exit range message was never sent). Now the instructor is initialized independently.
+  if self.instructorfreq and not self.useSRS then
 
-      -- Init numbers.
-      self.instructor:SetDigit( 0, self.Sound.IR0.filename, self.Sound.IR0.duration, self.soundpath )
-      self.instructor:SetDigit( 1, self.Sound.IR1.filename, self.Sound.IR1.duration, self.soundpath )
-      self.instructor:SetDigit( 2, self.Sound.IR2.filename, self.Sound.IR2.duration, self.soundpath )
-      self.instructor:SetDigit( 3, self.Sound.IR3.filename, self.Sound.IR3.duration, self.soundpath )
-      self.instructor:SetDigit( 4, self.Sound.IR4.filename, self.Sound.IR4.duration, self.soundpath )
-      self.instructor:SetDigit( 5, self.Sound.IR5.filename, self.Sound.IR5.duration, self.soundpath )
-      self.instructor:SetDigit( 6, self.Sound.IR6.filename, self.Sound.IR6.duration, self.soundpath )
-      self.instructor:SetDigit( 7, self.Sound.IR7.filename, self.Sound.IR7.duration, self.soundpath )
-      self.instructor:SetDigit( 8, self.Sound.IR8.filename, self.Sound.IR8.duration, self.soundpath )
-      self.instructor:SetDigit( 9, self.Sound.IR9.filename, self.Sound.IR9.duration, self.soundpath )
+    -- Radio queue.
+    self.instructor = RADIOQUEUE:New( self.instructorfreq, nil, self.rangename )
+    self.instructor.schedonce = true
 
-      -- Set location where the messages are transmitted from.
-      self.instructor:SetSenderCoordinate( self.location )
-      self.instructor:SetSenderUnitName( self.instructorrelayname )
+    -- Init numbers.
+    self.instructor:SetDigit( 0, self.Sound.IR0.filename, self.Sound.IR0.duration, self.soundpath )
+    self.instructor:SetDigit( 1, self.Sound.IR1.filename, self.Sound.IR1.duration, self.soundpath )
+    self.instructor:SetDigit( 2, self.Sound.IR2.filename, self.Sound.IR2.duration, self.soundpath )
+    self.instructor:SetDigit( 3, self.Sound.IR3.filename, self.Sound.IR3.duration, self.soundpath )
+    self.instructor:SetDigit( 4, self.Sound.IR4.filename, self.Sound.IR4.duration, self.soundpath )
+    self.instructor:SetDigit( 5, self.Sound.IR5.filename, self.Sound.IR5.duration, self.soundpath )
+    self.instructor:SetDigit( 6, self.Sound.IR6.filename, self.Sound.IR6.duration, self.soundpath )
+    self.instructor:SetDigit( 7, self.Sound.IR7.filename, self.Sound.IR7.duration, self.soundpath )
+    self.instructor:SetDigit( 8, self.Sound.IR8.filename, self.Sound.IR8.duration, self.soundpath )
+    self.instructor:SetDigit( 9, self.Sound.IR9.filename, self.Sound.IR9.duration, self.soundpath )
 
-      -- Start instructor radio queue.
-      self.instructor:Start( 1, 0.1 )
+    -- Set location where the messages are transmitted from.
+    self.instructor:SetSenderCoordinate( self.location )
+    self.instructor:SetSenderUnitName( self.instructorrelayname )
 
+    -- Start instructor radio queue.
+    self.instructor:Start( 1, 0.1 )
+
+  end
+
+  -- Fix: new. After a Stop/Start cycle, restart the strafe pit check for players that are already alive (birth events were missed while stopped).
+  for _, _playersettings in pairs( self.PlayerSettings ) do
+    local playersettings = _playersettings -- #RANGE.PlayerData
+    local unit = playersettings.unitname and UNIT:FindByName( playersettings.unitname ) or nil
+    if unit and unit:IsAlive() then
+      self:_StartCheckInZoneTimer( unit:GetID(), playersettings.unitname )
     end
-
   end
 
   -- Load prev results.
@@ -94374,7 +94450,8 @@ end
 -- @param #number radius (Optional) Radius in km. Default 5 km.
 -- @return #RANGE self
 function RANGE:SetRangeRadius( radius )
-  self.rangeradius = radius * 1000 or RANGE.Defaults.rangeradius
+  -- Fix: radius*1000 was evaluated before the default, so calling without radius raised an error. Now nil uses the default of 5 km.
+  self.rangeradius = radius and radius * 1000 or RANGE.Defaults.rangeradius
   return self
 end
 
@@ -94444,7 +94521,8 @@ end
 -- @return #RANGE self
 function RANGE:EnableRangeCeiling( enabled )
   self:T(self.lid.."EnableRangeCeiling")
-  if enabled and type(enabled) == "boolean" then
+  -- Fix: EnableRangeCeiling(false) logged an error because false failed the "enabled and" check. Now any boolean is accepted.
+  if type(enabled) == "boolean" then
     self.ceilingenabled=enabled
   else
     self:E(self.lid.."Enabled either not provide or is not a boolean, using default setting (false).")
@@ -94861,7 +94939,8 @@ function RANGE:AddStrafePit( targetnames, boxlength, boxwidth, heading, inverseh
   if ntargets == 0 then
     local text = string.format( "ERROR! No strafe target could be found when calling RANGE:AddStrafePit() for range %s", self.rangename )
     self:E( self.lid .. text )
-    return
+    -- Fix: returned nil, which broke chained calls like myrange:AddStrafePit(...):AddBombingTargets(...). Now returns self.
+    return self
   end
 
   -- Approach box dimensions.
@@ -95025,6 +95104,12 @@ end
 function RANGE:AddBombingTargetUnit( unit, goodhitrange, randommove )
   self:F( { unit = unit, goodhitrange = goodhitrange, randommove = randommove } )
 
+  -- Fix: nil guard. A nil unit (e.g. a wrong name passed to UNIT:FindByName) raised an error at unit:GetName().
+  if unit == nil then
+    self:E( self.lid .. "ERROR! AddBombingTargetUnit() called with a nil unit. Check the unit/static name in the ME!" )
+    return self
+  end
+
   -- Get name of positionable.
   local name = unit:GetName()
 
@@ -95103,6 +95188,12 @@ end
 -- @return #RANGE self
 function RANGE:AddBombingTargetScenery( scenery, goodhitrange)
 
+  -- Fix: nil guard. A nil scenery object raised an error at scenery:GetName().
+  if scenery == nil then
+    self:E( self.lid .. "ERROR! AddBombingTargetScenery() called with a nil scenery object!" )
+    return self
+  end
+
   -- Get name of positionable.
   local name = scenery:GetName()
 
@@ -95113,7 +95204,8 @@ function RANGE:AddBombingTargetScenery( scenery, goodhitrange)
   if name then
     self:T( self.lid .. string.format( "Adding SCENERY bombing target %s with good hit range %d", name, goodhitrange) )
   else
-    self:E( self.lid .. string.format( "ERROR! No bombing target with name %s could be found!", name ) )
+    -- Fix: string.format("%s", nil) raised an error in the error branch. Now tostring() is used.
+    self:E( self.lid .. string.format( "ERROR! No bombing target with name %s could be found!", tostring( name ) ) )
   end
 
 
@@ -95261,10 +95353,8 @@ function RANGE:OnEventBirth( EventData )
     self.PlayerSettings[_playername].inzone = false
 
     -- Start check in zone timer.
-    if self.planes[_uid] ~= true then
-      self.timerCheckZone = TIMER:New( self._CheckInZone, self, EventData.IniUnitName ):Start( 1, 1 )
-      self.planes[_uid] = true
-    end
+    -- Fix: timer creation moved to _StartCheckInZoneTimer, which keeps all timers (before only the last one was stored), so Stop can end them.
+    self:_StartCheckInZoneTimer( _uid, _unitName )
 
   end
 end
@@ -95284,6 +95374,12 @@ function RANGE:OnEventHit( EventData )
   local _unitName = EventData.IniUnitName
   local _unit, _playername = self:_GetPlayerUnitAndName( _unitName )
   if _unit == nil or _playername == nil then
+    return
+  end
+
+  -- Fix: _GetPlayerUnitAndName returns the player name "None" for AI units. When an AI unit hit a bomb target,
+  -- self.PlayerSettings["None"].flaredirecthits raised an error. Only registered players are evaluated now.
+  if self.PlayerSettings[_playername] == nil then
     return
   end
 
@@ -95492,18 +95588,17 @@ function RANGE._OnImpact(weapon, self, playerData, attackHdg, attackAlt, attackV
     -- DONE SRS message
     local _message = string.format( "%s, weapon impacted too far from nearest range target (>%.1f km). No score!", _callsign, self.scorebombdistance / 1000 )
     if self.useSRS then
-      local ttstext = string.format( "%s, weapon impacted too far from nearest range target, mor than %.1f kilometer. No score!", _callsign, self.scorebombdistance / 1000 )
+      -- Fix: typo "mor" -> "more" in the TTS text.
+      local ttstext = string.format( "%s, weapon impacted too far from nearest range target, more than %.1f kilometer. No score!", _callsign, self.scorebombdistance / 1000 )
       self.controlsrsQ:NewTransmission(ttstext,nil,self.controlmsrs,nil,2)
     end
     self:_DisplayMessageToGroup( _unit, _message, nil, false )
 
-    if self.rangecontrol then
+    -- Fix: with SRS and range control the message was transmitted twice (TTS text above plus _message here). The range control block now only
+    -- plays the sound file for the non-SRS radio.
+    if self.rangecontrol and not self.useSRS then
       -- weapon impacted too far from the nearest target! No Score!
-      if self.useSRS then
-        self.controlsrsQ:NewTransmission(_message,nil,self.controlmsrs,nil,1)
-      else
-        self.rangecontrol:NewTransmission( self.Sound.RCWeaponImpactedTooFar.filename, self.Sound.RCWeaponImpactedTooFar.duration, self.soundpath, nil, nil, _message, self.subduration )
-      end
+      self.rangecontrol:NewTransmission( self.Sound.RCWeaponImpactedTooFar.filename, self.Sound.RCWeaponImpactedTooFar.duration, self.soundpath, nil, nil, _message, self.subduration )
     end
 
   else
@@ -95583,6 +95678,11 @@ end
 -- @param #string To To state.
 function RANGE:onafterStatus( From, Event, To )
 
+  -- Fix: new. End the status loop when the range was stopped (Status is allowed from any state, so a pending call would keep the loop alive).
+  if self:Is( "Stopped" ) then
+    return
+  end
+
   if self.verbose > 0 then
 
     local fsmstate = self:GetState()
@@ -95623,6 +95723,46 @@ function RANGE:onafterStatus( From, Event, To )
   self:__Status( -10 )
 end
 
+--- On after "Stop" event. Removes the event handlers, stops the strafe pit timers and the radio queues.
+-- Player settings and results are kept, so the range can be started again with `Start()`.
+-- @param #RANGE self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+function RANGE:onafterStop( From, Event, To )
+  -- Fix: new. Stop was documented but did not exist.
+  self:I( self.lid .. "Stopping RANGE." )
+
+  -- Remove event handlers.
+  self:UnHandleEvent( EVENTS.Birth )
+  self:UnHandleEvent( EVENTS.Hit )
+  self:UnHandleEvent( EVENTS.Shot )
+
+  -- Stop strafe pit check timers of all players.
+  for _uid, _timer in pairs( self.timersCheckZone ) do
+    _timer:Stop()
+  end
+  self.timersCheckZone = {}
+  self.planes = {}
+
+  -- Reset running strafe passes.
+  self.strafeStatus = {}
+
+  -- Stop radio queues (non-SRS). With SRS, rangecontrol/instructor are just flags.
+  if type( self.rangecontrol ) == "table" and self.rangecontrol.Stop then
+    self.rangecontrol:Stop()
+  end
+  if type( self.instructor ) == "table" and self.instructor.Stop then
+    self.instructor:Stop()
+  end
+  if self.controlsrsQ then
+    self.controlsrsQ:Clear()
+  end
+  if self.instructsrsQ then
+    self.instructsrsQ:Clear()
+  end
+end
+
 --- Function called after player enters the range zone.
 -- @param #RANGE self
 -- @param #string From From state.
@@ -95639,7 +95779,8 @@ function RANGE:onafterEnterRange( From, Event, To, player )
       local text = string.format("You entered the bombing range. For hit assessment, contact the range controller at %.3f MHz", self.rangecontrolfreq)
       local ttstext = string.format("You entered the bombing range. For hit assessment, contact the range controller at %.3f mega hertz.", self.rangecontrolfreq)
 
-      local group = player.client:GetGroup()
+      -- Fix: player.client can be nil (CLIENT:FindByName without error for e.g. dynamic slots), which raised an error. Now falls back to the unit group.
+      local group = self:_GetPlayerGroup( player )
 
       self.instructsrsQ:NewTransmission(ttstext, nil, self.instructmsrs, nil, 1, {group}, text, 10)
 
@@ -95690,10 +95831,12 @@ function RANGE:onafterExitRange( From, Event, To, player )
       elseif r==4 then
         text=text.."See you in two weeks!"
       elseif r==5 then
-        text=text.."!"
+        -- Fix: text was "!" only, which gave "You left the bombing range zone. !".
+        text=text.."Goodbye!"
       end
 
-      self.instructsrsQ:NewTransmission(text, nil, self.instructmsrs, nil, 1, {player.client:GetGroup()}, text, 10)
+      -- Fix: nil-safe group (see onafterEnterRange).
+      self.instructsrsQ:NewTransmission(text, nil, self.instructmsrs, nil, 1, {self:_GetPlayerGroup( player )}, text, 10)
     else
       self.instructor:NewTransmission( self.Sound.IRExitRange.filename, self.Sound.IRExitRange.duration, self.soundpath )
     end
@@ -95728,7 +95871,8 @@ function RANGE:onafterImpact( From, Event, To, result, player )
   if self.rangecontrol then
 
     if self.useSRS then
-      local group = player.client:GetGroup()
+      -- Fix: nil-safe group (see onafterEnterRange).
+      local group = self:_GetPlayerGroup( player )
       self.controlsrsQ:NewTransmission(text,nil,self.controlmsrs,nil,1,{group},text,10)
     else
       self.rangecontrol:NewTransmission( self.Sound.RCImpact.filename, self.Sound.RCImpact.duration, self.soundpath, nil, nil, text, self.subduration )
@@ -95743,14 +95887,17 @@ function RANGE:onafterImpact( From, Event, To, result, player )
         self.rangecontrol:NewTransmission( self.Sound.RCIneffectiveHit.filename, self.Sound.RCIneffectiveHit.duration, self.soundpath, nil, 0.5 )
       elseif result.quality == "GOOD" then
         self.rangecontrol:NewTransmission( self.Sound.RCGoodHit.filename, self.Sound.RCGoodHit.duration, self.soundpath, nil, 0.5 )
-      elseif result.quality == "EXCELLENT" then
+      -- Fix: SHACK hits (<= 1.53 m) had no quality sound. They now use the excellent hit sound.
+      elseif result.quality == "EXCELLENT" or result.quality == "SHACK" then
         self.rangecontrol:NewTransmission( self.Sound.RCExcellentHit.filename, self.Sound.RCExcellentHit.duration, self.soundpath, nil, 0.5 )
       end
     end
   end
 
   -- Unit.
-  if player.unitname and not self.useSRS then
+  -- Fix: with SRS but without SRS range control (SetSRSRangeControl not called) the impact result was neither transmitted nor displayed.
+  -- The text message is now only skipped if the SRS transmission above shows it as subtitle.
+  if player.unitname and not ( self.useSRS and self.rangecontrol ) then
 
     -- Get unit.
     local unit = UNIT:FindByName( player.unitname )
@@ -95820,13 +95967,15 @@ function RANGE:onafterSave( From, Event, To )
   end
 
   -- Path.
-  local path = self.targetpath or lfs.writedir() .. [[Logs\]]
+  -- Fix: a targetpath without trailing slash was glued to the file name (e.g. "C:\TempRANGE-..."). See _GetResultsPath.
+  local path = self:_GetResultsPath()
 
   -- Set file name.
   local filename = path .. string.format( "RANGE-%s_BombingResults.csv", self.rangename )
 
   -- Header line.
-  local scores = "Name,Pass,Target,Distance,Radial,Quality,Weapon,Airframe,Mission Time"
+  -- Fix: the OS date column (10th field of every line) was missing in the header.
+  local scores = "Name,Pass,Target,Distance,Radial,Quality,Weapon,Airframe,Mission Time,OS Date"
 
   -- Loop over all players.
   for playername, results in pairs( self.bombPlayerResults ) do
@@ -95885,7 +96034,8 @@ function RANGE:onafterLoad( From, Event, To )
   end
 
   -- Path in DCS log file.
-  local path = self.targetpath or lfs.writedir() .. [[Logs\]]
+  -- Fix: trailing separator handling, see _GetResultsPath.
+  local path = self:_GetResultsPath()
 
   -- Set file name.
   local filename = path .. string.format( "RANGE-%s_BombingResults.csv", self.rangename )
@@ -95931,11 +96081,16 @@ function RANGE:onafterLoad( From, Event, To )
       result.time = UTILS.ClockToSeconds( resultdata[9] or "00:00:00" )
       result.date = resultdata[10] or "n/a"
 
-      -- Create player array if necessary.
-      self.bombPlayerResults[playername] = self.bombPlayerResults[playername] or {}
+      -- Fix: empty or broken lines (e.g. a trailing line break after editing the file) created a nil player key (error) or results
+      -- without distance/radial, which raised errors later in the result displays. Such lines are skipped now.
+      if playername and playername ~= "" and result.distance and result.radial then
 
-      -- Add result to table.
-      table.insert( self.bombPlayerResults[playername], result )
+        -- Create player array if necessary.
+        self.bombPlayerResults[playername] = self.bombPlayerResults[playername] or {}
+
+        -- Add result to table.
+        table.insert( self.bombPlayerResults[playername], result )
+      end
     end
   end
 end
@@ -96257,7 +96412,8 @@ function RANGE:_DisplayRangeInfo( _unitname )
   local unit, playername, _multiplayer = self:_GetPlayerUnitAndName( _unitname )
 
   -- Check if we have a player.
-  if unit and playername then
+  -- Fix: also require player settings, self.PlayerSettings[playername].flaredirecthits raised an error for unregistered players ("None" fallback).
+  if unit and playername and self.PlayerSettings[playername] then
     --self:I(playername)
     -- Message text.
     local text = ""
@@ -96688,7 +96844,8 @@ function RANGE:_CheckInZone( _unitName )
           local ttstext = string.format( "%s, hits on target %s: %d.", self:_myname( _unitName ), _result.zone.name, _result.hits )
           if shots and accur then
             _text = _text .. string.format( "\nTotal rounds fired %d. Accuracy %.1f %%.", shots, accur )
-            ttstext = ttstext .. string.format( ". Total rounds fired %d. Accuracy %.1f percent.", shots, accur )
+            -- Fix: ttstext already ends with a period, the extra ". " gave "..: 12.. Total rounds".
+            ttstext = ttstext .. string.format( " Total rounds fired %d. Accuracy %.1f percent.", shots, accur )
           end
           _text = _text .. string.format( "\n%s", resulttext )
           ttstext = ttstext .. string.format( " %s", resulttext )
@@ -96710,7 +96867,8 @@ function RANGE:_CheckInZone( _unitName )
           result.roundsQuality = resulttext
           result.strafeAccuracy = accur
           result.rangename = self.rangename
-          result.airframe=playerData.airframe
+          -- Fix: nil-safe, playerData can be nil if the player name changed (e.g. "None" fallback), which raised an error.
+          result.airframe=playerData and playerData.airframe or _unit:GetTypeName()
           result.invalid = _result.pastfoulline
 
           -- Griger Results.
@@ -97023,16 +97181,22 @@ function RANGE:_MarkTargetsOnMap( _unitName )
   -- Get group.
   local group = nil -- Wrapper.Group#GROUP
   if _unitName then
-    group = UNIT:FindByName( _unitName ):GetGroup()
+    -- Fix: nil guard. UNIT:FindByName(_unitName):GetGroup() raised an error if the unit did not exist (anymore).
+    local unit = UNIT:FindByName( _unitName )
+    if unit == nil or not unit:IsAlive() then
+      return
+    end
+    group = unit:GetGroup()
   end
 
   -- Mark bomb targets.
   for _, _bombtarget in pairs( self.bombingTargets ) do
     local bombtarget = _bombtarget -- #RANGE.BombTarget
     local coord = self:_GetBombTargetCoordinate( _bombtarget )
-    if group then
+    -- Fix: skip targets without coordinate (unknown target type), coord:MarkToGroup raised an error.
+    if coord and group then
       coord:MarkToGroup( string.format( "Bomb target %s:\n%s\n%s", bombtarget.name, coord:ToStringLLDMS(), coord:ToStringBULLS( group:GetCoalition() ) ), group )
-    else
+    elseif coord then
       coord:MarkToAll( string.format( "Bomb target %s", bombtarget.name ) )
     end
   end
@@ -97124,7 +97288,8 @@ function RANGE:_ResetRangeStats( _unitName )
     self.strafePlayerResults[_playername] = nil
     self.bombPlayerResults[_playername] = nil
     local text = string.format( "%s, %s, your range stats were cleared.", self.rangename, _playername )
-    self:DisplayMessageToGroup( _unit, text, 5, false, true )
+    -- Fix: called self:DisplayMessageToGroup (no underscore), which does not exist. The F10 command "Reset All Stats" raised an error after clearing.
+    self:_DisplayMessageToGroup( _unit, text, 5, false, true )
   end
 end
 
@@ -97161,7 +97326,12 @@ function RANGE:_DisplayMessageToGroup( _unit, _text, _time, _clear, display, _to
 
     -- Get playername and player settings
     local _, playername = self:_GetPlayerUnitAndName( _unit:GetName() )
-    local playermessage = self.PlayerSettings[playername].messages
+    -- Fix: nil-safe. Without player settings (e.g. "None" fallback name or player not registered) indexing raised an error. Default is messages on.
+    local playersettings = playername and self.PlayerSettings[playername] or nil
+    local playermessage = true
+    if playersettings then
+      playermessage = playersettings.messages
+    end
 
     -- Send message to player if messages enabled and not only for the examiner.
 
@@ -97191,7 +97361,8 @@ function RANGE:_SmokeBombImpactOnOff( unitname )
   self:F( unitname )
 
   local unit, playername, _multiplayer = self:_GetPlayerUnitAndName( unitname )
-  if unit and playername then
+  -- Fix: nil guard for player settings (unregistered player / "None" fallback raised an error).
+  if unit and playername and self.PlayerSettings[playername] then
     local text
     if self.PlayerSettings[playername].smokebombimpact == true then
       self.PlayerSettings[playername].smokebombimpact = false
@@ -97212,7 +97383,8 @@ function RANGE:_SmokeBombDelayOnOff( unitname )
   self:F( unitname )
 
   local unit, playername, _multiplayer = self:_GetPlayerUnitAndName( unitname )
-  if unit and playername then
+  -- Fix: nil guard for player settings (see _SmokeBombImpactOnOff).
+  if unit and playername and self.PlayerSettings[playername] then
     local text
     if self.PlayerSettings[playername].delaysmoke == true then
       self.PlayerSettings[playername].delaysmoke = false
@@ -97233,7 +97405,8 @@ function RANGE:_MessagesToPlayerOnOff( unitname )
   self:F( unitname )
 
   local unit, playername, _multiplayer = self:_GetPlayerUnitAndName( unitname )
-  if unit and playername then
+  -- Fix: nil guard for player settings (see _SmokeBombImpactOnOff).
+  if unit and playername and self.PlayerSettings[playername] then
     local text
     if self.PlayerSettings[playername].messages == true then
       text = string.format( "%s, %s, display of ALL messages is now OFF.", self.rangename, playername )
@@ -97296,7 +97469,8 @@ function RANGE:_FlareDirectHitsOnOff( unitname )
   self:F( unitname )
 
   local unit, playername, _multiplayer = self:_GetPlayerUnitAndName( unitname )
-  if unit and playername then
+  -- Fix: nil guard for player settings (see _SmokeBombImpactOnOff).
+  if unit and playername and self.PlayerSettings[playername] then
     local text
     if self.PlayerSettings[playername].flaredirecthits == true then
       self.PlayerSettings[playername].flaredirecthits = false
@@ -97344,7 +97518,8 @@ function RANGE:_SmokeStrafeTargets( unitname )
 
   if unitname then
     local unit, playername = self:_GetPlayerUnitAndName( unitname )
-    local text = string.format( "%s, %s, strafing tragets are now marked with %s smoke.", self.rangename, playername, self:_smokecolor2text( self.StrafeSmokeColor ) )
+    -- Fix: typo "tragets" -> "targets".
+    local text = string.format( "%s, %s, strafing targets are now marked with %s smoke.", self.rangename, playername, self:_smokecolor2text( self.StrafeSmokeColor ) )
     self:_DisplayMessageToGroup( unit, text, 5 )
   end
 
@@ -97380,7 +97555,8 @@ function RANGE:_playersmokecolor( _unitName, color )
   self:F( { unitname = _unitName, color = color } )
 
   local _unit, _playername = self:_GetPlayerUnitAndName( _unitName )
-  if _unit and _playername then
+  -- Fix: nil guard for player settings (see _SmokeBombImpactOnOff).
+  if _unit and _playername and self.PlayerSettings[_playername] then
     self.PlayerSettings[_playername].smokecolor = color
     local text = string.format( "%s, %s, your bomb impacts are now smoked in %s.", self.rangename, _playername, self:_smokecolor2text( color ) )
     self:_DisplayMessageToGroup( _unit, text, 5 )
@@ -97396,7 +97572,8 @@ function RANGE:_playerflarecolor( _unitName, color )
   self:F( { unitname = _unitName, color = color } )
 
   local _unit, _playername = self:_GetPlayerUnitAndName( _unitName )
-  if _unit and _playername then
+  -- Fix: nil guard for player settings (see _SmokeBombImpactOnOff).
+  if _unit and _playername and self.PlayerSettings[_playername] then
     self.PlayerSettings[_playername].flarecolor = color
     local text = string.format( "%s, %s, your direct hits are now flared in %s.", self.rangename, _playername, self:_flarecolor2text( color ) )
     self:_DisplayMessageToGroup( _unit, text, 5 )
@@ -97546,6 +97723,54 @@ function RANGE:_GetPlayerUnitAndName( _unitName, PlayerName )
 
   -- Return nil if we could not find a player.
   return nil, nil, nil
+end
+
+--- Starts the strafe pit check timer (once per unit ID) for a player unit.
+-- @param #RANGE self
+-- @param #number uid Unit ID.
+-- @param #string unitname Name of the player unit.
+function RANGE:_StartCheckInZoneTimer( uid, unitname )
+  -- Fix: new. Before, the timer was created in OnEventBirth and only the last one was stored in self.timerCheckZone, so the timers could not be stopped.
+  if self.planes[uid] ~= true then
+    local checktimer = TIMER:New( self._CheckInZone, self, unitname ):Start( 1, 1 )
+    self.timersCheckZone[uid] = checktimer
+    self.timerCheckZone = checktimer -- Kept for backward compatibility (last started timer).
+    self.planes[uid] = true
+  end
+end
+
+--- Returns the group of a player for SRS subtitles. Uses the CLIENT if available, otherwise the unit.
+-- @param #RANGE self
+-- @param #RANGE.PlayerData player Player data.
+-- @return Wrapper.Group#GROUP Group of the player or nil.
+function RANGE:_GetPlayerGroup( player )
+  -- Fix: new. player.client can be nil, player.client:GetGroup() raised an error.
+  if player == nil then
+    return nil
+  end
+  if player.client then
+    local group = player.client:GetGroup()
+    if group then
+      return group
+    end
+  end
+  if player.unit and player.unit:IsAlive() then
+    return player.unit:GetGroup()
+  end
+  return nil
+end
+
+--- Returns the path for the results file, ending with a path separator.
+-- @param #RANGE self
+-- @return #string Path. Default is the DCS Logs folder.
+function RANGE:_GetResultsPath()
+  -- Fix: new. Adds a trailing separator to a user path without one (file name was glued to the folder name).
+  local path = self.targetpath or ( lfs.writedir() .. [[Logs\]] )
+  local last = string.sub( path, -1 )
+  if last ~= "\\" and last ~= "/" then
+    path = path .. "\\"
+  end
+  return path
 end
 
 --- Returns a string which consists of the player name.
