@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T23:36:33+01:00-82902011c2eec62a346ad89bdb109d0ea753ee43 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T09:07:52+01:00-9687eff7c5e0031f67e3163884a52669cb487085 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -11129,10 +11129,9 @@ function ZONE_RADIUS:MarkZone(Points)
 local Point={}
 local Vec2=self:GetVec2()
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,(360/Points)do
-local Radial=Angle*RadialBase/360
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
 COORDINATE:NewFromVec2(Point):MarkToAll(self:GetName())
@@ -11153,9 +11152,9 @@ local Point={}
 local Vec2=self:GetVec2()
 local countryID=CountryID or country.id.USA
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,(360/Points)do
+for PointID=0,Points-1 do
+local Angle=PointID*360/Points
 local Radial=Angle*RadialBase/360
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
@@ -11184,13 +11183,12 @@ local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 AngleOffset=AngleOffset or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=(Angle+AngleOffset)*RadialBase/360
+for PointID=0,Points-1 do
+local Radial=(PointID*360/Points+AngleOffset)*RadialBase/360
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Smoke(SmokeColor)
+COORDINATE:NewFromVec2(Point,AddHeight):Smoke(SmokeColor)
 end
 return self
 end
@@ -11199,13 +11197,12 @@ local Point={}
 local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=Angle*RadialBase/360
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Flare(FlareColor,Azimuth)
+COORDINATE:NewFromVec2(Point,AddHeight):Flare(FlareColor,Azimuth)
 end
 return self
 end
@@ -12798,25 +12795,24 @@ self.Radius=Radius
 return self
 end
 function ZONE_DETECTION:BoundZone(Points,CountryID,UnBound)
-local Point={}
-local Vec2=self:GetVec2()
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,(360/Points)do
-local Radial=Angle*RadialBase/360
-Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
-Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
 local CountryName=_DATABASE.COUNTRY_NAME[CountryID]
+local CircleID=0
+for _,Coordinate in pairs(self.Detection:GetDetectedItemCoordinates())do
+CircleID=CircleID+1
+local Vec2=Coordinate:GetVec2()
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
 local Tire={
 ["country"]=CountryName,
 ["category"]="Fortifications",
 ["canCargo"]=false,
 ["shape_name"]="H-tyre_B_WF",
 ["type"]="Black_Tyre_WF",
-["y"]=Point.y,
-["x"]=Point.x,
-["name"]=string.format("%s-Tire #%0d",self:GetName(),Angle),
+["y"]=Vec2.y+math.sin(Radial)*self:GetRadius(),
+["x"]=Vec2.x+math.cos(Radial)*self:GetRadius(),
+["name"]=string.format("%s-Tire #%d-%d",self:GetName(),CircleID,PointID),
 ["heading"]=0,
 }
 local Group=coalition.addStaticObject(CountryID,Tire)
@@ -12824,38 +12820,37 @@ if UnBound and UnBound==true then
 Group:destroy()
 end
 end
+end
 return self
 end
 function ZONE_DETECTION:SmokeZone(SmokeColor,Points,AddHeight,AngleOffset)
 self:F2(SmokeColor)
-local Point={}
-local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 AngleOffset=AngleOffset or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=(Angle+AngleOffset)*RadialBase/360
-Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
-Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Smoke(SmokeColor)
+for _,Coordinate in pairs(self.Detection:GetDetectedItemCoordinates())do
+local Vec2=Coordinate:GetVec2()
+for PointID=0,Points-1 do
+local Radial=(PointID*360/Points+AngleOffset)*RadialBase/360
+local Point={x=Vec2.x+math.cos(Radial)*self:GetRadius(),y=Vec2.y+math.sin(Radial)*self:GetRadius()}
+COORDINATE:NewFromVec2(Point,AddHeight):Smoke(SmokeColor)
+end
 end
 return self
 end
 function ZONE_DETECTION:FlareZone(FlareColor,Points,Azimuth,AddHeight)
 self:F2({FlareColor,Azimuth})
-local Point={}
-local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=Angle*RadialBase/360
-Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
-Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Flare(FlareColor,Azimuth)
+for _,Coordinate in pairs(self.Detection:GetDetectedItemCoordinates())do
+local Vec2=Coordinate:GetVec2()
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
+local Point={x=Vec2.x+math.cos(Radial)*self:GetRadius(),y=Vec2.y+math.sin(Radial)*self:GetRadius()}
+COORDINATE:NewFromVec2(Point,AddHeight):Flare(FlareColor,Azimuth)
+end
 end
 return self
 end
@@ -12868,7 +12863,7 @@ function ZONE_DETECTION:SetRadius(Radius)
 self:F2(self.ZoneName)
 self.Radius=Radius
 self:T2({self.Radius})
-return self.Radius
+return self
 end
 function ZONE_DETECTION:IsVec2InZone(Vec2)
 self:F2(Vec2)
