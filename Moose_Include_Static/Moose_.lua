@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T18:47:14+01:00-8ebe2f951bf79ea53b9bbf8ef690edadee676cf5 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T18:49:22+01:00-67cd48bfcc48b69f7d9cc64a7ad160a3001a4083 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -137972,9 +137972,10 @@ ClassName="BEACONS",
 verbose=1,
 beacons={},
 }
-BEACONS.version="0.1.0"
+BEACONS.version="0.1.1"
 function BEACONS:NewFromTable(BeaconTable)
 self=BASE:Inherit(self,BASE:New())
+self.beacons={}
 for _,_beacon in pairs(BeaconTable)do
 local beacon=_beacon
 beacon.vec3={x=beacon.position[1],y=beacon.position[2],z=beacon.position[3]}
@@ -138004,14 +138005,16 @@ end
 return self
 end
 function BEACONS:NewFromFile(FileName)
-self=BASE:Inherit(self,BASE:New())
 local exists=UTILS.FileExists(FileName)
 if exists==false then
-self:E(string.format("ERROR: file with beacon info does not exist!"))
+BASE:E(string.format("ERROR: file with beacon info does not exist! File=%s",tostring(FileName)))
 return nil
 end
+local beaconsbak=beacons
 dofile(FileName)
-self=self:NewFromTable(beacons)
+local beacontable=beacons
+beacons=beaconsbak
+self=self:NewFromTable(beacontable)
 return self
 end
 function BEACONS:GetVec3(beacon)
@@ -138152,9 +138155,10 @@ ClassName="RADIOS",
 verbose=0,
 radios={},
 }
-RADIOS.version="0.1.0"
+RADIOS.version="0.1.1"
 function RADIOS:NewFromTable(RadioTable)
 self=BASE:Inherit(self,BASE:New())
+self.radios={}
 local airdromes=AIRBASE.GetAllAirbases(nil,Airbase.Category.AIRDROME)
 for _,_radio in pairs(RadioTable)do
 local radio=_radio
@@ -138183,10 +138187,9 @@ self:I(string.format("Added %d radios",#self.radios))
 return self
 end
 function RADIOS:NewFromFile(FileName)
-self=BASE:Inherit(self,BASE:New())
 local exists=UTILS.FileExists(FileName)
 if exists==false then
-self:E(string.format("ERROR: file with radios info does not exist! File=%s",tostring(FileName)))
+BASE:E(string.format("ERROR: file with radios info does not exist! File=%s",tostring(FileName)))
 return nil
 end
 local radiobak=UTILS.DeepCopy(radio)
