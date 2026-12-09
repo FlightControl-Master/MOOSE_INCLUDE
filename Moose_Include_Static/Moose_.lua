@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T16:29:42+01:00-1da2fe05b159d0d81b06900755c79846530a2d18 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T20:01:18+01:00-c8d30b4bc8a79616b09f27dc7796b9eadaf0344e ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -22739,11 +22739,12 @@ if value==callsignnr then
 callsignname=name
 end
 end
+local flightnr=math.random(1,9)
 for UnitID=1,#SpawnTemplate.units do
 SpawnTemplate.units[UnitID].callsign[1]=callsignnr
-SpawnTemplate.units[UnitID].callsign[2]=1
+SpawnTemplate.units[UnitID].callsign[2]=flightnr
 SpawnTemplate.units[UnitID].callsign[3]=UnitID
-SpawnTemplate.units[UnitID].callsign["name"]=tostring(callsignname).."1"..tostring(UnitID)
+SpawnTemplate.units[UnitID].callsign["name"]=tostring(callsignname)..tostring(flightnr)..tostring(UnitID)
 end
 else
 for UnitID=1,#SpawnTemplate.units do
@@ -137972,9 +137973,10 @@ ClassName="BEACONS",
 verbose=1,
 beacons={},
 }
-BEACONS.version="0.1.0"
+BEACONS.version="0.1.1"
 function BEACONS:NewFromTable(BeaconTable)
 self=BASE:Inherit(self,BASE:New())
+self.beacons={}
 for _,_beacon in pairs(BeaconTable)do
 local beacon=_beacon
 beacon.vec3={x=beacon.position[1],y=beacon.position[2],z=beacon.position[3]}
@@ -138004,14 +138006,16 @@ end
 return self
 end
 function BEACONS:NewFromFile(FileName)
-self=BASE:Inherit(self,BASE:New())
 local exists=UTILS.FileExists(FileName)
 if exists==false then
-self:E(string.format("ERROR: file with beacon info does not exist!"))
+BASE:E(string.format("ERROR: file with beacon info does not exist! File=%s",tostring(FileName)))
 return nil
 end
+local beaconsbak=beacons
 dofile(FileName)
-self=self:NewFromTable(beacons)
+local beacontable=beacons
+beacons=beaconsbak
+self=self:NewFromTable(beacontable)
 return self
 end
 function BEACONS:GetVec3(beacon)
@@ -138152,9 +138156,10 @@ ClassName="RADIOS",
 verbose=0,
 radios={},
 }
-RADIOS.version="0.1.0"
+RADIOS.version="0.1.1"
 function RADIOS:NewFromTable(RadioTable)
 self=BASE:Inherit(self,BASE:New())
+self.radios={}
 local airdromes=AIRBASE.GetAllAirbases(nil,Airbase.Category.AIRDROME)
 for _,_radio in pairs(RadioTable)do
 local radio=_radio
@@ -138183,10 +138188,9 @@ self:I(string.format("Added %d radios",#self.radios))
 return self
 end
 function RADIOS:NewFromFile(FileName)
-self=BASE:Inherit(self,BASE:New())
 local exists=UTILS.FileExists(FileName)
 if exists==false then
-self:E(string.format("ERROR: file with radios info does not exist! File=%s",tostring(FileName)))
+BASE:E(string.format("ERROR: file with radios info does not exist! File=%s",tostring(FileName)))
 return nil
 end
 local radiobak=UTILS.DeepCopy(radio)

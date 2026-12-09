@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-09T16:29:42+01:00-1da2fe05b159d0d81b06900755c79846530a2d18 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-09T20:01:18+01:00-c8d30b4bc8a79616b09f27dc7796b9eadaf0344e ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -42714,7 +42714,7 @@ function SPAWN:InitRandomizeZones( SpawnZoneTable, RandomizePositionInZone )
   return self
 end
 
---- [AIR/Fighter only!] This method randomizes the callsign for a new group.
+--- [AIR/Fighter only!] This method randomizes the callsign for a new group, i.e. the callsign name and the flight number (1-9), e.g. Colt-4-1.
 -- @param #SPAWN self
 -- @return #SPAWN self
 function SPAWN:InitRandomizeCallsign()
@@ -45221,12 +45221,14 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           callsignname = name
         end
       end
+      -- Fix: random flight number 1-9, same for all units of the group. Was always 1, so groups with the same random name had identical callsigns.
+      local flightnr = math.random(1,9)
       for UnitID = 1, #SpawnTemplate.units do
         SpawnTemplate.units[UnitID].callsign[1] = callsignnr
         -- FIX: [2] = flight number, [3] = unit number (were swapped)
-        SpawnTemplate.units[UnitID].callsign[2] = 1
+        SpawnTemplate.units[UnitID].callsign[2] = flightnr
         SpawnTemplate.units[UnitID].callsign[3] = UnitID
-        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname).."1"..tostring(UnitID)
+        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname)..tostring(flightnr)..tostring(UnitID)
         -- UTILS.PrintTableToLog(SpawnTemplate.units[UnitID].callsign,1) 
       end         
     else
@@ -274879,7 +274881,7 @@ BEACONS = {
 
 --- BEACONS class version.
 -- @field #string version
-BEACONS.version="0.1.0"
+BEACONS.version="0.1.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -274901,7 +274903,10 @@ function BEACONS:NewFromTable(BeaconTable)
 
   -- Inherit everything from BASE class.
   self=BASE:Inherit(self, BASE:New()) -- #BEACONS
-  
+
+  -- Fix: BASE:Inherit copies the list, so calling this on an existing instance also kept that instance's beacons. Now always starts empty.
+  self.beacons={}
+
   for _,_beacon in pairs(BeaconTable) do
     local beacon=_beacon --#BEACONS.Beacon
     
@@ -274954,22 +274959,28 @@ end
 -- @return #BEACONS self
 function BEACONS:NewFromFile(FileName)
 
-  -- Inherit everything from BASE class.
-  self=BASE:Inherit(self, BASE:New()) -- #BEACONS
-  
+  -- Fix: inherited from BASE here and again in NewFromTable, creating a throw-away object. Now only NewFromTable does.
   local exists=UTILS.FileExists(FileName)
-  
+
   if exists==false then
-    self:E(string.format("ERROR: file with beacon info does not exist!"))
+    -- Fix: message did not say which file is missing.
+    BASE:E(string.format("ERROR: file with beacon info does not exist! File=%s", tostring(FileName)))
     return nil
   end
 
-  -- This will create a global table `beacons`  
+  -- Fix: dofile overwrote a global `beacons` of the mission for good. Now it is backed up and restored (like RADIOS does for `radio`).
+  local beaconsbak=beacons
+
+  -- This will create a global table `beacons`
   dofile(FileName)
+  local beacontable=beacons
+
+  -- Restore previous global.
+  beacons=beaconsbak
 
   -- Get beacons from table.
-  self=self:NewFromTable(beacons)
-  
+  self=self:NewFromTable(beacontable)
+
   return self
 end
 
@@ -275315,7 +275326,7 @@ RADIOS = {
 
 --- RADIOS class version.
 -- @field #string version
-RADIOS.version="0.1.0"
+RADIOS.version="0.1.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -275335,7 +275346,10 @@ function RADIOS:NewFromTable(RadioTable)
 
   -- Inherit everything from BASE class.
   self=BASE:Inherit(self, BASE:New()) -- #RADIOS
-  
+
+  -- Fix: BASE:Inherit copies the list, so calling this on an existing instance also kept that instance's radios. Now always starts empty.
+  self.radios={}
+
   --local airbasenames=AIRBASE.GetAllAirbaseNames()
   
   -- Get all airdromes
@@ -275390,13 +275404,11 @@ end
 -- @return #RADIOS self
 function RADIOS:NewFromFile(FileName)
 
-  -- Inherit everything from BASE class.
-  self=BASE:Inherit(self, BASE:New()) -- #RADIOS
-  
+  -- Fix: inherited from BASE here and again in NewFromTable, creating a throw-away object. Now only NewFromTable does.
   local exists=UTILS.FileExists(FileName)
-  
+
   if exists==false then
-    self:E(string.format("ERROR: file with radios info does not exist! File=%s", tostring(FileName)))
+    BASE:E(string.format("ERROR: file with radios info does not exist! File=%s", tostring(FileName)))
     return nil
   end
   
