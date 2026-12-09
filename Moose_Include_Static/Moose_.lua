@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T10:24:02+01:00-1d860df8297ef31fc5e3ed2e7f2d2ed151780b64 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T10:49:48+01:00-76eb0d90d89e197d2c9afc490c8fcfcd56e53a7e ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -23968,10 +23968,10 @@ return self
 end
 end
 MARKEROPS_BASE={
-ClassName="MARKEROPS",
+ClassName="MARKEROPS_BASE",
 Tag="mytag",
 Keywords={},
-version="0.1.5",
+version="0.1.6",
 debug=false,
 Casesensitive=true,
 }
@@ -23988,9 +23988,6 @@ self:AddTransition("*","MarkAdded","*")
 self:AddTransition("*","MarkChanged","*")
 self:AddTransition("*","MarkDeleted","*")
 self:AddTransition("Running","Stop","Stopped")
-self:HandleEvent(EVENTS.MarkAdded,self.OnEventMark)
-self:HandleEvent(EVENTS.MarkChange,self.OnEventMark)
-self:HandleEvent(EVENTS.MarkRemoved,self.OnEventMark)
 self:I(self.lid..string.format("started for %s",self.Tag))
 self:__Start(1)
 return self
@@ -24001,67 +23998,45 @@ if Event==nil or Event.idx==nil then
 self:E("Skipping onEvent. Event or Event.idx unknown.")
 return true
 end
+local Eventtext=tostring(Event.text)
+if not self:_MatchTag(Eventtext)then
+return
+end
+local coord=COORDINATE:NewFromVec3({y=Event.pos.y,x=Event.pos.x,z=Event.pos.z})
+local matchtable=self:_MatchKeywords(Eventtext)
 local coalition=Event.MarkCoalition
+local playername=Event.IniPlayerName
 if Event.id==world.event.S_EVENT_MARK_ADDED then
 self:T({event="S_EVENT_MARK_ADDED",carrier=Event.IniGroupName,vec3=Event.pos})
-local Eventtext=tostring(Event.text)
-if Eventtext~=nil then
-if self:_MatchTag(Eventtext)then
-local coord=COORDINATE:NewFromVec3({y=Event.pos.y,x=Event.pos.x,z=Event.pos.z})
 if self.debug then
-local coordtext=coord:ToStringLLDDM()
-local text=tostring(Event.text)
-local m=MESSAGE:New(string.format("Mark added at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
+MESSAGE:New(string.format("Mark added at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
 end
-local matchtable=self:_MatchKeywords(Eventtext)
-self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-end
-end
+self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
 elseif Event.id==world.event.S_EVENT_MARK_CHANGE then
 self:T({event="S_EVENT_MARK_CHANGE",carrier=Event.IniGroupName,vec3=Event.pos})
-local Eventtext=tostring(Event.text)
-if Eventtext~=nil then
-if self:_MatchTag(Eventtext)then
-local coord=COORDINATE:NewFromVec3({y=Event.pos.y,x=Event.pos.x,z=Event.pos.z})
 if self.debug then
-local coordtext=coord:ToStringLLDDM()
-local text=tostring(Event.text)
-local m=MESSAGE:New(string.format("Mark changed at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
+MESSAGE:New(string.format("Mark changed at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
 end
-local matchtable=self:_MatchKeywords(Eventtext)
-self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-end
-end
+self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
 elseif Event.id==world.event.S_EVENT_MARK_REMOVED then
 self:T({event="S_EVENT_MARK_REMOVED",carrier=Event.IniGroupName,vec3=Event.pos})
-local Eventtext=tostring(Event.text)
-if Eventtext~=nil then
-if self:_MatchTag(Eventtext)then
-self:MarkDeleted()
-end
-end
+self:MarkDeleted(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
 end
 end
 function MARKEROPS_BASE:_MatchTag(Eventtext)
-local matches=false
+local text=Eventtext
+local tag=self.Tag
 if self.Casesensitive==false then
-local type=string.lower(self.Tag)
-if string.find(string.lower(Eventtext),type,1,true)then
-matches=true
+text=string.lower(text)
+tag=string.lower(tag)
 end
-else
-local type=self.Tag
-if string.find(Eventtext,type)then
-matches=true
-end
-end
-return matches
+return string.find(text,tag,1,true)~=nil
 end
 function MARKEROPS_BASE:_MatchKeywords(Eventtext)
 local matchtable={}
-local keytable=self.Keywords
-for _index,_word in pairs(keytable)do
-if string.find(string.lower(Eventtext),string.lower(_word))then
+local text=string.lower(Eventtext)
+for _index,_word in pairs(self.Keywords)do
+if string.find(text,string.lower(_word),1,true)then
 table.insert(matchtable,_word)
 end
 end
@@ -24075,6 +24050,12 @@ self:T({self.lid,From,Event,To,Text,Keywords,Coord:ToStringLLDDM()})
 end
 function MARKEROPS_BASE:onbeforeMarkDeleted(From,Event,To)
 self:T({self.lid,From,Event,To})
+end
+function MARKEROPS_BASE:onenterRunning(From,Event,To)
+self:T({self.lid,From,Event,To})
+self:HandleEvent(EVENTS.MarkAdded,self.OnEventMark)
+self:HandleEvent(EVENTS.MarkChange,self.OnEventMark)
+self:HandleEvent(EVENTS.MarkRemoved,self.OnEventMark)
 end
 function MARKEROPS_BASE:onenterStopped(From,Event,To)
 self:T({self.lid,From,Event,To})
