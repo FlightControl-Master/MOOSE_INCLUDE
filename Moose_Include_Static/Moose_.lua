@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T18:49:22+01:00-67cd48bfcc48b69f7d9cc64a7ad160a3001a4083 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T20:05:31+01:00-792c07017799685606b24cc60b2465bf7bfa5ea8 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -22739,11 +22739,12 @@ if value==callsignnr then
 callsignname=name
 end
 end
+local flightnr=math.random(1,9)
 for UnitID=1,#SpawnTemplate.units do
 SpawnTemplate.units[UnitID].callsign[1]=callsignnr
-SpawnTemplate.units[UnitID].callsign[2]=1
+SpawnTemplate.units[UnitID].callsign[2]=flightnr
 SpawnTemplate.units[UnitID].callsign[3]=UnitID
-SpawnTemplate.units[UnitID].callsign["name"]=tostring(callsignname).."1"..tostring(UnitID)
+SpawnTemplate.units[UnitID].callsign["name"]=tostring(callsignname)..tostring(flightnr)..tostring(UnitID)
 end
 else
 for UnitID=1,#SpawnTemplate.units do
