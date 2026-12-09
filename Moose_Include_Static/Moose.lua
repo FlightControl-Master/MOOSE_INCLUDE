@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-09T20:01:18+01:00-c8d30b4bc8a79616b09f27dc7796b9eadaf0344e ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-09T20:35:41+01:00-f82fc3b4720e0307b1c35a8017dd2ef9f72c3cb4 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -89909,8 +89909,7 @@ function RAT:_InitAircraft(DCSgroup)
   local DCSdesc=DCSunit:getDesc()
   local DCScategory=DCSgroup:getCategory()
   local DCStype=DCSunit:getTypeName()
-  self:I({typename=DCStype})
-  UTILS.PrintTableToLog(DCSdesc.box,1,noprint,3,seen)
+  -- Fix: removed leftover debug output (type name and bounding box were always printed to the log for each RAT object). See the info message below at trace level.
 
   -- set category
   if DCScategory==Group.Category.AIRPLANE then

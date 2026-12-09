@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T20:01:18+01:00-c8d30b4bc8a79616b09f27dc7796b9eadaf0344e ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T20:35:41+01:00-f82fc3b4720e0307b1c35a8017dd2ef9f72c3cb4 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -44504,8 +44504,6 @@ local DCSunit=DCSgroup:getUnit(1)
 local DCSdesc=DCSunit:getDesc()
 local DCScategory=DCSgroup:getCategory()
 local DCStype=DCSunit:getTypeName()
-self:I({typename=DCStype})
-UTILS.PrintTableToLog(DCSdesc.box,1,noprint,3,seen)
 if DCScategory==Group.Category.AIRPLANE then
 self.category=RAT.cat.plane
 elseif DCScategory==Group.Category.HELICOPTER then
