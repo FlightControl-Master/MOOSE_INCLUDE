@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:54:06+01:00-852b2a2392b1858b1fd295fac98c46790aa8971c ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-09T18:50:18+01:00-5a9300548ba3810858d99e17b61db0f93d708287 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -68,7 +68,7 @@ env.info( '*** MOOSE STATIC INCLUDE START *** ' )
 -- @module Utilities.Enums
 -- @image MOOSE.JPG
 
---- [DCS Enum world](https://wiki.hoggitworld.com/view/DCS_enum_world)
+--- Enumerators of MOOSE.
 -- @type ENUMS
 
 --- Because ENUMS are just better practice.
@@ -77,9 +77,6 @@ env.info( '*** MOOSE STATIC INCLUDE START *** ' )
 --
 -- @field #ENUMS
 ENUMS = {}
-
---- Suppress the error box
-env.setErrorMessageBoxEnabled( false )
 
 --- Rules of Engagement.
 -- @type ENUMS.ROE
@@ -122,7 +119,12 @@ ENUMS.AlarmState = {
   Red=2,
 }
 
---- Weapon types. See the [Weapon Flag](https://wiki.hoggitworld.com/view/DCS_enum_weapon_flag) enumerotor on hoggit wiki.
+--- Weapon types. See the [Weapon Flag](https://wiki.hoggitworld.com/view/DCS_enum_weapon_flag) enumerator on hoggit wiki.
+-- 
+-- The values are bit masks and equal `Weapon.flag` of DCS (checked with DCS 2.9.33). Most keys have the DCS names.
+-- MOOSE keeps some own names: `SRAM` (DCS `SRAAM`), `GunPod` (DCS `GUN_POD`) and `TacticalASM` (DCS `TacticASM`). The DCS names are available as aliases.
+-- The general combinations `Auto`, `AutoDCS`, `AnyAG`, `AnyAA`, `AnyUnguided`, `AnyGuided` and `AnyASM2` are defined by MOOSE.
+-- Note that `AnyAA` only contains air-to-air missiles, while DCS `AnyAAWeapon` also contains guns, and that `AnyGuided` does not contain guided shells, while DCS `GuidedWeapon` does.
 -- @type ENUMS.WeaponFlag
 ENUMS.WeaponFlag={
   -- Bombs
@@ -153,6 +155,7 @@ ENUMS.WeaponFlag={
   AntiRadarMissile2    = 1073741824,
   -- Air-To-Air Missiles
   SRAM                 =    4194304,
+  SRAAM                =    4194304, -- DCS name of SRAM
   MRAAM                =    8388608,
   LRAAM                =   16777216,
   IR_AAM               =   33554432,
@@ -160,6 +163,7 @@ ENUMS.WeaponFlag={
   AR_AAM               =  134217728,
   --- Guns
   GunPod               =  268435456,
+  GUN_POD              =  268435456, -- DCS name of GunPod
   BuiltInCannon        =  536870912,
   ---
   -- Combinations
@@ -173,6 +177,7 @@ ENUMS.WeaponFlag={
   --- Air-To-Surface Missiles
   GuidedASM            =    1572864, -- (LaserASM + TeleASM)
   TacticalASM          =    1835008, -- (GuidedASM + FireAndForgetASM)
+  TacticASM            =    1835008, -- DCS name of TacticalASM
   AnyASM               =    4161536, -- (AntiRadarMissile + AntiShipMissile + AntiTankMissile + FireAndForgetASM + GuidedASM + CruiseMissile)
   AnyASM2              = 1077903360, -- 4161536+1073741824,
   --- Air-To-Air Missiles
@@ -183,14 +188,36 @@ ENUMS.WeaponFlag={
   Cannons              =  805306368, -- GUN_POD + BuiltInCannon
   --- Torpedo
   Torpedo              = 4294967296,
+  AnyTorpedo           = 4294967296, -- Torpedo
+  --- Decoy
+  Decoys               = 8589934592,
+  --- Shell  
+  SmokeShell                =  17179869184,
+  GuidedShell               = 137438953472,
+  IlluminationShell         =  34359738368,
+  MarkerShell               =  51539607552,
+  MarkerWeapon              =  51539620864,
+  SubmunitionDispenserShell =  68719476736,
+  ConventionalShell         = 206963736576,
   ---
   -- Even More Genral
-  Auto                 = 3221225470, -- Any Weapon (AnyBomb + AnyRocket + AnyMissile + Cannons)
-  AutoDCS              = 1073741822, -- Something if often see
-  AnyAG                = 2956984318, -- Any Air-To-Ground Weapon
-  AnyAA                =  264241152, -- Any Air-To-Air Weapon
-  AnyUnguided          = 2952822768, -- Any Unguided Weapon
-  AnyGuided            =  268402702, -- Any Guided Weapon
+  Auto                 = 265214230526, -- Any Weapon (AnyBomb + AnyRocket + AnyMissile + Torpedo + AnyShell)
+  AutoDCS              =   1073741822, -- All flags from LGB (bit 1) to BuiltInCannon (bit 29). Not a DCS value.
+  AnyAG                =   2956984318, -- Any Air-To-Ground Weapon
+  AnyAA                =    264241152, -- Any Air-To-Air Weapon
+  AnyUnguided          =   2952822768, -- Any Unguided Weapon
+  AnyGuided            =    268402702, -- Any Guided Weapon
+  AnyShell             = 258503344128, -- Any Shell
+  ---
+  -- General combinations of DCS
+  NoWeapon             =            0, -- No weapon
+  AllWeapon            =           -1, -- All weapons
+  AnyWeapon            = 265214230526, -- AnyBomb + AnyRocket + AnyMissile + Torpedo + AnyShell, same as Auto
+  AnyAGWeapon          =   2956984318, -- Cannons + AnyBomb + AnyRocket + AnyASM, same as AnyAG
+  AnyAAWeapon          =   1069547520, -- Cannons + AnyAAM
+  UnguidedWeapon       =   2952822768, -- Cannons + AnyUnguidedBomb + AnyRocket, same as AnyUnguided
+  GuidedWeapon         = 137707356174, -- GuidedBomb + AnyASM + AnyAAM + GuidedShell
+  ArmWeapon            = 213674609662, -- AnyWeapon - MarkerWeapon
 }
 
 --- Weapon types by category. See the [Weapon Flag](https://wiki.hoggitworld.com/view/DCS_enum_weapon_flag) enumerator on hoggit wiki.
@@ -233,6 +260,7 @@ ENUMS.WeaponType.Rocket={
 ENUMS.WeaponType.Gun={
   -- Guns
   GunPod               =  268435456,
+  GUN_POD              =  268435456, -- DCS name of GunPod
   BuiltInCannon        =  536870912,
   -- Combinations
   Cannons              =  805306368, -- GUN_POD + BuiltInCannon
@@ -250,6 +278,7 @@ ENUMS.WeaponType.Missile={
   -- Combinations
   GuidedASM            =    1572864, -- (LaserASM + TeleASM)
   TacticalASM          =    1835008, -- (GuidedASM + FireAndForgetASM)
+  TacticASM            =    1835008, -- DCS name of TacticalASM
   AnyASM               =    4161536, -- (AntiRadarMissile + AntiShipMissile + AntiTankMissile + FireAndForgetASM + GuidedASM + CruiseMissile)
   AnyASM2              = 1077903360, -- 4161536+1073741824,
   AnyAutonomousMissile =   36012032, -- IR_AAM + AntiRadarMissile + AntiShipMissile + FireAndForgetASM + CruiseMissile
@@ -258,6 +287,7 @@ ENUMS.WeaponType.Missile={
 ENUMS.WeaponType.AAM={
   -- Air-To-Air Missiles
   SRAM                 =    4194304,
+  SRAAM                =    4194304, -- DCS name of SRAM
   MRAAM                =    8388608,
   LRAAM                =   16777216,
   IR_AAM               =   33554432,
@@ -272,11 +302,11 @@ ENUMS.WeaponType.Torpedo={
 }
 ENUMS.WeaponType.Any={
   -- General combinations
-  Weapon               = 3221225470, -- Any Weapon (AnyBomb + AnyRocket + AnyMissile + Cannons)
-  AG                   = 2956984318, -- Any Air-To-Ground Weapon
-  AA                   =  264241152, -- Any Air-To-Air Weapon
-  Unguided             = 2952822768, -- Any Unguided Weapon
-  Guided               =  268402702, -- Any Guided Weapon
+  Weapon               = 265214230526, -- Any Weapon (AnyBomb + AnyRocket + AnyMissile + Torpedo + AnyShell)
+  AG                   =   2956984318, -- Any Air-To-Ground Weapon
+  AA                   =    264241152, -- Any Air-To-Air Weapon
+  Unguided             =   2952822768, -- Any Unguided Weapon
+  Guided               =    268402702, -- Any Guided Weapon
 }
 
 
@@ -1278,7 +1308,6 @@ ENUMS.Storage.weapons.containers.aispodt50 = 'weapons.containers.ais-pod-t50'
 ENUMS.Storage.weapons.shells.M485_155_IL = 'weapons.shells.M485_155_IL'
 ENUMS.Storage.weapons.bombs.RN24 = 'weapons.bombs.RN-24'
 ENUMS.Storage.weapons.shells._2A64_152 = 'weapons.shells.2A64_152'
-ENUMS.Storage.weapons.containers._ = 'weapons.containers.'
 ENUMS.Storage.weapons.shells.M61_20_HE = 'weapons.shells.M61_20_HE'
 ENUMS.Storage.weapons.gunmounts.CPG_M4 = 'weapons.gunmounts.CPG_M4'
 ENUMS.Storage.weapons.shells._57mm_Type_90_JAP = 'weapons.shells.57mm_Type_90_JAP'
@@ -1414,7 +1443,6 @@ ENUMS.Storage.weapons.containers.dlpod_akg = 'weapons.containers.dlpod_akg'
 ENUMS.Storage.weapons.droptanks.PTB600_MIG15 = 'weapons.droptanks.PTB600_MIG15'
 ENUMS.Storage.weapons.adapters.apu602_L = 'weapons.adapters.apu-60-2_L'
 ENUMS.Storage.weapons.missiles.SeaSparrow = 'weapons.missiles.SeaSparrow'
-ENUMS.Storage.weapons.droptanks._ = 'weapons.droptanks.'
 ENUMS.Storage.weapons.adapters.lau117 = 'weapons.adapters.lau-117'
 ENUMS.Storage.weapons.shells.M197_20 = 'weapons.shells.M197_20'
 ENUMS.Storage.weapons.shells.Br303_tr = 'weapons.shells.Br303_tr'
@@ -1599,7 +1627,6 @@ ENUMS.Storage.weapons.missiles.GB6SFW = 'weapons.missiles.GB-6-SFW'
 ENUMS.Storage.weapons.bombs.SAB_250_FLARE = 'weapons.bombs.SAB_250_FLARE'
 ENUMS.Storage.weapons.adapters.ao2_5rt_block1 = 'weapons.adapters.ao-2_5rt_block1'
 ENUMS.Storage.weapons.shells._7_62x51 = 'weapons.shells.7_62x51'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.AKAN_NO_TRC'
 ENUMS.Storage.weapons.bombs.LYSBOMB11088 = 'weapons.bombs.LYSBOMB 11088'
 ENUMS.Storage.weapons.shells.PKT_7_62_T = 'weapons.shells.PKT_7_62_T'
 ENUMS.Storage.weapons.gunmounts.BrowningM2 = 'weapons.gunmounts.BrowningM2'
@@ -1688,7 +1715,6 @@ ENUMS.Storage.weapons.bombs.BLG66 = 'weapons.bombs.BLG66'
 ENUMS.Storage.weapons.shells._2A33_152 = 'weapons.shells.2A33_152'
 ENUMS.Storage.weapons.nurs.MO_10104M = 'weapons.nurs.MO_10104M'
 ENUMS.Storage.weapons.shells.M825A1_155_SM = 'weapons.shells.M825A1_155_SM'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.AKAN'
 ENUMS.Storage.weapons.gunmounts.Browning303MkII = 'weapons.gunmounts.Browning303MkII'
 ENUMS.Storage.weapons.nurs.URAGAN_9M27F = 'weapons.nurs.URAGAN_9M27F'
 ENUMS.Storage.weapons.nurs.FFARMk5HEAT = 'weapons.nurs.FFAR Mk5 HEAT'
@@ -1847,16 +1873,22 @@ ENUMS.Storage.weapons.missiles.SA9M317 = 'weapons.missiles.SA9M317'
 ENUMS.Storage.weapons.missiles.SA9M82M = 'weapons.missiles.SA9M82M'
 ENUMS.Storage.weapons.missiles.SA9M82 = 'weapons.missiles.SA9M82'
 ENUMS.Storage.weapons.missiles.Igla_S = 'weapons.missiles.Igla_S'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.{AKAN_NO_TRC}'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.{AKAN}'
 ENUMS.Storage.weapons.shells.M882_9x19 = 'weapons.shells.9x19_m882'
+ENUMS.Storage.weapons.droptanks.fuel_tank_370gal = "weapons.droptanks.fuel_tank_370gal"
+ENUMS.Storage.weapons.droptanks.fuel_tank_300gal  = "weapons.droptanks.fuel_tank_300gal"
+
+-- NEW
 ENUMS.Storage.weapons.adapters.HB_F_4E_ORD_LAU_77 = 'weapons.adapters.HB_F-4E_ORD_LAU_77'
 ENUMS.Storage.weapons.adapters.hb_a_6e_lau7_adu299 = 'weapons.adapters.hb_a-6e_lau7_adu299'
+ENUMS.Storage.weapons.adapters.CHAP_AIM92LN = 'weapons.adapters.CHAP_AIM92LN'
+ENUMS.Storage.weapons.adapters.CHAP_HOT3LN = 'weapons.adapters.CHAP_HOT3LN'
+ENUMS.Storage.weapons.adapters.CHAP_FZ225 = 'weapons.adapters.CHAP_FZ225'
 
 ENUMS.Storage.weapons.bombs.AH6_SMOKE_BLUE = 'weapons.bombs.AH6_SMOKE_BLUE'
 ENUMS.Storage.weapons.bombs.AH6_SMOKE_GREEN = 'weapons.bombs.AH6_SMOKE_GREEN'
 ENUMS.Storage.weapons.bombs.AH6_SMOKE_RED = 'weapons.bombs.AH6_SMOKE_RED'
 ENUMS.Storage.weapons.bombs.AH6_SMOKE_YELLOW = 'weapons.bombs.AH6_SMOKE_YELLOW'
+ENUMS.Storage.weapons.bombs.AO_25SL = 'weapons.bombs.AO_25SL'
 
 ENUMS.Storage.weapons.missiles.HB_AGM_78 = 'weapons.missiles.HB_AGM_78'
 ENUMS.Storage.weapons.missiles.V_1 = 'weapons.missiles.V-1'
@@ -1903,6 +1935,10 @@ ENUMS.Storage.weapons.shells.M42A1_HE = 'weapons.shells.M42A1_HE'
 ENUMS.Storage.weapons.shells.HE_20x138B = 'weapons.shells.20x138B_HE'
 ENUMS.Storage.weapons.shells.HE_37x263 = 'weapons.shells.37x263_HE'
 ENUMS.Storage.weapons.shells.HE_2A20_115mm = 'weapons.shells.2A20_115mm_HE'
+ENUMS.Storage.weapons.shells.AP_20x99R = 'weapons.shells.20x99R_AP'
+ENUMS.Storage.weapons.shells.IranFAC_DShK_API_T = 'weapons.shells.IranFAC_DShK_API_T'
+ENUMS.Storage.weapons.shells.IranFAC_DShK_API = 'weapons.shells.IranFAC_DShK_API'
+ENUMS.Storage.weapons.shells.HE_T_20x99R = 'weapons.shells.20x99R_HE_T'
 
 ENUMS.Storage.weapons.gunmounts.B17_TailTurret_M2_L = 'weapons.gunmounts.B17_TailTurret_M2_L'
 ENUMS.Storage.weapons.gunmounts.AH6_M134L = 'weapons.gunmounts.{AH6_M134L}'
@@ -1923,16 +1959,15 @@ ENUMS.Storage.weapons.gunmounts.Ju88_Turret_ahead_MG_81 = 'weapons.gunmounts.Ju8
 ENUMS.Storage.weapons.gunmounts.AH6_M134R = 'weapons.gunmounts.{AH6_M134R}'
 ENUMS.Storage.weapons.gunmounts.Ju88_Turret_Top_Left_MG_81 = 'weapons.gunmounts.Ju88_Turret_Top_Left_MG_81'
 ENUMS.Storage.weapons.gunmounts.B17_TailTurret_M2_R = 'weapons.gunmounts.B17_TailTurret_M2_R'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.AKAN_NO_TRC'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.AKAN'
 ENUMS.Storage.weapons.gunmounts.B17_ChinTurret_M2_L = 'weapons.gunmounts.B17_ChinTurret_M2_L'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.AKAN'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.AKAN_NO_TRC'
 ENUMS.Storage.weapons.gunmounts.AH_6_Door = 'weapons.gunmounts.{AH-6_Door}'
 ENUMS.Storage.weapons.gunmounts.AH_6_FN_HMP400 = 'weapons.gunmounts.{AH-6_FN_HMP400}'
 ENUMS.Storage.weapons.gunmounts.AH_6_M134L = 'weapons.gunmounts.AH-6_M134L'
 ENUMS.Storage.weapons.gunmounts.AH_6_M134R = 'weapons.gunmounts.AH-6_M134R'
 ENUMS.Storage.weapons.gunmounts.AH_6_HMP400 = 'weapons.gunmounts.AH-6_HMP400'
+ENUMS.Storage.weapons.gunmounts.CHAP_HMP400LC = 'weapons.gunmounts.{CHAP_HMP400LC}'
+ENUMS.Storage.weapons.gunmounts.HMP400LC = 'weapons.gunmounts.HMP400LC'
+ENUMS.Storage.weapons.gunmounts.SHVAK_GUN = 'weapons.gunmounts.SHVAK_GUN'
 
 ENUMS.Storage.weapons.droptanks.PTB_800 = 'weapons.droptanks.PTB-800'
 ENUMS.Storage.weapons.droptanks.PTB_275 = 'weapons.droptanks.PTB-275'
@@ -1950,7 +1985,6 @@ ENUMS.Storage.weapons.droptanks.PTB_2000 = 'weapons.droptanks.PTB-2000'
 ENUMS.Storage.weapons.droptanks.M2000_PTB = 'weapons.droptanks.M2000-PTB'
 ENUMS.Storage.weapons.droptanks.PTB_150 = 'weapons.droptanks.PTB-150'
 ENUMS.Storage.weapons.droptanks.PTB_1150 = 'weapons.droptanks.PTB-1150'
-ENUMS.Storage.weapons.droptanks.fuel_tank_300gal = 'weapons.droptanks.fuel_tank_300gal'
 ENUMS.Storage.weapons.droptanks.MIG_25_PTB = 'weapons.droptanks.MIG-25-PTB'
 ENUMS.Storage.weapons.droptanks.PTB_1500 = 'weapons.droptanks.PTB-1500'
 ENUMS.Storage.weapons.droptanks.MIG_23_PTB = 'weapons.droptanks.MIG-23-PTB'
@@ -1958,31 +1992,9 @@ ENUMS.Storage.weapons.droptanks.FT600 = 'weapons.droptanks.FT600'
 ENUMS.Storage.weapons.droptanks.F15_PTB = 'weapons.droptanks.F15-PTB'
 ENUMS.Storage.weapons.droptanks.ah6_auxtank = 'weapons.droptanks.ah6_auxtank'
 ENUMS.Storage.weapons.droptanks.T_PTB = 'weapons.droptanks.T-PTB'
-ENUMS.Storage.weapons.droptanks.fuel_tank_370gal = 'weapons.droptanks.fuel_tank_370gal'
 ENUMS.Storage.weapons.droptanks.F4_BAK_C = 'weapons.droptanks.F4-BAK-C'
 ENUMS.Storage.weapons.droptanks.F16_PTB_N2 = 'weapons.droptanks.F-16-PTB-N2'
-ENUMS.Storage.weapons.droptanks.PTB_800 = 'weapons.droptanks.PTB-800'
-ENUMS.Storage.weapons.droptanks.PTB_275 = 'weapons.droptanks.PTB-275'
-ENUMS.Storage.weapons.droptanks.T_PTB = 'weapons.droptanks.T-PTB'
-ENUMS.Storage.weapons.droptanks.F16_PTB_N2 = 'weapons.droptanks.F-16-PTB-N2'
-ENUMS.Storage.weapons.droptanks.F4_BAK_C = 'weapons.droptanks.F4-BAK-C'
-ENUMS.Storage.weapons.droptanks.PTB_1150_29 = 'weapons.droptanks.PTB-1150-29'
-ENUMS.Storage.weapons.droptanks.PTB_1150 = 'weapons.droptanks.PTB-1150'
-ENUMS.Storage.weapons.droptanks.fuel_tank_300gal = 'weapons.droptanks.fuel_tank_300gal'
-ENUMS.Storage.weapons.droptanks.MIG_25_PTB = 'weapons.droptanks.MIG-25-PTB'
-ENUMS.Storage.weapons.droptanks.PTB_1500 = 'weapons.droptanks.PTB-1500'
-ENUMS.Storage.weapons.droptanks.FT600 = 'weapons.droptanks.FT600'
-ENUMS.Storage.weapons.droptanks.Drop_tank_75gal = 'weapons.droptanks.Drop tank 75gal'
-ENUMS.Storage.weapons.droptanks.F15_PTB = 'weapons.droptanks.F15-PTB'
-ENUMS.Storage.weapons.droptanks.M2000_PTB = 'weapons.droptanks.M2000-PTB'
-ENUMS.Storage.weapons.droptanks.PTB_150 = 'weapons.droptanks.PTB-150'
-ENUMS.Storage.weapons.droptanks.F4_BAK_L = 'weapons.droptanks.F4-BAK-L'
-ENUMS.Storage.weapons.droptanks.PTB_3000 = 'weapons.droptanks.PTB-3000'
-ENUMS.Storage.weapons.droptanks.PTB_2000 = 'weapons.droptanks.PTB-2000'
-ENUMS.Storage.weapons.droptanks.S_3_PTB = 'weapons.droptanks.S-3-PTB'
-ENUMS.Storage.weapons.droptanks.fuel_tank_370gal = 'weapons.droptanks.fuel_tank_370gal'
-ENUMS.Storage.weapons.droptanks.MIG_23_PTB = 'weapons.droptanks.MIG-23-PTB'
-ENUMS.Storage.weapons.droptanks.f_18c_ptb = 'weapons.droptanks.f-18c-ptb'
+ENUMS.Storage.weapons.droptanks.CHAP_TigerUHT_fueltank = 'weapons.droptanks.CHAP_TigerUHT_fueltank'
 
 ENUMS.Storage.weapons.containers.FN_HMP400_100 = 'weapons.containers.{FN_HMP400_100}'
 ENUMS.Storage.weapons.containers.AN_M3 = 'weapons.containers.{AN-M3}'
@@ -2014,59 +2026,32 @@ ENUMS.Storage.weapons.containers.OH58D_M3P_L100 = 'weapons.containers.OH58D_M3P_
 ENUMS.Storage.weapons.containers.MXU_648 = 'weapons.containers.MXU-648'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L400 = 'weapons.containers.OH58D_M3P_L400'
 ENUMS.Storage.weapons.containers.FN_HMP400_200 = 'weapons.containers.{FN_HMP400_200}'
-ENUMS.Storage.weapons.containers.GIAT_M621_HE = 'weapons.containers.{GIAT_M621_HE}'
 ENUMS.Storage.weapons.containers.M134_L = 'weapons.containers.M134_L'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L200 = 'weapons.containers.OH58D_M3P_L200'
 ENUMS.Storage.weapons.containers.GIAT_M621_AP = 'weapons.containers.{GIAT_M621_AP}'
-ENUMS.Storage.weapons.containers.CH47_STBD_M134D = 'weapons.containers.{CH47_STBD_M134D}'
-ENUMS.Storage.weapons.containers.PKT_7_62 = 'weapons.containers.PKT_7_62'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L300 = 'weapons.containers.OH58D_M3P_L300'
-ENUMS.Storage.weapons.containers.GIAT_M621_SAPHEI = 'weapons.containers.{GIAT_M621_SAPHEI}'
-ENUMS.Storage.weapons.containers.M60_SIDE_L = 'weapons.containers.M60_SIDE_L'
 ENUMS.Storage.weapons.containers.CH47_PORT_M134D = 'weapons.containers.{CH47_PORT_M134D}'
 ENUMS.Storage.weapons.containers.CH47_PORT_M60D = 'weapons.containers.{CH47_PORT_M60D}'
-ENUMS.Storage.weapons.containers.ADEN_GUNPOD = 'weapons.containers.{ADEN_GUNPOD}'
 ENUMS.Storage.weapons.containers.C_101_DEFA553 = 'weapons.containers.{C-101-DEFA553}'
-ENUMS.Storage.weapons.containers.MB339_ANM3_R = 'weapons.containers.{MB339_ANM3_R}'
-ENUMS.Storage.weapons.containers.CH47_AFT_M60D = 'weapons.containers.{CH47_AFT_M60D}'
 ENUMS.Storage.weapons.containers.KORD_12_7 = 'weapons.containers.KORD_12_7'
 ENUMS.Storage.weapons.containers.GIAT_M621_HEAP = 'weapons.containers.{GIAT_M621_HEAP}'
 ENUMS.Storage.weapons.containers.CH47_AFT_M3M = 'weapons.containers.{CH47_AFT_M3M}'
 ENUMS.Storage.weapons.containers.GUV_YakB_GSHP = 'weapons.containers.GUV_YakB_GSHP'
 ENUMS.Storage.weapons.containers.R_73U = 'weapons.containers.R-73U'
-ENUMS.Storage.weapons.containers.GUV_VOG = 'weapons.containers.GUV_VOG'
-ENUMS.Storage.weapons.containers.KORD_12_7_MI24_L = 'weapons.containers.KORD_12_7_MI24_L'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L100 = 'weapons.containers.OH58D_M3P_L100'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L400 = 'weapons.containers.OH58D_M3P_L400'
-ENUMS.Storage.weapons.containers.CH47_STBD_M240H = 'weapons.containers.{CH47_STBD_M240H}'
 ENUMS.Storage.weapons.containers.CH47_PORT_M240H = 'weapons.containers.{CH47_PORT_M240H}'
 ENUMS.Storage.weapons.containers.CC420_GUN_POD = 'weapons.containers.{CC420_GUN_POD}'
-ENUMS.Storage.weapons.containers.FN_HMP400_100 = 'weapons.containers.{FN_HMP400_100}'
-ENUMS.Storage.weapons.containers.MB339_ANM3_L = 'weapons.containers.{MB339_ANM3_L}'
 ENUMS.Storage.weapons.containers.MB339_DEFA553_R = 'weapons.containers.{MB339_DEFA553_R}'
-ENUMS.Storage.weapons.containers.GAU_12_Equalizer_HE = 'weapons.containers.{GAU_12_Equalizer_HE}'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L500 = 'weapons.containers.OH58D_M3P_L500'
 ENUMS.Storage.weapons.containers.SUU_23_POD = 'weapons.containers.{SUU_23_POD}'
-ENUMS.Storage.weapons.containers.PK_3 = 'weapons.containers.{PK-3}'
 ENUMS.Storage.weapons.containers.AKAN = 'weapons.containers.{AKAN}'
 ENUMS.Storage.weapons.containers.CH47_STBD_M60D = 'weapons.containers.{CH47_STBD_M60D}'
-ENUMS.Storage.weapons.containers.SA342_M134_SIDE_R = 'weapons.containers.{SA342_M134_SIDE_R}'
 ENUMS.Storage.weapons.containers.M60_SIDE_R = 'weapons.containers.M60_SIDE_R'
 ENUMS.Storage.weapons.containers.GAU_12_Equalizer_AP = 'weapons.containers.{GAU_12_Equalizer_AP}'
-ENUMS.Storage.weapons.containers.GAU_12_Equalizer = 'weapons.containers.{GAU_12_Equalizer}'
-ENUMS.Storage.weapons.containers.KORD_12_7_MI24_R = 'weapons.containers.KORD_12_7_MI24_R'
 ENUMS.Storage.weapons.containers.M134_SIDE_R = 'weapons.containers.M134_SIDE_R'
 ENUMS.Storage.weapons.containers.AKAN_NO_TRC = 'weapons.containers.{AKAN_NO_TRC}'
 ENUMS.Storage.weapons.containers.oh_58_brauning = 'weapons.containers.oh-58-brauning'
-ENUMS.Storage.weapons.containers.MXU_648 = 'weapons.containers.MXU-648'
 ENUMS.Storage.weapons.containers.M134_R = 'weapons.containers.M134_R'
-ENUMS.Storage.weapons.containers.AN_M3 = 'weapons.containers.{AN-M3}'
-ENUMS.Storage.weapons.containers.GIAT_M621_APHE = 'weapons.containers.{GIAT_M621_APHE}'
 ENUMS.Storage.weapons.containers.AIM_9S = 'weapons.containers.AIM-9S'
-ENUMS.Storage.weapons.containers.CH47_AFT_M240H = 'weapons.containers.{CH47_AFT_M240H}'
-ENUMS.Storage.weapons.containers.FN_HMP400 = 'weapons.containers.{FN_HMP400}'
 ENUMS.Storage.weapons.containers.M134_SIDE_L = 'weapons.containers.M134_SIDE_L'
-ENUMS.Storage.weapons.containers.MB339_DEFA553_L = 'weapons.containers.{MB339_DEFA553_L}'
 ENUMS.Storage.weapons.containers.MISC_1 = 'weapons.containers.{05544F1A-C39C-466b-BC37-5BD1D52E57BB}'
 ENUMS.Storage.weapons.containers.MISC_2 = 'weapons.containers.{E92CBFE5-C153-11d8-9897-000476191836}'
 ENUMS.Storage.weapons.containers.hvar_SmokeGenerator = 'weapons.containers.hvar_SmokeGenerator'
@@ -2076,44 +2061,23 @@ ENUMS.Storage.weapons.containers.INV_SMOKE_BLUE = 'weapons.containers.{INV-SMOKE
 ENUMS.Storage.weapons.containers.INV_SMOKE_GREEN = 'weapons.containers.{INV-SMOKE-GREEN}'
 ENUMS.Storage.weapons.containers.INV_SMOKE_WHITE = 'weapons.containers.{INV-SMOKE-WHITE}'
 ENUMS.Storage.weapons.containers.INV_SMOKE_ORANGE = 'weapons.containers.{INV-SMOKE-ORANGE}'
-ENUMS.Storage.weapons.containers.GAU_12_Equalizer_AP = 'weapons.containers.{GAU_12_Equalizer_AP}'
 ENUMS.Storage.weapons.containers.AH_6_Gunners = 'weapons.containers.{AH-6_Gunners}'
 ENUMS.Storage.weapons.containers.AH_6_FN_HMP400 = 'weapons.containers.{AH-6_FN_HMP400}'
-ENUMS.Storage.weapons.containers.R_73U = 'weapons.containers.R-73U'
-ENUMS.Storage.weapons.containers.M60_SIDE_R = 'weapons.containers.M60_SIDE_R'
-ENUMS.Storage.weapons.containers.CH47_AFT_M3M = 'weapons.containers.{CH47_AFT_M3M}'
-ENUMS.Storage.weapons.containers.GUV_YakB_GSHP = 'weapons.containers.GUV_YakB_GSHP'
 ENUMS.Storage.weapons.containers.RKL609_L = 'weapons.containers.{RKL609_L}'
-ENUMS.Storage.weapons.containers.CH47_PORT_M134D = 'weapons.containers.{CH47_PORT_M134D}'
-ENUMS.Storage.weapons.containers.CH47_PORT_M60D = 'weapons.containers.{CH47_PORT_M60D}'
 ENUMS.Storage.weapons.containers.RKL609_R = 'weapons.containers.{RKL609_R}'
-ENUMS.Storage.weapons.containers.C_101_DEFA553 = 'weapons.containers.{C-101-DEFA553}'
 ENUMS.Storage.weapons.containers.AH6_M134L = 'weapons.containers.{AH6_M134L}'
-ENUMS.Storage.weapons.containers.KORD_12_7 = 'weapons.containers.KORD_12_7'
 ENUMS.Storage.weapons.containers.C130_M18_Sidearm = 'weapons.containers.{C130-M18-Sidearm}'
-ENUMS.Storage.weapons.containers.GIAT_M621_HEAP = 'weapons.containers.{GIAT_M621_HEAP}'
 ENUMS.Storage.weapons.containers.BRU_42_LS = 'weapons.containers.BRU-42_LS'
-ENUMS.Storage.weapons.containers.CH47_STBD_M60D = 'weapons.containers.{CH47_STBD_M60D}'
-ENUMS.Storage.weapons.containers.SUU_23_POD = 'weapons.containers.{SUU_23_POD}'
-ENUMS.Storage.weapons.containers.M134_SIDE_R = 'weapons.containers.M134_SIDE_R'
-ENUMS.Storage.weapons.containers.AKAN_NO_TRC = 'weapons.containers.{AKAN_NO_TRC}'
-ENUMS.Storage.weapons.containers.oh_58_brauning = 'weapons.containers.oh-58-brauning'
 ENUMS.Storage.weapons.containers.AH_6_DOORS = 'weapons.containers.{AH-6_DOORS}'
-ENUMS.Storage.weapons.containers.CC420_GUN_POD = 'weapons.containers.{CC420_GUN_POD}'
-ENUMS.Storage.weapons.containers.CH47_PORT_M240H = 'weapons.containers.{CH47_PORT_M240H}'
-ENUMS.Storage.weapons.containers.MB339_DEFA553_R = 'weapons.containers.{MB339_DEFA553_R}'
-ENUMS.Storage.weapons.containers.AIM_9S = 'weapons.containers.AIM-9S'
-ENUMS.Storage.weapons.containers.hvar_SmokeGenerator = 'weapons.containers.hvar_SmokeGenerator'
-ENUMS.Storage.weapons.containers.M134_L = 'weapons.containers.M134_L'
-ENUMS.Storage.weapons.containers.AKAN = 'weapons.containers.{AKAN}'
 ENUMS.Storage.weapons.containers.C130_Cargo_Bay_M4 = 'weapons.containers.{C130-Cargo-Bay-M4}'
-ENUMS.Storage.weapons.containers.M134_SIDE_L = 'weapons.containers.M134_SIDE_L'
-ENUMS.Storage.weapons.containers.FN_HMP400_200 = 'weapons.containers.{FN_HMP400_200}'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L200 = 'weapons.containers.OH58D_M3P_L200'
-ENUMS.Storage.weapons.containers.GIAT_M621_AP = 'weapons.containers.{GIAT_M621_AP}'
-ENUMS.Storage.weapons.containers.M134_R = 'weapons.containers.M134_R'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L300 = 'weapons.containers.OH58D_M3P_L300'
 ENUMS.Storage.weapons.containers.AH6_M134R = 'weapons.containers.{AH6_M134R}'
+ENUMS.Storage.weapons.containers.CHAP_HMP400LC = 'weapons.containers.{CHAP_HMP400LC}'
+
+ENUMS.Storage.weapons.missiles.C701_AShM = 'weapons.missiles.C701 AShM'
+ENUMS.Storage.weapons.missiles.IGLA_9M39 = 'weapons.missiles.9M39_IGLA'
+ENUMS.Storage.weapons.missiles.CHAP_AIM92 = 'weapons.missiles.CHAP_AIM92'
+ENUMS.Storage.weapons.missiles.AM39 = 'weapons.missiles.AM39'
+ENUMS.Storage.weapons.missiles.Shahed136_LM = 'weapons.missiles.Shahed136_LM'
 
 ENUMS.Storage.weapons.torpedoes.G7A_T1 = 'weapons.torpedoes.G7A_T1'
 
@@ -2176,8 +2140,6 @@ ENUMS.Storage.weapons.bombs.BLU_3_R_GROUP_R = 'weapons.bombs.BLU-3_R_GROUP_R'
 ENUMS.Storage.weapons.shells.F100_M39_20_HEI = 'weapons.shells.F100_M39_20_HEI'
 ENUMS.Storage.weapons.droptanks.GD_F100_TANK_200 = 'weapons.droptanks.GD_F100_TANK_200'
 ENUMS.Storage.weapons.adapters.apu_73 = 'weapons.adapters.apu-73'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.AKAN_NO_TRC'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.AKAN'
 ENUMS.Storage.weapons.shells.F100_M39_20_HEI_T = 'weapons.shells.F100_M39_20_HEI_T'
 ENUMS.Storage.weapons.shells.F100_M39_20_API_T = 'weapons.shells.F100_M39_20_API_T'
 ENUMS.Storage.weapons.containers.GD_F100_STRIKE_CAMERA = 'weapons.containers.GD_F100_STRIKE_CAMERA'
@@ -2185,13 +2147,28 @@ ENUMS.Storage.weapons.bombs.BLU_49_B = 'weapons.bombs.BLU-49/B'
 
 ENUMS.Storage.weapons.bombs.GBU_24E = 'weapons.bombs.GBU_24E'
 ENUMS.Storage.weapons.containers.GD_F100_SUU_13 = 'weapons.containers.GD_F100_SUU-13'
-ENUMS.Storage.weapons.gunmounts.AKAN = 'weapons.gunmounts.{AKAN}'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC = 'weapons.gunmounts.{AKAN_NO_TRC}'
 ENUMS.Storage.weapons.gunmounts.SUU_23_POD_Wing = 'weapons.gunmounts.{SUU_23_POD_Wing}'
 ENUMS.Storage.weapons.containers.SUU_23_POD_Wing = 'weapons.containers.{SUU_23_POD_Wing}'
 ENUMS.Storage.weapons.containers.SUU_23_POD_Centerline = 'weapons.containers.{SUU_23_POD_Centerline}'
 ENUMS.Storage.weapons.gunmounts.SUU_23_POD_Centerline = 'weapons.gunmounts.{SUU_23_POD_Centerline}'
 ENUMS.Storage.weapons.containers.HB_F_4E_BRU_42 = 'weapons.containers.HB_F-4E_BRU-42'
+
+-- Added after a check against the resource map of DCS 2.9.33.
+-- DCS knows the AKAN gun mounts with and without braces. AKAN and AKAN_NO_TRC keep the names with braces.
+ENUMS.Storage.weapons.gunmounts.AKAN_PLAIN = 'weapons.gunmounts.AKAN'
+ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC_PLAIN = 'weapons.gunmounts.AKAN_NO_TRC'
+ENUMS.Storage.weapons.containers.F_104_ZELL_ROCKET = 'weapons.containers.F-104_ZELL_ROCKET'
+ENUMS.Storage.weapons.containers.F104_ZeLLRocket = 'weapons.containers.F104_ZeLLRocket'
+ENUMS.Storage.weapons.containers.HB_F_4E_AIM_7E_Inert = 'weapons.containers.HB_F-4E_AIM-7E_Inert'
+ENUMS.Storage.weapons.containers.CH47_AFT_MG42_59 = 'weapons.containers.{CH47_AFT_MG42_59}'
+ENUMS.Storage.weapons.containers.CH47_STBD_MG42_59 = 'weapons.containers.{CH47_STBD_MG42_59}'
+ENUMS.Storage.weapons.droptanks.TIP_TANK_LEFT_F104 = 'weapons.droptanks.TIP_TANK_LEFT_F104'
+ENUMS.Storage.weapons.droptanks.TIP_TANK_RIGHT_F104 = 'weapons.droptanks.TIP_TANK_RIGHT_F104'
+ENUMS.Storage.weapons.droptanks.WING_TANK_F104 = 'weapons.droptanks.WING_TANK_F104'
+ENUMS.Storage.weapons.gunmounts.CH47_AFT_MG42_59 = 'weapons.gunmounts.{CH47_AFT_MG42_59}'
+ENUMS.Storage.weapons.gunmounts.CH47_STBD_MG42_59 = 'weapons.gunmounts.{CH47_STBD_MG42_59}'
+ENUMS.Storage.weapons.shells.CHAP_30_MK258_APFSDS_T = 'weapons.shells.CHAP_30_MK258_APFSDS_T'
+ENUMS.Storage.weapons.shells.CHAP_30_MK266_HEI_T = 'weapons.shells.CHAP_30_MK266_HEI_T'
 
 ---
 -- @type ENUMS.FARPType
@@ -9809,6 +9786,8 @@ local _TraceLevel = 1
 local _TraceAll = false
 local _TraceClass = {}
 local _TraceClassMethod = {}
+local _TraceMaxDepth = 4 -- deepest table level written by trace and log messages
+local _TraceMaxLength = 4000 -- maximum message body in bytes before the truncation marker
 
 local _ClassID = 0
 
@@ -9842,7 +9821,7 @@ local _ClassID = 0
 --     local Array = { 1, nil, "h", { "a","b" }, "x" }
 --     self:E( Array )
 --
--- Results with the text [1]=1,[3]="h",[4]={[1]="a",[2]="b"},[5]="x"} in the dcs.log.
+-- Results with the text { [1] = 1, [3] = "h", [4] = { [1] = "a", [2] = "b" }, [5] = "x" } in the dcs.log.
 --
 --     local Object1 = "Object1"
 --     local Object2 = 3
@@ -9855,7 +9834,20 @@ local _ClassID = 0
 --     local GroupObject = GROUP:FindByName( "Group" )
 --     self:E( { Spawn = SpawnObject, Group = GroupObject } )
 --
--- Results with the text [1]={Spawn={....),Group={...}} in the dcs.log.
+-- Results with the text { Group = <GROUP#12 name="Group">, Spawn = <SPAWN#11> } in the dcs.log.
+--
+-- Plain text retains its spaces and line breaks. Tables are written on one line with sorted keys and a maximum depth of four levels.
+-- The formatter escapes quotes, backslashes and control characters in table strings. MOOSE objects are shown with their class, ID
+-- and, when available, object name. Ordinary tables keep their fields, including fields named `ClassName` and `ClassID`.
+-- The message body is limited to 4000 bytes at a UTF-8 character boundary. The log prefix and the truncation marker ` ...` are outside that limit.
+--
+-- Each log entry starts with the kind and level of the message, the object, the function and the source lines:
+--
+--     [T2] AIRBOSS#12._Status [L1234 <- _Update:L567] | { active = true, case = 3 }
+--
+-- The fields are the method (F, F2, F3, T, T2, T3, E or I), class name and ID of the object, the traced function,
+-- its current line, the caller and its line, and the message. The traced function is shown as `?` when Lua has no name for it.
+-- If the caller has no name, the caller field shows only its line. An unavailable line is shown as `L?`.
 --
 -- Below a more detailed explanation of the different method types for tracing.
 --
@@ -9863,10 +9855,10 @@ local _ClassID = 0
 --
 -- There are basically 4 types of tracing methods available:
 --
---   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The log line is marked with "/F:" after the line numbers.
---   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The log line is marked with "/T:".
---   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry has an `E:` marker.
---   * @{#BASE.I}() logs information independently of the trace settings. The entry has an `I:` marker.
+--   * @{#BASE.F}: Used to trace the entrance of a function and its given parameters. The entry starts with `[F]`, `[F2]` or `[F3]`.
+--   * @{#BASE.T}: Used to trace further logic within a function giving optional variables or parameters. The entry starts with `[T]`, `[T2]` or `[T3]`.
+--   * @{#BASE.E}() logs errors or warnings independently of the trace settings. The entry starts with `[E]`.
+--   * @{#BASE.I}() logs information independently of the trace settings. The entry starts with `[I]`.
 --
 -- ## 2.2 Tracing levels.
 --
@@ -9890,8 +9882,8 @@ local _ClassID = 0
 --   * Select a method of a class through @{#BASE.TraceClassMethod}().
 --   * Set the highest trace level through the @{#BASE.TraceLevel}() method. Level 2 also enables level 1, level 3 enables all levels.
 --
--- F and T methods only write to the log when tracing is switched on **and** @{#BASE.TraceAll}(), @{#BASE.TraceClass}() or
--- @{#BASE.TraceClassMethod}() selects the object. Tracing also needs the Lua debug library (BASE.Debug).
+-- F and T methods write to the log when tracing is switched on, the message level is enabled and at least one filter
+-- selects the class or method. Tracing also needs the Lua debug library (BASE.Debug). Filters are additive.
 -- E and I methods always write to the log.
 --
 --     BASE:TraceOn()
@@ -9900,8 +9892,34 @@ local _ClassID = 0
 --
 -- ## 2.4. Check if tracing is on.
 --
--- @{#BASE.IsTrace}() checks whether tracing is enabled and a filter selects the object's class or one of its methods.
--- Individual F and T calls still follow the method filter and trace level.
+-- @{#BASE.IsTrace}() checks whether tracing is enabled for the object, that is, a filter selects its class or one of its methods.
+-- @{#BASE.IsTrace}( Level ) checks whether a trace message of the given level would be written at this point,
+-- following the trace switch, level and filters. Use it to skip expensive trace arguments in frequently executed code:
+--
+--     if self:IsTrace( 2 ) then
+--       self:T2( string.format( "Event %s delayed by %.3f sec", EventName, DelaySeconds ) )
+--     end
+--
+-- Class and method filters apply to the object's exact class name.
+-- Method filters use the name at a named call site and the function reference for indirect calls such as FSM handlers.
+--
+-- ### Method filter example
+--
+--     local Probe = BASE:Inherit( { ClassName = "TRACEEXAMPLE" }, BASE:New() )
+--     function Probe:Run()
+--       if self:IsTrace( 2 ) then
+--         self:T2( "Running" )
+--       end
+--     end
+--     Probe.Alias = Probe.Run
+--
+--     BASE:TraceOn()
+--     BASE:TraceLevel( 2 )
+--     BASE:TraceClassMethod( "TRACEEXAMPLE", "Run" )
+--     Probe:Run()
+--     Probe:Alias()
+--
+-- With this method filter alone, Run() writes one `[T2]` entry. The filter skips Alias().
 --
 -- ## 2.5. Debug flag of derived classes.
 --
@@ -10986,8 +11004,54 @@ end
             
 -- Trace section
 
--- Log a trace (only shown when trace is on)
--- TODO: Make trace function using variable parameters.
+--- (Internal) Check whether a trace message of the object is selected.
+-- Checks the debug library, the trace switch, the trace level and the class filter without a stack query.
+-- Queries the stack only when the class has a method filter and is not selected as a whole.
+-- @param #BASE self
+-- @param #number Level Trace level of the message.
+-- @param #number StackLevel Stack level of the traced function, as seen from the caller of this function.
+-- @return #boolean `true` when the message is selected.
+local function _TraceSelect( self, Level, StackLevel )
+
+  if not ( BASE.Debug and _TraceOnOff and _TraceLevel >= Level ) then
+    return false
+  end
+
+  local ClassName = self.ClassName
+  if _TraceAll or _TraceClass[ClassName] then
+    return true
+  end
+
+  local ClassMethods = _TraceClassMethod[ClassName]
+  if not ClassMethods then
+    return false
+  end
+
+  local DebugInfo = BASE.Debug.getinfo( StackLevel + 1, "nf" )
+  if not DebugInfo then
+    return false
+  end
+
+  -- A call by method or field name, such as obj:Method() or PARENT.Method( self ), is decided by the name.
+  -- This also selects an explicit call of a parent implementation and keeps two names of the same function apart.
+  local Name = DebugInfo.name
+  local NameWhat = DebugInfo.namewhat
+  if Name and Name ~= "?" and ( NameWhat == "method" or NameWhat == "field" or NameWhat == "global" ) then
+    return ClassMethods.Method[Name] == true
+  end
+
+  -- An indirect call has no usable name, for example an FSM handler called as a tail call or via self[handler]().
+  -- Then compare the function reference.
+  if DebugInfo.func ~= nil then
+    for Method in pairs( ClassMethods.Method ) do
+      if self[Method] == DebugInfo.func then
+        return true
+      end
+    end
+  end
+
+  return false
+end
 
 --- Set trace on.
 -- @param #BASE self
@@ -11008,6 +11072,7 @@ function BASE:TraceOff()
 end
 
 --- Switch F and T tracing on or off. Tracing starts disabled in BASE.
+-- The switch preserves the selected classes, methods and trace level.
 -- @{#BASE.E}() and @{#BASE.I}() log independently of this switch.
 -- @param #BASE self
 -- @param #boolean TraceOnOff (Optional) Use `false` to disable tracing. Defaults to `true`.
@@ -11029,30 +11094,38 @@ function BASE:TraceOnOff( TraceOnOff )
   end
 end
 
---- Check whether tracing is enabled for the object.
+--- Check whether tracing is enabled for the object or for a message at the calling method.
+-- Without `Level`, the check uses the debug library, global switch and class selection, including any method filter for that class.
+-- With `Level`, it applies the same level and method filter as an F or T call at that point. Use it before building expensive trace arguments.
 -- @param #BASE self
--- @return #boolean `true` when the Lua debug library is available, tracing is on, and TraceAll, TraceClass, or TraceClassMethod selects the object.
-function BASE:IsTrace()
+-- @param #number|#string Level (Optional) Trace level 1, 2 or 3 of the message. Numeric strings are accepted.
+-- @return #boolean `true` when tracing is enabled for the object, or with `Level` when the message would be written.
+-- @usage
+--   if self:IsTrace( 2 ) then
+--     self:T2( string.format( "Event %s delayed by %.3f sec", EventName, DelaySeconds ) )
+--   end
+function BASE:IsTrace( Level )
 
-  -- Tracing needs the debug library, the global switch (TraceOn) and a class filter or TraceAll.
-  if BASE.Debug and _TraceOnOff == true and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
-    return true
-  else
-    return false
+  if Level == nil then
+    return ( BASE.Debug and _TraceOnOff and ( _TraceAll or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName] ) ) and true or false
   end
+
+  local Selected = _TraceSelect( self, tonumber( Level ) or 1, 2 )
+  return Selected
 end
 
---- Set the highest trace level. F and T methods up to this level write to the log.
+--- Set the highest trace level. F and T messages up to this level are eligible for logging.
 -- @param #BASE self
--- @param #number Level (Optional) Trace level 1, 2, or 3. Defaults to `1`.
+-- @param #number|#string Level (Optional) Trace level 1, 2 or 3. Numeric strings are accepted. Defaults to `1`.
 function BASE:TraceLevel( Level )
-  _TraceLevel = Level or 1
+  _TraceLevel = tonumber( Level ) or 1
   self:I( "Tracing level " .. _TraceLevel )
 end
 
---- Trace all methods in MOOSE
+--- Select all classes and methods while BASE tracing is enabled.
+-- Turning off this filter leaves the explicit class and method filters in effect.
 -- @param #BASE self
--- @param #boolean TraceAll (Optional) true or nil = trace all methods in MOOSE, false = switch it off.
+-- @param #boolean TraceAll (Optional) Pass false to use only the explicit filters. Defaults to true.
 function BASE:TraceAll( TraceAll )
 
   if TraceAll == false then
@@ -11069,63 +11142,244 @@ function BASE:TraceAll( TraceAll )
 end
 
 --- Set tracing for all methods of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
+-- The filter compares the class name of the object, so objects of derived classes are not included.
 -- @param #BASE self
 -- @param #string Class Class name.
 function BASE:TraceClass( Class )
+  if Class == nil then
+    self:E( "TraceClass needs a class name" )
+    return
+  end
   _TraceClass[Class] = true
-  self:I( "Tracing class " .. Class )
+  self:I( "Tracing class " .. tostring( Class ) )
 end
 
 --- Set tracing for a specific method of a class. Tracing must also be switched on with @{#BASE.TraceOn}().
+-- A named call matches the name used at the call site. This distinguishes aliases and allows an explicit call to a parent implementation.
+-- For an indirect call, such as an FSM handler, the filter compares the running function with `self[Method]`.
+-- Trace calls in local functions within the method are not selected.
 -- @param #BASE self
--- @param #string Class Class name.
--- @param #string Method Method.
+-- @param #string Class Exact class name of the object.
+-- @param #string Method Name of the method to select.
 function BASE:TraceClassMethod( Class, Method )
+  if Class == nil or Method == nil then
+    self:E( "TraceClassMethod needs a class name and a method name" )
+    return
+  end
   _TraceClassMethod[Class] = _TraceClassMethod[Class] or { Method = {} }
   _TraceClassMethod[Class].Method[Method] = true
-  self:I( "Tracing method " .. Method .. " of class " .. Class )
+  self:I( "Tracing method " .. tostring( Method ) .. " of class " .. tostring( Class ) )
 end
 
---- (Internal) Serialize arguments
--- @param #BASE self
--- @param #table Arguments
--- @return #string Text
-function BASE:_Serialize(Arguments)
-  local text = UTILS.PrintTableToLog({Arguments}, 0, true)
-  text = string.gsub(text,"(\n+)","")
-  text = string.gsub(text,"%(%(","%(")
-  text = string.gsub(text,"%)%)","%)")
-  text = string.gsub(text,"(%s+)"," ")
-  return text
-end
-
---- Trace a function call. This function is private.
--- @param #BASE self
--- @param Arguments A #table or any field.
-function BASE:_F( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
-
-  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
-
-    local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
+--- (Internal) Cut a text after at most the given number of bytes, at the start of a UTF-8 character.
+-- A character whose byte sequence would be cut is left out completely.
+-- @param #string Text The text.
+-- @param #number Length Maximum length in bytes.
+-- @return #string The text, cut if it is longer.
+local function _TraceCut( Text, Length )
+  if #Text <= Length then
+    return Text
+  end
+  -- Bytes 0x80 to 0xBF continue a UTF-8 character. Cut before the character they belong to.
+  while Length > 0 do
+    local Byte = string.byte( Text, Length + 1 )
+    if Byte < 0x80 or Byte > 0xBF then
+      break
     end
+    Length = Length - 1
+  end
+  return string.sub( Text, 1, Length )
+end
 
-    if _TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName].Method[Function] then
-      local LineCurrent = 0
-      if DebugInfoCurrent.currentline then
-        LineCurrent = DebugInfoCurrent.currentline
+--- (Internal) Compare two table keys for the trace output. Numbers come first, then strings, then other types.
+-- @param a First key.
+-- @param b Second key.
+-- @return #boolean `true` when `a` comes before `b`.
+local function _TraceKeyLess( a, b )
+  local TypeA, TypeB = type( a ), type( b )
+  if TypeA ~= TypeB then
+    if TypeA == "number" or TypeB == "number" then
+      return TypeA == "number"
+    end
+    return TypeA < TypeB
+  end
+  if TypeA == "number" or TypeA == "string" then
+    return a < b
+  end
+  return tostring( a ) < tostring( b )
+end
+
+--- (Internal) Escape control characters, quotes and backslashes of a string inside a table, so the log entry stays readable and on one line.
+-- @param #string Text The string.
+-- @return #string Escaped string.
+local _TraceEscapes = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ['"'] = '\\"', ["\\"] = "\\\\" }
+local function _TraceEscape( Text )
+  return ( string.gsub( Text, '[%c"\\]', function( Char )
+    return _TraceEscapes[Char] or string.format( "\\%03d", string.byte( Char ) )
+  end ) )
+end
+
+-- Instance fields that hold the name of a MOOSE object, in the order they are checked.
+local _TraceObjectNameFields = { "ObjectName", "GroupName", "UnitName", "ControllableName", "PositionableName", "ZoneName", "AirbaseName", "IdentifiableName" }
+
+--- (Internal) Append a value to the trace output. Stops when the output reaches the maximum length.
+-- @param Value The value.
+-- @param #number Depth Depth of the value. The arguments have depth 1.
+-- @param #table Output Output with the fields Parts (#table), Length (#number), Seen (#table) and Full (#boolean).
+local function _TraceAppend( Value, Depth, Output )
+
+  -- Each part is cut to the remaining length before it is added.
+  local function Add( Text )
+    if not Output.Full then
+      local Remaining = _TraceMaxLength - Output.Length
+      if #Text >= Remaining then
+        Text = _TraceCut( Text, Remaining )
+        Output.Full = true
       end
-      local LineFrom = 0
-      if DebugInfoFrom then
-        LineFrom = DebugInfoFrom.currentline
-      end
-      env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "F", self.ClassName, self.ClassID, Function, BASE:_Serialize(Arguments) ) )
+      Output.Parts[#Output.Parts + 1] = Text
+      Output.Length = Output.Length + #Text
     end
   end
+
+  local ValueType = type( Value )
+
+  if ValueType == "string" then
+    -- Only the part that can still be written is escaped.
+    Add( '"' .. _TraceEscape( _TraceCut( Value, _TraceMaxLength ) ) .. '"' )
+
+  elseif ValueType ~= "table" then
+    Add( tostring( Value ) )
+
+  elseif rawget( Value, "ClassName" ) and type( Value.ClassID ) == "number" and type( Value.GetClassNameAndID ) == "function" then
+    -- MOOSE objects can be large and refer to each other. Show only class name, ID and the name of the object, if it has one.
+    local Text = "<" .. tostring( Value.ClassName ) .. "#" .. Value.ClassID
+    for _, Field in ipairs( _TraceObjectNameFields ) do
+      local Name = rawget( Value, Field )
+      if type( Name ) == "string" then
+        Text = Text .. ' name="' .. _TraceEscape( Name ) .. '"'
+        break
+      end
+    end
+    Add( Text .. ">" )
+
+  elseif Output.Seen[Value] then
+    Add( "<cycle>" )
+
+  elseif Depth > _TraceMaxDepth then
+    Add( "{...}" )
+
+  else
+    Output.Seen[Value] = true
+
+    local Keys = {}
+    for Key in pairs( Value ) do
+      Keys[#Keys + 1] = Key
+    end
+    table.sort( Keys, _TraceKeyLess )
+
+    Add( "{ " )
+    for Index, Key in ipairs( Keys ) do
+      if Output.Full then
+        break
+      end
+      if Index > 1 then
+        Add( ", " )
+      end
+      if type( Key ) == "string" and Key:match( "^[%a_][%w_]*$" ) then
+        Add( Key .. " = " )
+      elseif type( Key ) == "string" then
+        Add( '["' .. _TraceEscape( Key ) .. '"] = ' )
+      else
+        Add( "[" .. tostring( Key ) .. "] = " )
+      end
+      _TraceAppend( Value[Key], Depth + 1, Output )
+    end
+    Add( #Keys > 0 and " }" or "}" )
+
+    -- Only tables in the current path are cycles. A table referenced twice is shown twice.
+    Output.Seen[Value] = nil
+  end
+end
+
+--- (Internal) Serialize the arguments of a trace or log message to one text.
+-- Plain text keeps spaces and line breaks. Tables use sorted keys, escaped strings and a maximum depth of four levels.
+-- MOOSE objects are shown with their class, ID and any available object name.
+-- The body is limited to 4000 bytes at a UTF-8 character boundary. The truncation marker is appended when a table reaches
+-- the limit or plain text exceeds it.
+-- @param #BASE self
+-- @param Arguments A #table or any field.
+-- @return #string Text. Empty for `nil`.
+function BASE:_Serialize( Arguments )
+
+  if Arguments == nil then
+    return ""
+  elseif type( Arguments ) == "string" then
+    if #Arguments > _TraceMaxLength then
+      return _TraceCut( Arguments, _TraceMaxLength ) .. " ..."
+    end
+    return Arguments
+  end
+
+  local Output = { Parts = {}, Length = 0, Seen = {}, Full = false }
+  _TraceAppend( Arguments, 1, Output )
+
+  local Text = table.concat( Output.Parts )
+  if Output.Full then
+    Text = Text .. " ..."
+  end
+
+  return Text
+end
+
+--- (Internal) Write a trace or log message in the format `[T2] CLASS#ID.Function [L123 <- Caller:L45] | Message`.
+-- Unknown names and lines are written as `?`. The caller name is left out when the caller has none.
+-- @param #BASE self
+-- @param #string Kind Kind and level of the message, for example `F`, `T2`, `E` or `I`.
+-- @param Arguments A #table or any field.
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline.
+-- @param #table DebugInfoFrom (Optional) Debug info of its caller with the fields name and currentline.
+local function _TraceWrite( self, Kind, Arguments, DebugInfoCurrent, DebugInfoFrom )
+
+  local function Line( DebugInfo )
+    local LineNumber = DebugInfo and DebugInfo.currentline
+    if LineNumber and LineNumber > 0 then
+      return "L" .. LineNumber
+    end
+    return "L?"
+  end
+
+  local function Name( DebugInfo )
+    local FunctionName = DebugInfo and DebugInfo.name
+    if FunctionName and FunctionName ~= "" then
+      return FunctionName
+    end
+  end
+
+  local Function = Name( DebugInfoCurrent ) or "?"
+  local Caller = Line( DebugInfoFrom )
+  if Name( DebugInfoFrom ) then
+    Caller = Name( DebugInfoFrom ) .. ":" .. Caller
+  end
+
+  env.info( string.format( "[%s] %s#%s.%s [%s <- %s] | %s", Kind, tostring( self.ClassName ), tostring( self.ClassID ), Function, Line( DebugInfoCurrent ), Caller, BASE:_Serialize( Arguments ) ) )
+end
+
+--- (Internal) Write a function call trace. F, F2 and F3 check the trace switch, level and filters before.
+-- @param #BASE self
+-- @param Arguments A #table or any field.
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline. Defaults to the calling function.
+-- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the fields name and currentline.
+-- @param #number Level (Optional) Trace level shown in the message. Defaults to `1`.
+function BASE:_F( Arguments, DebugInfoCurrent, DebugInfoFrom, Level )
+
+  if not BASE.Debug then
+    return
+  end
+
+  DebugInfoCurrent = DebugInfoCurrent or BASE.Debug.getinfo( 2, "nl" )
+  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "nl" )
+
+  _TraceWrite( self, ( Level or 1 ) > 1 and "F" .. Level or "F", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
 --- Trace a function call. Must be at the beginning of the function logic.
@@ -11133,13 +11387,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:F( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    if _TraceLevel >= 1 then
-      self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 1, 2 ) then
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ) )
   end
 end
 
@@ -11148,11 +11398,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:F2( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 2 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 2, 2 ) then
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 2 )
   end
 end
 
@@ -11161,41 +11409,28 @@ end
 -- @param Arguments A #table or any field.
 function BASE:F3( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 3 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_F( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 3, 2 ) then
+    self:_F( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 3 )
   end
 end
 
---- Trace a function logic.
+--- (Internal) Write a function logic trace. T, T2 and T3 check the trace switch, level and filters before.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
-function BASE:_T( Arguments, DebugInfoCurrentParam, DebugInfoFromParam )
+-- @param #table DebugInfoCurrent (Optional) Debug info of the traced function with the fields name and currentline. Defaults to the calling function.
+-- @param #table DebugInfoFrom (Optional) Debug info of the caller of the traced function with the fields name and currentline.
+-- @param #number Level (Optional) Trace level shown in the message. Defaults to `1`.
+function BASE:_T( Arguments, DebugInfoCurrent, DebugInfoFrom, Level )
 
-  if BASE.Debug and (_TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName]) then
-
-    local DebugInfoCurrent = DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    if _TraceAll == true or _TraceClass[self.ClassName] or _TraceClassMethod[self.ClassName].Method[Function] then
-      local LineCurrent = 0
-      if DebugInfoCurrent.currentline then
-        LineCurrent = DebugInfoCurrent.currentline
-      end
-      local LineFrom = 0
-      if DebugInfoFrom then
-        LineFrom = DebugInfoFrom.currentline
-      end
-      env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s", LineCurrent, LineFrom, "T", self.ClassName, self.ClassID, BASE:_Serialize(Arguments) ) )
-    end
+  if not BASE.Debug then
+    return
   end
+
+  DebugInfoCurrent = DebugInfoCurrent or BASE.Debug.getinfo( 2, "nl" )
+  DebugInfoFrom = DebugInfoFrom or BASE.Debug.getinfo( 3, "nl" )
+
+  _TraceWrite( self, ( Level or 1 ) > 1 and "T" .. Level or "T", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
 --- Trace a function logic level 1. Can be anywhere within the function logic.
@@ -11203,13 +11438,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:T( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    if _TraceLevel >= 1 then
-      self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
-    end
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 1, 2 ) then
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ) )
   end
 end
 
@@ -11218,11 +11449,9 @@ end
 -- @param Arguments A #table or any field.
 function BASE:T2( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 2 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 2, 2 ) then
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 2 )
   end
 end
 
@@ -11231,66 +11460,40 @@ end
 -- @param Arguments A #table or any field.
 function BASE:T3( Arguments )
 
-  if BASE.Debug and _TraceOnOff == true and _TraceLevel >= 3 then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    self:_T( Arguments, DebugInfoCurrent, DebugInfoFrom )
+  -- The switch is checked first, so a disabled trace costs as little as possible.
+  if _TraceOnOff and _TraceSelect( self, 3, 2 ) then
+    self:_T( Arguments, BASE.Debug.getinfo( 2, "nl" ), BASE.Debug.getinfo( 3, "nl" ), 3 )
   end
 end
 
---- Log an exception which will be traced always. Can be anywhere within the function logic.
+--- Log an error or warning with an `[E]` prefix, independently of BASE tracing.
+-- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:E( Arguments )
 
+  local DebugInfoCurrent, DebugInfoFrom
   if BASE.Debug then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    local LineCurrent = DebugInfoCurrent.currentline
-    local LineFrom = -1
-    if DebugInfoFrom then
-      LineFrom = DebugInfoFrom.currentline
-    end
-
-    env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "E", self.ClassName, self.ClassID, Function, UTILS.BasicSerialize( Arguments ) ) )
-  else
-    env.info( string.format( "%1s:%30s%05d(%s)", "E", self.ClassName, self.ClassID, UTILS.BasicSerialize(Arguments) ) )
+    DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
+    DebugInfoFrom = BASE.Debug.getinfo( 3, "nl" )
   end
 
+  _TraceWrite( self, "E", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 
---- Log an information which will be traced always. Can be anywhere within the function logic.
+--- Log an informational message with an `[I]` prefix, independently of BASE tracing.
+-- Without the Lua debug library, the function name and lines are written as `?`.
 -- @param #BASE self
 -- @param Arguments A #table or any field.
 function BASE:I( Arguments )
 
+  local DebugInfoCurrent, DebugInfoFrom
   if BASE.Debug then
-    local DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
-    local DebugInfoFrom = BASE.Debug.getinfo( 3, "l" )
-
-    local Function = "function"
-    if DebugInfoCurrent.name then
-      Function = DebugInfoCurrent.name
-    end
-
-    local LineCurrent = DebugInfoCurrent.currentline
-    local LineFrom = -1
-    if DebugInfoFrom then
-      LineFrom = DebugInfoFrom.currentline
-    end
-
-    env.info( string.format( "%6d(%6d)/%1s:%30s%05d.%s(%s)", LineCurrent, LineFrom, "I", self.ClassName, self.ClassID, Function, UTILS.BasicSerialize( Arguments ) ) )
-  else
-    env.info( string.format( "%1s:%30s%05d(%s)", "I", self.ClassName, self.ClassID, UTILS.BasicSerialize(Arguments)) )
+    DebugInfoCurrent = BASE.Debug.getinfo( 2, "nl" )
+    DebugInfoFrom = BASE.Debug.getinfo( 3, "nl" )
   end
 
+  _TraceWrite( self, "I", Arguments, DebugInfoCurrent, DebugInfoFrom )
 end
 --- **Core** - A* Pathfinding.
 --
@@ -13725,7 +13928,8 @@ end
 -- @type SCHEDULER
 -- @field #table Schedules Not used. The schedules are registered in the @{Core.ScheduleDispatcher#SCHEDULEDISPATCHER}.
 -- @field #table MasterObject Not used. Each schedule keeps its own master object given to @{#SCHEDULER.New}() or @{#SCHEDULER.Schedule}(), so the SCHEDULER does not keep it after the schedule has ended.
--- @field #boolean ShowTrace If true, each call of a scheduled function is traced. See @{#SCHEDULER.ShowTrace}().
+-- @field #boolean ShowTraceOn Enables additional level 1 messages for scheduled calls, subject to the BASE trace settings.
+-- Set with @{#SCHEDULER.ShowTrace}() and @{#SCHEDULER.NoTrace}(). Defaults to false.
 -- @extends Core.Base#BASE
 
 --- Calls functions after a delay, once or repeatedly, with an optional randomized interval and an optional time limit.
@@ -13841,7 +14045,7 @@ SCHEDULER = {
   ClassName = "SCHEDULER",
   Schedules = {},
   MasterObject = nil,
-  ShowTrace = nil,
+  ShowTraceOn = false,
 }
 
 --- Creates a SCHEDULER and, if a function is given, plans its first schedule.
@@ -13864,7 +14068,8 @@ function SCHEDULER:New( MasterObject, SchedulerFunction, SchedulerArguments, Sta
   local ScheduleID = nil
 
   -- The master object is stored with the schedule only, so the scheduler does not keep it after the schedule has ended.
-  self.ShowTrace = false
+  -- The switch has its own name, so it does not hide the method SCHEDULER:ShowTrace().
+  self.ShowTraceOn = false
 
   if SchedulerFunction then
     ScheduleID = self:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, 3 )
@@ -13883,19 +14088,21 @@ end
 -- @param #number Repeat (Optional) Interval in seconds between the calls. Default 0, which calls the function once.
 -- @param #number RandomizeFactor (Optional) Randomization factor between 0 and 1. The Repeat interval varies by up to +/- RandomizeFactor * Repeat / 2. Default 0.
 -- @param #number Stop (Optional) Time limit in seconds, counted from the start of the schedule. The limit is checked after each call. Default 0, which means no limit.
--- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown by @{#SCHEDULER.ShowTrace}(). Default 3, the caller of this method.
+-- @param #number TraceLevel (Optional) Stack depth used to record the planning location for @{#SCHEDULER.ShowTrace}(). Defaults to 3, the caller of this method.
 -- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
 -- @return #string The ScheduleID of the planned schedule.
 function SCHEDULER:Schedule( MasterObject, SchedulerFunction, SchedulerArguments, Start, Repeat, RandomizeFactor, Stop, TraceLevel, Fsm )
   self:F2( { Start, Repeat, RandomizeFactor, Stop } )
   self:T3( { SchedulerArguments } )
 
-  -- Debug info.
-  local ObjectName = "-"
-  if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
-    ObjectName = MasterObject.ClassName .. MasterObject.ClassID
+  -- Debug info. Each delayed FSM event passes here, so the text is only built for an active trace.
+  if self:IsTrace( 3 ) then
+    local ObjectName = "-"
+    if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
+      ObjectName = MasterObject.ClassName .. MasterObject.ClassID
+    end
+    self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
   end
-  self:F3( { "Schedule :", ObjectName, tostring( MasterObject ), Start, Repeat, RandomizeFactor, Stop } )
 
   -- Add schedule. The master object is stored with this schedule only, so the scheduler does not keep it after the schedule has ended.
   local ScheduleID = _SCHEDULEDISPATCHER:AddSchedule( self,
@@ -13916,11 +14123,14 @@ end
 --- Restarts stopped schedules.
 -- A restarted schedule waits its Start delay again, and its Stop time counts from the restart. A schedule that is already planned is not planned twice.
 -- Released schedules cannot be restarted.
+-- The schedule retains its original planning location for @{#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULER self
--- @param #string ScheduleID (Optional) ScheduleID of the schedule to restart. If nil, all registered schedules of this SCHEDULER are restarted.
+-- @param #string ScheduleID (Optional) ID of a stopped schedule to restart. Omit it to restart all stopped schedules of this SCHEDULER.
 function SCHEDULER:Start( ScheduleID )
   self:F3( { ScheduleID } )
-  self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
+  if self:IsTrace( 1 ) then
+    self:T( string.format( "Starting scheduler ID=%s", tostring( ScheduleID ) ) )
+  end
   _SCHEDULEDISPATCHER:Start( self, ScheduleID )
 end
 
@@ -13931,7 +14141,9 @@ end
 -- @param #boolean Remove (Optional) If true, the schedule is also released, like with @{#SCHEDULER.Remove}(). With ScheduleID nil, all schedules are released, like with @{#SCHEDULER.Clear}(). Default false.
 function SCHEDULER:Stop( ScheduleID, Remove )
   self:F3( { ScheduleID, Remove } )
-  self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  if self:IsTrace( 1 ) then
+    self:T( string.format( "Stopping scheduler ID=%s Remove=%s", tostring( ScheduleID ), tostring( Remove ) ) )
+  end
   if Remove then
     if ScheduleID then
       _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
@@ -13948,7 +14160,9 @@ end
 -- @param #string ScheduleID (Optional) ID of a schedule registered with this SCHEDULER. Nil, unknown IDs and IDs belonging to another scheduler are ignored.
 function SCHEDULER:Remove( ScheduleID )
   self:F3( { ScheduleID } )
-  self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
+  if self:IsTrace( 1 ) then
+    self:T( string.format( "Removing scheduler ID=%s", tostring( ScheduleID ) ) )
+  end
   _SCHEDULEDISPATCHER:RemoveSchedule( self, ScheduleID )
 end
 
@@ -13969,14 +14183,23 @@ function SCHEDULER:Clear()
   _SCHEDULEDISPATCHER:Clear( self )
 end
 
---- Traces each call of a scheduled function of this SCHEDULER with the source location where the schedule was planned.
--- The trace is written with the trace level T, so tracing must be enabled for the class of the master object or for SCHEDULEDISPATCHER.
+--- Enable an additional level 1 trace entry for each subsequent scheduled call.
+-- For a MOOSE master object, select its class. For schedules without a master object, select `SCHEDULEDISPATCHER`.
+-- The normal BASE trace switch and filters apply.
+-- The dispatcher records the planning location when the Lua debug library is available, even if tracing is off at that point.
+-- The same location is shown after a stopped schedule is restarted.
 -- @param #SCHEDULER self
+-- @usage
+--   BASE:TraceOn()
+--   BASE:TraceClass( "SCHEDULEDISPATCHER" )
+--   local Scheduler = SCHEDULER:New()
+--   local ScheduleID = Scheduler:Schedule( nil, function() end, {}, 5, 10 )
+--   Scheduler:ShowTrace()
 function SCHEDULER:ShowTrace()
   _SCHEDULEDISPATCHER:ShowTrace( self )
 end
 
---- Stops tracing the calls of the scheduled functions of this SCHEDULER.
+--- Disable the additional per-call trace entries enabled by @{#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULER self
 function SCHEDULER:NoTrace()
   _SCHEDULEDISPATCHER:NoTrace( self )
@@ -14048,6 +14271,7 @@ SCHEDULEDISPATCHER = {
 -- @field #number StartTime Mission time in seconds when the schedule was last started.
 -- @field #number ScheduleID DCS timer ID while the schedule is planned, nil while it is stopped.
 -- @field #function CallHandler Function passed to the DCS timer.scheduleFunction().
+-- @field #table Info Original planning location used by @{Core.Scheduler#SCHEDULER.ShowTrace}(), with name, source and currentline when available.
 
 --- Create a new schedule dispatcher object.
 -- @param #SCHEDULEDISPATCHER self
@@ -14060,7 +14284,7 @@ end
 
 --- Adds a schedule to the dispatcher and plans it immediately.
 -- If a master object is given, the schedule keeps it in memory until the schedule has ended or was removed.
--- Changes to this method need thorough testing, as they affect memory release and all scheduled calls of MOOSE.
+-- When the Lua debug library is available, the dispatcher records the planning location for later tracing.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 -- @param #function ScheduleFunction Function to be called.
@@ -14069,7 +14293,7 @@ end
 -- @param #number Repeat (Optional) Repeat interval in seconds. Default 0, that is the function is called once.
 -- @param #number Randomize (Optional) Randomization factor [0,1]. The repeat interval varies by up to +/- Randomize * Repeat / 2. Default 0.
 -- @param #number Stop (Optional) Time limit in seconds, counted from the start. The schedule ends after the first call later than this. Default no limit.
--- @param #number TraceLevel (Optional) Level in the call stack whose source location is shown in the trace output. Default 2.
+-- @param #number TraceLevel (Optional) Stack depth used to record the planning location. Defaults to 2.
 -- @param #boolean Fsm (Optional) Legacy FSM flag included in trace output.
 -- @param #table MasterObject (Optional) Master object of this schedule. If given, it is passed as first argument to the ScheduleFunction, and the schedule is bound to it.
 -- @return #string CallID of the new schedule.
@@ -14085,7 +14309,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
   -- Create ID.
   local CallID = self.CallID .. "#" .. (MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID() or "") or ""
 
-  self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
+  if self:IsTrace( 2 ) then
+    self:T2( string.format( "Adding schedule #%d CallID=%s", self.CallID, CallID ) )
+  end
 
   -- Initialize PersistentSchedulers
   self.PersistentSchedulers = self.PersistentSchedulers or {}
@@ -14098,7 +14324,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
     self.ObjectSchedulers[CallID] = Scheduler
     self.KeepAlive = self.KeepAlive or {}
     self.KeepAlive[Scheduler] = true
-    self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
+    if self:IsTrace( 3 ) then
+      self:F3( { CallID = CallID, ObjectScheduler = tostring( self.ObjectSchedulers[CallID] ), MasterObject = tostring( MasterObject ) } )
+    end
   else
     --env.info("FF Persistent Scheduler")
     self.PersistentSchedulers[CallID] = Scheduler
@@ -14131,6 +14359,9 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       Info.name = name_fsm
     end
   end
+
+  -- Keep the planning location with the schedule, so a restart after Stop() can still show it.
+  self.Schedule[Scheduler][CallID].Info = Info
 
   self:T3( self.Schedule[Scheduler][CallID] )
 
@@ -14165,12 +14396,11 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
 
     if Scheduler and Schedule then
 
-      local MasterObject = tostring( Schedule.MasterObject )
-
       -- self:T3( { Schedule = Schedule } )
 
       local SchedulerObject = Schedule.MasterObject -- The master object given to SCHEDULER:Schedule() for this schedule, or nil.
-      local ShowTrace       = Scheduler.ShowTrace
+      local ShowTrace       = Scheduler.ShowTraceOn
+
 
       local ScheduleFunction  = Schedule.Function
       local ScheduleArguments = Schedule.Arguments or {}
@@ -14187,7 +14417,13 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       if SchedulerObject then
         local function Timer()
           if ShowTrace then
-            SchedulerObject:T( Prefix .. Name .. ":" .. Line .. " (" .. Source .. ")" )
+            -- ShowTrace() writes through the master object. A plain Lua table without T() uses the dispatcher instead.
+            -- The master object is only read here, inside the protected call and with ShowTrace() active.
+            local TraceObject = self
+            if type( SchedulerObject ) == "table" and type( SchedulerObject.T ) == "function" then
+              TraceObject = SchedulerObject
+            end
+            TraceObject:T( Prefix .. Name .. ":" .. Line .. " (" .. Source .. ")" )
           end
           -- The master object is passed as first parameter. A few :Schedule() calls in MOOSE expect this currently. But in principle it should be removed.
           return ScheduleFunction( SchedulerObject, unpack( ScheduleArguments ) ) 
@@ -14206,8 +14442,10 @@ function SCHEDULEDISPATCHER:AddSchedule( Scheduler, ScheduleFunction, ScheduleAr
       local CurrentTime = timer.getTime()
       local StartTime = Schedule.StartTime
 
-      -- Debug info.
-      self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = MasterObject, CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
+      -- Debug info. Each scheduled call passes here, so the table is only built for an active trace.
+      if self:IsTrace( 3 ) then
+        self:F3( { CallID = CallID, ScheduleID = ScheduleID, Master = tostring( Schedule.MasterObject ), CurrentTime = CurrentTime, StartTime = StartTime, Start = Start, Repeat = Repeat, Randomize = Randomize, Stop = Stop } )
+      end
 
       -- The function may have stopped, removed or restarted its own schedule. Then this timer run must not plan it again.
       if Schedules[CallID] ~= Schedule or Schedule.ScheduleID ~= ScheduleID then
@@ -14257,8 +14495,8 @@ end
 -- The first call follows after the start delay of the schedule, and the time limit is counted from now. Planned schedules are not changed.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
--- @param #string CallID (Optional) Call ID. If nil, all schedules of the scheduler are started.
--- @param #table Info (Optional) Trace information from debug.getinfo().
+-- @param #string CallID (Optional) ID of the stopped schedule to start. Omit it to start all stopped schedules of this scheduler.
+-- @param #table Info (Optional) Trace location for this start, with name, source and currentline. Defaults to each schedule's stored planning location.
 function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
   self:F2( { Start = CallID, Scheduler = Scheduler } )
 
@@ -14278,9 +14516,11 @@ function SCHEDULEDISPATCHER:Start( Scheduler, CallID, Info )
       Schedule.StartTime = Tnow -- Set the StartTime field to indicate when the scheduler started.
 
       -- Start DCS schedule function https://wiki.hoggitworld.com/view/DCS_func_scheduleFunction
-      Schedule.ScheduleID = timer.scheduleFunction( Schedule.CallHandler, { CallID = CallID, Info = Info }, Tnow + Schedule.Start )
+      Schedule.ScheduleID = timer.scheduleFunction( Schedule.CallHandler, { CallID = CallID, Info = Info or Schedule.Info }, Tnow + Schedule.Start )
 
-      self:T( string.format( "Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      end
     end
 
   else
@@ -14310,7 +14550,9 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
     -- Only stop when there is a ScheduleID defined for the CallID. So, when the scheduler was stopped before, do nothing.
     if Schedule and Schedule.ScheduleID then
 
-      self:T( string.format( "SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s", tostring( CallID ), tostring( Schedule.ScheduleID ) ) )
+      end
 
       -- Remove schedule function https://wiki.hoggitworld.com/view/DCS_func_removeFunction
       timer.removeFunction( Schedule.ScheduleID )
@@ -14318,7 +14560,9 @@ function SCHEDULEDISPATCHER:Stop( Scheduler, CallID )
       Schedule.ScheduleID = nil
 
     else
-      self:T( string.format( "Error no ScheduleID for CallID=%s", tostring( CallID ) ) )
+      if self:IsTrace( 1 ) then
+        self:T( string.format( "Error no ScheduleID for CallID=%s", tostring( CallID ) ) )
+      end
     end
 
   else
@@ -14357,20 +14601,20 @@ function SCHEDULEDISPATCHER:Clear( Scheduler )
   end
 end
 
---- Shows a trace line for each call of the schedules of a scheduler. See @{Core.Scheduler#SCHEDULER.ShowTrace}().
+--- Enable per-call tracing on a scheduler, subject to the BASE trace settings. See @{Core.Scheduler#SCHEDULER.ShowTrace}().
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:ShowTrace( Scheduler )
   self:F2( { Scheduler = Scheduler } )
-  Scheduler.ShowTrace = true
+  Scheduler.ShowTraceOn = true
 end
 
---- Stops the trace lines for the calls of the schedules of a scheduler.
+--- Disable the scheduler's additional per-call trace entries.
 -- @param #SCHEDULEDISPATCHER self
 -- @param Core.Scheduler#SCHEDULER Scheduler Scheduler object.
 function SCHEDULEDISPATCHER:NoTrace( Scheduler )
   self:F2( { Scheduler = Scheduler } )
-  Scheduler.ShowTrace = false
+  Scheduler.ShowTraceOn = false
 end
 
 --- Stops and releases a schedule. If it was the last schedule of the scheduler, the dispatcher no longer keeps the scheduler alive.
@@ -19720,7 +19964,7 @@ end
 
 --- Mark the zone with markers on the F10 map.
 -- @param #ZONE_RADIUS self
--- @param #number Points (Optional) The amount of points in the circle. Default 360.
+-- @param #number Points (Optional) Number of equally spaced marks around the circle. Defaults to 360.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:MarkZone(Points)
 
@@ -19729,12 +19973,11 @@ function ZONE_RADIUS:MarkZone(Points)
 
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
 
-  for Angle = 0, 360, (360 / Points ) do
+  for PointID = 0, Points - 1 do
 
-    local Radial = Angle * RadialBase / 360
+    local Radial = PointID * RadialBase / Points
 
     Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
     Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
@@ -19772,10 +20015,11 @@ function ZONE_RADIUS:DrawZone(Coalition, Color, Alpha, FillColor, FillAlpha, Lin
 end
 
 --- Bounds the zone with tires.
+-- To remove tires from a previous call, use the same point count.
 -- @param #ZONE_RADIUS self
--- @param #number Points (optional) The amount of points in the circle. Default 360.
--- @param DCS#country.id CountryID The country id of the tire objects, e.g. country.id.USA for blue or country.id.RUSSIA for red.
--- @param #boolean UnBound (Optional) If true the tyres will be destroyed.
+-- @param #number Points (Optional) Number of equally spaced tires around the circle. Defaults to 360.
+-- @param DCS#country.id CountryID (Optional) Country ID of the tire objects. Defaults to country.id.USA.
+-- @param #boolean UnBound (Optional) If true, replace each matching static and immediately destroy the replacement.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:BoundZone( Points, CountryID, UnBound )
 
@@ -19785,10 +20029,10 @@ function ZONE_RADIUS:BoundZone( Points, CountryID, UnBound )
   
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
 
-  for Angle = 0, 360, (360 / Points ) do
+  for PointID = 0, Points - 1 do
+    local Angle = PointID * 360 / Points
     local Radial = Angle * RadialBase / 360
     Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
     Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
@@ -19820,9 +20064,9 @@ end
 --- Smokes the zone boundaries in a color.
 -- @param #ZONE_RADIUS self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
--- @param #number Points (optional) The amount of points in the circle.
--- @param #number AddHeight (optional) The height to be added for the smoke.
--- @param #number AddOffSet (optional) The angle to be added for the smoking start position.
+-- @param #number Points (Optional) Number of equally spaced smoke markers around the circle. Defaults to 360.
+-- @param #number AddHeight (Optional) Height above the terrain at each point in meters. Defaults to 0.
+-- @param #number AngleOffset (Optional) Angle in degrees to rotate the circle of smoke markers. Defaults to 0.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
   --self:F2( SmokeColor )
@@ -19835,14 +20079,13 @@ function ZONE_RADIUS:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
 
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
 
-  for Angle = 0, 360, 360 / Points do
-    local Radial = ( Angle + AngleOffset ) * RadialBase / 360
+  for PointID = 0, Points - 1 do
+    local Radial = ( PointID * 360 / Points + AngleOffset ) * RadialBase / 360
     Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
     Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y  ):Smoke( SmokeColor )
+    COORDINATE:NewFromVec2( Point, AddHeight ):Smoke( SmokeColor )
   end
 
   return self
@@ -19851,9 +20094,9 @@ end
 --- Flares the zone boundaries in a color.
 -- @param #ZONE_RADIUS self
 -- @param Utilities.Utils#FLARECOLOR FlareColor The flare color.
--- @param #number Points (optional) The amount of points in the circle.
--- @param DCS#Azimuth Azimuth (optional) Azimuth The azimuth of the flare.
--- @param #number AddHeight (optional) The height to be added for the smoke.
+-- @param #number Points (Optional) Number of equally spaced flares around the circle. Defaults to 360.
+-- @param DCS#Azimuth Azimuth (Optional) Direction of the flare in degrees. Defaults to 0.
+-- @param #number AddHeight (Optional) Height above the terrain at each point in meters. Defaults to 0.
 -- @return #ZONE_RADIUS self
 function ZONE_RADIUS:FlareZone( FlareColor, Points, Azimuth, AddHeight )
   --self:F2( { FlareColor, Azimuth } )
@@ -19865,14 +20108,13 @@ function ZONE_RADIUS:FlareZone( FlareColor, Points, Azimuth, AddHeight )
 
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
 
-  for Angle = 0, 360, 360 / Points do
-    local Radial = Angle * RadialBase / 360
+  for PointID = 0, Points - 1 do
+    local Radial = PointID * RadialBase / Points
     Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
     Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y ):Flare( FlareColor, Azimuth )
+    COORDINATE:NewFromVec2( Point, AddHeight ):Flare( FlareColor, Azimuth )
   end
 
   return self
@@ -23030,33 +23272,95 @@ do -- ZONE_AIRBASE
   end
 
 end
---- **Core** - The ZONE_DETECTION class, defined by a zone name, a detection object and a radius.
+--- **Core** - The ZONE_DETECTION class, a zone formed by circles around the current detections of a detection object.
+--
+-- ===
+--
+-- ## Features
+--
+--   * Zone that follows the detected locations of a @{Functional.Detection#DETECTION_BASE} or compatible object.
+--   * Check whether a location lies within the radius around any detection.
+--   * Mark the zone boundaries with smoke, flares or tires.
+--
+-- ===
+--
 -- @module Core.Zone_Detection
 -- @image MOOSE.JPG
 
 ---
 -- @type ZONE_DETECTION
--- @field DCS#Vec2 Vec2 The current location of the zone.
--- @field DCS#Distance Radius The radius of the zone.
--- @extends #ZONE_BASE
+-- @field #table Detection The detection object that provides the detected locations through `GetDetectedItemCoordinates()`.
+-- @field DCS#Distance Radius The radius around each detected location in meters.
+-- @extends Core.Zone#ZONE_BASE
 
---- The ZONE_DETECTION class defined by a zone name, a location and a radius.
--- This class implements the inherited functions from Core.Zone#ZONE_BASE taking into account the own zone format and properties.
--- 
+--- The ZONE_DETECTION class defines a zone by a zone name, a detection object and a radius.
+--
+-- The zone is the union of circles with the given radius around each detected location. The locations are taken from
+-- the detection object at each call, so the zone moves with the detections and is empty while nothing is detected.
+-- The detection object must provide `GetDetectedItemCoordinates()`, which returns a table of @{Core.Point#COORDINATE} objects.
+-- @{Functional.Detection#DETECTION_BASE} and @{Ops.Intelligence#INTEL_DLINK} provide this method.
+--
+-- The zone has no common center, so the inherited position methods like @{Core.Zone#ZONE_BASE.GetVec2}(), @{Core.Zone#ZONE_BASE.GetVec3}() or @{Core.Zone#ZONE_BASE.GetCoordinate}()
+-- cannot be used with this class.
+--
 -- ## ZONE_DETECTION constructor
--- 
+--
 --   * @{#ZONE_DETECTION.New}(): Constructor.
--- 
+--
+-- ## Radius
+--
+--   * @{#ZONE_DETECTION.GetRadius}(): Returns the radius around each detected location.
+--   * @{#ZONE_DETECTION.SetRadius}(): Sets the radius around each detected location.
+--
+-- ## Check if a location is within the zone
+--
+--   * @{#ZONE_DETECTION.IsVec2InZone}(): Checks if a 2D vector is within the radius around any detected location.
+--   * @{#ZONE_DETECTION.IsVec3InZone}(): Checks if a 3D vector is within the radius around any detected location.
+--
+-- ## Mark the zone boundaries
+--
+-- Each method draws one circle around each detected location at the time of the call.
+--
+--   * @{#ZONE_DETECTION.SmokeZone}(): Smokes the zone boundaries in a color.
+--   * @{#ZONE_DETECTION.FlareZone}(): Flares the zone boundaries in a color.
+--   * @{#ZONE_DETECTION.BoundZone}(): Places tires along the zone boundaries.
+--
+-- ## Example
+--
+-- Place an observer group with the prefix "Blue EWR" and a unit named "Player Unit" in the mission.
+-- The detection callback marks the zone the first time the unit is within range of a detected location.
+--
+--     local DetectionSet = SET_GROUP:New():FilterPrefixes( "Blue EWR" ):FilterStart()
+--     local Detection = DETECTION_AREAS:New( DetectionSet, 5000 )
+--     local ThreatZone = ZONE_DETECTION:New( "Threat Zone", Detection, 10000 )
+--     local Marked = false
+--
+--     function Detection:OnAfterDetectedItem()
+--       if Marked then
+--         return
+--       end
+--
+--       local PlayerUnit = UNIT:FindByName( "Player Unit" )
+--       local Vec2 = PlayerUnit and PlayerUnit:GetVec2()
+--       if Vec2 and ThreatZone:IsVec2InZone( Vec2 ) then
+--         ThreatZone:SmokeZone( SMOKECOLOR.Red, 12 )
+--         Marked = true
+--       end
+--     end
+--
+--     Detection:Start()
+--
 -- @field #ZONE_DETECTION
 ZONE_DETECTION = {
   ClassName="ZONE_DETECTION",
   }
 
---- Constructor of @{#ZONE_DETECTION}, taking the zone name, the zone location and a radius.
+--- Constructor of @{#ZONE_DETECTION}, taking the zone name, the detection object and a radius.
+-- The zone is not registered in the database.
 -- @param #ZONE_DETECTION self
 -- @param #string ZoneName Name of the zone.
--- @param Functional.Detection#DETECTION_BASE Detection The detection object defining the locations of the central detections.
--- @param DCS#Distance Radius The radius around the detections defining the combined zone.
+-- @param #table Detection A detection object whose `GetDetectedItemCoordinates()` method returns a table of coordinates.
+-- @param DCS#Distance Radius The radius around each detected location in meters.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:New( ZoneName, Detection, Radius )
   local self = BASE:Inherit( self, ZONE_BASE:New( ZoneName ) ) -- #ZONE_DETECTION
@@ -23068,45 +23372,46 @@ function ZONE_DETECTION:New( ZoneName, Detection, Radius )
   return self
 end
 
---- Bounds the zone with tires.
+--- Bounds the zone with tires. Each detection gets its own circle of tires.
+-- The tires are static objects named "<ZoneName>-Tire #<circle>-<point>", where the circles are numbered from 1 and the points from 0.
+-- To remove all tires from a previous call, use the same point count and number of detections.
 -- @param #ZONE_DETECTION self
--- @param #number Points (optional) The amount of points in the circle. Default 360.
+-- @param #number Points (Optional) Number of equally spaced points per circle. Defaults to 360.
 -- @param DCS#country.id CountryID The country id of the tire objects, e.g. country.id.USA for blue or country.id.RUSSIA for red.
--- @param #boolean UnBound (Optional) If true the tyres will be destroyed.
+-- @param #boolean UnBound (Optional) If true, replace each matching static and immediately destroy the replacement.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:BoundZone( Points, CountryID, UnBound )
 
-  local Point = {}
-  local Vec2 = self:GetVec2()
-
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
+  local CountryName = _DATABASE.COUNTRY_NAME[CountryID]
 
-  for Angle = 0, 360, (360 / Points ) do
-    local Radial = Angle * RadialBase / 360
-    Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-    Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
+  -- The zone has no single center, so draw a circle around each detection. The index keeps the tire names unique.
+  local CircleID = 0
+  for _, Coordinate in pairs( self.Detection:GetDetectedItemCoordinates() ) do
+    CircleID = CircleID + 1
+    local Vec2 = Coordinate:GetVec2()
 
-    local CountryName = _DATABASE.COUNTRY_NAME[CountryID]
+    for PointID = 0, Points - 1 do
+      local Radial = PointID * RadialBase / Points
 
-    local Tire = {
-        ["country"] = CountryName, 
-        ["category"] = "Fortifications",
-        ["canCargo"] = false,
-        ["shape_name"] = "H-tyre_B_WF",
-        ["type"] = "Black_Tyre_WF",
-        --["unitId"] = Angle + 10000,
-        ["y"] = Point.y,
-        ["x"] = Point.x,
-        ["name"] = string.format( "%s-Tire #%0d", self:GetName(), Angle ),
-        ["heading"] = 0,
-    } -- end of ["group"]
+      local Tire = {
+          ["country"] = CountryName,
+          ["category"] = "Fortifications",
+          ["canCargo"] = false,
+          ["shape_name"] = "H-tyre_B_WF",
+          ["type"] = "Black_Tyre_WF",
+          ["y"] = Vec2.y + math.sin( Radial ) * self:GetRadius(),
+          ["x"] = Vec2.x + math.cos( Radial ) * self:GetRadius(),
+          ["name"] = string.format( "%s-Tire #%d-%d", self:GetName(), CircleID, PointID ),
+          ["heading"] = 0,
+      }
 
-    local Group = coalition.addStaticObject( CountryID, Tire )
-    if UnBound and UnBound == true then
-      Group:destroy()
+      local Group = coalition.addStaticObject( CountryID, Tire )
+      if UnBound and UnBound == true then
+        Group:destroy()
+      end
     end
   end
 
@@ -23114,71 +23419,69 @@ function ZONE_DETECTION:BoundZone( Points, CountryID, UnBound )
 end
 
 
---- Smokes the zone boundaries in a color.
+--- Smokes the zone boundaries in a color. Each detection gets its own circle of smoke.
 -- @param #ZONE_DETECTION self
 -- @param Utilities.Utils#SMOKECOLOR SmokeColor The smoke color.
--- @param #number Points (optional) The amount of points in the circle.
--- @param #number AddHeight (optional) The height to be added for the smoke.
--- @param #number AddOffSet (optional) The angle to be added for the smoking start position.
+-- @param #number Points (Optional) Number of equally spaced points per circle. Defaults to 360.
+-- @param #number AddHeight (Optional) The height above the terrain at each point, in meters. Default 0.
+-- @param #number AngleOffset (Optional) The angle in degrees to be added for the smoking start position. Default 0.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:SmokeZone( SmokeColor, Points, AddHeight, AngleOffset )
   self:F2( SmokeColor )
 
-  local Point = {}
-  local Vec2 = self:GetVec2()
-  
   AddHeight = AddHeight or 0
   AngleOffset = AngleOffset or 0
 
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
-  
-  for Angle = 0, 360, 360 / Points do
-    local Radial = ( Angle + AngleOffset ) * RadialBase / 360
-    Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-    Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y):Smoke( SmokeColor )
+
+  for _, Coordinate in pairs( self.Detection:GetDetectedItemCoordinates() ) do
+    local Vec2 = Coordinate:GetVec2()
+
+    for PointID = 0, Points - 1 do
+      local Radial = ( PointID * 360 / Points + AngleOffset ) * RadialBase / 360
+      local Point = { x = Vec2.x + math.cos( Radial ) * self:GetRadius(), y = Vec2.y + math.sin( Radial ) * self:GetRadius() }
+      COORDINATE:NewFromVec2( Point, AddHeight ):Smoke( SmokeColor )
+    end
   end
 
   return self
 end
 
 
---- Flares the zone boundaries in a color.
+--- Flares the zone boundaries in a color. Each detection gets its own circle of flares.
 -- @param #ZONE_DETECTION self
 -- @param Utilities.Utils#FLARECOLOR FlareColor The flare color.
--- @param #number Points (optional) The amount of points in the circle.
--- @param DCS#Azimuth Azimuth (optional) Azimuth The azimuth of the flare.
--- @param #number AddHeight (optional) The height to be added for the smoke.
+-- @param #number Points (Optional) Number of equally spaced points per circle. Defaults to 360.
+-- @param DCS#Azimuth Azimuth (Optional) The azimuth of the flare direction in degrees. Default 0.
+-- @param #number AddHeight (Optional) The height above the terrain at each point, in meters. Default 0.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:FlareZone( FlareColor, Points, Azimuth, AddHeight )
   self:F2( { FlareColor, Azimuth } )
 
-  local Point = {}
-  local Vec2 = self:GetVec2()
-  
   AddHeight = AddHeight or 0
-  
+
   Points = Points and Points or 360
 
-  local Angle
   local RadialBase = math.pi*2
-  
-  for Angle = 0, 360, 360 / Points do
-    local Radial = Angle * RadialBase / 360
-    Point.x = Vec2.x + math.cos( Radial ) * self:GetRadius()
-    Point.y = Vec2.y + math.sin( Radial ) * self:GetRadius()
-    COORDINATE:New( Point.x, AddHeight, Point.y ):Flare( FlareColor, Azimuth )
+
+  for _, Coordinate in pairs( self.Detection:GetDetectedItemCoordinates() ) do
+    local Vec2 = Coordinate:GetVec2()
+
+    for PointID = 0, Points - 1 do
+      local Radial = PointID * RadialBase / Points
+      local Point = { x = Vec2.x + math.cos( Radial ) * self:GetRadius(), y = Vec2.y + math.sin( Radial ) * self:GetRadius() }
+      COORDINATE:NewFromVec2( Point, AddHeight ):Flare( FlareColor, Azimuth )
+    end
   end
 
   return self
 end
 
---- Returns the radius around the detected locations defining the combine zone.
+--- Returns the radius around each detected location.
 -- @param #ZONE_DETECTION self
--- @return DCS#Distance The radius.
+-- @return DCS#Distance The radius in meters.
 function ZONE_DETECTION:GetRadius()
   self:F2( self.ZoneName )
 
@@ -23187,9 +23490,9 @@ function ZONE_DETECTION:GetRadius()
   return self.Radius
 end
 
---- Sets the radius around the detected locations defining the combine zone.
+--- Sets the radius around each detected location.
 -- @param #ZONE_DETECTION self
--- @param DCS#Distance Radius The radius.
+-- @param DCS#Distance Radius The radius in meters.
 -- @return #ZONE_DETECTION self
 function ZONE_DETECTION:SetRadius( Radius )
   self:F2( self.ZoneName )
@@ -23197,15 +23500,15 @@ function ZONE_DETECTION:SetRadius( Radius )
   self.Radius = Radius
   self:T2( { self.Radius } )
 
-  return self.Radius
+  return self
 end
 
 
 
---- Returns if a location is within the zone.
+--- Returns if a location is within the zone, i.e. within the radius around any current detection.
 -- @param #ZONE_DETECTION self
 -- @param DCS#Vec2 Vec2 The location to test.
--- @return #boolean true if the location is within the zone.
+-- @return #boolean true if the location is within the zone, false otherwise or if nothing is detected.
 function ZONE_DETECTION:IsVec2InZone( Vec2 )
   self:F2( Vec2 )
 
@@ -23223,10 +23526,10 @@ function ZONE_DETECTION:IsVec2InZone( Vec2 )
   return false
 end
 
---- Returns if a point is within the zone.
+--- Returns if a point is within the zone, i.e. within the radius around any current detection. The altitude is ignored.
 -- @param #ZONE_DETECTION self
 -- @param DCS#Vec3 Vec3 The point to test.
--- @return #boolean true if the point is within the zone.
+-- @return #boolean true if the point is within the zone, false otherwise or if nothing is detected.
 function ZONE_DETECTION:IsVec3InZone( Vec3 )
   self:F2( Vec3 )
 
@@ -25846,7 +26149,7 @@ do -- SET_BASE
   -- @field #SET_BASE.Filters Filter Filters
   -- @field #boolean filterNoRegex Whether name filters perform a plain-text search. Defaults to `false`.
   -- @field #boolean filterReplaceDash Whether to escape hyphens in Lua patterns. Defaults to `true`.
-  -- @extends Core.Base#BASE
+  -- @extends Core.Fsm#FSM
 
   --- The @{Core.Set#SET_BASE} class defines the core functions that define a collection of objects.
   -- @{#SET_BASE.ForEach}() and @{#SET_BASE.ForSome}() call their callbacks synchronously.
@@ -39691,7 +39994,7 @@ function MESSAGE:ToSRSAll(frequency,modulation,gender,culture,voice,volume,coord
   self:ToSRS(frequency,modulation,gender,culture,voice,coalition.side.NEUTRAL,volume,coordinate)
   return self
 end
---- **Core** - FSM (Finite State Machine) are objects that model and control long lasting business processes and workflow.
+--- **Core** - FSMs (Finite State Machines) are objects that model and control long lasting processes and workflows.
 --
 -- ===
 --
@@ -39701,21 +40004,21 @@ end
 --   * Trigger events synchronously.
 --   * Trigger events asynchronously.
 --   * Handle events before or after the event was triggered.
---   * Handle state transitions as a result of event before and after the state change.
---   * For internal moose purposes, further state machines have been designed:
+--   * Handle state transitions before and after the state change caused by an event.
+--   * Embed FSMs as sub-processes in a main FSM.
+--   * For internal MOOSE purposes, further state machines have been designed:
 --     - to handle controllables (groups and units).
---     - to handle tasks.
---     - to handle processes.
+--     - to handle sets of objects.
 --
 -- ===
 --
 -- A Finite State Machine (FSM) models a process flow that transitions between various **States** through triggered **Events**.
 --
--- A FSM can only be in one of a finite number of states.
+-- An FSM can only be in one of a finite number of states.
 -- The machine is in only one state at a time; the state it is in at any given time is called the **current state**.
 -- It can change from one state to another when initiated by an **__internal__ or __external__ triggering event**, which is called a **transition**.
--- A **FSM implementation** is defined by **a list of its states**, **its initial state**, and **the triggering events** for **each possible transition**.
--- A FSM implementation is composed out of **two parts**, a set of **state transition rules**, and an implementation set of **state transition handlers**, implementing those transitions.
+-- An **FSM implementation** is defined by **a list of its states**, **its initial state**, and **the triggering events** for **each possible transition**.
+-- An FSM implementation consists of **two parts**: a set of **state transition rules**, and a set of **state transition handlers** implementing those transitions.
 --
 -- The FSM class supports a **hierarchical implementation of a Finite State Machine**,
 -- that is, it allows to **embed existing FSM implementations in a master FSM**.
@@ -39723,9 +40026,9 @@ end
 --
 -- ![Workflow Example](..\Presentations\FSM\Dia2.JPG)
 --
--- The above diagram shows a graphical representation of a FSM implementation for a **Task**, which guides a Human towards a Zone,
--- orders him to destroy x targets and account the results.
--- Other examples of ready made FSM could be:
+-- The above diagram shows a graphical representation of an FSM implementation for a **Task**, which guides a human player towards a zone,
+-- orders the player to destroy x targets and accounts the results.
+-- Other examples of ready made FSMs could be:
 --
 --   * Route a plane to a zone flown by a human.
 --   * Detect targets by an AI and report to humans.
@@ -39736,22 +40039,21 @@ end
 -- The **MOOSE framework** extensively uses the FSM class and derived FSM\_ classes,
 -- because **the goal of MOOSE is to simplify mission design complexity for mission building**.
 -- By efficiently utilizing the FSM class and derived classes, MOOSE allows mission designers to quickly build processes.
--- **Ready made FSM-based implementations classes** exist within the MOOSE framework that **can easily be re-used,
+-- **Ready made FSM-based implementation classes** exist within the MOOSE framework that **can easily be re-used,
 -- and tailored** by mission designers through **the implementation of Transition Handlers**.
--- Detailed explanations and API specifics are further below clarified and FSM derived class specifics are described in those class documentation sections.
+-- Detailed explanations and API specifics are given below. The specifics of the derived FSM classes are described in their class documentation.
 --
--- ##__Disclaimer:__
--- The FSM class development is based on a finite state machine implementation made by Conroy Kyle.
--- The state machine can be found on [github](https://github.com/kyleconroy/lua-state-machine)
+-- ## Disclaimer
+--
+-- The FSM class development is based on a finite state machine implementation made by Kyle Conroy.
+-- The state machine can be found on [github](https://github.com/kyleconroy/lua-state-machine).
 -- I've reworked this development (taken the concept), and created a **hierarchical state machine** out of it, embedded within the DCS simulator.
 -- Additionally, I've added extendability and created an API that allows seamless FSM implementation.
 --
--- The following derived classes are available in the MOOSE framework, that implement a specialized form of a FSM:
+-- The following derived classes are available in the MOOSE framework and implement a specialized form of an FSM:
 --
---   * @{#FSM_PROCESS}: Models Finite State Machines for @{Tasking.Task} actions, which control @{Wrapper.Client}s.
 --   * @{#FSM_CONTROLLABLE}: Models Finite State Machines for @{Wrapper.Controllable}s, which are @{Wrapper.Group}s, @{Wrapper.Unit}s, @{Wrapper.Client}s.
---   * @{#FSM_SET}: Models Finite State Machines for @{Core.Set}s. Note that these FSMs control multiple objects!!! So State concerns here
---     for multiple objects or the position of the state machine in the process.
+  --   * @{#FSM_SET}: Provides a @{Core.Set} to the handlers of a workflow involving multiple objects.
 --
 -- ===
 --
@@ -39768,20 +40070,20 @@ do -- FSM
   --- FSM class
   -- @type FSM
   -- @field #string ClassName Name of the class.
-  -- @field Core.Scheduler#SCHEDULER CallScheduler Call scheduler.
-  -- @field #table options Options.
-  -- @field #table subs Subs.
+  -- @field Core.Scheduler#SCHEDULER CallScheduler The scheduler for delayed FSM events.
+  -- @field #table options Options local to this FSM instance.
+  -- @field #table subs Sub-process rules indexed by source state and event name.
   -- @field #table Scores Scores.
   -- @field #string current Current state name.
   -- @extends Core.Base#BASE
 
   --- A Finite State Machine (FSM) models a process flow that transitions between various **States** through triggered **Events**.
   --
-  -- A FSM can only be in one of a finite number of states. 
+  -- An FSM can only be in one of a finite number of states.
   -- The machine is in only one state at a time; the state it is in at any given time is called the **current state**.
   -- It can change from one state to another when initiated by an **__internal__ or __external__ triggering event**, which is called a **transition**.
   -- An **FSM implementation** is defined by **a list of its states**, **its initial state**, and **the triggering events** for **each possible transition**.
-  -- An FSM implementation is composed out of **two parts**, a set of **state transition rules**, and an implementation set of **state transition handlers**, implementing those transitions.
+  -- An FSM implementation consists of **two parts**: a set of **state transition rules**, and a set of **state transition handlers** implementing those transitions.
   --
   -- The FSM class supports a **hierarchical implementation of a Finite State Machine**,
   -- that is, it allows to **embed existing FSM implementations in a master FSM**.
@@ -39789,9 +40091,9 @@ do -- FSM
   --
   -- ![Workflow Example](..\Presentations\FSM\Dia2.JPG)
   --
-  -- The above diagram shows a graphical representation of a FSM implementation for a **Task**, which guides a Human towards a Zone,
-  -- orders him to destroy x targets and account the results.
-  -- Other examples of ready made FSM could be:
+  -- The above diagram shows a graphical representation of an FSM implementation for a **Task**, which guides a human player towards a zone,
+  -- orders the player to destroy x targets and accounts the results.
+  -- Other examples of ready made FSMs could be:
   --
   --   * route a plane to a zone flown by a human
   --   * detect targets by an AI and report to humans
@@ -39799,10 +40101,10 @@ do -- FSM
   --   * handle AI infantry to deploy from or embark to a helicopter or airplane or vehicle
   --   * let an AI patrol a zone
   --
-  -- The **MOOSE framework** uses extensively the FSM class and derived FSM\_ classes,
+  -- The **MOOSE framework** extensively uses the FSM class and derived FSM\_ classes,
   -- because **the goal of MOOSE is to simplify mission design complexity for mission building**.
   -- By efficiently utilizing the FSM class and derived classes, MOOSE allows mission designers to quickly build processes.
-  -- **Ready made FSM-based implementations classes** exist within the MOOSE framework that **can easily be re-used,
+  -- **Ready made FSM-based implementation classes** exist within the MOOSE framework that **can easily be re-used,
   -- and tailored** by mission designers through **the implementation of Transition Handlers**.
   --
   -- ![Transition Rules and Transition Handlers and Event Triggers](..\Presentations\FSM\Dia3.JPG)
@@ -39814,8 +40116,8 @@ do -- FSM
   --
   -- The **Transition Rules** define the "Process Flow Boundaries", that is,
   -- the path that can be followed hopping from state to state upon triggered events.
-  -- If an event is triggered, and there is no valid path found for that event,
-  -- an error will be raised and the FSM will stop functioning.
+  -- If an event is triggered and there is no valid path for that event from the current state,
+  -- the event is ignored: the state does not change and no handler is called.
   --
   -- The **Transition Handlers** are special methods that can be defined by the mission designer, following a defined syntax.
   -- If the FSM object finds a method of such a handler, then the method will be called by the FSM, passing specific parameters.
@@ -39831,7 +40133,7 @@ do -- FSM
   --
   -- Linear Transitions are Transition Rules allowing an FSM to transition from one or multiple possible **From** state(s) towards a **To** state upon a Triggered **Event**.
   -- The Linear transition rule evaluation will always be done from the **current state** of the FSM.
-  -- If no valid Transition Rule can be found in the FSM, the FSM will log an error and stop.
+  -- If no valid Transition Rule can be found, the event is ignored and the FSM stays in its current state.
   --
   -- ### FSM Transition Rules
   --
@@ -39840,11 +40142,11 @@ do -- FSM
   --
   -- The method @{#FSM.AddTransition}() specifies a new possible Transition Rule for the FSM.
   --
-  -- The initial state can be defined using the method @{#FSM.SetStartState}(). The default start state of an FSM is "None".
+  -- The initial state can be defined using the method @{#FSM.SetStartState}(). The default start state of an FSM is "none".
   --
   -- Find below an example of a Linear Transition Rule definition for an FSM.
   --
-  --      local Fsm3Switch = FSM:New() -- #FsmDemo
+  --      local FsmSwitch = FSM:New() -- Core.Fsm#FSM
   --      FsmSwitch:SetStartState( "Off" )
   --      FsmSwitch:AddTransition( "Off", "SwitchOn", "On" )
   --      FsmSwitch:AddTransition( "Off", "SwitchMiddle", "Middle" )
@@ -39862,8 +40164,9 @@ do -- FSM
   --
   -- Note that Linear Transition Rules **can be declared in a few variations**:
   --
-  --    * The From states can be **a table of strings**, indicating that the transition rule will be valid **if the current state** of the FSM will be **one of the given From states**.
-  --    * The From state can be a **"*"**, indicating that **the transition rule will always be valid**, regardless of the current state of the FSM.
+  --    * The From states can be **a table of strings**, indicating that the transition rule will be valid **if the current state** of the FSM is **one of the given From states**.
+  --    * The From state can be **"*"**, which applies when the event has no rule for the current state.
+  --    * The To state can be a **"*"**, indicating that the FSM **stays in its current state**.
   --
   -- The below code snippet shows how the two last lines can be rewritten and condensed.
   --
@@ -39874,60 +40177,217 @@ do -- FSM
   -- ![Transition Handlers](..\Presentations\FSM\Dia4.JPG)
   --
   -- An FSM transitions in **4 moments** when an Event is being triggered and processed.
-  -- The mission designer can define for each moment specific logic within methods implementations following a defined API syntax.
-  -- These methods define the flow of the FSM process; because in those methods the FSM Internal Events will be triggered.
+  -- The mission designer can define specific logic for each moment in methods following a defined naming syntax.
+  -- These methods define the flow of the FSM process, because the FSM events are typically triggered within those methods.
   --
   --    * To handle **State** transition moments, create methods starting with OnLeave or OnEnter concatenated with the State name.
   --    * To handle **Event** transition moments, create methods starting with OnBefore or OnAfter concatenated with the Event name.
   --
-  -- **The OnLeave and OnBefore transition methods may return false, which will cancel the transition!**
+  -- For a linear transition, OnBefore*Event* and OnLeave*From* run before the state update.
+  -- OnAfter*Event* and OnEnter*To* follow in that order. A sub-process returning to its parent runs its OnEnter handlers before its OnAfter handlers.
   --
-  -- Transition Handler methods need to follow the above specified naming convention, but are also passed parameters from the FSM.
-  -- These parameters are on the correct order: From, Event, To:
+  -- #### Lower case and upper case handlers
+  --
+  -- For these four steps, the FSM calls the lower-case handler first and then the upper-case handler when both are defined and the transition continues.
+  --
+  --    * **onbefore**, **onleave**, **onafter**, **onenter**: Used by the MOOSE classes to implement their own logic, e.g. ARTY:onafterStop().
+  --    * **OnBefore**, **OnLeave**, **OnAfter**, **OnEnter**: Intended for the mission designer, to add behavior to a MOOSE class without replacing its logic.
+  --
+  -- A mission script that defines a lower case handler of a MOOSE class replaces the logic of that class for the transition.
+  -- So mission scripts should use the upper case handlers, unless they deliberately want to change the behavior of the class.
+  -- For an FSM of your own, both variants work the same way.
+  --
+  -- The optional **onstatechange**( From, Event, To, ... ) handler runs after the OnAfter and OnEnter handlers.
+  -- A parent event that starts a sub-process skips these handlers in the parent.
+  --
+  -- #### Example: Handler order and parameters
+  --
+  --     local Light = FSM:New()
+  --     Light:SetStartState( "Green" )
+  --     Light:AddTransition( "Green", "Switch", "Red" )
+  --
+  --     function Light:OnBeforeSwitch( From, Event, To, Count, Note, Text ) self:I( "OnBeforeSwitch" ) end
+  --     function Light:OnLeaveGreen( From, Event, To, Count, Note, Text )   self:I( "OnLeaveGreen" )   end
+  --     function Light:OnAfterSwitch( From, Event, To, Count, Note, Text )  self:I( "OnAfterSwitch" )  end
+  --     function Light:OnEnterRed( From, Event, To, Count, Note, Text )     self:I( "OnEnterRed" )     end
+  --
+  --     Light:Switch( 1, nil, "x" )
+  --
+  -- What happens:
+  --
+  --   * Switch() is processed immediately. The handlers are called in the order OnBeforeSwitch, OnLeaveGreen, OnAfterSwitch, OnEnterRed.
+  --   * The state changes from "Green" to "Red" between OnLeaveGreen and OnAfterSwitch.
+  --   * Each handler receives From = "Green", Event = "Switch", To = "Red", followed by Count = 1, Note = nil and Text = "x".
+  --   * A second Light:Switch() does nothing, because there is no transition rule for Switch from state "Red".
+  --
+  -- #### Example: Cancel a transition
+  --
+  --     local Door = FSM:New()
+  --     Door:SetStartState( "Closed" )
+  --     Door:AddTransition( "Closed", "Open", "Open" )
+  --     Door.Locked = true
+  --
+  --     function Door:OnBeforeOpen( From, Event, To )
+  --       if self.Locked then
+  --         return false
+  --       end
+  --     end
+  --
+  --     local Result = Door:Open()  -- Result is false, the door stays "Closed".
+  --     Door.Locked = false
+  --     Door:Open()                 -- The door is "Open" now.
+  --
+  -- What happens:
+  --
+  --   * In the first call, OnBeforeOpen returns false. The transition is cancelled: the state stays "Closed",
+  --     no other handler is called, and Open() returns false.
+  --   * In the second call, OnBeforeOpen returns nothing, so the transition is done and the state becomes "Open".
+  --
+  -- #### Example: Class logic and mission handlers
+  --
+  --     -- Place an artillery group named "Artillery" in the mission first.
+  --     local Artillery = ARTY:New( GROUP:FindByName( "Artillery" ) )
+  --     function Artillery:OnAfterStart( Controllable, From, Event, To )
+  --       MESSAGE:New( "Artillery started", 10 ):ToAll()
+  --     end
+  --
+  --     Artillery:Start()
+  --
+  -- What happens:
+  --
+  --   * Start() calls ARTY:onafterStart() first to initialize the artillery, then Artillery:OnAfterStart() to show the message.
+  --   * Defining Artillery:onafterStart() would replace the class's initialization handler.
+  --
+  -- **The OnLeave and OnBefore transition methods may return false, which will cancel the transition!**
+  -- A cancelled synchronous event returns false.
+  --
+  -- FSM and FSM_CONTROLLABLE catch handler errors, write the handler name and error to the DCS log, and continue processing the transition.
+  -- FSM_SET calls its handlers directly, so their errors propagate to the caller.
+  --
+  -- Transition Handler methods need to follow the above specified naming convention, and they receive parameters from the FSM.
+  -- These parameters are in this order: From, Event, To:
   --
   --    * From = A string containing the From state.
   --    * Event = A string containing the Event name that was triggered.
   --    * To = A string containing the To state.
   --
-  -- On top, each of these methods can have a variable amount of parameters passed. See the example in section [1.1.3](#1.1.3\)-event-triggers).
+  -- In addition, each of these methods receives the arguments that were passed to the Event Trigger. See the example in the section Event Triggers below.
   --
   -- ### Event Triggers
   --
   -- ![Event Triggers](..\Presentations\FSM\Dia5.JPG)
   --
-  -- The FSM creates for each Event two **Event Trigger methods**.
-  -- There are two modes how Events can be triggered, which is **synchronous** and **asynchronous**:
+  -- The FSM creates two **Event Trigger methods** for each Event.
+  -- Events can be triggered in two modes, **synchronous** and **asynchronous**:
   --
-  --    * The method **FSM:Event()** triggers an Event that will be processed **synchronously** or **immediately**.
-  --    * The method **FSM:__Event( __seconds__ )** triggers an Event that will be processed **asynchronously** over time, waiting __x seconds__.
+  --    * The method **FSM:Event( ... )** triggers an Event that will be processed **synchronously**, i.e. **immediately**.
+  --    * The method **FSM:__Event( Delay, ... )** triggers an Event that will be processed **asynchronously** after __Delay__ seconds.
+  --      The two leading underscores mark the delayed variant of the Event Trigger. The first parameter is always the delay.
   --
-  -- The distinction between these 2 Event Trigger methods are important to understand. An asynchronous call will "log" the Event Trigger to be executed at a later time.
-  -- Processing will just continue. Synchronous Event Trigger methods are useful to change states of the FSM immediately, but may have a larger processing impact.
+  -- For example, AddTransition( "Green", "Switch", "Red" ) creates the methods **Switch()** and **__Switch( Delay )**.
   --
-  -- The following example provides a little demonstration on the difference between synchronous and asynchronous Event Triggering.
+  -- The distinction between these 2 Event Trigger methods is important to understand. An asynchronous call schedules the Event Trigger to be executed at a later time,
+  -- and processing just continues. Synchronous Event Trigger methods are useful to change the state of the FSM immediately, but may have a larger processing impact.
   --
-  --       function FSM:OnAfterEvent( From, Event, To, Amount )
-  --         self:T( { Amount = Amount } )
+  -- The following example demonstrates the difference between synchronous and asynchronous Event Triggering.
+  --
+  --       function MyFsm:OnAfterEvent( From, Event, To, Amount, Data )
+  --         self:I( { Amount = Amount, Value = Data.Value } )
   --       end
   --
   --       local Amount = 1
-  --       FSM:__Event( 5, Amount )
+  --       local Data = { Value = 1 }
+  --       MyFsm:__Event( 5, Amount, Data )
   --
   --       Amount = Amount + 1
-  --       FSM:Event( Text, Amount )
+  --       Data.Value = Data.Value + 1
+  --       MyFsm:Event( Amount, Data )
   --
-  -- In this example, the **:OnAfterEvent**() Transition Handler implementation will get called when **Event** is being triggered.
-  -- Before we go into more detail, let's look at the last 4 lines of the example.
-  -- The last line triggers synchronously the **Event**, and passes Amount as a parameter.
-  -- The 3rd last line of the example triggers asynchronously **Event**.
-  -- Event will be processed after 5 seconds, and Amount is given as a parameter.
+  -- In this example, the **:OnAfterEvent**() Transition Handler will be called whenever **Event** is processed.
+  -- The last line triggers the **Event** synchronously, so the handler runs immediately.
+  -- The **__Event**( 5, ... ) line triggers the **Event** asynchronously, so the handler runs after 5 seconds.
   --
-  -- The output of this little code fragment will be:
+  -- The output of this code fragment will be:
   --
-  --    * Amount = 2
-  --    * Amount = 2
+  --    * Amount = 2, Value = 2 (immediately)
+  --    * Amount = 1, Value = 2 (after 5 seconds)
   --
-  -- Because ... When Event was asynchronously processed after 5 seconds, Amount was set to 2. So be careful when processing and passing values and objects in asynchronous processing!
+  -- The arguments of an asynchronous event are stored when the event is triggered. A number or string keeps the value it had at that time.
+  -- A table or object, however, is passed by reference, so the handler sees the changes made in the meantime.
+  -- So be careful when passing tables and objects in asynchronous processing!
+  --
+  -- Event arguments are passed to the handlers as given, including nil values in the middle or at the end.
+  --
+  -- #### Positive and negative delays
+  --
+  -- The sign of the delay decides what happens if the same event is already scheduled:
+  --
+  --    * **Positive or zero delay**, e.g. **FSM:__Event( 5 )**. Each call schedules its own event. The transition rules still apply when each event fires.
+  --      A delay of zero schedules the event for the next timer opportunity.
+  --    * **Negative delay**, e.g. **FSM:__Event( -5 )**: The event is scheduled after 5 seconds, but only if the same event is not already waiting from an earlier call with a negative delay.
+  --      Otherwise the call is ignored. This keeps at most one event scheduled with a negative delay per event name and FSM instance.
+  --      The lock ends when the scheduled event is processed, also if its transition is not possible at that time.
+  --      Synchronous calls and calls with a non-negative delay are independent of this lock.
+  --
+  -- A delay is required. **FSM:__Event()** without a delay raises an error.
+  --
+  -- #### Example: Positive and negative delays
+  --
+  --     local Radar = FSM:New()
+  --     Radar:SetStartState( "On" )
+  --     Radar:AddTransition( "*", "Ping", "*" )
+  --
+  --     function Radar:OnAfterPing( From, Event, To, Text )
+  --       self:I( Text )
+  --     end
+  --
+  --     Radar:__Ping( 5, "first" )
+  --     Radar:__Ping( 5, "second" )
+  --     Radar:__Ping( -5, "third" )
+  --     Radar:__Ping( -1, "fourth" )
+  --     Radar:Ping( "now" )
+  --
+  -- What happens:
+  --
+  --   * "now" is logged immediately, because Ping() is synchronous.
+  --   * After 5 seconds, "first", "second" and "third" are logged. Each positive delay schedules its own event.
+  --   * "fourth" is never logged. When __Ping( -1 ) is called, the event "third" from the negative delay -5 is still waiting, so the call is ignored.
+  --
+  -- #### Example: Status loop
+  --
+  --     local Monitor = FSM:New()
+  --     Monitor:SetStartState( "Stopped" )
+  --     Monitor:AddTransition( "Stopped", "Start", "Running" )
+  --     Monitor:AddTransition( "*", "Status", "*" )
+  --     Monitor:AddTransition( "*", "Stop", "Stopped" )
+  --
+  --     function Monitor:OnAfterStart( From, Event, To )
+  --       self:__Status( -10 )
+  --     end
+  --
+  --     function Monitor:OnAfterStatus( From, Event, To )
+  --       self:I( "Status in state " .. To )
+  --       if self:Is( "Running" ) then
+  --         self:__Status( -10 )
+  --       end
+  --     end
+  --
+  --     Monitor:Start()
+  --     Monitor:__Status( -10 )  -- Ignored, a Status event is already waiting.
+  --
+  -- What happens:
+  --
+  --   * Start() changes the state to "Running" and OnAfterStart schedules the first Status event in 10 seconds.
+  --   * The second __Status( -10 ) is ignored, so there is only one status loop. With a positive delay, there would be two loops running in parallel.
+  --   * Every 10 seconds, OnAfterStatus logs the state and schedules the next Status event.
+  --   * If Monitor:Stop() is called at 35 seconds, the Status event scheduled for 40 seconds still runs, because the base FSM keeps pending events after Stop.
+  --     It logs "Status in state Stopped" and does not schedule a new event, so the loop ends.
+  --
+  -- Delayed events stay scheduled when the FSM changes its state. For the FSM base class, this also applies to a **Stop** event:
+  -- pending events still run afterwards, and their transition rules decide whether they have an effect.
+  -- To let queued events expire without taking a transition, define their rules to exclude the stopped state.
+  -- To remove the schedules immediately, call **self.CallScheduler:Clear()** in the Stop handler.
+  -- @{#FSM_CONTROLLABLE} and the classes derived from it release all pending delayed events when a Stop event is accepted, before the OnAfterStop and OnEnterStopped handlers run.
   --
   -- ### Linear Transition Example
   --
@@ -39970,9 +40430,9 @@ do -- FSM
   --      FsmDemo:__Switch( 5, FsmUnit ) -- Trigger the first Switch event to happen in 5 seconds.
   --
   -- The OnAfterSwitch implements a loop. The last line of the code fragment triggers the Switch Event within 5 seconds.
-  -- Upon the event execution (after 5 seconds), the OnAfterSwitch method is called of FsmDemo (cfr. the double point notation!!! ":").
+  -- Upon the event execution (after 5 seconds), the OnAfterSwitch method of FsmDemo is called (note the colon notation ":").
   -- The OnAfterSwitch method receives from the FSM the 3 transition parameter details ( From, Event, To ),
-  -- and one additional parameter that was given when the event was triggered, which is in this case the Unit that is used within OnSwitchAfter.
+  -- and one additional parameter that was given when the event was triggered, which is in this case the Unit that is used within OnAfterSwitch.
   --
   --      function FsmDemo:OnAfterSwitch( From, Event, To, FsmUnit )
   --
@@ -39990,11 +40450,11 @@ do -- FSM
   --          end
   --        end
   --
-  -- It is important that the Switch event is again triggered, otherwise, the FsmDemo would stop working after having the first Event being handled.
+  -- It is important that the Switch event is triggered again, otherwise the FsmDemo would stop working after the first Event has been handled.
   --
   --        FsmDemo:__Switch( 5, FsmUnit ) -- Trigger the next Switch event to happen in 5 seconds.
   --
-  -- The below code fragment extends the FsmDemo, demonstrating multiple **From states declared as a table**, adding a **Linear Transition Rule**.
+  -- The code fragment below extends the FsmDemo with a **Linear Transition Rule** that has multiple **From states declared as a table**.
   -- The new event **Stop** will cancel the Switching process.
   -- The transition for event Stop can be executed if the current state of the FSM is either "Red" or "Green".
   --
@@ -40009,18 +40469,71 @@ do -- FSM
   --      FsmDemo:AddTransition( "*", "Stop", "Stopped" )
   --
   -- So... When FsmDemo:Stop() is being triggered, the state of FsmDemo will transition from Red or Green to Stopped.
-  -- And there is no transition handling method defined for that transition, thus, no new event is being triggered causing the FsmDemo process flow to halt.
+  -- As no transition handler is defined for that transition, no new event is triggered, and the FsmDemo process flow halts.
   --
   -- ## FSM Hierarchical Transitions
   --
   -- Hierarchical Transitions allow to re-use readily available and implemented FSMs.
-  -- This becomes in very useful for mission building, where mission designers build complex processes and workflows,
-  -- combining smaller FSMs to one single FSM.
+  -- This is very useful for mission building, where mission designers build complex processes and workflows
+  -- by combining smaller FSMs into one single FSM.
   --
   -- The FSM can embed **Sub-FSMs** that will execute and return **multiple possible Return (End) States**.
   -- Depending upon **which state is returned**, the main FSM can continue the flow **triggering specific events**.
   --
   -- The method @{#FSM.AddProcess}() adds a new Sub-FSM to the FSM.
+  --
+  -- The flow of a Sub-FSM is:
+  --
+  --    * The Sub-FSM is added for a single **From** state and an **Event** of the main FSM. A table of states or "*" is not supported.
+  --    * When the main FSM is in the From state and the Event is triggered, the main FSM stays in the From state and triggers the **Start** event of the Sub-FSM.
+  --      The OnAfter and OnEnter handlers of this Event in the main FSM are not called.
+  --    * The Sub-FSM defines its end states with @{#FSM.AddEndState}(). The ReturnEvents table of AddProcess maps each end state to an event of the main FSM.
+  --    * When the Sub-FSM enters a mapped end state and its parent is still waiting, it calls its own OnEnter handlers before its OnAfter handlers.
+  --      Then the **state of the main FSM is set to the end state name** of the Sub-FSM, and the return event of the main FSM is triggered.
+  --      The transition rule for the return event must therefore accept the end state of the Sub-FSM as From state, for example with "*".
+  --    * The Sub-FSM returns only while the main FSM is still in the From state that started it and has taken no transition out of that state since then.
+  --      A Stop transition out of that state ends the wait, even if a subsequent Start brings the main FSM back to the same state.
+  --    * When the Sub-FSM accepts its Start event, it clears all of its pending delayed events and binds the new run to the waiting parent.
+  --      This happens before the child's OnAfter and OnEnter handlers, which can schedule events for the new run.
+  --      A rejected Start keeps the existing binding and pending delayed events.
+  --    * A return belongs to the run that reached the end state. If a handler of the end state starts a new run, only the new run returns.
+  --    * While the Sub-FSM is running, i.e. it is neither in its start state nor in an end state, the Event of the main FSM is rejected.
+  --      The synchronous Event trigger returns false in this case.
+  --    * @{#FSM.SetProcess}() replaces the Sub-FSM that is started by the next Event.
+  --
+  -- #### Example: Sub-process
+  --
+  --     -- The sub-process refuels an aircraft. It ends in "Full" or "Aborted".
+  --     local Refuel = FSM:New()
+  --     Refuel:SetStartState( "Idle" )
+  --     Refuel:AddTransition( { "Idle", "Full", "Aborted" }, "Start", "Refueling" )
+  --     Refuel:AddTransition( "Refueling", "Done", "Full" )
+  --     Refuel:AddTransition( "Refueling", "Abort", "Aborted" )
+  --     Refuel:AddEndState( "Full" )
+  --     Refuel:AddEndState( "Aborted" )
+  --
+  --     function Refuel:OnAfterStart( From, Event, To )
+  --       self:__Done( 60 )
+  --     end
+  --
+  --     -- The main FSM starts the sub-process with the event Refuel in state "Parked".
+  --     local Mission = FSM:New()
+  --     Mission:SetStartState( "Parked" )
+  --     Mission:AddProcess( "Parked", "Refuel", Refuel, { Full = "Ready", Aborted = "Grounded" } )
+  --     Mission:AddTransition( "Parked", "Stop", "Stopped" )
+  --     Mission:AddTransition( "*", "Ready", "ReadyForTakeoff" )
+  --     Mission:AddTransition( "*", "Grounded", "Grounded" )
+  --
+  --     Mission:Refuel()
+  --
+  -- What happens:
+  --
+  --   * Mission:Refuel() keeps the Mission in state "Parked" and triggers Refuel:Start(). The Refuel FSM changes to "Refueling" and schedules Done in 60 seconds.
+  --     The OnAfterRefuel and OnEnterParked handlers of the Mission are not called.
+  --   * Another Mission:Refuel() while the Refuel FSM is "Refueling" is rejected and returns false.
+  --   * After 60 seconds, Done changes the Refuel FSM to its end state "Full". The ReturnEvents table maps "Full" to the event "Ready" of the Mission.
+  --   * The state of the Mission is set to "Full", and Mission:Ready() changes it to "ReadyForTakeoff". This works because the transition rule for Ready uses "*" as From state.
+  --   * If the Mission had been stopped in the meantime, the Refuel FSM would still end in "Full", but the Mission would not be changed.
   --
   -- ===
   --
@@ -40037,9 +40550,9 @@ do -- FSM
     -- Inherits from BASE
     self = BASE:Inherit( self, BASE:New() )
 
-    self.options = options or {}
-    self.options.subs = self.options.subs or {}
-    self.current = self.options.initial or 'none'
+    -- Each FSM has its own options table. A global variable named options must not leak into the FSM.
+    self.options = {}
+    self.current = "none"
     self.Events = {}
     self.subs = {}
     self.endstates = {}
@@ -40053,12 +40566,18 @@ do -- FSM
     self._Scores = {}
     self._EventSchedules = {}
 
+    -- Number of state changes. A waiting sub-process returns only if the parent has not left its state since the start.
+    self._StateEpoch = 0
+
+    -- Number of accepted starts as sub-process. A return belongs to the run that reached the end state.
+    self._RunID = 0
+
     self.CallScheduler = SCHEDULER:New( self )
 
     return self
   end
 
-  --- Sets the start state of the FSM.
+  --- Sets the start state of the FSM. The current state is set to this state as well.
   -- @param #FSM self
   -- @param #string State A string defining the start state.
   function FSM:SetStartState( State )
@@ -40076,9 +40595,9 @@ do -- FSM
   --- Add a new transition rule to the FSM.
   -- A transition rule defines when and if the FSM can transition from a state towards another state upon a triggered event.
   -- @param #FSM self
-  -- @param #table From Can contain a string indicating the From state or a table of strings containing multiple From states.
+  -- @param #string|#table From The source state, a list of source state names, or "*" as a fallback for any state without an explicit rule for this event.
   -- @param #string Event The Event name.
-  -- @param #string To The To state.
+  -- @param #string To The To state, or "*" to stay in the current state.
   function FSM:AddTransition( From, Event, To )
 
     local Transition = {}
@@ -40100,16 +40619,22 @@ do -- FSM
     return self._Transitions or {}
   end
 
-  --- Set the default @{#FSM_PROCESS} template with key ProcessName providing the ProcessClass and the process object when it is assigned to a @{Wrapper.Controllable} by the task.
+  --- Add a sub-process FSM that is started when the Event is triggered in the From state.
+  -- See the section about hierarchical transitions in the FSM documentation.
   -- @param #FSM self
-  -- @param #table From Can contain a string indicating the From state or a table of strings containing multiple From states.
+  -- @param #string From The From state. Must be a single state name. A table of states or "*" is not supported.
   -- @param #string Event The Event name.
-  -- @param Core.Fsm#FSM_PROCESS Process An sub-process FSM.
-  -- @param #table ReturnEvents A table indicating for which returned events of the SubFSM which Event must be triggered in the FSM.
-  -- @return Core.Fsm#FSM_PROCESS The SubFSM.
+  -- @param Core.Fsm#FSM Process The sub-process FSM. Its Start event must be valid in each state from which it should start.
+  -- @param #table ReturnEvents (Optional) Maps child end states to parent events, e.g. { Success = "Finish" }. Unmapped end states finish without returning.
+  -- @return Core.Fsm#FSM The sub-process FSM.
   function FSM:AddProcess( From, Event, Process, ReturnEvents )
     --self:T3( { From, Event } )
-  
+
+    -- Sub-processes are looked up by the exact From state, so a table of states or "*" would never start them.
+    if type( From ) ~= "string" or From == "*" then
+      error( "FSM:AddProcess() requires a single From state name, got " .. tostring( From ) .. " for event " .. tostring( Event ) )
+    end
+
     local Sub = {}
     Sub.From = From
     Sub.Event = Event
@@ -40126,9 +40651,9 @@ do -- FSM
     return Process
   end
 
-  --- Returns a table of the SubFSM rules defined within the FSM.
+  --- Returns a table of the sub-process rules defined within the FSM.
   -- @param #FSM self
-  -- @return #table Sub processes.
+  -- @return #table Sub-process rules with the fields From, Event, fsm, StartEvent and ReturnEvents.
   function FSM:GetProcesses()
 
     self:F( { Processes = self._Processes } )
@@ -40136,6 +40661,12 @@ do -- FSM
     return self._Processes or {}
   end
 
+  --- Returns the sub-process that is started by an event in a state.
+  -- Raises an error if no such sub-process exists.
+  -- @param #FSM self
+  -- @param #string From The From state.
+  -- @param #string Event The Event name.
+  -- @return #FSM The sub-process FSM.
   function FSM:GetProcess( From, Event )
 
     for ProcessID, Process in pairs( self:GetProcesses() ) do
@@ -40147,6 +40678,13 @@ do -- FSM
     error( "Sub-Process from state " .. From .. " with event " .. Event .. " not found!" )
   end
 
+  --- Replaces the sub-process that is started by an event in a state.
+  -- Raises an error if no such sub-process exists.
+  -- @param #FSM self
+  -- @param #string From The From state.
+  -- @param #string Event The Event name.
+  -- @param #FSM Fsm The new sub-process FSM.
+  -- @return #boolean True if the sub-process was replaced.
   function FSM:SetProcess( From, Event, Fsm )
 
     for ProcessID, Process in pairs( self:GetProcesses() ) do
@@ -40159,7 +40697,8 @@ do -- FSM
     error( "Sub-Process from state " .. From .. " with event " .. Event .. " not found!" )
   end
 
-  --- Adds an End state.
+  --- Marks a state as an end state for a sub-process.
+  -- A return requires a mapped parent event and a parent that is still waiting for this run.
   -- @param #FSM self
   -- @param #string State The FSM state.
   function FSM:AddEndState( State )
@@ -40176,9 +40715,9 @@ do -- FSM
 
   --- Adds a score for the FSM to be achieved.
   -- @param #FSM self
-  -- @param #string State is the state of the process when the score needs to be given. (See the relevant state descriptions of the process).
-  -- @param #string ScoreText is a text describing the score that is given according the status.
-  -- @param #number Score is a number providing the score of the status.
+  -- @param #string State The state of the process when the score needs to be given. (See the relevant state descriptions of the process.)
+  -- @param #string ScoreText A text describing the score that is given according to the status.
+  -- @param #number Score A number providing the score of the status.
   -- @return #FSM self
   function FSM:AddScore( State, ScoreText, Score )
     self:F( { State, ScoreText, Score } )
@@ -40190,14 +40729,14 @@ do -- FSM
     return self
   end
 
-  --- Adds a score for the FSM_PROCESS to be achieved.
+  --- Adds a score for a sub-process to be achieved.
   -- @param #FSM self
-  -- @param #string From is the From State of the main process.
-  -- @param #string Event is the Event of the main process.
-  -- @param #string State is the state of the process when the score needs to be given. (See the relevant state descriptions of the process).
-  -- @param #string ScoreText is a text describing the score that is given according the status.
-  -- @param #number Score is a number providing the score of the status.
-  -- @return #FSM self
+  -- @param #string From The From state of the main process.
+  -- @param #string Event The Event of the main process.
+  -- @param #string State The state of the sub-process when the score needs to be given. (See the relevant state descriptions of the process.)
+  -- @param #string ScoreText A text describing the score that is given according to the status.
+  -- @param #number Score A number providing the score of the status.
+  -- @return #FSM The sub-process FSM.
   function FSM:AddScoreProcess( From, Event, State, ScoreText, Score )
     self:F( { From, Event, State, ScoreText, Score } )
 
@@ -40221,14 +40760,14 @@ do -- FSM
 
   --- Returns a table with the Subs defined.
   -- @param #FSM self
-  -- @return #table Sub processes.
+  -- @return #table Sub-process rules indexed by From state and Event name. Each event entry holds the rules registered for that pair.
   function FSM:GetSubs()
-    return self.options.subs
+    return self.subs
   end
 
-  --- Load call backs.
+  --- Load transition handlers from a table. Each key is the handler name, e.g. "OnAfterStart", and each value the handler function.
   -- @param #FSM self
-  -- @param #table CallBackTable Table of call backs.
+  -- @param #table CallBackTable Table of handler functions.
   function FSM:LoadCallBacks( CallBackTable )
 
     for name, callback in pairs( CallBackTable or {} ) do
@@ -40270,12 +40809,11 @@ do -- FSM
     -- Make the reference table weak.
     -- setmetatable( subs[sub.From][sub.Event], { __mode = "k" } )
 
-    subs[sub.From][sub.Event][sub] = {}
-    subs[sub.From][sub.Event][sub].fsm = sub.fsm
-    subs[sub.From][sub.Event][sub].StartEvent = sub.StartEvent
-    subs[sub.From][sub.Event][sub].ReturnEvents = sub.ReturnEvents or {} -- these events need to be given to find the correct continue event ... if none given, the processing will stop.
-    subs[sub.From][sub.Event][sub].name = name
-    subs[sub.From][sub.Event][sub].fsmparent = self
+    -- The same entry as in _Processes, so SetProcess() also changes the sub-process that is started.
+    sub.ReturnEvents = sub.ReturnEvents or {} -- these events need to be given to find the correct continue event ... if none given, the processing will stop.
+    sub.name = name
+    sub.fsmparent = self
+    subs[sub.From][sub.Event][sub] = sub
 
   end
 
@@ -40309,7 +40847,7 @@ do -- FSM
 
       -- Error handler.
       local ErrorHandler = function( errmsg )
-        env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
+        env.info( "Error in FSM handler " .. handler .. ": " .. tostring( errmsg ) )
         if BASE.Debug ~= nil then
           env.info( BASE.Debug.traceback() )
         end
@@ -40318,19 +40856,20 @@ do -- FSM
 
       -- return self[handler](self, unpack( params ))
 
-      -- Protected call.
+      -- Protected call. Parameters built without a count (n) are unpacked by their length.
       local Result, Value = xpcall( function()
-        return self[handler]( self, unpack( params ) )
+        return self[handler]( self, unpack( params, 1, params.n or #params ) )
       end, ErrorHandler )
       return Value
     end
 
   end
 
-  --- Handler.
+  --- Process an event: check the transition rules, call the handlers and start or return from sub-processes.
   -- @param #FSM self
   -- @param #string EventName Event name.
   -- @param ... Arguments.
+  -- @return #boolean False if the transition was cancelled, otherwise nil.
   function FSM._handler( self, EventName, ... )
 
     local Can, To = self:can( EventName )
@@ -40344,8 +40883,16 @@ do -- FSM
       -- From state.
       local From = self.current
 
-      -- Parameters.
-      local Params = { From, EventName, To, ... }
+      -- An event whose sub-process is still running is rejected, so a sub-process never runs twice at the same time.
+      for _, sub in pairs( self:_gosub( From, EventName ) ) do
+        if sub.fsm:_IsSubProcessRunning() then
+          self:T( "*** FSM ***    Cancel *** " .. From .. " --> " .. EventName .. " *** sub-process is still running in state " .. tostring( sub.fsm.current ) )
+          return false
+        end
+      end
+
+      -- Parameters. The count keeps nil values in the middle and at the end of the event arguments.
+      local Params = { n = 3 + select( "#", ... ), From, EventName, To, ... }
 
       if self["onleave" .. From] or
          self["OnLeave" .. From] or
@@ -40378,27 +40925,44 @@ do -- FSM
 
       else
 
-        local ClassName = self:GetClassName()
+        -- Each transition passes here, so the text is only built for an active trace.
+        if self:IsTrace( 1 ) then
 
-        if ClassName == "FSM" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To )
-        end
+          local ClassName = self:GetClassName()
 
-        if ClassName == "FSM_TASK" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** Task: " .. self.TaskName )
-        end
+          if ClassName == "FSM" then
+            self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To )
+          end
 
-        if ClassName == "FSM_CONTROLLABLE" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. self.Controllable.ControllableName .. " *** " )
-        end
-
-        if ClassName == "FSM_PROCESS" then
-          self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** Task: " .. self.Task:GetName() .. ", TaskUnit: " .. self.Controllable.ControllableName .. " *** " )
+          if ClassName == "FSM_CONTROLLABLE" then
+            self:T( "*** FSM ***    Transit *** " .. self.current .. " --> " .. EventName .. " --> " .. To .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable.ControllableName ) .. " *** " )
+          end
         end
       end
 
       -- New current state.
       self.current = To
+      if To ~= From then
+        self._StateEpoch = self._StateEpoch + 1
+      end
+
+      -- An accepted Stop releases the pending events before the after and enter handlers run, so these handlers can schedule new events.
+      if EventName == "Stop" and self._ClearSchedulesOnStop then
+        self:_ClearSchedules()
+      end
+
+      -- An accepted start as sub-process binds this FSM to the waiting parent and releases the pending events of an earlier run.
+      -- This happens before the after and enter handlers run, so these handlers can schedule new events.
+      local SubStart = self._SubStartPending
+      if SubStart and EventName == SubStart.StartEvent then
+        self._SubStartPending = nil
+        self:_ClearSchedules()
+        self._RunID = self._RunID + 1
+        self.fsmparent = SubStart.Parent
+        self.fsmparentfrom = SubStart.From
+        self.fsmparentepoch = SubStart.Epoch
+        self.ReturnEvents = SubStart.ReturnEvents
+      end
 
       local execute = true
 
@@ -40413,14 +40977,15 @@ do -- FSM
 
         self:T( "*** FSM ***    Sub *** " .. sub.StartEvent )
 
-        sub.fsm.fsmparent = self
-        sub.fsm.ReturnEvents = sub.ReturnEvents
+        -- The binding to this parent is applied only if the sub-process accepts its start event.
+        sub.fsm._SubStartPending = { StartEvent = sub.StartEvent, Parent = self, From = From, Epoch = self._StateEpoch, ReturnEvents = sub.ReturnEvents }
         sub.fsm[sub.StartEvent]( sub.fsm )
+        sub.fsm._SubStartPending = nil
 
         execute = false
       end
 
-      local fsmparent, Event = self:_isendstate( To )
+      local fsmparent, Event, ParentFrom, ParentEpoch, RunID = self:_isendstate( To )
 
       if fsmparent and Event then
 
@@ -40432,7 +40997,15 @@ do -- FSM
         self:_call_handler( "OnAfter", EventName, Params, EventName )
         self:_call_handler( "onstate", "change", Params, EventName )
 
-        fsmparent[Event]( fsmparent )
+        -- The handlers above may have changed the parent, so check the same waiting phase again right before the return.
+        -- A new run started by these handlers has its own return.
+        if self._RunID == RunID and self:_IsParentWaiting( fsmparent, ParentFrom, ParentEpoch ) then
+          fsmparent.current = To
+          fsmparent._StateEpoch = fsmparent._StateEpoch + 1
+          fsmparent[Event]( fsmparent )
+        else
+          self:T( "*** FSM ***    No return *** parent changed its state during the end state handlers" )
+        end
 
         execute = false
       end
@@ -40465,7 +41038,10 @@ do -- FSM
 
       -- Debug.
       self:T3( "Delayed Event: " .. EventName )
-      
+
+      -- Event arguments with their count, so nil values in the middle and at the end are kept.
+      local Args = { n = select( "#", ... ), ... }
+
       local CallID = 0
       if DelaySeconds ~= nil then
 
@@ -40483,30 +41059,36 @@ do -- FSM
 
             -- Release the lock when this schedule fires, also when the transition is not possible or has no handler.
             -- A positive delay of the same event must not release it.
-            local function DelayedHandler( Fsm, ... )
+            local function DelayedHandler( Fsm, Event, EventArgs )
               if Fsm._EventSchedules[EventName] == CallID then
                 Fsm._EventSchedules[EventName] = nil
               end
-              return Fsm._handler( Fsm, ... )
+              return Fsm:_delayed_handler( Event, EventArgs )
             end
 
             -- Call _handler.
-            CallID = self.CallScheduler:Schedule( self, DelayedHandler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
+            CallID = self.CallScheduler:Schedule( self, DelayedHandler, { EventName, Args }, DelaySeconds or 1, nil, nil, nil, 4, true )
 
             -- Set call ID.
             self._EventSchedules[EventName] = CallID
 
-            -- Debug output.
-            self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+            -- Debug output. Delayed events are frequent, so the text is only formatted for an active trace.
+            if self:IsTrace( 2 ) then
+              self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+            end
           else
-            self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.", EventName, DelaySeconds))
+            if self:IsTrace( 2 ) then
+              self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.", EventName, DelaySeconds))
+            end
             -- reschedule
           end
         else
 
-          CallID = self.CallScheduler:Schedule( self, self._handler, { EventName, ... }, DelaySeconds or 1, nil, nil, nil, 4, true )
+          CallID = self.CallScheduler:Schedule( self, self._delayed_handler, { EventName, Args }, DelaySeconds or 1, nil, nil, nil, 4, true )
           
-          self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+          if self:IsTrace( 2 ) then
+            self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s", EventName, DelaySeconds, tostring(CallID)))
+          end
         end
       else
         error( "FSM: An asynchronous event trigger requires a DelaySeconds parameter!!! This can be positive or negative! Sorry, but will not process this." )
@@ -40516,6 +41098,15 @@ do -- FSM
       --self:T3( { CallID = CallID } )
     end
 
+  end
+
+  --- Handle a delayed event with its packed arguments.
+  -- @param #FSM self
+  -- @param #string EventName Event name.
+  -- @param #table Args Event arguments with their count in field n.
+  -- @return #boolean False if the transition was cancelled, otherwise nil.
+  function FSM:_delayed_handler( EventName, Args )
+    return self._handler( self, EventName, unpack( Args, 1, Args.n ) )
   end
 
   --- Create transition.
@@ -40538,6 +41129,13 @@ do -- FSM
     end  
   end  
 
+  --- Remove all pending delayed events and their locks.
+  -- @param #FSM self
+  function FSM:_ClearSchedules()
+    self.CallScheduler:Clear()
+    self._EventSchedules = {}
+  end
+
   --- Go sub.
   -- @param #FSM self
   -- @param #string ParentFrom Parent from state.
@@ -40558,24 +41156,47 @@ do -- FSM
   -- @param #string Current Current state name.
   -- @return #table FSM parent.
   -- @return #string Event name.
+  -- @return #string Parent state that started the sub-process.
+  -- @return #number State change count of the parent when the sub-process was started.
+  -- @return #number Run ID of the sub-process.
   function FSM:_isendstate( Current )
     local FSMParent = self.fsmparent
 
     if FSMParent and self.endstates[Current] then
       -- self:T( { state = Current, endstates = self.endstates, endstate = self.endstates[Current] } )
-      FSMParent.current = Current
-      local ParentFrom = FSMParent.current
-      -- self:T( { ParentFrom, self.ReturnEvents } )
       local Event = self.ReturnEvents[Current]
       -- self:T( { Event } )
+
+      -- Return only while the parent still waits for this sub-process, e.g. not after the parent was stopped or restarted.
+      if Event and not self:_IsParentWaiting( FSMParent, self.fsmparentfrom, self.fsmparentepoch ) then
+        self:T( "*** FSM ***    No return *** parent left state " .. tostring( self.fsmparentfrom ) .. " and is in state " .. tostring( FSMParent.current ) )
+        return nil
+      end
+
       if Event then
-        return FSMParent, Event
-      else
-        -- self:T( { "Could not find parent event name for state ", ParentFrom } )
+        return FSMParent, Event, self.fsmparentfrom, self.fsmparentepoch, self._RunID
       end
     end
 
     return nil
+  end
+
+  --- Check if a parent FSM still waits for a sub-process.
+  -- The parent waits while it is still in the state that started the sub-process and has taken no transition out of that state since then.
+  -- @param #FSM self
+  -- @param #FSM FSMParent The parent FSM.
+  -- @param #string ParentFrom Parent state that started the sub-process.
+  -- @param #number ParentEpoch State change count of the parent when the sub-process was started.
+  -- @return #boolean If true, the parent still waits.
+  function FSM:_IsParentWaiting( FSMParent, ParentFrom, ParentEpoch )
+    return FSMParent ~= nil and FSMParent.current == ParentFrom and FSMParent._StateEpoch == ParentEpoch
+  end
+
+  --- Check if this FSM runs as a sub-process, i.e. it is neither in its start state nor in an end state.
+  -- @param #FSM self
+  -- @return #boolean If true, the sub-process is still running.
+  function FSM:_IsSubProcessRunning()
+    return self.current ~= self._StartState and not self.endstates[self.current]
   end
 
   --- Add to map.
@@ -40618,34 +41239,36 @@ do -- FSM
     return self.current == State
   end
 
-  --- Check if FSM is in state.
+  --- Check if FSM is in state. Lower case variant of @{#FSM.Is}().
   -- @param #FSM self
-  -- @param #string State State name.
-  -- @return #boolean If true, FSM is in this state.  
+  -- @param #string state State name.
+  -- @return #boolean If true, FSM is in this state.
   function FSM:is(state)
     return self.current == state
   end
 
-  --- Check if can do an event.
+  --- Check whether a transition rule exists for an event in the current state.
+  -- The rule check happens before handlers run or sub-process availability is checked.
   -- @param #FSM self
   -- @param #string e Event name.
-  -- @return #boolean If true, FSM can do the event.
-  -- @return #string To state.
+  -- @return #boolean If true, FSM can do the event. False if the event is not possible from the current state or not defined.
+  -- @return #string Target state from the rule, "*" for a transition that stays in the current state, or nil if no rule applies.
   function FSM:can( e )
 
     local Event = self.Events[e]
 
     -- self:F3( { self.current, Event } )
 
-    local To = Event and Event.map[self.current] or Event.map['*']
+    -- An event without transition rules returns false instead of raising an error.
+    local To = Event and ( Event.map[self.current] or Event.map["*"] )
 
     return To ~= nil, To
   end
 
-  --- Check if cannot do an event.
+  --- Check whether the current state has no transition rule for an event.
   -- @param #FSM self
   -- @param #string e Event name.
-  -- @return #boolean If true, FSM cannot do the event.
+  -- @return #boolean True if no rule applies. See @{#FSM.can}() for the rule check.
   function FSM:cannot( e )
     return not self:can( e )
   end
@@ -40661,6 +41284,12 @@ do -- FSM_CONTROLLABLE
 
   --- Models Finite State Machines for @{Wrapper.Controllable}s, which are @{Wrapper.Group}s, @{Wrapper.Unit}s, @{Wrapper.Client}s.
   --
+  -- After self, transition handlers receive Controllable, From, Event, To and the event arguments.
+  -- Controllable is nil until an object has been assigned.
+  --
+  -- The FSM_CONTROLLABLE has a Stop event from any state to the state "Stopped".
+  -- When a Stop event is accepted, all pending delayed events of the FSM are released before the OnAfterStop and OnEnterStopped handlers run.
+  --
   -- ===
   --
   -- @field #FSM_CONTROLLABLE
@@ -40670,8 +41299,7 @@ do -- FSM_CONTROLLABLE
 
   --- Creates a new FSM_CONTROLLABLE object.
   -- @param #FSM_CONTROLLABLE self
-  -- @param #table FSMT Finite State Machine Table
-  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (optional) The CONTROLLABLE object that the FSM_CONTROLLABLE governs.
+  -- @param Wrapper.Controllable#CONTROLLABLE Controllable (Optional) The CONTROLLABLE object that the FSM_CONTROLLABLE governs.
   -- @return #FSM_CONTROLLABLE
   function FSM_CONTROLLABLE:New( Controllable )
 
@@ -40684,6 +41312,9 @@ do -- FSM_CONTROLLABLE
 
     self:AddTransition( "*", "Stop", "Stopped" )
 
+    -- An accepted Stop releases the pending delayed events, also when OnAfterStop is overridden.
+    self._ClearSchedulesOnStop = true
+
     --- OnBefore Transition Handler for Event Stop.
     -- @function [parent=#FSM_CONTROLLABLE] OnBeforeStop
     -- @param #FSM_CONTROLLABLE self
@@ -40693,22 +41324,17 @@ do -- FSM_CONTROLLABLE
     -- @param #string To The To State string.
     -- @return #boolean Return false to cancel Transition.
 
-    --- OnAfter Transition Handler for Event Stop.
-    -- @function [parent=#FSM_CONTROLLABLE] OnAfterStop
-    -- @param #FSM_CONTROLLABLE self
-    -- @param Wrapper.Controllable#CONTROLLABLE Controllable The Controllable Object managed by the FSM.
-    -- @param #string From The From State string.
-    -- @param #string Event The Event string.
-    -- @param #string To The To State string.
-
     --- Synchronous Event Trigger for Event Stop.
     -- @function [parent=#FSM_CONTROLLABLE] Stop
     -- @param #FSM_CONTROLLABLE self
+    -- @param ... Optional arguments passed to the transition handlers.
+    -- @return #boolean False if the transition is cancelled, otherwise nil.
 
     --- Asynchronous Event Trigger for Event Stop.
     -- @function [parent=#FSM_CONTROLLABLE] __Stop
     -- @param #FSM_CONTROLLABLE self
-    -- @param #number Delay The delay in seconds.  
+    -- @param #number Delay The delay in seconds. A negative delay allows one pending delayed Stop from a negative-delay call.
+    -- @param ... Optional arguments passed to the transition handlers.
 
     --- OnLeave Transition Handler for State Stopped.
     -- @function [parent=#FSM_CONTROLLABLE] OnLeaveStopped
@@ -40731,6 +41357,8 @@ do -- FSM_CONTROLLABLE
   end
 
   --- OnAfter Transition Handler for Event Stop.
+  -- The pending delayed events are already released when the Stop transition is accepted, before this handler runs.
+  -- The method is kept so that overriding handlers can still call it.
   -- @function [parent=#FSM_CONTROLLABLE] OnAfterStop
   -- @param #FSM_CONTROLLABLE self
   -- @param Wrapper.Controllable#CONTROLLABLE Controllable The Controllable Object managed by the FSM.
@@ -40738,23 +41366,21 @@ do -- FSM_CONTROLLABLE
   -- @param #string Event The Event string.
   -- @param #string To The To State string.
   function FSM_CONTROLLABLE:OnAfterStop( Controllable, From, Event, To )
-
-    -- Clear all pending schedules
-    self.CallScheduler:Clear()
   end
 
   --- Sets the CONTROLLABLE object that the FSM_CONTROLLABLE governs.
   -- @param #FSM_CONTROLLABLE self
-  -- @param Wrapper.Controllable#CONTROLLABLE FSMControllable
-  -- @return #FSM_CONTROLLABLE
+  -- @param Wrapper.Controllable#CONTROLLABLE FSMControllable The controllable.
+  -- @return #FSM_CONTROLLABLE self
   function FSM_CONTROLLABLE:SetControllable( FSMControllable )
     -- self:F( FSMControllable:GetName() )
     self.Controllable = FSMControllable
+    return self
   end
 
   --- Gets the CONTROLLABLE object that the FSM_CONTROLLABLE governs.
   -- @param #FSM_CONTROLLABLE self
-  -- @return Wrapper.Controllable#CONTROLLABLE
+  -- @return Wrapper.Controllable#CONTROLLABLE The controllable, or nil if none is assigned.
   function FSM_CONTROLLABLE:GetControllable()
     return self.Controllable
   end
@@ -40765,7 +41391,7 @@ do -- FSM_CONTROLLABLE
 
     local ErrorHandler = function( errmsg )
 
-      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
+      env.info( "Error in FSM handler " .. handler .. ": " .. tostring( errmsg ) )
       if BASE.Debug ~= nil then
         env.info( BASE.Debug.traceback() )
       end
@@ -40774,9 +41400,12 @@ do -- FSM_CONTROLLABLE
     end
 
     if self[handler] then
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. self.Controllable:GetName() )
+      -- The trace text must not require a controllable. Each handler call passes here, so it is only built for an active trace.
+      if self:IsTrace( 1 ) then
+        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** TaskUnit: " .. tostring( self.Controllable and self.Controllable:GetName() ) )
+      end
       local Result, Value = xpcall( function()
-        return self[handler]( self, self.Controllable, unpack( params ) )
+        return self[handler]( self, self.Controllable, unpack( params, 1, params.n or #params ) )
       end, ErrorHandler )
       return Value
       -- return self[handler]( self, self.Controllable, unpack( params ) )
@@ -40784,310 +41413,19 @@ do -- FSM_CONTROLLABLE
   end
 
 end
-
-do -- FSM_PROCESS
-  
-  ---
-  -- @type FSM_PROCESS
-  -- @field Tasking.Task#TASK Task
-  -- @extends Core.Fsm#FSM_CONTROLLABLE
-
-  --- FSM_PROCESS class models Finite State Machines for @{Tasking.Task} actions, which control @{Wrapper.Client}s.
-  -- 
-  -- ===
-  -- 
-  -- @field #FSM_PROCESS FSM_PROCESS
-  -- 
-  FSM_PROCESS = { ClassName = "FSM_PROCESS" }
-
-  --- Creates a new FSM_PROCESS object.
-  -- @param #FSM_PROCESS self
-  -- @return #FSM_PROCESS
-  function FSM_PROCESS:New( Controllable, Task )
-
-    local self = BASE:Inherit( self, FSM_CONTROLLABLE:New() ) -- Core.Fsm#FSM_PROCESS
-
-    -- self:F( Controllable )
-
-    self:Assign( Controllable, Task )
-
-    return self
-  end
-
-  function FSM_PROCESS:Init( FsmProcess )
-    self:T( "No Initialisation" )
-  end
-
-  function FSM_PROCESS:_call_handler( step, trigger, params, EventName )
-
-    local handler = step .. trigger
-
-    local ErrorHandler = function( errmsg )
-
-      env.info( "Error in FSM_PROCESS call handler:" .. tostring( errmsg ) )
-      if BASE.Debug ~= nil then
-        env.info( BASE.Debug.traceback() )
-      end
-
-      return errmsg
-    end
-
-    if self[handler] then
-      if handler ~= "onstatechange" then
-        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.Task:GetName() .. ", TaskUnit: " .. self.Controllable:GetName() )
-      end
-      local Result, Value
-      if self.Controllable and self.Controllable:IsAlive() == true then
-        Result, Value = xpcall( function()
-          return self[handler]( self, self.Controllable, self.Task, unpack( params ) )
-        end, ErrorHandler )
-      end
-      return Value
-      -- return self[handler]( self, self.Controllable, unpack( params ) )
-    end
-  end
-
-  --- Creates a new FSM_PROCESS object based on this FSM_PROCESS.
-  -- @param #FSM_PROCESS self
-  -- @return #FSM_PROCESS
-  function FSM_PROCESS:Copy( Controllable, Task )
-    --self:T3( { self:GetClassNameAndID() } )
-
-    local NewFsm = self:New( Controllable, Task ) -- Core.Fsm#FSM_PROCESS
-
-    NewFsm:Assign( Controllable, Task )
-
-    -- Polymorphic call to initialize the new FSM_PROCESS based on self FSM_PROCESS
-    NewFsm:Init( self )
-
-    -- Set Start State
-    NewFsm:SetStartState( self:GetStartState() )
-
-    -- Copy Transitions
-    for TransitionID, Transition in pairs( self:GetTransitions() ) do
-      NewFsm:AddTransition( Transition.From, Transition.Event, Transition.To )
-    end
-
-    -- Copy Processes
-    for ProcessID, Process in pairs( self:GetProcesses() ) do
-      -- self:E( { Process:GetName() } )
-      local FsmProcess = NewFsm:AddProcess( Process.From, Process.Event, Process.fsm:Copy( Controllable, Task ), Process.ReturnEvents )
-    end
-
-    -- Copy End States
-    for EndStateID, EndState in pairs( self:GetEndStates() ) do
-      --self:T3( EndState )
-      NewFsm:AddEndState( EndState )
-    end
-
-    -- Copy the score tables
-    for ScoreID, Score in pairs( self:GetScores() ) do
-      --self:T3( Score )
-      NewFsm:AddScore( ScoreID, Score.ScoreText, Score.Score )
-    end
-
-    return NewFsm
-  end
-
-  --- Removes an FSM_PROCESS object.
-  -- @param #FSM_PROCESS self
-  -- @return #FSM_PROCESS
-  function FSM_PROCESS:Remove()
-    self:F( { self:GetClassNameAndID() } )
-
-    self:F( "Clearing Schedules" )
-    self.CallScheduler:Clear()
-
-    -- Copy Processes
-    for ProcessID, Process in pairs( self:GetProcesses() ) do
-      if Process.fsm then
-        Process.fsm:Remove()
-        Process.fsm = nil
-      end
-    end
-
-    return self
-  end
-
-  --- Sets the task of the process.
-  -- @param #FSM_PROCESS self
-  -- @param Tasking.Task#TASK Task
-  -- @return #FSM_PROCESS
-  function FSM_PROCESS:SetTask( Task )
-
-    self.Task = Task
-
-    return self
-  end
-
-  --- Gets the task of the process.
-  -- @param #FSM_PROCESS self
-  -- @return Tasking.Task#TASK
-  function FSM_PROCESS:GetTask()
-
-    return self.Task
-  end
-
-  --- Gets the mission of the process.
-  -- @param #FSM_PROCESS self
-  -- @return Tasking.Mission#MISSION
-  function FSM_PROCESS:GetMission()
-
-    return self.Task.Mission
-  end
-
-  --- Gets the mission of the process.
-  -- @param #FSM_PROCESS self
-  -- @return Tasking.CommandCenter#COMMANDCENTER
-  function FSM_PROCESS:GetCommandCenter()
-
-    return self:GetTask():GetMission():GetCommandCenter()
-  end
-
-  -- TODO: Need to check and fix that an FSM_PROCESS is only for a UNIT. Not for a GROUP.  
-
-  --- Send a message of the @{Tasking.Task} to the Group of the Unit.
-  -- @param #FSM_PROCESS self
-  function FSM_PROCESS:Message( Message )
-    self:F( { Message = Message } )
-
-    local CC = self:GetCommandCenter()
-    local TaskGroup = self.Controllable:GetGroup()
-
-    local PlayerName = self.Controllable:GetPlayerName() -- Only for a unit
-    PlayerName = PlayerName and " (" .. PlayerName .. ")" or "" -- If PlayerName is nil, then keep it nil, otherwise add brackets.
-    local Callsign = self.Controllable:GetCallsign()
-    local Prefix = Callsign and " @ " .. Callsign .. PlayerName or ""
-
-    Message = Prefix .. ": " .. Message
-    CC:MessageToGroup( Message, TaskGroup )
-  end
-
-  --- Assign the process to a @{Wrapper.Unit} and activate the process.
-  -- @param #FSM_PROCESS self
-  -- @param Tasking.Task#TASK Task
-  -- @param Wrapper.Unit#UNIT ProcessUnit
-  -- @return #FSM_PROCESS self
-  function FSM_PROCESS:Assign( ProcessUnit, Task )
-    -- self:T( { Task:GetName(), ProcessUnit:GetName() } )
-
-    self:SetControllable( ProcessUnit )
-    self:SetTask( Task )
-
-    -- self.ProcessGroup = ProcessUnit:GetGroup()
-
-    return self
-  end
-
-  --  function FSM_PROCESS:onenterAssigned( ProcessUnit, Task, From, Event, To )
-  --  
-  --    if From( "Planned" ) then
-  --      self:T( "*** FSM ***    Assign *** " .. Task:GetName() .. "/" .. ProcessUnit:GetName() .. " *** " .. From .. " --> " .. Event .. " --> " .. To )
-  --      self.Task:Assign()
-  --    end
-  --  end
-
-  function FSM_PROCESS:onenterFailed( ProcessUnit, Task, From, Event, To )
-    self:T( "*** FSM ***    Failed *** " .. Task:GetName() .. "/" .. ProcessUnit:GetName() .. " *** " .. From .. " --> " .. Event .. " --> " .. To )
-
-    self.Task:Fail()
-  end
-
-  --- StateMachine callback function for a FSM_PROCESS
-  -- @param #FSM_PROCESS self
-  -- @param Wrapper.Controllable#CONTROLLABLE ProcessUnit
-  -- @param #string Event
-  -- @param #string From
-  -- @param #string To
-  function FSM_PROCESS:onstatechange( ProcessUnit, Task, From, Event, To )
-
-    if From ~= To then
-      self:T( "*** FSM ***    Change *** " .. Task:GetName() .. "/" .. ProcessUnit:GetName() .. " *** " .. From .. " --> " .. Event .. " --> " .. To )
-    end
-
-    --    if self:IsTrace() then
-    --      MESSAGE:New( "@ Process " .. self:GetClassNameAndID() .. " : " .. Event .. " changed to state " .. To, 2 ):ToAll()
-    --      self:F2( { Scores = self._Scores, To = To } )
-    --    end
-
-    -- TODO: This needs to be reworked with a callback functions allocated within Task, and set within the mission script from the Task Objects...
-    if self._Scores[To] then
-
-      local Task = self.Task
-      local Scoring = Task:GetScoring()
-      if Scoring then
-        Scoring:_AddMissionTaskScore( Task.Mission, ProcessUnit, self._Scores[To].ScoreText, self._Scores[To].Score )
-      end
-    end
-  end
-
-end
-
-do -- FSM_TASK
-
-  --- FSM_TASK class
-  -- @type FSM_TASK
-  -- @field Tasking.Task#TASK Task
-  -- @extends #FSM
-
-  --- Models Finite State Machines for @{Tasking.Task}s.
-  --
-  -- ===
-  --
-  -- @field #FSM_TASK FSM_TASK
-  --
-  FSM_TASK = {
-    ClassName = "FSM_TASK",
-  }
-
-  --- Creates a new FSM_TASK object.
-  -- @param #FSM_TASK self
-  -- @param #string TaskName The name of the task.
-  -- @return #FSM_TASK
-  function FSM_TASK:New( TaskName )
-
-    local self = BASE:Inherit( self, FSM_CONTROLLABLE:New() ) -- Core.Fsm#FSM_TASK
-
-    self["onstatechange"] = self.OnStateChange
-    self.TaskName = TaskName
-
-    return self
-  end
-
-  function FSM_TASK:_call_handler( step, trigger, params, EventName )
-    local handler = step .. trigger
-
-    local ErrorHandler = function( errmsg )
-
-      env.info( "Error in SCHEDULER function:" .. tostring( errmsg ) )
-      if BASE.Debug ~= nil then
-        env.info( BASE.Debug.traceback() )
-      end
-
-      return errmsg
-    end
-
-    if self[handler] then
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] .. " *** Task: " .. self.TaskName )
-      -- return self[handler]( self, unpack( params ) )
-      local Result, Value = xpcall( function()
-        return self[handler]( self, unpack( params ) )
-      end, ErrorHandler )
-      return Value
-    end
-  end
-
-end -- FSM_TASK
 
 do -- FSM_SET
 
   --- FSM_SET class
   -- @type FSM_SET
-  -- @field Core.Set#SET_BASE Set
+  -- @field Core.Set#SET_BASE FSMSet The Set object that the FSM_SET governs.
   -- @extends Core.Fsm#FSM
 
-  --- FSM_SET class models Finite State Machines for @{Core.Set}s. Note that these FSMs control multiple objects!!! So State concerns here
-  -- for multiple objects or the position of the state machine in the process.
+  --- Models a workflow involving a @{Core.Set}.
+  -- The FSM tracks one state for the workflow and passes the set to its handlers.
+  --
+  -- After self, transition handlers receive Set, From, Event, To and the event arguments.
+  -- Set is nil until a set has been assigned.
   --
   -- ===
   --
@@ -41098,8 +41436,7 @@ do -- FSM_SET
 
   --- Creates a new FSM_SET object.
   -- @param #FSM_SET self
-  -- @param #table FSMT Finite State Machine Table
-  -- @param Set_SET_BASE FSMSet (optional) The Set object that the FSM_SET governs.
+  -- @param Core.Set#SET_BASE FSMSet (Optional) The Set object that the FSM_SET governs.
   -- @return #FSM_SET
   function FSM_SET:New( FSMSet )
 
@@ -41115,25 +41452,31 @@ do -- FSM_SET
 
   --- Sets the SET_BASE object that the FSM_SET governs.
   -- @param #FSM_SET self
-  -- @param Core.Set#SET_BASE FSMSet
-  -- @return #FSM_SET
+  -- @param Core.Set#SET_BASE FSMSet The set.
+  -- @return #FSM_SET self
   function FSM_SET:Set( FSMSet )
     self:F( FSMSet )
-    self.Set = FSMSet
+
+    -- Stored in its own field, so the Set method is not overwritten.
+    self.FSMSet = FSMSet
+
+    return self
   end
 
   --- Gets the SET_BASE object that the FSM_SET governs.
   -- @param #FSM_SET self
-  -- @return Core.Set#SET_BASE
+  -- @return Core.Set#SET_BASE The set, or nil if none is assigned.
   function FSM_SET:Get()
-    return self.Set
+    return self.FSMSet
   end
 
   function FSM_SET:_call_handler( step, trigger, params, EventName )
     local handler = step .. trigger
     if self[handler] then
-      self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
-      return self[handler]( self, self.Set, unpack( params ) )
+      if self:IsTrace( 1 ) then
+        self:T( "*** FSM ***    " .. step .. " *** " .. params[1] .. " --> " .. params[2] .. " --> " .. params[3] )
+      end
+      return self[handler]( self, self.FSMSet, unpack( params, 1, params.n or #params ) )
     end
   end
 
@@ -47655,19 +47998,12 @@ end
 --    * Create an easy way to tap into markers added to the F10 map by users.
 --    * Recognize own tag and list of keywords.
 --    * Matched keywords are handed down to functions.
--- ##Listen for your tag
---    myMarker = MARKEROPS_BASE:New("tag", {}, false)
---    function myMarker:OnAfterMarkChanged(From, Event, To, Text, Keywords, Coord, idx)
---
---    end
--- Make sure to use the "MarkChanged" event as "MarkAdded" comes in right after the user places a blank marker and your callback will never be called.
 --
 -- ===
 --
 -- ### Author: **Applevangelist**
 -- 
 -- Date: 5 May 2021
--- Last Update: Mar 2023
 -- 
 -- ===
 ---
@@ -47680,11 +48016,13 @@ end
 
 --- MARKEROPS_BASE class.
 -- @type MARKEROPS_BASE
--- @field #string ClassName Name of the class.
+-- @field #string ClassName Runtime class name. Use `MARKEROPS_BASE` for string-based instance checks and trace filters.
+-- @field #string lid Class id string for output to DCS log file.
 -- @field #string Tag Tag to identify commands.
 -- @field #table Keywords Table of keywords to recognize.
 -- @field #string version Version of #MARKEROPS_BASE.
--- @field #boolean Casesensitive Enforce case when identifying the Tag, i.e. tag ~= Tag
+-- @field #boolean debug If `true`, show a message to all for each added or changed marker with the tag.
+-- @field #boolean Casesensitive Whether tag matching distinguishes uppercase and lowercase letters. Default `true`.
 -- @extends Core.Fsm#FSM
 
 --- *Fiat lux.* -- Latin proverb.
@@ -47692,24 +48030,60 @@ end
 -- ===
 --
 -- # The MARKEROPS_BASE Concept
--- 
--- This class enable scripting text-based actions from markers.
--- 
+--
+-- React to tagged F10 map markers placed by players or scripts.
+--
+-- @{#MARKEROPS_BASE.New}() creates the listener in `Stopped` and schedules its start after one second.
+-- While it is running, added, changed and removed markers whose text contains the tag trigger
+-- @{#MARKEROPS_BASE.MarkAdded}, @{#MARKEROPS_BASE.MarkChanged} and @{#MARKEROPS_BASE.MarkDeleted}, respectively.
+-- Implement the corresponding `OnAfter` callbacks to act on those events.
+--
+-- ## Tag and keywords
+--
+--    * The tag can be anywhere in the marker text. It is searched as plain text, so characters such as `-`, `.` or `[` have no special meaning.
+--    * The tag is case-sensitive by default. Use @{#MARKEROPS_BASE.SwitchCaseSensitiveOff}() to ignore case.
+--    * Keywords are searched case-insensitively as plain text, too. Each keyword contained in the marker text is handed down in the `Keywords` table.
+--
+-- ## Listen for your tag
+--
+--    local myMarker = MARKEROPS_BASE:New("TASK", {"Strike", "Recon"})
+--    myMarker:SwitchCaseSensitiveOff()
+--    function myMarker:OnAfterMarkChanged(From, Event, To, Text, Keywords, Coord, MarkerID, CoalitionNumber, PlayerName, EventData)
+--      env.info(string.format("Marker %d from %s [%s] %s", MarkerID, PlayerName or "unknown", table.concat(Keywords, ", "), Text))
+--    end
+--
+-- Edit a marker to read `task recon` to try the example. For a marker placed blank, the tag becomes available
+-- when the player enters text and DCS sends the change event. A script can supply the text when creating a marker.
+-- [DCS marker change event](https://wiki.hoggitworld.com/view/DCS_event_mark_change) · [DCS marker creation](https://wiki.hoggitworld.com/view/DCS_func_markToCoalition)
+--
+-- ## Callback data
+--
+-- All three `OnAfter` callbacks receive the same marker arguments after `From`, `Event` and `To`.
+-- `PlayerName` comes from `EventData.IniPlayerName` and may be `nil`, for example when a script creates a marker.
+-- `CoalitionNumber` is the marker's coalition filter from `EventData.MarkCoalition`. DCS uses `-1` when there is no coalition filter.
+-- For a group-scoped marker, the group ID is available in `EventData.MarkGroupID`. [DCS marker event fields](https://wiki.hoggitworld.com/view/DCS_event_mark_added)
+--
+-- ## Stop and restart
+--
+-- @{#MARKEROPS_BASE.Stop}() moves a running listener to `Stopped` and unsubscribes from marker events.
+-- @{#MARKEROPS_BASE.Start}() moves a stopped listener to `Running` and subscribes again.
+-- Use @{#MARKEROPS_BASE.__Start}() and @{#MARKEROPS_BASE.__Stop}() to schedule those transitions.
+--
 -- @field #MARKEROPS_BASE
 MARKEROPS_BASE = {
-  ClassName = "MARKEROPS",
+  ClassName = "MARKEROPS_BASE",
   Tag = "mytag",
   Keywords = {},
-  version = "0.1.5",
+  version = "0.1.6",
   debug = false,
   Casesensitive = true,
 }
 
---- Function to instantiate a new #MARKEROPS_BASE object.
+--- Create a marker listener and schedule it to start after one second.
 -- @param #MARKEROPS_BASE self
--- @param #string Tagname Name to identify us from the event text.
--- @param #table Keywords Table of keywords  recognized from the event text.
--- @return #MARKEROPS_BASE self
+-- @param #string Tagname (optional) Text used to identify matching markers. Defaults to "mytag".
+-- @param #table Keywords (optional) List of keyword strings to find in matching markers. Defaults to an empty list.
+-- @return #MARKEROPS_BASE Listener The new marker listener.
 function MARKEROPS_BASE:New(Tagname,Keywords)
    -- Inherit FSM
   local self=BASE:Inherit(self, FSM:New()) -- #MARKEROPS_BASE
@@ -47718,7 +48092,7 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
   self.lid=string.format("MARKEROPS_BASE %s | ", tostring(self.version))
   
   self.Tag = Tagname or "mytag"-- #string
-  self.Keywords = Keywords or {} -- #table - might want to use lua regex here, too
+  self.Keywords = Keywords or {} -- #table
   self.debug = false
   self.Casesensitive = true
 
@@ -47732,14 +48106,10 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
   -- Add FSM transitions.
   --                 From State  -->   Event   -->   To State
   self:AddTransition("Stopped", "Start",        "Running")        -- Start the FSM.
-  self:AddTransition("*",       "MarkAdded",    "*")        -- Start the FSM.
-  self:AddTransition("*",       "MarkChanged",   "*")        -- Start the FSM.
-  self:AddTransition("*",       "MarkDeleted",  "*")        -- Start the FSM.
+  self:AddTransition("*",       "MarkAdded",    "*")        -- A marker with the tag was added.
+  self:AddTransition("*",       "MarkChanged",  "*")        -- A marker with the tag was changed.
+  self:AddTransition("*",       "MarkDeleted",  "*")        -- A marker with the tag was deleted.
   self:AddTransition("Running", "Stop",         "Stopped")        -- Stop the FSM.
-  
-  self:HandleEvent(EVENTS.MarkAdded, self.OnEventMark)
-  self:HandleEvent(EVENTS.MarkChange, self.OnEventMark)
-  self:HandleEvent(EVENTS.MarkRemoved, self.OnEventMark)
   
   -- start
   self:I(self.lid..string.format("started for %s",self.Tag))
@@ -47750,49 +48120,111 @@ function MARKEROPS_BASE:New(Tagname,Keywords)
   -- PSEUDO Functions
   -------------------
   
-   --- On after "MarkAdded" event. Triggered when a Marker is added to the F10 map.
+   --- Triggers the FSM event "MarkAdded". Triggered when a marker with the tag is added to the F10 map.
+   -- @function [parent=#MARKEROPS_BASE] MarkAdded
+   -- @param #MARKEROPS_BASE self
+   -- @param #string Text The text on the marker.
+   -- @param #table Keywords Table of the keywords contained in the marker text.
+   -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
+   -- @param #number MarkerID ID of the marker.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player adding the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
+
+   --- On after "MarkAdded" event. Triggered when a marker with the tag is added to the F10 map.
    -- @function [parent=#MARKEROPS_BASE] OnAfterMarkAdded
    -- @param #MARKEROPS_BASE self
    -- @param #string From The From state.
    -- @param #string Event The Event called.
    -- @param #string To The To state.
    -- @param #string Text The text on the marker.
-   -- @param #table Keywords Table of matching keywords found in the Event text.
+   -- @param #table Keywords Table of the keywords contained in the marker text.
    -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
-   -- @param #number MarkerID Id of this marker.
-   -- @param #number CoalitionNumber Coalition of the marker creator.
-   -- @param #string PlayerName Name of the player creating/changing the mark. nil if it cannot be obtained. 
-   -- @param Core.Event#EVENTDATA EventData the event data table. 
-   
-   --- On after "MarkChanged" event. Triggered when a Marker is changed on the F10 map.
+   -- @param #number MarkerID ID of the marker.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player adding the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
+
+   --- Triggers the FSM event "MarkChanged". Triggered when a marker with the tag is changed on the F10 map.
+   -- @function [parent=#MARKEROPS_BASE] MarkChanged
+   -- @param #MARKEROPS_BASE self
+   -- @param #string Text The text on the marker.
+   -- @param #table Keywords Table of the keywords contained in the marker text.
+   -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
+   -- @param #number MarkerID ID of the marker.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player changing the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
+
+   --- On after "MarkChanged" event. Triggered when a marker with the tag is changed on the F10 map.
    -- @function [parent=#MARKEROPS_BASE] OnAfterMarkChanged
    -- @param #MARKEROPS_BASE self
    -- @param #string From The From state.
    -- @param #string Event The Event called.
    -- @param #string To The To state.
    -- @param #string Text The text on the marker.
-   -- @param #table Keywords Table of matching keywords found in the Event text.
+   -- @param #table Keywords Table of the keywords contained in the marker text.
    -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
-   -- @param #number MarkerID Id of this marker.
-   -- @param #number CoalitionNumber Coalition of the marker creator.
-   -- @param #string PlayerName Name of the player creating/changing the mark. nil if it cannot be obtained. 
-   -- @param Core.Event#EVENTDATA EventData the event data table
+   -- @param #number MarkerID ID of the marker.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player changing the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
 
-   --- On after "MarkDeleted" event. Triggered when a Marker is deleted from the F10 map.
+   --- Triggers the FSM event "MarkDeleted". Triggered when a marker with the tag is deleted from the F10 map.
+   -- @function [parent=#MARKEROPS_BASE] MarkDeleted
+   -- @param #MARKEROPS_BASE self
+   -- @param #string Text The text on the marker.
+   -- @param #table Keywords Table of the keywords contained in the marker text.
+   -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
+   -- @param #number MarkerID ID of the marker.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player deleting the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
+
+   --- On after "MarkDeleted" event. Triggered when a marker with the tag is deleted from the F10 map.
    -- @function [parent=#MARKEROPS_BASE] OnAfterMarkDeleted
    -- @param #MARKEROPS_BASE self
-   -- @param #string From The From state
-   -- @param #string Event The Event called
-   -- @param #string To The To state
-   
-   --- "Stop" trigger. Used to stop the function an unhandle events
+   -- @param #string From The From state.
+   -- @param #string Event The Event called.
+   -- @param #string To The To state.
+   -- @param #string Text The text on the marker.
+   -- @param #table Keywords Table of the keywords contained in the marker text.
+   -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
+   -- @param #number MarkerID ID of the marker.
+   -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
+   -- @param #string PlayerName Name of the player deleting the marker. `nil` when the event supplies no player name.
+   -- @param Core.Event#EVENTDATA EventData The marker event data supplied by the MOOSE event dispatcher.
+
+   --- Start a stopped listener and subscribe to the marker events.
+   -- @function [parent=#MARKEROPS_BASE] Start
+   -- @param #MARKEROPS_BASE self
+   -- @param ... Optional arguments passed to the transition handlers.
+   -- @return #boolean False if the transition is cancelled, otherwise nil.
+
+   --- Schedule the Start event.
+   -- @function [parent=#MARKEROPS_BASE] __Start
+   -- @param #MARKEROPS_BASE self
+   -- @param #number Delay Delay in seconds. A negative value allows one pending Start from a negative-delay call.
+   -- @param ... Optional arguments passed to the transition handlers.
+
+   --- Stop a running listener and unsubscribe from the marker events.
    -- @function [parent=#MARKEROPS_BASE] Stop
+   -- @param #MARKEROPS_BASE self
+   -- @param ... Optional arguments passed to the transition handlers.
+   -- @return #boolean False if the transition is cancelled, otherwise nil.
+
+   --- Schedule the Stop event.
+   -- @function [parent=#MARKEROPS_BASE] __Stop
+   -- @param #MARKEROPS_BASE self
+   -- @param #number Delay Delay in seconds. A negative value allows one pending Stop from a negative-delay call.
+   -- @param ... Optional arguments passed to the transition handlers.
 
 end
 
---- (Internal) Handle events.
+--- (Internal) Handle the marker events and trigger the matching FSM event for markers with the tag.
 -- @param #MARKEROPS_BASE self
--- @param Core.Event#EVENTDATA Event
+-- @param Core.Event#EVENTDATA Event The event data.
+-- @return #boolean `true` if the event or marker ID is missing, otherwise `nil`.
 function MARKEROPS_BASE:OnEventMark(Event)
   self:T({Event})
     if Event == nil or Event.idx == nil then
@@ -47800,131 +48232,119 @@ function MARKEROPS_BASE:OnEventMark(Event)
       return true
     end
 
+    -- Only markers with our tag are handled.
+    local Eventtext = tostring(Event.text)
+    if not self:_MatchTag(Eventtext) then
+      return
+    end
+
+    local coord=COORDINATE:NewFromVec3({y=Event.pos.y, x=Event.pos.x, z=Event.pos.z})
+    local matchtable = self:_MatchKeywords(Eventtext)
     local coalition = Event.MarkCoalition
+    local playername = Event.IniPlayerName
+
     -- decision
     if Event.id==world.event.S_EVENT_MARK_ADDED then
       self:T({event="S_EVENT_MARK_ADDED", carrier=Event.IniGroupName, vec3=Event.pos})
-      -- Handle event
-      local Eventtext = tostring(Event.text)
-      if Eventtext~=nil then
-        if self:_MatchTag(Eventtext) then
-          local coord=COORDINATE:NewFromVec3({y=Event.pos.y, x=Event.pos.x, z=Event.pos.z})
-          if self.debug then
-            local coordtext = coord:ToStringLLDDM()
-            local text = tostring(Event.text)
-            local m = MESSAGE:New(string.format("Mark added at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
-          end
-          local matchtable = self:_MatchKeywords(Eventtext)
-          self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-        end
+      if self.debug then
+        MESSAGE:New(string.format("Mark added at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
       end
+      self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
     elseif Event.id==world.event.S_EVENT_MARK_CHANGE then
       self:T({event="S_EVENT_MARK_CHANGE", carrier=Event.IniGroupName, vec3=Event.pos})
-      -- Handle event.
-      local Eventtext = tostring(Event.text)
-      if Eventtext~=nil then
-        if self:_MatchTag(Eventtext) then
-           local coord=COORDINATE:NewFromVec3({y=Event.pos.y, x=Event.pos.x, z=Event.pos.z})
-           if self.debug then
-              local coordtext = coord:ToStringLLDDM()
-              local text = tostring(Event.text)
-              local m = MESSAGE:New(string.format("Mark changed at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
-           end
-           local matchtable = self:_MatchKeywords(Eventtext)
-           self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-        end
+      if self.debug then
+        MESSAGE:New(string.format("Mark changed at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
       end
+      self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
     elseif Event.id==world.event.S_EVENT_MARK_REMOVED then
       self:T({event="S_EVENT_MARK_REMOVED", carrier=Event.IniGroupName, vec3=Event.pos})
-      -- Hande event.
-      local Eventtext = tostring(Event.text)
-      if Eventtext~=nil then
-        if self:_MatchTag(Eventtext) then
-         self:MarkDeleted()
-        end
-      end
+      self:MarkDeleted(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
     end
 end
 
---- (Internal) Match tag.
+--- (Internal) Search for the tag as plain text using the configured case sensitivity.
 -- @param #MARKEROPS_BASE self
 -- @param #string Eventtext Text added to the marker.
--- @return #boolean
+-- @return #boolean If `true`, the event text contains the tag.
 function MARKEROPS_BASE:_MatchTag(Eventtext)
-  local matches = false
-  --self:I(self.lid .. "Casesensitive "..tostring(self.Casesensitive))
+  local text = Eventtext
+  local tag = self.Tag
   if self.Casesensitive == false then
-    --self:I(self.lid .. "Marker non-casesensitive "..Eventtext)
-    local type = string.lower(self.Tag) -- #string
-    if string.find(string.lower(Eventtext),type,1,true) then
-      matches = true --event text contains tag
-    end
-  else
-    local type = self.Tag -- #string
-    if string.find(Eventtext,type) then
-      matches = true --event text contains tag
-    end
+    text = string.lower(text)
+    tag = string.lower(tag)
   end
-  return matches
+  return string.find(text,tag,1,true) ~= nil
 end
 
---- (Internal) Match keywords table.
+--- (Internal) Search for keywords as case-insensitive plain text.
 -- @param #MARKEROPS_BASE self
 -- @param #string Eventtext Text added to the marker.
--- @return #table
+-- @return #table Keywords contained in the event text.
 function MARKEROPS_BASE:_MatchKeywords(Eventtext)
   local matchtable = {}
-  local keytable = self.Keywords
-  for _index,_word in pairs (keytable) do
-    if string.find(string.lower(Eventtext),string.lower(_word))then
+  local text = string.lower(Eventtext)
+  for _index,_word in pairs (self.Keywords) do
+    if string.find(text,string.lower(_word),1,true) then
       table.insert(matchtable,_word)
     end
   end
   return matchtable
 end
 
---- On before "MarkAdded" event. Triggered when a Marker is added to the F10 map.
+--- On before "MarkAdded" event. Triggered when a marker with the tag is added to the F10 map.
  -- @param #MARKEROPS_BASE self
- -- @param #string From The From state
- -- @param #string Event The Event called
- -- @param #string To The To state
- -- @param #string Text The text on the marker
- -- @param #table Keywords Table of matching keywords found in the Event text
- -- @param #number MarkerID Id of this marker
- -- @param #number CoalitionNumber Coalition of the marker creator
+ -- @param #string From The From state.
+ -- @param #string Event The Event called.
+ -- @param #string To The To state.
+ -- @param #string Text The text on the marker.
+ -- @param #table Keywords Table of the keywords contained in the marker text.
  -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
+ -- @param #number MarkerID ID of the marker.
+ -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
 function MARKEROPS_BASE:onbeforeMarkAdded(From,Event,To,Text,Keywords,Coord,MarkerID,CoalitionNumber)
   self:T({self.lid,From,Event,To,Text,Keywords,Coord:ToStringLLDDM()})
 end
 
---- On before "MarkChanged" event. Triggered when a Marker is changed on the F10 map.
+--- On before "MarkChanged" event. Triggered when a marker with the tag is changed on the F10 map.
  -- @param #MARKEROPS_BASE self
- -- @param #string From The From state
- -- @param #string Event The Event called
- -- @param #string To The To state
- -- @param #string Text The text on the marker
- -- @param #table Keywords Table of matching keywords found in the Event text
- -- @param #number MarkerID Id of this marker
- -- @param #number CoalitionNumber Coalition of the marker creator
+ -- @param #string From The From state.
+ -- @param #string Event The Event called.
+ -- @param #string To The To state.
+ -- @param #string Text The text on the marker.
+ -- @param #table Keywords Table of the keywords contained in the marker text.
  -- @param Core.Point#COORDINATE Coord Coordinate of the marker.
+ -- @param #number MarkerID ID of the marker.
+ -- @param #number CoalitionNumber Marker coalition filter as reported by DCS.
 function MARKEROPS_BASE:onbeforeMarkChanged(From,Event,To,Text,Keywords,Coord,MarkerID,CoalitionNumber)
   self:T({self.lid,From,Event,To,Text,Keywords,Coord:ToStringLLDDM()})
 end
 
---- On before "MarkDeleted" event. Triggered when a Marker is removed from the F10 map.
+--- On before "MarkDeleted" event. Triggered when a marker with the tag is deleted from the F10 map.
  -- @param #MARKEROPS_BASE self
- -- @param #string From The From state
- -- @param #string Event The Event called
- -- @param #string To The To state
+ -- @param #string From The From state.
+ -- @param #string Event The Event called.
+ -- @param #string To The To state.
 function MARKEROPS_BASE:onbeforeMarkDeleted(From,Event,To)
   self:T({self.lid,From,Event,To})
 end
 
---- On enter "Stopped" event. Unsubscribe events.
+--- On enter "Running" state. Subscribe to the marker events.
  -- @param #MARKEROPS_BASE self
- -- @param #string From The From state
- -- @param #string Event The Event called
- -- @param #string To The To state
+ -- @param #string From The From state.
+ -- @param #string Event The Event called.
+ -- @param #string To The To state.
+function MARKEROPS_BASE:onenterRunning(From,Event,To)
+  self:T({self.lid,From,Event,To})
+  self:HandleEvent(EVENTS.MarkAdded, self.OnEventMark)
+  self:HandleEvent(EVENTS.MarkChange, self.OnEventMark)
+  self:HandleEvent(EVENTS.MarkRemoved, self.OnEventMark)
+end
+
+--- On enter "Stopped" state. Unsubscribe from the marker events.
+ -- @param #MARKEROPS_BASE self
+ -- @param #string From The From state.
+ -- @param #string Event The Event called.
+ -- @param #string To The To state.
 function MARKEROPS_BASE:onenterStopped(From,Event,To)
   self:T({self.lid,From,Event,To})
   -- unsubscribe from events
@@ -47933,17 +48353,17 @@ function MARKEROPS_BASE:onenterStopped(From,Event,To)
   self:UnHandleEvent(EVENTS.MarkRemoved)
 end
 
---- Switch off case sensitive matching
+--- Switch off case sensitive matching of the tag. Keywords are always matched case-insensitively.
  -- @param #MARKEROPS_BASE self
- -- @return self
+ -- @return #MARKEROPS_BASE self
 function MARKEROPS_BASE:SwitchCaseSensitiveOff()
   self.Casesensitive = false
   return self
 end
 
---- Switch on case sensitive matching
+--- Switch on case sensitive matching of the tag. This is the default.
  -- @param #MARKEROPS_BASE self
- -- @return self
+ -- @return #MARKEROPS_BASE self
 function MARKEROPS_BASE:SwitchCaseSensitiveOn()
   self.Casesensitive = true
   return self
@@ -47952,15 +48372,16 @@ end
 --------------------------------------------------------------------------
 -- MARKEROPS_BASE Class Definition End.
 --------------------------------------------------------------------------
---- **Core** - A Moose GetText system.
+--- **Core** - Localized texts with optional sound files and subtitles.
 --
 -- ===
 -- 
 -- ## Main Features:
 --
---    * A GetText for Moose
---    * Build a set of localized text entries, alongside their sounds and subtitles
---    * Aimed at class developers to offer localizable language support
+--    * Store texts under an ID per locale, similar to GetText.
+--    * Attach an optional sound file with its length and a subtitle to each text.
+--    * Fall back to the default locale if a text is missing in the requested locale.
+--    * Aimed at class developers to offer localizable language support.
 --
 -- ===
 --
@@ -47978,17 +48399,36 @@ end
 -- @module Core.TextAndSound
 -- @image MOOSE.JPG
 
---- Text and Sound class.
+---
 -- @type TEXTANDSOUND
 -- @field #string ClassName Name of this class.
 -- @field #string version Versioning.
 -- @field #string lid LID for log entries.
--- @field #string locale Default locale of this object.
--- @field #table entries Table of entries.
--- @field #string textclass Name of the class the texts belong to.
+-- @field #string locale Default locale of this object in lower case.
+-- @field #table entries Entries per locale. Keys are lower-case locales, values are #TEXTANDSOUND.Entry.
+-- @field #string textclass Name of the class the texts belong to, "none" if not given.
 -- @extends Core.Base#BASE
 
----
+--- Stores localized texts, optionally with a sound file and a subtitle, and returns them by ID and locale.
+--
+-- Each text is added with @{#TEXTANDSOUND.AddEntry}() under a locale and an ID. Use the same ID for the
+-- translations of a text in other locales. @{#TEXTANDSOUND.GetEntry}() selects the complete entry from the requested
+-- locale, or from the default locale if the requested entry is missing. The text, sound file, duration and subtitle
+-- all come from the selected entry. If neither locale contains the ID, it returns `nil, nil, 0, nil`.
+-- The calling code uses the returned fields for display or playback.
+--
+-- Locale names are case-insensitive. For example, "DE" and "de" identify the same locale.
+--
+-- # Example
+--
+--     local Texts = TEXTANDSOUND:New( "MYCLASS", "en" )
+--     Texts:AddEntry( "en", "HELLO", "Hello pilot!", "hello_en.ogg", 1.5, "Hello pilot!" )
+--     Texts:AddEntry( "de", "HELLO", "Hallo Pilot!" )
+--     Texts:AddEntry( "en", "BYE", "Goodbye!" )
+--
+--     local Text, Soundfile, Soundlength, Subtitle = Texts:GetEntry( "HELLO", "DE" )
+--     -- Returns "Hallo Pilot!", nil, 0, nil from the German entry.
+--     local Bye = Texts:GetEntry( "BYE", "de" ) -- "Goodbye!" from the default locale.
 --
 -- @field #TEXTANDSOUND
 TEXTANDSOUND = {
@@ -48000,35 +48440,42 @@ TEXTANDSOUND = {
   textclass = "",
 }
 
---- Text and Sound entry.
+--- Texts of one locale.
 -- @type TEXTANDSOUND.Entry
--- @field #string Classname Name of the class this entry is for.
--- @field #string Locale Locale of this entry, defaults to "en".
--- @field #table Data The list of entries.
+-- @field #string Classname Name of the class the texts belong to.
+-- @field #string Locale Locale of the texts in lower case.
+-- @field #table Data Texts of this locale. Keys are the IDs, values are #TEXTANDSOUND.Data.
 
---- Text and Sound data
+--- One text with its optional sound.
 -- @type TEXTANDSOUND.Data
--- @field #string ID ID of this entry for retrieval.
--- @field #string Text Text of this entry.
--- @field #string Soundfile (optional) Soundfile File name of the corresponding sound file.
--- @field #number Soundlength (optional)  Length of the sound file in seconds.
--- @field #string Subtitle (optional)  Subtitle for the sound file.
+-- @field #string ID ID of this text for retrieval.
+-- @field #string Text Text, "none" if not given.
+-- @field #string Soundfile (Optional) File name of the corresponding sound file.
+-- @field #number Soundlength Length of the sound file in seconds, 0 if not given.
+-- @field #string Subtitle (Optional) Subtitle for the sound file.
 
---- Instantiate a new object
+--- Convert a locale to the lower-case key used for the entries.
+-- @param #string Locale (Optional) Locale, e.g. "DE" or "de".
+-- @return #string Lower-case locale, or nil if no locale is given.
+local function _NormalizeLocale(Locale)
+  return Locale and string.lower(Locale) or nil
+end
+
+--- Create a new object. The default locale is registered without texts.
 -- @param #TEXTANDSOUND self
--- @param #string ClassName Name of the class this instance is providing texts for.
--- @param #string Defaultlocale (Optional) Default locale of this instance, defaults to "en". 
--- @return #TEXTANDSOUND self
+-- @param #string ClassName (Optional) Name of the class this object provides texts for. Defaults to "none".
+-- @param #string Defaultlocale (Optional) Default locale. Uses the locale from `_SETTINGS` when omitted, with "en" as the fallback.
+-- @return #TEXTANDSOUND The new object.
 function TEXTANDSOUND:New(ClassName,Defaultlocale)
     -- Inherit everything from BASE class.
   local self=BASE:Inherit(self, BASE:New())
   -- Set some string id for output to DCS.log file.
   self.lid=string.format("%s (%s) | ", self.ClassName, self.version)
-  self.locale = Defaultlocale or (_SETTINGS:GetLocale() or "en")
+  self.locale = _NormalizeLocale(Defaultlocale or (_SETTINGS:GetLocale() or "en"))
   self.textclass = ClassName or "none"
   self.entries = {}
   local initentry = {} -- #TEXTANDSOUND.Entry
-  initentry.Classname = ClassName
+  initentry.Classname = self.textclass
   initentry.Data = {}
   initentry.Locale = self.locale
   self.entries[self.locale] = initentry
@@ -48037,20 +48484,21 @@ function TEXTANDSOUND:New(ClassName,Defaultlocale)
   return self
 end
 
---- Add an entry
+--- Add a text with its optional sound. An existing entry with the same locale and ID is replaced.
 -- @param #TEXTANDSOUND self
--- @param #string Locale Locale to set for this entry, e.g. "de".
--- @param #string ID Unique(!) ID of this entry under this locale (i.e. use the same ID to get localized text for the entry in another language).
--- @param #string Text Text for this entry.
+-- @param #string Locale (Optional) Locale for this entry, e.g. "de". Pass nil to use the default locale.
+-- @param #string ID (Optional) ID of this entry. Use the same ID for its translations. Defaults to "1".
+-- @param #string Text (Optional) Text for this entry. Defaults to "none".
 -- @param #string Soundfile (Optional) Sound file name for this entry.
--- @param #number Soundlength (Optional) Length of the sound file in seconds.
+-- @param #number Soundlength (Optional) Length of the sound file in seconds, defaults to 0.
 -- @param #string Subtitle (Optional) Subtitle to be used alongside the sound file.
 -- @return #TEXTANDSOUND self
 function TEXTANDSOUND:AddEntry(Locale,ID,Text,Soundfile,Soundlength,Subtitle)
   self:T(self.lid .. "AddEntry")
-  local locale = Locale or self.locale
+  local locale = _NormalizeLocale(Locale) or self.locale
+  local id = ID or "1"
   local dataentry = {} -- #TEXTANDSOUND.Data
-  dataentry.ID = ID or "1"
+  dataentry.ID = id
   dataentry.Text = Text or "none"
   dataentry.Soundfile = Soundfile
   dataentry.Soundlength = Soundlength or 0
@@ -48062,89 +48510,87 @@ function TEXTANDSOUND:AddEntry(Locale,ID,Text,Soundfile,Soundlength,Subtitle)
     initentry.Locale = locale -- default locale
     self.entries[locale] = initentry
   end
-  self.entries[locale].Data[ID] = dataentry
+  self.entries[locale].Data[id] = dataentry
   self:T({self.entries[locale].Data})
   return self
 end
 
---- Get an entry
+--- [Internal] Get the data of an entry in one locale.
 -- @param #TEXTANDSOUND self
--- @param #string ID The unique ID of the data to be retrieved.
--- @param #string Locale (Optional) The locale of the text to be retrieved - defauls to default locale set with `New()`.
--- @return #string Text Text or nil if not found and no fallback.
--- @return #string Soundfile Filename or nil if not found and no fallback.
--- @return #string Soundlength Length of the sound or 0 if not found and no fallback.
--- @return #string Subtitle Text for subtitle or nil if not found and no fallback.
-function TEXTANDSOUND:GetEntry(ID,Locale)
-  self:T(self.lid .. "GetEntry")
-  local locale = Locale or self.locale
-  if not self.entries[locale] then
-    -- fall back to default "en"
-    locale = self.locale
-  end
-  local Text,Soundfile,Soundlength,Subtitle = nil, nil, 0, nil
-  if self.entries[locale] then
-    if self.entries[locale].Data then
-      local data = self.entries[locale].Data[ID] -- #TEXTANDSOUND.Data
-      if data then 
-        Text = data.Text
-        Soundfile = data.Soundfile
-        Soundlength = data.Soundlength
-        Subtitle = data.Subtitle
-      elseif self.entries[self.locale].Data[ID] then
-        -- no matching entry, try default
-        local data = self.entries[self.locale].Data[ID]
-        Text = data.Text
-        Soundfile = data.Soundfile
-        Soundlength = data.Soundlength
-        Subtitle = data.Subtitle
-      end
-    end
-  else
-    return nil, nil, 0, nil
-  end
-  return Text,Soundfile,Soundlength,Subtitle
+-- @param #string Locale Lower-case locale.
+-- @param #string ID The unique ID of the data.
+-- @return #TEXTANDSOUND.Data Data of the entry, or nil if the locale or the entry does not exist.
+function TEXTANDSOUND:_GetData(Locale,ID)
+  local entry = self.entries[Locale] -- #TEXTANDSOUND.Entry
+  return entry and entry.Data[ID] or nil
 end
 
---- Get the default locale of this object
+--- Get the complete entry in the requested locale, with the default locale as a fallback.
 -- @param #TEXTANDSOUND self
--- @return #string locale
+-- @param #string ID ID of the entry to retrieve.
+-- @param #string Locale (Optional) Locale to look up first. Pass nil to use the default locale.
+-- @return #string Text Text of the selected entry, or nil if no entry was found.
+-- @return #string Soundfile File name, or nil when omitted from the selected entry or no entry was found.
+-- @return #number Soundlength Duration in seconds, or 0 when omitted from the selected entry or no entry was found.
+-- @return #string Subtitle Subtitle, or nil when omitted from the selected entry or no entry was found.
+function TEXTANDSOUND:GetEntry(ID,Locale)
+  self:T(self.lid .. "GetEntry")
+  local locale = _NormalizeLocale(Locale) or self.locale
+
+  -- Requested locale first, then fall back to the default locale.
+  local data = self:_GetData(locale,ID) or self:_GetData(self.locale,ID) -- #TEXTANDSOUND.Data
+  if not data then
+    return nil, nil, 0, nil
+  end
+
+  return data.Text, data.Soundfile, data.Soundlength, data.Subtitle
+end
+
+--- Get the default locale of this object.
+-- @param #TEXTANDSOUND self
+-- @return #string Default locale in lower case.
 function TEXTANDSOUND:GetDefaultLocale()
   self:T(self.lid .. "GetDefaultLocale")
   return self.locale
 end
 
---- Set default locale of this object
+--- Set the default locale of this object. @{#TEXTANDSOUND.GetEntry}() uses it if no locale is given and as fallback.
+-- You can select a locale before adding its first entry. @{#TEXTANDSOUND.AddEntry}() with a nil locale adds entries to this locale.
 -- @param #TEXTANDSOUND self
--- @param #string locale
--- @return #TEXTANDSOUND self 
+-- @param #string locale (Optional) New default locale, e.g. "de". Pass nil to select "en".
+-- @return #TEXTANDSOUND self
 function TEXTANDSOUND:SetDefaultLocale(locale)
   self:T(self.lid .. "SetDefaultLocale")
-  self.locale = locale or "en"
+  self.locale = _NormalizeLocale(locale) or "en"
   return self
 end
 
---- Check if a locale exists
+--- Check whether a locale is registered.
+-- The initial locale is registered by @{#TEXTANDSOUND.New}(). @{#TEXTANDSOUND.AddEntry}() registers each additional locale on first use.
 -- @param #TEXTANDSOUND self
--- @return #boolean outcome
+-- @param #string Locale (Optional) Locale to check, e.g. "de".
+-- @return #boolean True if the locale is registered. A nil locale returns false.
 function TEXTANDSOUND:HasLocale(Locale)
   self:T(self.lid .. "HasLocale")
-  return self.entries[Locale] and true or false
+  local locale = _NormalizeLocale(Locale)
+  return locale ~= nil and self.entries[locale] ~= nil
 end
 
---- Flush all entries to the log
+--- Write the text class, default locale and all entries to the DCS log.
+-- Sound durations are logged in seconds with their fractional part.
 -- @param #TEXTANDSOUND self
 -- @return #TEXTANDSOUND self
 function TEXTANDSOUND:FlushToLog()
   self:I(self.lid .. "Flushing entries:")
   local text = string.format("Textclass: %s | Default Locale: %s",self.textclass, self.locale)
+  self:I(text)
   for _,_entry in pairs(self.entries) do
     local entry = _entry -- #TEXTANDSOUND.Entry
     local text = string.format("Textclassname: %s | Locale: %s",entry.Classname, entry.Locale)
     self:I(text)
     for _ID,_data in pairs(entry.Data) do
       local data = _data -- #TEXTANDSOUND.Data
-      local text = string.format("ID: %s\nText: %s\nSoundfile: %s With length: %d\nSubtitle: %s",tostring(_ID), data.Text or "none",data.Soundfile or "none",data.Soundlength or 0,data.Subtitle or "none")
+      local text = string.format("ID: %s\nText: %s\nSoundfile: %s With length: %s\nSubtitle: %s",tostring(_ID), data.Text or "none",data.Soundfile or "none",tostring(data.Soundlength or 0),data.Subtitle or "none")
       self:I(text)
     end
   end
@@ -48604,14 +49050,15 @@ end
 -- **Main Features:**
 --
 --    * For complex, non-static menu structures
---    * Lightweigt implementation as alternative to MENU
---    * Separation of menu tree creation from menu on the clients's side
+--    * Lightweight implementation as alternative to MENU
+--    * Separation of menu tree creation from the menus on the clients' side
 --    * Works with a SET_CLIENT set of clients
 --    * Allow manipulation of the shadow tree in various ways
 --    * Push to all or only one client
 --    * Change entries' menu text
 --    * Option to make an entry usable once only across all clients
 --    * Auto appends GROUP and CLIENT objects to menu calls
+--    * DCS F10 menus are group menus: use one player slot per group
 --
 -- ===
 --
@@ -48630,32 +49077,45 @@ end
 --
 ----------------------------------------------------------------------------------------------------------------
 
----
+--- Class CLIENTMENU
 -- @type CLIENTMENU
 -- @field #string ClassName Class Name
 -- @field #string lid Lid for log entries
 -- @field #string version Version string
--- @field #string name Name
--- @field #string groupname Group name
--- @field #table path
--- @field #table parentpath
--- @field #CLIENTMENU Parent
--- @field Wrapper.Client#CLIENT client
--- @field #number GroupID Group ID
--- @field #number ID Entry ID
--- @field Wrapper.Group#GROUP group
--- @field #string UUID Unique ID based on path+name
--- @field #function Function
--- @field #table Functionargs Function arguments, field `n` holds the number of arguments (incl. nil values).
+-- @field #string name Text of the menu entry.
+-- @field #string groupname Group name (client entries only).
+-- @field #table path Menu path of the entry, i.e. the menu texts from the root down to and including this entry.
+-- @field #table parentpath Menu path of the parent, nil for root entries.
+-- @field #CLIENTMENU Parent Parent entry. Can also be a Core.Menu#MENU_BASE object, or nil for root entries.
+-- @field Wrapper.Client#CLIENT client The client of a client entry, nil for generic entries.
+-- @field #number GroupID Group ID (client entries only).
+-- @field #number ID Entry ID, unique for all CLIENTMENU objects.
+-- @field Wrapper.Group#GROUP group The group of a client entry, nil for generic entries.
+-- @field #string UUID Unique ID of the entry, the menu path joined with ";".
+-- @field #function Function Function called when the command entry is used. nil for sub menus.
+-- @field #table Functionargs Function arguments, field `n` holds the number of arguments (incl. nil values). Client entries have GROUP and CLIENT appended.
 -- @field #table Children Child entries, keyed by their ID.
--- @field #boolean Once
--- @field #boolean Generic
--- @field #boolean debug
--- @field #CLIENTMENUMANAGER Controller
--- @field #boolean active
+-- @field #boolean Once If true, the command entry is removed after being used once.
+-- @field #boolean Generic If true, this is a generic entry of the reference tree, which is not shown in any F10 menu.
+-- @field #boolean debug Debug switch.
+-- @field #CLIENTMENUMANAGER Controller The manager of a client entry created by a CLIENTMENUMANAGER.
+-- @field #boolean active If true, the client entry is added to the F10 menu.
+-- @field #function CallHandler Handler of a client command entry, called by DCS when the entry is used.
 -- @extends Core.Base#BASE
 
----
+--- *A menu entry for one client, or a generic entry for a CLIENTMENUMANAGER.*
+--
+-- ===
+--
+-- ## CLIENTMENU
+--
+-- A CLIENTMENU object is one entry of a menu tree, either a sub menu or a command with a function.
+--
+--   * A **client entry** (created with a CLIENT) is added to the F10 menu of the client's group right away.
+--   * A **generic entry** (created without a CLIENT) is only a template. It is not shown in any F10 menu until a @{#CLIENTMENUMANAGER} pushes it to the clients.
+--
+-- Usually the entries are created and managed via the @{#CLIENTMENUMANAGER}, see there for examples.
+--
 -- @field #CLIENTMENU
 CLIENTMENU = {
   ClassName = "CLIENTMENU",
@@ -48679,14 +49139,14 @@ CLIENTMENU = {
 -- @field #CLIENTMENU_ID
 CLIENTMENU_ID = 0
 
---- Create an new CLIENTMENU object.
+--- Create a menu entry. A client entry is added immediately to its group's F10 menu. A generic entry serves as a template.
 -- @param #CLIENTMENU self
--- @param Wrapper.Client#CLIENT Client The client for whom this entry is. Leave as nil for a generic entry.
--- @param #string Text Text of the F10 menu entry.
--- @param #CLIENTMENU Parent The parent menu entry.
--- @param #function Function (optional) Function to call when the entry is used.
--- @param ... (optional) Arguments for the Function, comma separated. For client entries, GROUP and CLIENT are appended.
--- @return #CLIENTMENU self
+-- @param Wrapper.Client#CLIENT Client (optional) The client used to create the group menu entry. Pass nil to create a template.
+-- @param #string Text The required F10 menu label.
+-- @param #CLIENTMENU Parent (optional) The parent menu entry. Can also be a Core.Menu#MENU_BASE object. Pass nil for a root entry.
+-- @param #function Function (optional) Function called when the command is selected. Pass nil to create a submenu.
+-- @param ... (optional) Callback arguments. Nil and false values keep their positions. Client entries append GROUP and CLIENT in that order.
+-- @return #CLIENTMENU Entry The new menu entry.
 function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
   -- Inherit everything from BASE class.
   local self=BASE:Inherit(self, BASE:New()) -- #CLIENTMENU
@@ -48773,10 +49233,10 @@ function CLIENTMENU:NewEntry(Client,Text,Parent,Function,...)
   return self
 end
 
---- Create a UUID
+--- Create the UUID an entry with this text would get below the given parent. Nothing is created or registered.
 -- @param #CLIENTMENU self
--- @param #CLIENTMENU Parent The parent object if any
--- @param #string Text The menu entry text
+-- @param #CLIENTMENU Parent (optional) The parent entry, nil for a root entry.
+-- @param #string Text The menu entry text.
 -- @return #string UUID
 function CLIENTMENU:CreateUUID(Parent,Text)
   local path = {}
@@ -48797,7 +49257,10 @@ function CLIENTMENU:SetController(Controller)
   return self
 end
 
---- The entry will be deleted after being used used - for menu entries with functions only.
+--- Mark a command for removal after its first selection. Selecting it consumes the command even if the callback raises an error.
+-- Call this on a generic command before pushing it with a CLIENTMENUMANAGER. When the command is used, the manager
+-- removes the reference entry and all installed copies, including those for clients who have left the set.
+-- A standalone command removes its own group menu entry.
 -- @param #CLIENTMENU self
 -- @return #CLIENTMENU self 
 function CLIENTMENU:SetOnce()
@@ -48806,7 +49269,9 @@ function CLIENTMENU:SetOnce()
   return self
 end
 
---- Remove the entry from the F10 menu.
+--- Remove an installed entry from its group's F10 menu. Its Lua links to the parent and children are kept.
+-- Use @{#CLIENTMENU.Clear}() to remove and unlink a branch. For entries managed by a CLIENTMENUMANAGER,
+-- use @{#CLIENTMENUMANAGER.DeleteF10Entry}() to keep the manager's records in sync.
 -- @param #CLIENTMENU self
 -- @return #CLIENTMENU self 
 function CLIENTMENU:RemoveF10()
@@ -48827,7 +49292,7 @@ end
 
 --- Get the menu path table.
 -- @param #CLIENTMENU self
--- @return #table Path
+-- @return #table Path Menu texts from the root down to and including this entry.
 function CLIENTMENU:GetPath()
   self:T(self.lid.."GetPath")
   return self.path 
@@ -48862,7 +49327,7 @@ function CLIENTMENU:RemoveChild(Child)
   return self
 end
 
---- Remove all subentries (children) from this entry, bottom-up.
+--- Remove all subentries (children) from the F10 menu and unlink them, bottom-up. The entry itself stays.
 -- @param #CLIENTMENU self
 -- @return #CLIENTMENU self
 function CLIENTMENU:RemoveSubEntries()
@@ -48879,7 +49344,8 @@ function CLIENTMENU:RemoveSubEntries()
   return self
 end
 
---- Remove this entry and all subentries (children) from this entry.
+--- Remove this entry and its descendants from the F10 menu. Unlink the entry from its CLIENTMENU parent.
+-- For entries managed by a CLIENTMENUMANAGER, use @{#CLIENTMENUMANAGER.DeleteEntry}() to keep the manager's records in sync.
 -- @param #CLIENTMENU self
 -- @return #CLIENTMENU self
 function CLIENTMENU:Clear()
@@ -48911,10 +49377,12 @@ end
 -- @field #table rootentries Generic root entries (no CLIENTMENU parent).
 -- @field #table menutree UUIDs of generic entries per menu depth.
 -- @field #table playertree Client entries per player name, keyed by UUID.
--- @field #number entrycount
--- @field #boolean debug
--- @field #table PlayerMenu
--- @field #number Coalition
+-- @field #table groupowner Player name whose menu is built for a group, keyed by group name.
+-- @field #table warnedgroups Groups with several players for which a warning has been logged, keyed by group name.
+-- @field #number entrycount Number of generic entries registered so far.
+-- @field #boolean debug Debug switch.
+-- @field #table PlayerMenu Not used.
+-- @field #number Coalition Only auto-propagate to players of this coalition, nil for any coalition.
 -- @extends Core.Base#BASE
 
 --- *As a child my family's menu consisted of two choices: take it, or leave it.*
@@ -48927,7 +49395,7 @@ end
 -- 
 -- ## Concept
 -- 
--- Separate creation of a menu tree structure from pushing it to each client. Create a shadow "reference" menu structure tree for your client pilot's in a mission. 
+-- Separate creation of a menu tree structure from pushing it to each client. Create a shadow "reference" menu structure tree for your client pilots in a mission.
 -- This can then be propagated to all clients. Manipulate the entries in the structure with removing, clearing or changing single entries, create replacement sub-structures 
 -- for entries etc, push to one or all clients.
 -- 
@@ -48937,22 +49405,29 @@ end
 -- 
 -- There's a couple of things to fully understand: 
 -- 
--- 1) **CLIENTMENUMANAGER** manages a set of entries from **CLIENTMENU**, it's main purpose is to administer the *shadow menu tree*, ie. a menu structure which is not 
+-- 1) **CLIENTMENUMANAGER** manages a set of entries from **CLIENTMENU**, its main purpose is to administer the *shadow menu tree*, ie. a menu structure which is not
 -- (yet) visible to any client   
 -- 2) The entries are **CLIENTMENU** objects, which are linked in a tree form. There's two ways to create them:   
 --          A) in the manager with ":NewEntry()" which initially 
 --              adds it to the shadow menu **only**   
---          B) stand-alone directly as `CLIENTMENU:NewEntry()` - here it depends on whether or not you gave a CLIENT object if the entry is created as generic entry or pushed 
---              a **specific** client. **Be aware** though that the entries are not managed by the CLIENTMANAGER before the next step!   
+--          B) stand-alone directly as `CLIENTMENU:NewEntry()` - here it depends on whether or not you gave a CLIENT object if the entry is created as generic entry or pushed to
+--              a **specific** client. **Be aware** though that the entries are not managed by the CLIENTMENUMANAGER before the next step!
 -- A generic entry can be added to the manager (and the shadow tree) with `:AddEntry()` - this will also push it to all clients(!) if no client is given, or a specific client only.  
 -- 3) Pushing only works for alive clients.   
+-- 3a) DCS F10 menus are shared by all players in the **group**. Use one player slot per group with menu-generating classes.
+-- If players occupy different units in the same group, the manager builds one shared menu and logs a warning.
+-- Commands in that menu receive the GROUP and CLIENT associated with the player for whom the menu was built.
+--
 -- 4) Live and shadow tree entries are managed via the CLIENTMENUMANAGER object.   
--- 5) `Propagate()`refreshes the menu tree for all, or a single client.   
+-- 5) `Propagate()` refreshes the menu tree for the set or for a single client.
 -- 
 -- ## Create a base reference tree and send to all clients
 -- 
 --            local clientset = SET_CLIENT:New():FilterStart()
---            
+--            local function testfunction(text, group, client)
+--              MESSAGE:New(text):ToClient(client)
+--            end
+--
 --            local menumgr = CLIENTMENUMANAGER:New(clientset,"Dayshift")
 --            local mymenu = menumgr:NewEntry("Top")
 --            local mymenu_lv1a = menumgr:NewEntry("Level 1 a",mymenu)
@@ -48968,19 +49443,19 @@ end
 --            local mymenu_lv2bb = menumgr:NewEntry("Level 2 bb",mymenu_lv1b)
 --            local mymenu_lv2bc = menumgr:NewEntry("Level 2 bc",mymenu_lv1b)
 --            
---            local mymenu_lv3a = menumgr:NewEntry("Level 3 aaa",mymenu_lv2a)
+--            local mymenu_lv3a = menumgr:NewEntry("Level 3 aaa",mymenu_lv2c)
 --            local mymenu_lv3b = menumgr:NewEntry("Level 3 aab",mymenu_lv2a)
---            local mymenu_lv3c = menumgr:NewEntry("Level 3 aac",mymenu_lv2a)
+--            local mymenu_lv3c = menumgr:NewEntry("Level 3 aac",mymenu_lv2b)
 --            
 --            menumgr:Propagate() -- propagate **once** to all clients in the SET_CLIENT
 --            
--- ## Remove a single entry's subtree (for all clients and from the reference tree)
+-- ## Remove the entries below a submenu (for all clients and from the reference tree)
 --
---            menumgr:RemoveSubEntries(mymenu_lv3a)
+--            menumgr:RemoveSubEntries(mymenu_lv2b)
 --
--- ## Remove a single entry and also it's subtree (for all clients and from the reference tree)
+-- ## Remove a single entry and also its subtree (for all clients and from the reference tree)
 --
---            menumgr:DeleteEntry(mymenu_lv3a)
+--            menumgr:DeleteEntry(mymenu_lv2c)
 -- 
 -- ## Add a single entry
 -- 
@@ -48990,21 +49465,20 @@ end
 --            
 -- ## Add an entry with a function 
 -- 
---            local baimenu = menumgr:NewEntry("Task Action", mymenu_lv1b, TestFunction, Argument1, Argument1)
---            
---  Now, the class will **automatically append the call with GROUP and CLIENT objects**, as this is can only be done when pushing the entry to the clients. So, the actual function implementation needs to look like this:
---  
---            function TestFunction( Argument1, Argument2, Group, Client)
---            
---  The number of arguments is stored with the entry, so **nil** or **false** arguments keep their position and Group and Client always come last, e.g.
+-- The manager appends GROUP and CLIENT after the supplied arguments. Nil and false values keep their positions.
 --
---            local baimenu = menumgr:NewEntry("Task Action", mymenu_lv1b, TestFunction, nil, Argument1)
+--            local function TestFunction(option, text, group, client)
+--              MESSAGE:New(text):ToClient(client)
+--            end
+--
+--            local action = menumgr:NewEntry("Task Action", mymenu_lv1b, TestFunction, nil, "Task selected")
+--            menumgr:AddEntry(action)
 --
 -- ## Change the text of a leaf entry in the menu tree for all clients - this replaces the entry, use the 2nd return value for further changes
 --
---            local _, newentry = menumgr:ChangeEntryText(mymenu_lv1b,"Attack")
+--            local _, newentry = menumgr:ChangeEntryText(mymenu_lv3b,"Attack")
 --            
--- ## Reset a single clients menu tree
+-- ## Reset a single client's menu tree
 -- 
 --            menumgr:ResetMenu(client)
 --            
@@ -49013,6 +49487,7 @@ end
 --            menumgr:ResetMenuComplete()
 --            
 -- ## Set to auto-propagate for CLIENTs joining the SET_CLIENT **after** the script is loaded - handy if you have a single menu tree.
+-- Clients which are alive already need a @{#CLIENTMENUMANAGER.Propagate}().
 -- 
 --            menumgr:InitAutoPropagation()
 --
@@ -49020,12 +49495,14 @@ end
 CLIENTMENUMANAGER = {
   ClassName = "CLIENTMENUMANAGER",
   lid = "",
-  version = "0.1.9",
+  version = "0.1.10",
   name = nil,
   clientset = nil,
   menutree = {},
   flattree = {},
   playertree = {},
+  groupowner = {},
+  warnedgroups = {},
   entrycount = 0,
   rootentries = {},
   debug = true,
@@ -49036,7 +49513,7 @@ CLIENTMENUMANAGER = {
 --- Create a new ClientManager instance.
 -- @param #CLIENTMENUMANAGER self
 -- @param Core.Set#SET_CLIENT ClientSet The set of clients to manage.
--- @param #string Alias The name of this manager.
+-- @param #string Alias (Optional) The name of this manager. Default "Nightshift".
 -- @param #number Coalition (Optional) Only auto-propagate (see @{#CLIENTMENUMANAGER.InitAutoPropagation}) to players of this coalition. Default: any coalition, the SET\_CLIENT filter decides.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:New(ClientSet, Alias, Coalition)
@@ -49044,6 +49521,8 @@ function CLIENTMENUMANAGER:New(ClientSet, Alias, Coalition)
   local self=BASE:Inherit(self, BASE:New()) -- #CLIENTMENUMANAGER
   self.clientset = ClientSet
   self.PlayerMenu = {}
+  self.groupowner = {}
+  self.warnedgroups = {}
   self.name = Alias or "Nightshift"
   self.Coalition = Coalition
     -- Log id.
@@ -49130,7 +49609,10 @@ function CLIENTMENUMANAGER:_EventHandler(EventData,Retry)
   return self
 end
 
---- Set this Client Manager to auto-propagate menus **once** to newly joined players. Useful if you have **one** menu structure only. Does not automatically push follow-up changes to the client(s).
+--- Push the current reference tree when a player joins an eligible aircraft or Combined Arms ground unit.
+-- Call @{#CLIENTMENUMANAGER.Propagate}() for players already in their slots and to rebuild their menus after later template edits.
+-- The manager removes a player's installed menu on slot exit, ejection, crash or pilot death. If another player stays in that group,
+-- call `manager:Propagate(remainingClient)` to rebuild the shared menu for that player.
 -- @param #CLIENTMENUMANAGER self
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:InitAutoPropagation()
@@ -49150,9 +49632,9 @@ end
 --- Create a new entry in the **generic** structure.
 -- @param #CLIENTMENUMANAGER self
 -- @param #string Text Text of the F10 menu entry.
--- @param #CLIENTMENU Parent The parent menu entry.
--- @param #function Function (optional) Function to call when the entry is used.
--- @param ... (optional) Arguments for the Function, comma separated. nil and false values are kept.
+-- @param #CLIENTMENU Parent (optional) The parent menu entry, can also be a Core.Menu#MENU_BASE object. Leave as nil for a root entry.
+-- @param #function Function (optional) Function to call when the entry is used. Without a function, the entry is a sub menu.
+-- @param ... (optional) Arguments for the Function, comma separated. nil and false values are kept. GROUP and CLIENT are appended when the entry is pushed to a client.
 -- @return #CLIENTMENU Entry
 function CLIENTMENUMANAGER:NewEntry(Text,Parent,Function,...)
   self:T(self.lid.."NewEntry "..(Text or "None"))
@@ -49206,6 +49688,44 @@ function CLIENTMENUMANAGER:_CreateClientEntry(Entry, Client, PlayerName)
   return centry
 end
 
+--- [Internal] Check if a player still sits in an alive client of a group of the set.
+-- @param #CLIENTMENUMANAGER self
+-- @param #string PlayerName The player name.
+-- @param #string GroupName The group name.
+-- @return #boolean InGroup
+function CLIENTMENUMANAGER:_IsPlayerInGroup(PlayerName, GroupName)
+  for _,_client in pairs(self.clientset.Set) do
+    local client = _client -- Wrapper.Client#CLIENT
+    if client and client:IsAlive() and (client:GetPlayerName() or "none") == PlayerName and client:GetGroup():GetName() == GroupName then
+      return true
+    end
+  end
+  return false
+end
+
+--- [Internal] Claim the F10 menu of the client's group for a player. DCS menus are group menus, so only one player per group gets the menu built.
+-- @param #CLIENTMENUMANAGER self
+-- @param Wrapper.Client#CLIENT Client The client.
+-- @param #string PlayerName The player name.
+-- @return #boolean Claimed If false, another player of the group already has the menu.
+function CLIENTMENUMANAGER:_ClaimGroup(Client, PlayerName)
+  local groupname = Client:GetGroup():GetName()
+  local owner = self.groupowner[groupname]
+  if owner and owner ~= PlayerName then
+    if self:_IsPlayerInGroup(owner, groupname) then
+      if not self.warnedgroups[groupname] then
+        self.warnedgroups[groupname] = true
+        self:E(self.lid..string.format("Group %s has several players, the F10 menu is shared and only built for %s. Use one player slot per group.", groupname, owner))
+      end
+      return false
+    end
+    -- The previous owner left the group without a leave event, remove the menu
+    self:_ResetMenuForPlayer(owner)
+  end
+  self.groupowner[groupname] = PlayerName
+  return true
+end
+
 --- [Internal] An entry with "Once" set has been used - remove it for all clients and from the reference tree.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU ClientEntry The client entry which has been used.
@@ -49255,10 +49775,10 @@ function CLIENTMENUMANAGER:_IsSelfOrDescendant(UUID, ParentUUID)
   return UUID == ParentUUID or string.sub(UUID, 1, #ParentUUID + 1) == ParentUUID..";"
 end
 
---- Find matching entries by text in the generic structure by UUID.
+--- Find matching entries in the generic structure by the menu text.
 -- @param #CLIENTMENUMANAGER self
--- @param #string Text Text or partial text of the menu entry to find.
--- @param #CLIENTMENU Parent (Optional) Only find entries under this parent entry.
+-- @param #string Text Text or partial text of the menu entry to find (plain text, no pattern).
+-- @param #CLIENTMENU Parent (Optional) Only find entries under this parent entry. The parent itself is included if its text matches.
 -- @return #table Table of matching UUIDs of #CLIENTMENU objects
 -- @return #table Table of matching #CLIENTMENU objects
 -- @return #number Number of matches
@@ -49288,8 +49808,8 @@ end
 
 --- Find matching entries in the generic structure by the menu text.
 -- @param #CLIENTMENUMANAGER self
--- @param #string Text Text or partial text of the F10 menu entry.
--- @param #CLIENTMENU Parent (Optional) Only find entries under this parent entry.
+-- @param #string Text Text or partial text of the F10 menu entry (plain text, no pattern).
+-- @param #CLIENTMENU Parent (Optional) Only find entries under this parent entry. The parent itself is included if its text matches.
 -- @return #table Table of matching #CLIENTMENU objects.
 -- @return #number Number of matches
 function CLIENTMENUMANAGER:FindEntriesByText(Text,Parent)
@@ -49298,7 +49818,7 @@ function CLIENTMENUMANAGER:FindEntriesByText(Text,Parent)
   return objects, number
 end
 
---- Find matching entries under a parent in the generic structure by UUID.
+--- Find all entries under a parent in the generic structure. The parent itself is included.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Parent Find entries under this parent entry.
 -- @return #table Table of matching UUIDs of #CLIENTMENU objects
@@ -49322,7 +49842,7 @@ function CLIENTMENUMANAGER:FindUUIDsByParent(Parent)
   return matches, entries, n
 end
 
---- Find matching entries in the generic structure under a parent.
+--- Find all entries in the generic structure under a parent. The parent itself is included.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Parent Find entries under this parent entry.
 -- @return #table Table of matching #CLIENTMENU objects.
@@ -49333,9 +49853,10 @@ function CLIENTMENUMANAGER:FindEntriesByParent(Parent)
   return objects, number
 end
 
---- Alter the text of a leaf entry in the generic structure and push it to the clients' F10 menus.
--- **NOTE**: The entry is replaced by a new entry (its UUID changes with the text). The generic structure is changed for **all** clients, the F10 menu
--- only for the given client - other clients get the change with their next @{#CLIENTMENUMANAGER.Propagate}(). Entries below the changed entry are removed.
+--- Replace an entry in the reference tree with a new label and UUID. Use the returned entry for later changes.
+-- The replacement keeps the callback, arguments and once setting and is appended under the same parent. Any descendants are removed from the reference tree.
+-- With a client, its F10 menu is updated immediately and other clients pick up the replacement at their next @{#CLIENTMENUMANAGER.Propagate}().
+-- Without a client, all installed copies of the old entry are removed and the replacement is pushed to the alive clients in the set.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The menu entry.
 -- @param #string Text New Text of the F10 menu entry.
@@ -49353,7 +49874,8 @@ function CLIENTMENUMANAGER:ChangeEntryText(Entry, Text, Client)
   return self, newentry
 end
 
---- Push the complete menu structure to each of the clients in the set - refresh the menu tree of the clients.
+--- Rebuild the managed F10 menus from the reference tree for the alive clients in the set or for the specified alive client.
+-- Parents are created before their children and siblings are created in registration order. Each group receives one shared menu.
 -- @param #CLIENTMENUMANAGER self
 -- @param Wrapper.Client#CLIENT Client (optional) If given, propagate only for this client.
 -- @return #CLIENTMENUMANAGER self
@@ -49367,7 +49889,7 @@ function CLIENTMENUMANAGER:Propagate(Client)
   end
   self:ResetMenu(Client)
   -- Build level by level, so parents exist before their children. The levels can have gaps (e.g. below a MENU_BASE parent),
-  -- hence neither pairs() (order) nor # (border) are used here.
+  -- hence neither pairs() (order) nor # (border) are used for the levels.
   local maxlevel = table.maxn(self.menutree)
   for _,_client in pairs(Set) do
     local client = _client -- Wrapper.Client#CLIENT
@@ -49377,7 +49899,7 @@ function CLIENTMENUMANAGER:Propagate(Client)
       if knownunits[playerunit] then
         -- group menus are shared, menu for this unit is already built - skip this one, but not the remaining clients
         self:I("Player in multi seat unit: "..playername)
-      else
+      elseif self:_ClaimGroup(client, playername) then
         knownunits[playerunit] = true
         if not self.playertree[playername] then
           self.playertree[playername] = {}
@@ -49386,7 +49908,7 @@ function CLIENTMENUMANAGER:Propagate(Client)
           local branch = self.menutree[level]
           if branch then
             self:T("Building branch:" .. level)
-            for _,leaf in pairs(branch) do
+            for _,leaf in ipairs(branch) do
               self:T("Building leaf:" .. leaf)
               local entry = self.flattree[leaf]
               if entry then
@@ -49404,10 +49926,11 @@ function CLIENTMENUMANAGER:Propagate(Client)
   return self
 end
 
---- Push a single previously created entry into the F10 menu structure of all clients.
--- A stand-alone generic entry (created with `CLIENTMENU:NewEntry(nil,...)`) is added to the reference tree, too.
+--- Push a single generic entry to the alive clients in the set or to the specified alive client.
+-- A parent entry must already be present in the target F10 menu. A standalone template created with
+-- `CLIENTMENU:NewEntry(nil, ...)` is also registered in the reference tree.
 -- @param #CLIENTMENUMANAGER self
--- @param #CLIENTMENU Entry The entry to add.
+-- @param #CLIENTMENU Entry The generic entry to add.
 -- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:AddEntry(Entry,Client)
@@ -49433,7 +49956,7 @@ function CLIENTMENUMANAGER:AddEntry(Entry,Client)
       if knownunits[unitname] then
         -- group menus are shared - skip this one, but not the remaining clients
         self:I("Player in multi seat unit: "..playername)
-      else
+      elseif self:_ClaimGroup(client, playername) then
         knownunits[unitname] = true
         self:T("Adding generic entry:" .. Entry.UUID)
         if not self.playertree[playername] then
@@ -49446,33 +49969,38 @@ function CLIENTMENUMANAGER:AddEntry(Entry,Client)
   return self
 end
 
---- Blank out the menu - remove **all root entries** and all entries below from the client's F10 menus, leaving the generic structure untouched.
+--- Remove the managed F10 menu for the specified alive client or for the alive clients in the set.
+-- Also removes installed roots that have already been deleted from the reference tree. The reference tree is retained for later rebuilds.
 -- @param #CLIENTMENUMANAGER self
 -- @param Wrapper.Client#CLIENT Client (optional) If given, remove only for this client.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:ResetMenu(Client)
   self:T(self.lid.."ResetMenu")
-  for _,_entry in pairs(self.rootentries) do
-    --local RootEntry = self.structure.generic[_entry]
-    if _entry then
-      self:DeleteF10Entry(_entry,Client)
+  local Set = self.clientset.Set
+  if Client then
+    Set = {Client}
+  end
+  for _,_client in pairs(Set) do
+    if _client and _client:IsAlive() then
+      self:_ResetMenuForPlayer(_client:GetPlayerName() or "none")
     end
   end
   return self
 end
 
---- Blank out the menu - remove **all root entries** and all entries below from all clients' F10 menus, and **delete** the generic structure.
+--- Remove all installed F10 entries managed by this instance, including entries for clients who have left the set.
+-- Also clear the reference tree.
 -- @param #CLIENTMENUMANAGER self
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:ResetMenuComplete()
   self:T(self.lid.."ResetMenuComplete")
-  for _,_entry in pairs(self.rootentries) do
-    --local RootEntry = self.structure.generic[_entry]
-    if _entry then
-      self:DeleteF10Entry(_entry)
-    end
+  -- Remove all installed menus, also of clients which are no longer in the set.
+  for _playername,_ in pairs(self.playertree) do
+    self:_ResetMenuForPlayer(_playername)
   end
   self.playertree = {}
+  self.groupowner = {}
+  self.warnedgroups = {}
   self.rootentries = {}
   self.menutree = {}
   self.flattree = {}
@@ -49485,19 +50013,28 @@ end
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:_ResetMenuForPlayer(PlayerName)
   self:T(self.lid.."_ResetMenuForPlayer "..tostring(PlayerName))
-  if PlayerName and self.playertree[PlayerName] then
-    for _,_entry in pairs(self.rootentries) do
-      if _entry then
-        self:_DeleteF10EntryForPlayer(_entry, PlayerName)
+  local tree = PlayerName and self.playertree[PlayerName]
+  if tree then
+    -- Remove the installed root entries (no client parent), their sub entries go with them.
+    for _,_centry in pairs(tree) do
+      local parent = _centry.Parent
+      if not (parent and parent.ClassName == "CLIENTMENU" and not parent.Generic) then
+        _centry:Clear()
       end
     end
     self.playertree[PlayerName] = nil
   end
+  -- Release the group(s) of this player
+  for _groupname,_owner in pairs(self.groupowner) do
+    if _owner == PlayerName then
+      self.groupowner[_groupname] = nil
+    end
+  end
   return self
 end
 
---- Remove the entry and all entries below the given entry. Without a client, this is done for all clients **and** in the generic tree,
--- so it will not come back with the next @{#CLIENTMENUMANAGER.Propagate}(). With a client, only this client's F10 menu is changed.
+--- Remove the entry and its descendants. Without a client, remove all installed copies and the reference branch.
+-- This includes copies for clients who have left the set. With a client, remove only its F10 copy and retain the reference branch for later rebuilds.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry to remove
 -- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client's F10 menu.
@@ -49511,8 +50048,9 @@ function CLIENTMENUMANAGER:DeleteEntry(Entry,Client)
   return self
 end
 
---- Remove all entries below the given entry, the entry itself stays. Without a client, this is done for all clients **and** in the generic tree.
--- With a client, only this client's F10 menu is changed.
+--- Remove the descendants of the given entry and keep the entry itself. Without a client, remove the descendants from
+-- all installed copies and from the reference tree, including installed copies for clients who have left the set.
+-- With a client, remove only the descendants in its F10 menu and retain the reference tree for later rebuilds.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry where to start. This entry stays.
 -- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client's F10 menu.
@@ -49554,19 +50092,21 @@ function CLIENTMENUMANAGER:_DeleteF10EntryForPlayer(Entry, PlayerName, KeepEntry
 end
 
 --- Remove the entry and all entries below the given entry from the clients' F10 menus. The generic tree is not changed.
+-- Without a client, this is done for all clients the entry is installed for, also for clients which are no longer in the set.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry to remove
 -- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:DeleteF10Entry(Entry,Client)
   self:T(self.lid.."DeleteF10Entry")
-  local Set = self.clientset.Set
   if Client then
-    Set = {Client}
-  end
-  for _,_client in pairs(Set) do
-    if _client and _client:IsAlive() then
-      self:_DeleteF10EntryForPlayer(Entry, _client:GetPlayerName())
+    if Client:IsAlive() then
+      self:_DeleteF10EntryForPlayer(Entry, Client:GetPlayerName() or "none")
+    end
+  else
+    -- All installed menus, also of clients which are no longer in the set.
+    for _playername,_ in pairs(self.playertree) do
+      self:_DeleteF10EntryForPlayer(Entry, _playername)
     end
   end
   return self
@@ -49579,11 +50119,12 @@ end
 function CLIENTMENUMANAGER:DeleteGenericEntry(Entry)
   self:T(self.lid.."DeleteGenericEntry")
   local uuid = Entry.UUID
-  -- Removing fields while traversing with pairs() is fine in Lua.
+  -- Remove backwards without leaving gaps, so new entries are appended and the creation order is kept.
   for _,branch in pairs(self.menutree) do
-    for _id,_uuid in pairs(branch) do
+    for _id = #branch, 1, -1 do
+      local _uuid = branch[_id]
       if self:_IsSelfOrDescendant(_uuid,uuid) then
-        branch[_id] = nil
+        table.remove(branch,_id)
         self.flattree[_uuid] = nil
       end
     end
@@ -49608,9 +50149,10 @@ function CLIENTMENUMANAGER:RemoveGenericSubEntries(Entry)
   self:T(self.lid.."RemoveGenericSubEntries")
   local uuid = Entry.UUID
   for _,branch in pairs(self.menutree) do
-    for _id,_uuid in pairs(branch) do
+    for _id = #branch, 1, -1 do
+      local _uuid = branch[_id]
       if _uuid ~= uuid and self:_IsSelfOrDescendant(_uuid,uuid) then
-        branch[_id] = nil
+        table.remove(branch,_id)
         self.flattree[_uuid] = nil
       end
     end
@@ -49620,19 +50162,21 @@ function CLIENTMENUMANAGER:RemoveGenericSubEntries(Entry)
 end
 
 --- Remove all entries below the given entry from the clients' F10 menus. The generic tree is not changed.
+-- Without a client, this is done for all clients the entry is installed for, also for clients which are no longer in the set.
 -- @param #CLIENTMENUMANAGER self
 -- @param #CLIENTMENU Entry The entry where to start. This entry stays.
 -- @param Wrapper.Client#CLIENT Client (optional) If given, make this change only for this client.
 -- @return #CLIENTMENUMANAGER self
 function CLIENTMENUMANAGER:RemoveF10SubEntries(Entry,Client)
   self:T(self.lid.."RemoveF10SubEntries")
-  local Set = self.clientset.Set
   if Client then
-    Set = {Client}
-  end
-  for _,_client in pairs(Set) do
-    if _client and _client:IsAlive() then
-      self:_DeleteF10EntryForPlayer(Entry, _client:GetPlayerName(), true)
+    if Client:IsAlive() then
+      self:_DeleteF10EntryForPlayer(Entry, Client:GetPlayerName() or "none", true)
+    end
+  else
+    -- All installed menus, also of clients which are no longer in the set.
+    for _playername,_ in pairs(self.playertree) do
+      self:_DeleteF10EntryForPlayer(Entry, _playername, true)
     end
   end
   return self
@@ -52107,7 +52651,7 @@ function POSITIONABLE:GetRandomVec3( Radius )
       self:T3( PositionableRandomVec3 )
       return PositionableRandomVec3
     else
-      self:F( "Radius is nil, returning the PointVec3 of the POSITIONABLE", PositionablePointVec3 )
+      self:F( { "Radius is nil, returning the PointVec3 of the POSITIONABLE", PositionablePointVec3 } )
       return PositionablePointVec3
     end
   end
@@ -52274,7 +52818,7 @@ function POSITIONABLE:GetHeading()
     end
   end
 
-  self:E( { "Cannot GetHeading", Positionable = self, Alive = self:IsAlive() } )
+  self:T( { "Cannot GetHeading", Positionable = self, Alive = self:IsAlive() } )
   return nil
 end
 
@@ -61289,7 +61833,7 @@ function GROUP:GetHeading( DCSGroup, Units )
     end
   end
 
-  BASE:E( { "Cannot GetHeading", Group = self, Alive = self:IsAlive() } )
+  BASE:T( { "Cannot GetHeading", Group = self, Alive = self:IsAlive() } )
 
   return nil
 
@@ -78270,7 +78814,7 @@ end
 -- @field #number StaticTargetRadius Shots at a static: only SEAD groups within this radius (meters) count as attacked.
 -- @field #number SeekerHalfAngle Weapons without target data: seeker half-angle in degrees of the target corridor, default 10.
 -- @field #number CorridorMinWidth Weapons without target data: minimum half-width of the target corridor in meters, default 2000.
--- @extends Core.Base#BASE
+-- @extends Core.Fsm#FSM
 
 --- Make SAM sites execute evasive and defensive behaviour when being fired upon.
 --
@@ -85891,7 +86435,7 @@ end --- **Functional** - Management of target **Designation**. Lase, smoke and i
 do -- DESIGNATE
 
   -- @type DESIGNATE
-  -- @extends Core.Fsm#FSM_PROCESS
+  -- @extends Core.Fsm#FSM
 
   --- Manage the designation of detected targets.
   -- 
@@ -118706,7 +119250,7 @@ end
 -- @field #boolean DetectAccoustic Set if we can also detect units accousticly.
 -- @field #number DetectAccousticRadius We can hear in this range.
 -- @field #table DetectAccousticCategories We can hear these categories.
--- @extends Core.Base#BASE
+-- @extends Core.Fsm#FSM
 
 
 --- *The worst thing that can happen to a good cause is, not to be skillfully attacked, but to be ineptly defended.* - Frédéric Bastiat
@@ -124411,7 +124955,7 @@ end
 -- @field #number SeekerHalfAngle Weapons without target data: seeker half-angle in degrees of the target corridor, default 10.
 -- @field #number CorridorMinWidth Weapons without target data: minimum half-width of the target corridor in meters, default 2000.
 -- @field #string version Version string.
--- @extends Core.Base#BASE
+-- @extends Core.Fsm#FSM
 
 
 --- *Good friends are worth defending.* Mr Tushman, Wonder (the Movie) 
@@ -131644,7 +132188,7 @@ end
 -- @field #string lid String for DCS log file.
 -- @field #number FilterCoalition If not nil, will only activate for aircraft of the given coalition value.
 -- @field #number FilterCategory If not nil, will only activate for aircraft of the given category value.
--- @extends Core.Fsm#FSM_CONTROLLABLE
+-- @extends Core.Fsm#FSM
 
 --- Manage and track client slots easily to add your own client-based menus and modules to.
 -- 
@@ -131740,6 +132284,7 @@ CLIENTWATCH.DebugEventData = false
 CLIENTWATCH.lid = nil
 
 -- @type CLIENTWATCHTools
+-- @extends Core.Fsm#FSM
 -- @field #table Unit Wrapper.UNIT of the cient object
 -- @field #table Group Wrapper.GROUP of the cient object
 -- @field #table Client Wrapper.CLIENT of the cient object
@@ -134820,10 +135365,10 @@ end
 
 --- Set the locale for radio messages.
 -- @param #REDGCI self
--- @param #string Locale  "en", "de", or "ru" (default "ru")
+-- @param #string Locale (Optional) Case-insensitive locale code "en", "de" or "ru". Defaults to "ru".
 -- @return #REDGCI self
 function REDGCI:SetLocale(Locale)
-    self.Locale = Locale or "ru"
+    self.Locale = string.lower(Locale or "ru")
     return self
 end
 
@@ -137715,10 +138260,10 @@ end
 
 --- Set locale for radio messages.
 -- @param #REDGCIDISPATCHER self
--- @param #string Locale  "ru", "de", "en"
+-- @param #string Locale (Optional) Case-insensitive locale code "en", "de" or "ru". Defaults to "ru".
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetLocale(Locale)
-    self.Locale = Locale or "ru"
+    self.Locale = string.lower(Locale or "ru")
     return self
 end
 
@@ -138900,7 +139445,8 @@ end
 
 -------------------------------------------------------------------------------
 -- END of Class
----------------------------------------------------------------------------------- **Functional** - Enhanced Warsaw Pact GCI Controller.
+-------------------------------------------------------------------------------
+--- **Functional** - Enhanced Warsaw Pact GCI Controller.
 --
 -- ## Main Features:
 --
@@ -140400,10 +140946,10 @@ end
 
 --- Set the locale for radio messages.
 -- @param #REDGCI self
--- @param #string Locale  "en", "de", or "ru" (default "ru")
+-- @param #string Locale (Optional) Case-insensitive locale code "en", "de" or "ru". Defaults to "ru".
 -- @return #REDGCI self
 function REDGCI:SetLocale(Locale)
-    self.Locale = Locale or "ru"
+    self.Locale = string.lower(Locale or "ru")
     return self
 end
 
@@ -143295,10 +143841,10 @@ end
 
 --- Set locale for radio messages.
 -- @param #REDGCIDISPATCHER self
--- @param #string Locale  "ru", "de", "en"
+-- @param #string Locale (Optional) Case-insensitive locale code "en", "de" or "ru". Defaults to "ru".
 -- @return #REDGCIDISPATCHER self
 function REDGCIDISPATCHER:SetLocale(Locale)
-    self.Locale = Locale or "ru"
+    self.Locale = string.lower(Locale or "ru")
     return self
 end
 
@@ -144480,7 +145026,8 @@ end
 
 -------------------------------------------------------------------------------
 -- END of Class
----------------------------------------------------------------------------------- **Ops** - Manages aircraft CASE X recoveries for carrier operations (X=I, II, III).
+-------------------------------------------------------------------------------
+--- **Ops** - Manages aircraft CASE X recoveries for carrier operations (X=I, II, III).
 --
 -- The AIRBOSS class manages recoveries of human pilots and AI aircraft on aircraft carriers.
 --
@@ -168127,7 +168674,7 @@ function ATIS:New(AirbaseName, Frequency, Modulation)
   self.airbase=AIRBASE:FindByName(AirbaseName)
 
   if self.airbase==nil then
-    self:E("ERROR: Airbase %s for ATIS could not be found!", tostring(AirbaseName))
+    self:E(string.format("ERROR: Airbase %s for ATIS could not be found!", tostring(AirbaseName)))
     return nil
   end
 
@@ -168262,12 +168809,12 @@ function ATIS:_InitLocalization()
   return self
 end
 
---- Set locale for localized text-to-sound output via SRS, defaults to "en".
+--- Select the language of ATIS report text, including text sent to SRS.
 -- @param #ATIS self
--- @param #string locale Locale for localized text-to-sound output via SRS, defaults to "en".
+-- @param #string locale (Optional) Case-insensitive locale code. Defaults to "en".
 -- @return #ATIS self
 function ATIS:SetLocale(locale)
-  self.locale = string.lower(locale)
+  self.locale = string.lower(locale or "en")
   return self
 end
 
@@ -185166,7 +185713,7 @@ do
 -- @field #string lid
 -- @field #string Name
 -- @field #string Version
--- @extends Core.Base#BASE
+-- @extends Core.Fsm#FSM
 CTLD_HERCULES = {
   ClassName = "CTLD_HERCULES",
   lid = "",
@@ -202609,13 +203156,13 @@ function AWACS:_InitLocalization()
   return self
 end
 
---- [User] Set locale for localization. Defaults to "en"
+--- [User] Select the language for AWACS messages.
 -- @param #AWACS self
--- @param #string Locale The locale to use
+-- @param #string Locale (Optional) Case-insensitive locale code, e.g. "de". Defaults to "en".
 -- @return #AWACS self
 function AWACS:SetLocale(Locale)
   self:T(self.lid.."SetLocale")
-  self.locale = Locale or "en"
+  self.locale = string.lower(Locale or "en")
   return self
 end
 
@@ -252269,8 +252816,8 @@ end
 -- @field #number NcargoDead Totalnumber of dead cargo groups.
 -- 
 -- @field #string formationArmy Default formation for ground vehicles.
--- @field #string formationHelo Default formation for helicopters.
--- @field #string formationPlane Default formation for airplanes.
+-- @field #number formationHelo Default formation for helicopters.
+-- @field #number formationPlane Default formation for airplanes.
 -- 
 -- @field Ops.Auftrag#AUFTRAG mission The mission attached to this transport.
 -- @field #table assets Warehouse assets assigned for this transport.
@@ -252420,8 +252967,8 @@ OPSTRANSPORT.Status={
 -- @field #boolean disembarkActivation If true, troops are spawned in late activated state when disembarked from carrier.
 -- @field #boolean disembarkInUtero If true, troops are disembarked "in utero".
 -- @field #boolean assets Cargo assets.
--- @field #number PickupFormation Formation used to pickup.
--- @field #number TransportFormation Formation used to transport.
+-- @field #string PickupFormation Formation used to pickup, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
+-- @field #string TransportFormation Formation used to transport, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
 
 --- Path used for pickup or transport.
 -- @type OPSTRANSPORT.Path
@@ -252508,8 +253055,8 @@ function OPSTRANSPORT:New(CargoGroups, PickupZone, DeployZone)
   self:SetRequiredCarriers()
   
   self.formationArmy=ENUMS.Formation.Vehicle.OnRoad
-  self.formationHelo=ENUMS.Formation.RotaryWing.Wedge
-  self.formationPlane=ENUMS.Formation.FixedWing.Wedge
+  self.formationHelo=ENUMS.Formation.RotaryWing.Wedge.D70
+  self.formationPlane=ENUMS.Formation.FixedWing.Wedge.Close
   
   -- Init arrays and counters.
   self.carriers={}  
@@ -253131,7 +253678,7 @@ end
 
 --- Set pickup formation.
 -- @param #OPSTRANSPORT self
--- @param #number Formation Pickup formation.
+-- @param #string Formation Pickup formation, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @return #OPSTRANSPORT self
 function OPSTRANSPORT:SetFormationPickup(Formation, TransportZoneCombo)
@@ -253147,7 +253694,7 @@ end
 --- Get pickup formation.
 -- @param #OPSTRANSPORT self
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup
--- @return #string Formation.
+-- @return #string Formation. A string for ground groups, e.g. `ENUMS.Formation.Vehicle.OnRoad`. The default for flight groups is a number, see @{Utilities.Enums#ENUMS.Formation}.
 function OPSTRANSPORT:_GetFormationDefault(OpsGroup)
 
   if OpsGroup.isArmygroup then
@@ -253173,7 +253720,7 @@ end
 -- @param #OPSTRANSPORT self
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup
--- @return #number Formation.
+-- @return #string Formation. A string for ground groups, e.g. `ENUMS.Formation.Vehicle.OnRoad`. The default for flight groups is a number, see @{Utilities.Enums#ENUMS.Formation}.
 function OPSTRANSPORT:_GetFormationPickup(TransportZoneCombo, OpsGroup)
 
   -- Use default TZC if no transport zone combo is provided.
@@ -253186,7 +253733,7 @@ end
 
 --- Set transport formation.
 -- @param #OPSTRANSPORT self
--- @param #number Formation Pickup formation.
+-- @param #string Formation Transport formation, e.g. `ENUMS.Formation.Vehicle.OnRoad`. Currently only used by ARMYGROUP carriers.
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @return #OPSTRANSPORT self
 function OPSTRANSPORT:SetFormationTransport(Formation, TransportZoneCombo)
@@ -253203,7 +253750,7 @@ end
 -- @param #OPSTRANSPORT self
 -- @param #OPSTRANSPORT.TransportZoneCombo TransportZoneCombo Transport zone combo.
 -- @param Ops.OpsGroup#OPSGROUP OpsGroup
--- @return #number Formation.
+-- @return #string Formation. A string for ground groups, e.g. `ENUMS.Formation.Vehicle.OnRoad`. The default for flight groups is a number, see @{Utilities.Enums#ENUMS.Formation}.
 function OPSTRANSPORT:_GetFormationTransport(TransportZoneCombo, OpsGroup)
 
   -- Use default TZC if no transport zone combo is provided.
@@ -259500,13 +260047,13 @@ function PLAYERTASKCONTROLLER:_EventHandler(EventData)
   return self
 end
 
---- [User] Set locale for localization. Defaults to "en"
+--- [User] Select the language for task messages and menus.
 -- @param #PLAYERTASKCONTROLLER self
--- @param #string Locale The locale to use
+-- @param #string Locale (Optional) Case-insensitive locale code, e.g. "de". Defaults to "en".
 -- @return #PLAYERTASKCONTROLLER self
 function PLAYERTASKCONTROLLER:SetLocale(Locale)
   self:T(self.lid.."SetLocale")
-  self.locale = Locale or "en"
+  self.locale = string.lower(Locale or "en")
   return self
 end
 
@@ -279912,7 +280459,7 @@ BEACONS = {
 
 --- BEACONS class version.
 -- @field #string version
-BEACONS.version="0.1.0"
+BEACONS.version="0.1.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -279934,7 +280481,10 @@ function BEACONS:NewFromTable(BeaconTable)
 
   -- Inherit everything from BASE class.
   self=BASE:Inherit(self, BASE:New()) -- #BEACONS
-  
+
+  -- Fix: BASE:Inherit copies the list, so calling this on an existing instance also kept that instance's beacons. Now always starts empty.
+  self.beacons={}
+
   for _,_beacon in pairs(BeaconTable) do
     local beacon=_beacon --#BEACONS.Beacon
     
@@ -279987,22 +280537,28 @@ end
 -- @return #BEACONS self
 function BEACONS:NewFromFile(FileName)
 
-  -- Inherit everything from BASE class.
-  self=BASE:Inherit(self, BASE:New()) -- #BEACONS
-  
+  -- Fix: inherited from BASE here and again in NewFromTable, creating a throw-away object. Now only NewFromTable does.
   local exists=UTILS.FileExists(FileName)
-  
+
   if exists==false then
-    self:E(string.format("ERROR: file with beacon info does not exist!"))
+    -- Fix: message did not say which file is missing.
+    BASE:E(string.format("ERROR: file with beacon info does not exist! File=%s", tostring(FileName)))
     return nil
   end
 
-  -- This will create a global table `beacons`  
+  -- Fix: dofile overwrote a global `beacons` of the mission for good. Now it is backed up and restored (like RADIOS does for `radio`).
+  local beaconsbak=beacons
+
+  -- This will create a global table `beacons`
   dofile(FileName)
+  local beacontable=beacons
+
+  -- Restore previous global.
+  beacons=beaconsbak
 
   -- Get beacons from table.
-  self=self:NewFromTable(beacons)
-  
+  self=self:NewFromTable(beacontable)
+
   return self
 end
 
@@ -280348,7 +280904,7 @@ RADIOS = {
 
 --- RADIOS class version.
 -- @field #string version
-RADIOS.version="0.1.0"
+RADIOS.version="0.1.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -280368,7 +280924,10 @@ function RADIOS:NewFromTable(RadioTable)
 
   -- Inherit everything from BASE class.
   self=BASE:Inherit(self, BASE:New()) -- #RADIOS
-  
+
+  -- Fix: BASE:Inherit copies the list, so calling this on an existing instance also kept that instance's radios. Now always starts empty.
+  self.radios={}
+
   --local airbasenames=AIRBASE.GetAllAirbaseNames()
   
   -- Get all airdromes
@@ -280423,13 +280982,11 @@ end
 -- @return #RADIOS self
 function RADIOS:NewFromFile(FileName)
 
-  -- Inherit everything from BASE class.
-  self=BASE:Inherit(self, BASE:New()) -- #RADIOS
-  
+  -- Fix: inherited from BASE here and again in NewFromTable, creating a throw-away object. Now only NewFromTable does.
   local exists=UTILS.FileExists(FileName)
-  
+
   if exists==false then
-    self:E(string.format("ERROR: file with radios info does not exist! File=%s", tostring(FileName)))
+    BASE:E(string.format("ERROR: file with radios info does not exist! File=%s", tostring(FileName)))
     return nil
   end
   
@@ -281009,6 +281566,9 @@ end
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 --- GLOBALS: The order of the declarations is important here. Don't touch it.
+
+--- Suppress the DCS message box for Lua errors. The errors are still written to dcs.log.
+env.setErrorMessageBoxEnabled( false )
 
 --- Declare the event dispatcher based on the EVENT class
 _EVENTDISPATCHER = EVENT:New() -- Core.Event#EVENT

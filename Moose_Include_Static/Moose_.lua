@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T15:54:06+01:00-852b2a2392b1858b1fd295fac98c46790aa8971c ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T18:50:18+01:00-5a9300548ba3810858d99e17b61db0f93d708287 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -33,7 +33,6 @@ env.info('*** MOOSE DYNAMIC INCLUDE NOT POSSIBLE (Desanitize io to use it) *** '
 end
 env.info('*** MOOSE STATIC INCLUDE START *** ')
 ENUMS={}
-env.setErrorMessageBoxEnabled(false)
 ENUMS.ROE={
 WeaponFree=0,
 OpenFireWeaponFree=1,
@@ -78,12 +77,14 @@ TeleASM=1048576,
 CruiseMissile=2097152,
 AntiRadarMissile2=1073741824,
 SRAM=4194304,
+SRAAM=4194304,
 MRAAM=8388608,
 LRAAM=16777216,
 IR_AAM=33554432,
 SAR_AAM=67108864,
 AR_AAM=134217728,
 GunPod=268435456,
+GUN_POD=268435456,
 BuiltInCannon=536870912,
 GuidedBomb=14,
 AnyUnguidedBomb=2147485680,
@@ -91,6 +92,7 @@ AnyBomb=2147485694,
 AnyRocket=30720,
 GuidedASM=1572864,
 TacticalASM=1835008,
+TacticASM=1835008,
 AnyASM=4161536,
 AnyASM2=1077903360,
 AnyAAM=264241152,
@@ -98,12 +100,30 @@ AnyAutonomousMissile=36012032,
 AnyMissile=268402688,
 Cannons=805306368,
 Torpedo=4294967296,
-Auto=3221225470,
+AnyTorpedo=4294967296,
+Decoys=8589934592,
+SmokeShell=17179869184,
+GuidedShell=137438953472,
+IlluminationShell=34359738368,
+MarkerShell=51539607552,
+MarkerWeapon=51539620864,
+SubmunitionDispenserShell=68719476736,
+ConventionalShell=206963736576,
+Auto=265214230526,
 AutoDCS=1073741822,
 AnyAG=2956984318,
 AnyAA=264241152,
 AnyUnguided=2952822768,
 AnyGuided=268402702,
+AnyShell=258503344128,
+NoWeapon=0,
+AllWeapon=-1,
+AnyWeapon=265214230526,
+AnyAGWeapon=2956984318,
+AnyAAWeapon=1069547520,
+UnguidedWeapon=2952822768,
+GuidedWeapon=137707356174,
+ArmWeapon=213674609662,
 }
 ENUMS.WeaponType={}
 ENUMS.WeaponType.Bomb={
@@ -131,6 +151,7 @@ AnyRocket=30720,
 }
 ENUMS.WeaponType.Gun={
 GunPod=268435456,
+GUN_POD=268435456,
 BuiltInCannon=536870912,
 Cannons=805306368,
 }
@@ -145,6 +166,7 @@ CruiseMissile=2097152,
 AntiRadarMissile2=1073741824,
 GuidedASM=1572864,
 TacticalASM=1835008,
+TacticASM=1835008,
 AnyASM=4161536,
 AnyASM2=1077903360,
 AnyAutonomousMissile=36012032,
@@ -152,6 +174,7 @@ AnyMissile=268402688,
 }
 ENUMS.WeaponType.AAM={
 SRAM=4194304,
+SRAAM=4194304,
 MRAAM=8388608,
 LRAAM=16777216,
 IR_AAM=33554432,
@@ -163,7 +186,7 @@ ENUMS.WeaponType.Torpedo={
 Torpedo=4294967296,
 }
 ENUMS.WeaponType.Any={
-Weapon=3221225470,
+Weapon=265214230526,
 AG=2956984318,
 AA=264241152,
 Unguided=2952822768,
@@ -1088,7 +1111,6 @@ ENUMS.Storage.weapons.containers.aispodt50='weapons.containers.ais-pod-t50'
 ENUMS.Storage.weapons.shells.M485_155_IL='weapons.shells.M485_155_IL'
 ENUMS.Storage.weapons.bombs.RN24='weapons.bombs.RN-24'
 ENUMS.Storage.weapons.shells._2A64_152='weapons.shells.2A64_152'
-ENUMS.Storage.weapons.containers._='weapons.containers.'
 ENUMS.Storage.weapons.shells.M61_20_HE='weapons.shells.M61_20_HE'
 ENUMS.Storage.weapons.gunmounts.CPG_M4='weapons.gunmounts.CPG_M4'
 ENUMS.Storage.weapons.shells._57mm_Type_90_JAP='weapons.shells.57mm_Type_90_JAP'
@@ -1224,7 +1246,6 @@ ENUMS.Storage.weapons.containers.dlpod_akg='weapons.containers.dlpod_akg'
 ENUMS.Storage.weapons.droptanks.PTB600_MIG15='weapons.droptanks.PTB600_MIG15'
 ENUMS.Storage.weapons.adapters.apu602_L='weapons.adapters.apu-60-2_L'
 ENUMS.Storage.weapons.missiles.SeaSparrow='weapons.missiles.SeaSparrow'
-ENUMS.Storage.weapons.droptanks._='weapons.droptanks.'
 ENUMS.Storage.weapons.adapters.lau117='weapons.adapters.lau-117'
 ENUMS.Storage.weapons.shells.M197_20='weapons.shells.M197_20'
 ENUMS.Storage.weapons.shells.Br303_tr='weapons.shells.Br303_tr'
@@ -1409,7 +1430,6 @@ ENUMS.Storage.weapons.missiles.GB6SFW='weapons.missiles.GB-6-SFW'
 ENUMS.Storage.weapons.bombs.SAB_250_FLARE='weapons.bombs.SAB_250_FLARE'
 ENUMS.Storage.weapons.adapters.ao2_5rt_block1='weapons.adapters.ao-2_5rt_block1'
 ENUMS.Storage.weapons.shells._7_62x51='weapons.shells.7_62x51'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC='weapons.gunmounts.AKAN_NO_TRC'
 ENUMS.Storage.weapons.bombs.LYSBOMB11088='weapons.bombs.LYSBOMB 11088'
 ENUMS.Storage.weapons.shells.PKT_7_62_T='weapons.shells.PKT_7_62_T'
 ENUMS.Storage.weapons.gunmounts.BrowningM2='weapons.gunmounts.BrowningM2'
@@ -1498,7 +1518,6 @@ ENUMS.Storage.weapons.bombs.BLG66='weapons.bombs.BLG66'
 ENUMS.Storage.weapons.shells._2A33_152='weapons.shells.2A33_152'
 ENUMS.Storage.weapons.nurs.MO_10104M='weapons.nurs.MO_10104M'
 ENUMS.Storage.weapons.shells.M825A1_155_SM='weapons.shells.M825A1_155_SM'
-ENUMS.Storage.weapons.gunmounts.AKAN='weapons.gunmounts.AKAN'
 ENUMS.Storage.weapons.gunmounts.Browning303MkII='weapons.gunmounts.Browning303MkII'
 ENUMS.Storage.weapons.nurs.URAGAN_9M27F='weapons.nurs.URAGAN_9M27F'
 ENUMS.Storage.weapons.nurs.FFARMk5HEAT='weapons.nurs.FFAR Mk5 HEAT'
@@ -1657,15 +1676,19 @@ ENUMS.Storage.weapons.missiles.SA9M317='weapons.missiles.SA9M317'
 ENUMS.Storage.weapons.missiles.SA9M82M='weapons.missiles.SA9M82M'
 ENUMS.Storage.weapons.missiles.SA9M82='weapons.missiles.SA9M82'
 ENUMS.Storage.weapons.missiles.Igla_S='weapons.missiles.Igla_S'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC='weapons.gunmounts.{AKAN_NO_TRC}'
-ENUMS.Storage.weapons.gunmounts.AKAN='weapons.gunmounts.{AKAN}'
 ENUMS.Storage.weapons.shells.M882_9x19='weapons.shells.9x19_m882'
+ENUMS.Storage.weapons.droptanks.fuel_tank_370gal="weapons.droptanks.fuel_tank_370gal"
+ENUMS.Storage.weapons.droptanks.fuel_tank_300gal="weapons.droptanks.fuel_tank_300gal"
 ENUMS.Storage.weapons.adapters.HB_F_4E_ORD_LAU_77='weapons.adapters.HB_F-4E_ORD_LAU_77'
 ENUMS.Storage.weapons.adapters.hb_a_6e_lau7_adu299='weapons.adapters.hb_a-6e_lau7_adu299'
+ENUMS.Storage.weapons.adapters.CHAP_AIM92LN='weapons.adapters.CHAP_AIM92LN'
+ENUMS.Storage.weapons.adapters.CHAP_HOT3LN='weapons.adapters.CHAP_HOT3LN'
+ENUMS.Storage.weapons.adapters.CHAP_FZ225='weapons.adapters.CHAP_FZ225'
 ENUMS.Storage.weapons.bombs.AH6_SMOKE_BLUE='weapons.bombs.AH6_SMOKE_BLUE'
 ENUMS.Storage.weapons.bombs.AH6_SMOKE_GREEN='weapons.bombs.AH6_SMOKE_GREEN'
 ENUMS.Storage.weapons.bombs.AH6_SMOKE_RED='weapons.bombs.AH6_SMOKE_RED'
 ENUMS.Storage.weapons.bombs.AH6_SMOKE_YELLOW='weapons.bombs.AH6_SMOKE_YELLOW'
+ENUMS.Storage.weapons.bombs.AO_25SL='weapons.bombs.AO_25SL'
 ENUMS.Storage.weapons.missiles.HB_AGM_78='weapons.missiles.HB_AGM_78'
 ENUMS.Storage.weapons.missiles.V_1='weapons.missiles.V-1'
 ENUMS.Storage.weapons.shells.Oerlikon_20mm_HE='weapons.shells.Oerlikon_20mm_HE'
@@ -1710,6 +1733,10 @@ ENUMS.Storage.weapons.shells.M42A1_HE='weapons.shells.M42A1_HE'
 ENUMS.Storage.weapons.shells.HE_20x138B='weapons.shells.20x138B_HE'
 ENUMS.Storage.weapons.shells.HE_37x263='weapons.shells.37x263_HE'
 ENUMS.Storage.weapons.shells.HE_2A20_115mm='weapons.shells.2A20_115mm_HE'
+ENUMS.Storage.weapons.shells.AP_20x99R='weapons.shells.20x99R_AP'
+ENUMS.Storage.weapons.shells.IranFAC_DShK_API_T='weapons.shells.IranFAC_DShK_API_T'
+ENUMS.Storage.weapons.shells.IranFAC_DShK_API='weapons.shells.IranFAC_DShK_API'
+ENUMS.Storage.weapons.shells.HE_T_20x99R='weapons.shells.20x99R_HE_T'
 ENUMS.Storage.weapons.gunmounts.B17_TailTurret_M2_L='weapons.gunmounts.B17_TailTurret_M2_L'
 ENUMS.Storage.weapons.gunmounts.AH6_M134L='weapons.gunmounts.{AH6_M134L}'
 ENUMS.Storage.weapons.gunmounts.B17_Left_Nose_M2='weapons.gunmounts.B17_Left_Nose_M2'
@@ -1729,16 +1756,15 @@ ENUMS.Storage.weapons.gunmounts.Ju88_Turret_ahead_MG_81='weapons.gunmounts.Ju88_
 ENUMS.Storage.weapons.gunmounts.AH6_M134R='weapons.gunmounts.{AH6_M134R}'
 ENUMS.Storage.weapons.gunmounts.Ju88_Turret_Top_Left_MG_81='weapons.gunmounts.Ju88_Turret_Top_Left_MG_81'
 ENUMS.Storage.weapons.gunmounts.B17_TailTurret_M2_R='weapons.gunmounts.B17_TailTurret_M2_R'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC='weapons.gunmounts.AKAN_NO_TRC'
-ENUMS.Storage.weapons.gunmounts.AKAN='weapons.gunmounts.AKAN'
 ENUMS.Storage.weapons.gunmounts.B17_ChinTurret_M2_L='weapons.gunmounts.B17_ChinTurret_M2_L'
-ENUMS.Storage.weapons.gunmounts.AKAN='weapons.gunmounts.AKAN'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC='weapons.gunmounts.AKAN_NO_TRC'
 ENUMS.Storage.weapons.gunmounts.AH_6_Door='weapons.gunmounts.{AH-6_Door}'
 ENUMS.Storage.weapons.gunmounts.AH_6_FN_HMP400='weapons.gunmounts.{AH-6_FN_HMP400}'
 ENUMS.Storage.weapons.gunmounts.AH_6_M134L='weapons.gunmounts.AH-6_M134L'
 ENUMS.Storage.weapons.gunmounts.AH_6_M134R='weapons.gunmounts.AH-6_M134R'
 ENUMS.Storage.weapons.gunmounts.AH_6_HMP400='weapons.gunmounts.AH-6_HMP400'
+ENUMS.Storage.weapons.gunmounts.CHAP_HMP400LC='weapons.gunmounts.{CHAP_HMP400LC}'
+ENUMS.Storage.weapons.gunmounts.HMP400LC='weapons.gunmounts.HMP400LC'
+ENUMS.Storage.weapons.gunmounts.SHVAK_GUN='weapons.gunmounts.SHVAK_GUN'
 ENUMS.Storage.weapons.droptanks.PTB_800='weapons.droptanks.PTB-800'
 ENUMS.Storage.weapons.droptanks.PTB_275='weapons.droptanks.PTB-275'
 ENUMS.Storage.weapons.droptanks.HB_A6E_AERO1D_EMPTY='weapons.droptanks.HB_A6E_AERO1D_EMPTY'
@@ -1755,7 +1781,6 @@ ENUMS.Storage.weapons.droptanks.PTB_2000='weapons.droptanks.PTB-2000'
 ENUMS.Storage.weapons.droptanks.M2000_PTB='weapons.droptanks.M2000-PTB'
 ENUMS.Storage.weapons.droptanks.PTB_150='weapons.droptanks.PTB-150'
 ENUMS.Storage.weapons.droptanks.PTB_1150='weapons.droptanks.PTB-1150'
-ENUMS.Storage.weapons.droptanks.fuel_tank_300gal='weapons.droptanks.fuel_tank_300gal'
 ENUMS.Storage.weapons.droptanks.MIG_25_PTB='weapons.droptanks.MIG-25-PTB'
 ENUMS.Storage.weapons.droptanks.PTB_1500='weapons.droptanks.PTB-1500'
 ENUMS.Storage.weapons.droptanks.MIG_23_PTB='weapons.droptanks.MIG-23-PTB'
@@ -1763,31 +1788,9 @@ ENUMS.Storage.weapons.droptanks.FT600='weapons.droptanks.FT600'
 ENUMS.Storage.weapons.droptanks.F15_PTB='weapons.droptanks.F15-PTB'
 ENUMS.Storage.weapons.droptanks.ah6_auxtank='weapons.droptanks.ah6_auxtank'
 ENUMS.Storage.weapons.droptanks.T_PTB='weapons.droptanks.T-PTB'
-ENUMS.Storage.weapons.droptanks.fuel_tank_370gal='weapons.droptanks.fuel_tank_370gal'
 ENUMS.Storage.weapons.droptanks.F4_BAK_C='weapons.droptanks.F4-BAK-C'
 ENUMS.Storage.weapons.droptanks.F16_PTB_N2='weapons.droptanks.F-16-PTB-N2'
-ENUMS.Storage.weapons.droptanks.PTB_800='weapons.droptanks.PTB-800'
-ENUMS.Storage.weapons.droptanks.PTB_275='weapons.droptanks.PTB-275'
-ENUMS.Storage.weapons.droptanks.T_PTB='weapons.droptanks.T-PTB'
-ENUMS.Storage.weapons.droptanks.F16_PTB_N2='weapons.droptanks.F-16-PTB-N2'
-ENUMS.Storage.weapons.droptanks.F4_BAK_C='weapons.droptanks.F4-BAK-C'
-ENUMS.Storage.weapons.droptanks.PTB_1150_29='weapons.droptanks.PTB-1150-29'
-ENUMS.Storage.weapons.droptanks.PTB_1150='weapons.droptanks.PTB-1150'
-ENUMS.Storage.weapons.droptanks.fuel_tank_300gal='weapons.droptanks.fuel_tank_300gal'
-ENUMS.Storage.weapons.droptanks.MIG_25_PTB='weapons.droptanks.MIG-25-PTB'
-ENUMS.Storage.weapons.droptanks.PTB_1500='weapons.droptanks.PTB-1500'
-ENUMS.Storage.weapons.droptanks.FT600='weapons.droptanks.FT600'
-ENUMS.Storage.weapons.droptanks.Drop_tank_75gal='weapons.droptanks.Drop tank 75gal'
-ENUMS.Storage.weapons.droptanks.F15_PTB='weapons.droptanks.F15-PTB'
-ENUMS.Storage.weapons.droptanks.M2000_PTB='weapons.droptanks.M2000-PTB'
-ENUMS.Storage.weapons.droptanks.PTB_150='weapons.droptanks.PTB-150'
-ENUMS.Storage.weapons.droptanks.F4_BAK_L='weapons.droptanks.F4-BAK-L'
-ENUMS.Storage.weapons.droptanks.PTB_3000='weapons.droptanks.PTB-3000'
-ENUMS.Storage.weapons.droptanks.PTB_2000='weapons.droptanks.PTB-2000'
-ENUMS.Storage.weapons.droptanks.S_3_PTB='weapons.droptanks.S-3-PTB'
-ENUMS.Storage.weapons.droptanks.fuel_tank_370gal='weapons.droptanks.fuel_tank_370gal'
-ENUMS.Storage.weapons.droptanks.MIG_23_PTB='weapons.droptanks.MIG-23-PTB'
-ENUMS.Storage.weapons.droptanks.f_18c_ptb='weapons.droptanks.f-18c-ptb'
+ENUMS.Storage.weapons.droptanks.CHAP_TigerUHT_fueltank='weapons.droptanks.CHAP_TigerUHT_fueltank'
 ENUMS.Storage.weapons.containers.FN_HMP400_100='weapons.containers.{FN_HMP400_100}'
 ENUMS.Storage.weapons.containers.AN_M3='weapons.containers.{AN-M3}'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L500='weapons.containers.OH58D_M3P_L500'
@@ -1818,59 +1821,32 @@ ENUMS.Storage.weapons.containers.OH58D_M3P_L100='weapons.containers.OH58D_M3P_L1
 ENUMS.Storage.weapons.containers.MXU_648='weapons.containers.MXU-648'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L400='weapons.containers.OH58D_M3P_L400'
 ENUMS.Storage.weapons.containers.FN_HMP400_200='weapons.containers.{FN_HMP400_200}'
-ENUMS.Storage.weapons.containers.GIAT_M621_HE='weapons.containers.{GIAT_M621_HE}'
 ENUMS.Storage.weapons.containers.M134_L='weapons.containers.M134_L'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L200='weapons.containers.OH58D_M3P_L200'
 ENUMS.Storage.weapons.containers.GIAT_M621_AP='weapons.containers.{GIAT_M621_AP}'
-ENUMS.Storage.weapons.containers.CH47_STBD_M134D='weapons.containers.{CH47_STBD_M134D}'
-ENUMS.Storage.weapons.containers.PKT_7_62='weapons.containers.PKT_7_62'
 ENUMS.Storage.weapons.containers.OH58D_M3P_L300='weapons.containers.OH58D_M3P_L300'
-ENUMS.Storage.weapons.containers.GIAT_M621_SAPHEI='weapons.containers.{GIAT_M621_SAPHEI}'
-ENUMS.Storage.weapons.containers.M60_SIDE_L='weapons.containers.M60_SIDE_L'
 ENUMS.Storage.weapons.containers.CH47_PORT_M134D='weapons.containers.{CH47_PORT_M134D}'
 ENUMS.Storage.weapons.containers.CH47_PORT_M60D='weapons.containers.{CH47_PORT_M60D}'
-ENUMS.Storage.weapons.containers.ADEN_GUNPOD='weapons.containers.{ADEN_GUNPOD}'
 ENUMS.Storage.weapons.containers.C_101_DEFA553='weapons.containers.{C-101-DEFA553}'
-ENUMS.Storage.weapons.containers.MB339_ANM3_R='weapons.containers.{MB339_ANM3_R}'
-ENUMS.Storage.weapons.containers.CH47_AFT_M60D='weapons.containers.{CH47_AFT_M60D}'
 ENUMS.Storage.weapons.containers.KORD_12_7='weapons.containers.KORD_12_7'
 ENUMS.Storage.weapons.containers.GIAT_M621_HEAP='weapons.containers.{GIAT_M621_HEAP}'
 ENUMS.Storage.weapons.containers.CH47_AFT_M3M='weapons.containers.{CH47_AFT_M3M}'
 ENUMS.Storage.weapons.containers.GUV_YakB_GSHP='weapons.containers.GUV_YakB_GSHP'
 ENUMS.Storage.weapons.containers.R_73U='weapons.containers.R-73U'
-ENUMS.Storage.weapons.containers.GUV_VOG='weapons.containers.GUV_VOG'
-ENUMS.Storage.weapons.containers.KORD_12_7_MI24_L='weapons.containers.KORD_12_7_MI24_L'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L100='weapons.containers.OH58D_M3P_L100'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L400='weapons.containers.OH58D_M3P_L400'
-ENUMS.Storage.weapons.containers.CH47_STBD_M240H='weapons.containers.{CH47_STBD_M240H}'
 ENUMS.Storage.weapons.containers.CH47_PORT_M240H='weapons.containers.{CH47_PORT_M240H}'
 ENUMS.Storage.weapons.containers.CC420_GUN_POD='weapons.containers.{CC420_GUN_POD}'
-ENUMS.Storage.weapons.containers.FN_HMP400_100='weapons.containers.{FN_HMP400_100}'
-ENUMS.Storage.weapons.containers.MB339_ANM3_L='weapons.containers.{MB339_ANM3_L}'
 ENUMS.Storage.weapons.containers.MB339_DEFA553_R='weapons.containers.{MB339_DEFA553_R}'
-ENUMS.Storage.weapons.containers.GAU_12_Equalizer_HE='weapons.containers.{GAU_12_Equalizer_HE}'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L500='weapons.containers.OH58D_M3P_L500'
 ENUMS.Storage.weapons.containers.SUU_23_POD='weapons.containers.{SUU_23_POD}'
-ENUMS.Storage.weapons.containers.PK_3='weapons.containers.{PK-3}'
 ENUMS.Storage.weapons.containers.AKAN='weapons.containers.{AKAN}'
 ENUMS.Storage.weapons.containers.CH47_STBD_M60D='weapons.containers.{CH47_STBD_M60D}'
-ENUMS.Storage.weapons.containers.SA342_M134_SIDE_R='weapons.containers.{SA342_M134_SIDE_R}'
 ENUMS.Storage.weapons.containers.M60_SIDE_R='weapons.containers.M60_SIDE_R'
 ENUMS.Storage.weapons.containers.GAU_12_Equalizer_AP='weapons.containers.{GAU_12_Equalizer_AP}'
-ENUMS.Storage.weapons.containers.GAU_12_Equalizer='weapons.containers.{GAU_12_Equalizer}'
-ENUMS.Storage.weapons.containers.KORD_12_7_MI24_R='weapons.containers.KORD_12_7_MI24_R'
 ENUMS.Storage.weapons.containers.M134_SIDE_R='weapons.containers.M134_SIDE_R'
 ENUMS.Storage.weapons.containers.AKAN_NO_TRC='weapons.containers.{AKAN_NO_TRC}'
 ENUMS.Storage.weapons.containers.oh_58_brauning='weapons.containers.oh-58-brauning'
-ENUMS.Storage.weapons.containers.MXU_648='weapons.containers.MXU-648'
 ENUMS.Storage.weapons.containers.M134_R='weapons.containers.M134_R'
-ENUMS.Storage.weapons.containers.AN_M3='weapons.containers.{AN-M3}'
-ENUMS.Storage.weapons.containers.GIAT_M621_APHE='weapons.containers.{GIAT_M621_APHE}'
 ENUMS.Storage.weapons.containers.AIM_9S='weapons.containers.AIM-9S'
-ENUMS.Storage.weapons.containers.CH47_AFT_M240H='weapons.containers.{CH47_AFT_M240H}'
-ENUMS.Storage.weapons.containers.FN_HMP400='weapons.containers.{FN_HMP400}'
 ENUMS.Storage.weapons.containers.M134_SIDE_L='weapons.containers.M134_SIDE_L'
-ENUMS.Storage.weapons.containers.MB339_DEFA553_L='weapons.containers.{MB339_DEFA553_L}'
 ENUMS.Storage.weapons.containers.MISC_1='weapons.containers.{05544F1A-C39C-466b-BC37-5BD1D52E57BB}'
 ENUMS.Storage.weapons.containers.MISC_2='weapons.containers.{E92CBFE5-C153-11d8-9897-000476191836}'
 ENUMS.Storage.weapons.containers.hvar_SmokeGenerator='weapons.containers.hvar_SmokeGenerator'
@@ -1880,44 +1856,22 @@ ENUMS.Storage.weapons.containers.INV_SMOKE_BLUE='weapons.containers.{INV-SMOKE-B
 ENUMS.Storage.weapons.containers.INV_SMOKE_GREEN='weapons.containers.{INV-SMOKE-GREEN}'
 ENUMS.Storage.weapons.containers.INV_SMOKE_WHITE='weapons.containers.{INV-SMOKE-WHITE}'
 ENUMS.Storage.weapons.containers.INV_SMOKE_ORANGE='weapons.containers.{INV-SMOKE-ORANGE}'
-ENUMS.Storage.weapons.containers.GAU_12_Equalizer_AP='weapons.containers.{GAU_12_Equalizer_AP}'
 ENUMS.Storage.weapons.containers.AH_6_Gunners='weapons.containers.{AH-6_Gunners}'
 ENUMS.Storage.weapons.containers.AH_6_FN_HMP400='weapons.containers.{AH-6_FN_HMP400}'
-ENUMS.Storage.weapons.containers.R_73U='weapons.containers.R-73U'
-ENUMS.Storage.weapons.containers.M60_SIDE_R='weapons.containers.M60_SIDE_R'
-ENUMS.Storage.weapons.containers.CH47_AFT_M3M='weapons.containers.{CH47_AFT_M3M}'
-ENUMS.Storage.weapons.containers.GUV_YakB_GSHP='weapons.containers.GUV_YakB_GSHP'
 ENUMS.Storage.weapons.containers.RKL609_L='weapons.containers.{RKL609_L}'
-ENUMS.Storage.weapons.containers.CH47_PORT_M134D='weapons.containers.{CH47_PORT_M134D}'
-ENUMS.Storage.weapons.containers.CH47_PORT_M60D='weapons.containers.{CH47_PORT_M60D}'
 ENUMS.Storage.weapons.containers.RKL609_R='weapons.containers.{RKL609_R}'
-ENUMS.Storage.weapons.containers.C_101_DEFA553='weapons.containers.{C-101-DEFA553}'
 ENUMS.Storage.weapons.containers.AH6_M134L='weapons.containers.{AH6_M134L}'
-ENUMS.Storage.weapons.containers.KORD_12_7='weapons.containers.KORD_12_7'
 ENUMS.Storage.weapons.containers.C130_M18_Sidearm='weapons.containers.{C130-M18-Sidearm}'
-ENUMS.Storage.weapons.containers.GIAT_M621_HEAP='weapons.containers.{GIAT_M621_HEAP}'
 ENUMS.Storage.weapons.containers.BRU_42_LS='weapons.containers.BRU-42_LS'
-ENUMS.Storage.weapons.containers.CH47_STBD_M60D='weapons.containers.{CH47_STBD_M60D}'
-ENUMS.Storage.weapons.containers.SUU_23_POD='weapons.containers.{SUU_23_POD}'
-ENUMS.Storage.weapons.containers.M134_SIDE_R='weapons.containers.M134_SIDE_R'
-ENUMS.Storage.weapons.containers.AKAN_NO_TRC='weapons.containers.{AKAN_NO_TRC}'
-ENUMS.Storage.weapons.containers.oh_58_brauning='weapons.containers.oh-58-brauning'
 ENUMS.Storage.weapons.containers.AH_6_DOORS='weapons.containers.{AH-6_DOORS}'
-ENUMS.Storage.weapons.containers.CC420_GUN_POD='weapons.containers.{CC420_GUN_POD}'
-ENUMS.Storage.weapons.containers.CH47_PORT_M240H='weapons.containers.{CH47_PORT_M240H}'
-ENUMS.Storage.weapons.containers.MB339_DEFA553_R='weapons.containers.{MB339_DEFA553_R}'
-ENUMS.Storage.weapons.containers.AIM_9S='weapons.containers.AIM-9S'
-ENUMS.Storage.weapons.containers.hvar_SmokeGenerator='weapons.containers.hvar_SmokeGenerator'
-ENUMS.Storage.weapons.containers.M134_L='weapons.containers.M134_L'
-ENUMS.Storage.weapons.containers.AKAN='weapons.containers.{AKAN}'
 ENUMS.Storage.weapons.containers.C130_Cargo_Bay_M4='weapons.containers.{C130-Cargo-Bay-M4}'
-ENUMS.Storage.weapons.containers.M134_SIDE_L='weapons.containers.M134_SIDE_L'
-ENUMS.Storage.weapons.containers.FN_HMP400_200='weapons.containers.{FN_HMP400_200}'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L200='weapons.containers.OH58D_M3P_L200'
-ENUMS.Storage.weapons.containers.GIAT_M621_AP='weapons.containers.{GIAT_M621_AP}'
-ENUMS.Storage.weapons.containers.M134_R='weapons.containers.M134_R'
-ENUMS.Storage.weapons.containers.OH58D_M3P_L300='weapons.containers.OH58D_M3P_L300'
 ENUMS.Storage.weapons.containers.AH6_M134R='weapons.containers.{AH6_M134R}'
+ENUMS.Storage.weapons.containers.CHAP_HMP400LC='weapons.containers.{CHAP_HMP400LC}'
+ENUMS.Storage.weapons.missiles.C701_AShM='weapons.missiles.C701 AShM'
+ENUMS.Storage.weapons.missiles.IGLA_9M39='weapons.missiles.9M39_IGLA'
+ENUMS.Storage.weapons.missiles.CHAP_AIM92='weapons.missiles.CHAP_AIM92'
+ENUMS.Storage.weapons.missiles.AM39='weapons.missiles.AM39'
+ENUMS.Storage.weapons.missiles.Shahed136_LM='weapons.missiles.Shahed136_LM'
 ENUMS.Storage.weapons.torpedoes.G7A_T1='weapons.torpedoes.G7A_T1'
 ENUMS.Storage.weapons.gunmounts.UH60LGAU19='weapons.gunmounts.UH-60L GAU-19'
 ENUMS.Storage.weapons.gunmounts.UH60L_M134='weapons.gunmounts.UH60L_M134'
@@ -1974,21 +1928,31 @@ ENUMS.Storage.weapons.bombs.BLU_3_R_GROUP_R='weapons.bombs.BLU-3_R_GROUP_R'
 ENUMS.Storage.weapons.shells.F100_M39_20_HEI='weapons.shells.F100_M39_20_HEI'
 ENUMS.Storage.weapons.droptanks.GD_F100_TANK_200='weapons.droptanks.GD_F100_TANK_200'
 ENUMS.Storage.weapons.adapters.apu_73='weapons.adapters.apu-73'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC='weapons.gunmounts.AKAN_NO_TRC'
-ENUMS.Storage.weapons.gunmounts.AKAN='weapons.gunmounts.AKAN'
 ENUMS.Storage.weapons.shells.F100_M39_20_HEI_T='weapons.shells.F100_M39_20_HEI_T'
 ENUMS.Storage.weapons.shells.F100_M39_20_API_T='weapons.shells.F100_M39_20_API_T'
 ENUMS.Storage.weapons.containers.GD_F100_STRIKE_CAMERA='weapons.containers.GD_F100_STRIKE_CAMERA'
 ENUMS.Storage.weapons.bombs.BLU_49_B='weapons.bombs.BLU-49/B'
 ENUMS.Storage.weapons.bombs.GBU_24E='weapons.bombs.GBU_24E'
 ENUMS.Storage.weapons.containers.GD_F100_SUU_13='weapons.containers.GD_F100_SUU-13'
-ENUMS.Storage.weapons.gunmounts.AKAN='weapons.gunmounts.{AKAN}'
-ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC='weapons.gunmounts.{AKAN_NO_TRC}'
 ENUMS.Storage.weapons.gunmounts.SUU_23_POD_Wing='weapons.gunmounts.{SUU_23_POD_Wing}'
 ENUMS.Storage.weapons.containers.SUU_23_POD_Wing='weapons.containers.{SUU_23_POD_Wing}'
 ENUMS.Storage.weapons.containers.SUU_23_POD_Centerline='weapons.containers.{SUU_23_POD_Centerline}'
 ENUMS.Storage.weapons.gunmounts.SUU_23_POD_Centerline='weapons.gunmounts.{SUU_23_POD_Centerline}'
 ENUMS.Storage.weapons.containers.HB_F_4E_BRU_42='weapons.containers.HB_F-4E_BRU-42'
+ENUMS.Storage.weapons.gunmounts.AKAN_PLAIN='weapons.gunmounts.AKAN'
+ENUMS.Storage.weapons.gunmounts.AKAN_NO_TRC_PLAIN='weapons.gunmounts.AKAN_NO_TRC'
+ENUMS.Storage.weapons.containers.F_104_ZELL_ROCKET='weapons.containers.F-104_ZELL_ROCKET'
+ENUMS.Storage.weapons.containers.F104_ZeLLRocket='weapons.containers.F104_ZeLLRocket'
+ENUMS.Storage.weapons.containers.HB_F_4E_AIM_7E_Inert='weapons.containers.HB_F-4E_AIM-7E_Inert'
+ENUMS.Storage.weapons.containers.CH47_AFT_MG42_59='weapons.containers.{CH47_AFT_MG42_59}'
+ENUMS.Storage.weapons.containers.CH47_STBD_MG42_59='weapons.containers.{CH47_STBD_MG42_59}'
+ENUMS.Storage.weapons.droptanks.TIP_TANK_LEFT_F104='weapons.droptanks.TIP_TANK_LEFT_F104'
+ENUMS.Storage.weapons.droptanks.TIP_TANK_RIGHT_F104='weapons.droptanks.TIP_TANK_RIGHT_F104'
+ENUMS.Storage.weapons.droptanks.WING_TANK_F104='weapons.droptanks.WING_TANK_F104'
+ENUMS.Storage.weapons.gunmounts.CH47_AFT_MG42_59='weapons.gunmounts.{CH47_AFT_MG42_59}'
+ENUMS.Storage.weapons.gunmounts.CH47_STBD_MG42_59='weapons.gunmounts.{CH47_STBD_MG42_59}'
+ENUMS.Storage.weapons.shells.CHAP_30_MK258_APFSDS_T='weapons.shells.CHAP_30_MK258_APFSDS_T'
+ENUMS.Storage.weapons.shells.CHAP_30_MK266_HEI_T='weapons.shells.CHAP_30_MK266_HEI_T'
 ENUMS.FARPType={
 FARP="FARP",
 INVISIBLE="INVISIBLE",
@@ -6605,6 +6569,8 @@ local _TraceLevel=1
 local _TraceAll=false
 local _TraceClass={}
 local _TraceClassMethod={}
+local _TraceMaxDepth=4
+local _TraceMaxLength=4000
 local _ClassID=0
 BASE={
 ClassName="BASE",
@@ -6935,6 +6901,36 @@ end
 function BASE:GetProperties()
 return self.Properties
 end
+local function _TraceSelect(self,Level,StackLevel)
+if not(BASE.Debug and _TraceOnOff and _TraceLevel>=Level)then
+return false
+end
+local ClassName=self.ClassName
+if _TraceAll or _TraceClass[ClassName]then
+return true
+end
+local ClassMethods=_TraceClassMethod[ClassName]
+if not ClassMethods then
+return false
+end
+local DebugInfo=BASE.Debug.getinfo(StackLevel+1,"nf")
+if not DebugInfo then
+return false
+end
+local Name=DebugInfo.name
+local NameWhat=DebugInfo.namewhat
+if Name and Name~="?"and(NameWhat=="method"or NameWhat=="field"or NameWhat=="global")then
+return ClassMethods.Method[Name]==true
+end
+if DebugInfo.func~=nil then
+for Method in pairs(ClassMethods.Method)do
+if self[Method]==DebugInfo.func then
+return true
+end
+end
+end
+return false
+end
 function BASE:TraceOn()
 self:TraceOnOff(true)
 end
@@ -6950,15 +6946,15 @@ self:I("Tracing in MOOSE is ON")
 _TraceOnOff=true
 end
 end
-function BASE:IsTrace()
-if BASE.Debug and _TraceOnOff==true and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
-return true
-else
-return false
+function BASE:IsTrace(Level)
+if Level==nil then
+return(BASE.Debug and _TraceOnOff and(_TraceAll or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName]))and true or false
 end
+local Selected=_TraceSelect(self,tonumber(Level)or 1,2)
+return Selected
 end
 function BASE:TraceLevel(Level)
-_TraceLevel=Level or 1
+_TraceLevel=tonumber(Level)or 1
 self:I("Tracing level ".._TraceLevel)
 end
 function BASE:TraceAll(TraceAll)
@@ -6974,145 +6970,213 @@ self:I("Switched off tracing all methods in MOOSE")
 end
 end
 function BASE:TraceClass(Class)
+if Class==nil then
+self:E("TraceClass needs a class name")
+return
+end
 _TraceClass[Class]=true
-self:I("Tracing class "..Class)
+self:I("Tracing class "..tostring(Class))
 end
 function BASE:TraceClassMethod(Class,Method)
+if Class==nil or Method==nil then
+self:E("TraceClassMethod needs a class name and a method name")
+return
+end
 _TraceClassMethod[Class]=_TraceClassMethod[Class]or{Method={}}
 _TraceClassMethod[Class].Method[Method]=true
-self:I("Tracing method "..Method.." of class "..Class)
+self:I("Tracing method "..tostring(Method).." of class "..tostring(Class))
+end
+local function _TraceCut(Text,Length)
+if#Text<=Length then
+return Text
+end
+while Length>0 do
+local Byte=string.byte(Text,Length+1)
+if Byte<0x80 or Byte>0xBF then
+break
+end
+Length=Length-1
+end
+return string.sub(Text,1,Length)
+end
+local function _TraceKeyLess(a,b)
+local TypeA,TypeB=type(a),type(b)
+if TypeA~=TypeB then
+if TypeA=="number"or TypeB=="number"then
+return TypeA=="number"
+end
+return TypeA<TypeB
+end
+if TypeA=="number"or TypeA=="string"then
+return a<b
+end
+return tostring(a)<tostring(b)
+end
+local _TraceEscapes={["\n"]="\\n",["\r"]="\\r",["\t"]="\\t",['"']='\\"',["\\"]="\\\\"}
+local function _TraceEscape(Text)
+return(string.gsub(Text,'[%c"\\]',function(Char)
+return _TraceEscapes[Char]or string.format("\\%03d",string.byte(Char))
+end))
+end
+local _TraceObjectNameFields={"ObjectName","GroupName","UnitName","ControllableName","PositionableName","ZoneName","AirbaseName","IdentifiableName"}
+local function _TraceAppend(Value,Depth,Output)
+local function Add(Text)
+if not Output.Full then
+local Remaining=_TraceMaxLength-Output.Length
+if#Text>=Remaining then
+Text=_TraceCut(Text,Remaining)
+Output.Full=true
+end
+Output.Parts[#Output.Parts+1]=Text
+Output.Length=Output.Length+#Text
+end
+end
+local ValueType=type(Value)
+if ValueType=="string"then
+Add('"'.._TraceEscape(_TraceCut(Value,_TraceMaxLength))..'"')
+elseif ValueType~="table"then
+Add(tostring(Value))
+elseif rawget(Value,"ClassName")and type(Value.ClassID)=="number"and type(Value.GetClassNameAndID)=="function"then
+local Text="<"..tostring(Value.ClassName).."#"..Value.ClassID
+for _,Field in ipairs(_TraceObjectNameFields)do
+local Name=rawget(Value,Field)
+if type(Name)=="string"then
+Text=Text..' name="'.._TraceEscape(Name)..'"'
+break
+end
+end
+Add(Text..">")
+elseif Output.Seen[Value]then
+Add("<cycle>")
+elseif Depth>_TraceMaxDepth then
+Add("{...}")
+else
+Output.Seen[Value]=true
+local Keys={}
+for Key in pairs(Value)do
+Keys[#Keys+1]=Key
+end
+table.sort(Keys,_TraceKeyLess)
+Add("{ ")
+for Index,Key in ipairs(Keys)do
+if Output.Full then
+break
+end
+if Index>1 then
+Add(", ")
+end
+if type(Key)=="string"and Key:match("^[%a_][%w_]*$")then
+Add(Key.." = ")
+elseif type(Key)=="string"then
+Add('["'.._TraceEscape(Key)..'"] = ')
+else
+Add("["..tostring(Key).."] = ")
+end
+_TraceAppend(Value[Key],Depth+1,Output)
+end
+Add(#Keys>0 and" }"or"}")
+Output.Seen[Value]=nil
+end
 end
 function BASE:_Serialize(Arguments)
-local text=UTILS.PrintTableToLog({Arguments},0,true)
-text=string.gsub(text,"(\n+)","")
-text=string.gsub(text,"%(%(","%(")
-text=string.gsub(text,"%)%)","%)")
-text=string.gsub(text,"(%s+)"," ")
-return text
+if Arguments==nil then
+return""
+elseif type(Arguments)=="string"then
+if#Arguments>_TraceMaxLength then
+return _TraceCut(Arguments,_TraceMaxLength).." ..."
 end
-function BASE:_F(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
-local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
-local Function="function"
-if DebugInfoCurrent.name then
-Function=DebugInfoCurrent.name
+return Arguments
 end
-if _TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName].Method[Function]then
-local LineCurrent=0
-if DebugInfoCurrent.currentline then
-LineCurrent=DebugInfoCurrent.currentline
+local Output={Parts={},Length=0,Seen={},Full=false}
+_TraceAppend(Arguments,1,Output)
+local Text=table.concat(Output.Parts)
+if Output.Full then
+Text=Text.." ..."
 end
-local LineFrom=0
-if DebugInfoFrom then
-LineFrom=DebugInfoFrom.currentline
+return Text
 end
-env.info(string.format("%6d(%6d)/%1s:%30s%05d.%s(%s)",LineCurrent,LineFrom,"F",self.ClassName,self.ClassID,Function,BASE:_Serialize(Arguments)))
+local function _TraceWrite(self,Kind,Arguments,DebugInfoCurrent,DebugInfoFrom)
+local function Line(DebugInfo)
+local LineNumber=DebugInfo and DebugInfo.currentline
+if LineNumber and LineNumber>0 then
+return"L"..LineNumber
+end
+return"L?"
+end
+local function Name(DebugInfo)
+local FunctionName=DebugInfo and DebugInfo.name
+if FunctionName and FunctionName~=""then
+return FunctionName
 end
 end
+local Function=Name(DebugInfoCurrent)or"?"
+local Caller=Line(DebugInfoFrom)
+if Name(DebugInfoFrom)then
+Caller=Name(DebugInfoFrom)..":"..Caller
+end
+env.info(string.format("[%s] %s#%s.%s [%s <- %s] | %s",Kind,tostring(self.ClassName),tostring(self.ClassID),Function,Line(DebugInfoCurrent),Caller,BASE:_Serialize(Arguments)))
+end
+function BASE:_F(Arguments,DebugInfoCurrent,DebugInfoFrom,Level)
+if not BASE.Debug then
+return
+end
+DebugInfoCurrent=DebugInfoCurrent or BASE.Debug.getinfo(2,"nl")
+DebugInfoFrom=DebugInfoFrom or BASE.Debug.getinfo(3,"nl")
+_TraceWrite(self,(Level or 1)>1 and"F"..Level or"F",Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 function BASE:F(Arguments)
-if BASE.Debug and _TraceOnOff==true then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=1 then
-self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
+if _TraceOnOff and _TraceSelect(self,1,2)then
+self:_F(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"))
 end
 end
 function BASE:F2(Arguments)
-if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
+if _TraceOnOff and _TraceSelect(self,2,2)then
+self:_F(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"),2)
 end
 end
 function BASE:F3(Arguments)
-if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
+if _TraceOnOff and _TraceSelect(self,3,2)then
+self:_F(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"),3)
 end
 end
-function BASE:_T(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
-local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
-local Function="function"
-if DebugInfoCurrent.name then
-Function=DebugInfoCurrent.name
+function BASE:_T(Arguments,DebugInfoCurrent,DebugInfoFrom,Level)
+if not BASE.Debug then
+return
 end
-if _TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName].Method[Function]then
-local LineCurrent=0
-if DebugInfoCurrent.currentline then
-LineCurrent=DebugInfoCurrent.currentline
-end
-local LineFrom=0
-if DebugInfoFrom then
-LineFrom=DebugInfoFrom.currentline
-end
-env.info(string.format("%6d(%6d)/%1s:%30s%05d.%s",LineCurrent,LineFrom,"T",self.ClassName,self.ClassID,BASE:_Serialize(Arguments)))
-end
-end
+DebugInfoCurrent=DebugInfoCurrent or BASE.Debug.getinfo(2,"nl")
+DebugInfoFrom=DebugInfoFrom or BASE.Debug.getinfo(3,"nl")
+_TraceWrite(self,(Level or 1)>1 and"T"..Level or"T",Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 function BASE:T(Arguments)
-if BASE.Debug and _TraceOnOff==true then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=1 then
-self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
+if _TraceOnOff and _TraceSelect(self,1,2)then
+self:_T(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"))
 end
 end
 function BASE:T2(Arguments)
-if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
+if _TraceOnOff and _TraceSelect(self,2,2)then
+self:_T(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"),2)
 end
 end
 function BASE:T3(Arguments)
-if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
+if _TraceOnOff and _TraceSelect(self,3,2)then
+self:_T(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"),3)
 end
 end
 function BASE:E(Arguments)
+local DebugInfoCurrent,DebugInfoFrom
 if BASE.Debug then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-local Function="function"
-if DebugInfoCurrent.name then
-Function=DebugInfoCurrent.name
+DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
+DebugInfoFrom=BASE.Debug.getinfo(3,"nl")
 end
-local LineCurrent=DebugInfoCurrent.currentline
-local LineFrom=-1
-if DebugInfoFrom then
-LineFrom=DebugInfoFrom.currentline
-end
-env.info(string.format("%6d(%6d)/%1s:%30s%05d.%s(%s)",LineCurrent,LineFrom,"E",self.ClassName,self.ClassID,Function,UTILS.BasicSerialize(Arguments)))
-else
-env.info(string.format("%1s:%30s%05d(%s)","E",self.ClassName,self.ClassID,UTILS.BasicSerialize(Arguments)))
-end
+_TraceWrite(self,"E",Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 function BASE:I(Arguments)
+local DebugInfoCurrent,DebugInfoFrom
 if BASE.Debug then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-local Function="function"
-if DebugInfoCurrent.name then
-Function=DebugInfoCurrent.name
+DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
+DebugInfoFrom=BASE.Debug.getinfo(3,"nl")
 end
-local LineCurrent=DebugInfoCurrent.currentline
-local LineFrom=-1
-if DebugInfoFrom then
-LineFrom=DebugInfoFrom.currentline
-end
-env.info(string.format("%6d(%6d)/%1s:%30s%05d.%s(%s)",LineCurrent,LineFrom,"I",self.ClassName,self.ClassID,Function,UTILS.BasicSerialize(Arguments)))
-else
-env.info(string.format("%1s:%30s%05d(%s)","I",self.ClassName,self.ClassID,UTILS.BasicSerialize(Arguments)))
-end
+_TraceWrite(self,"I",Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 ASTAR={
 ClassName="ASTAR",
@@ -8063,13 +8127,13 @@ SCHEDULER={
 ClassName="SCHEDULER",
 Schedules={},
 MasterObject=nil,
-ShowTrace=nil,
+ShowTraceOn=false,
 }
 function SCHEDULER:New(MasterObject,SchedulerFunction,SchedulerArguments,Start,Repeat,RandomizeFactor,Stop)
 local self=BASE:Inherit(self,BASE:New())
 self:F2({Start,Repeat,RandomizeFactor,Stop})
 local ScheduleID=nil
-self.ShowTrace=false
+self.ShowTraceOn=false
 if SchedulerFunction then
 ScheduleID=self:Schedule(MasterObject,SchedulerFunction,SchedulerArguments,Start,Repeat,RandomizeFactor,Stop,3)
 end
@@ -8078,11 +8142,13 @@ end
 function SCHEDULER:Schedule(MasterObject,SchedulerFunction,SchedulerArguments,Start,Repeat,RandomizeFactor,Stop,TraceLevel,Fsm)
 self:F2({Start,Repeat,RandomizeFactor,Stop})
 self:T3({SchedulerArguments})
+if self:IsTrace(3)then
 local ObjectName="-"
 if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
 ObjectName=MasterObject.ClassName..MasterObject.ClassID
 end
 self:F3({"Schedule :",ObjectName,tostring(MasterObject),Start,Repeat,RandomizeFactor,Stop})
+end
 local ScheduleID=_SCHEDULEDISPATCHER:AddSchedule(self,
 SchedulerFunction,
 SchedulerArguments,
@@ -8098,12 +8164,16 @@ return ScheduleID
 end
 function SCHEDULER:Start(ScheduleID)
 self:F3({ScheduleID})
+if self:IsTrace(1)then
 self:T(string.format("Starting scheduler ID=%s",tostring(ScheduleID)))
+end
 _SCHEDULEDISPATCHER:Start(self,ScheduleID)
 end
 function SCHEDULER:Stop(ScheduleID,Remove)
 self:F3({ScheduleID,Remove})
+if self:IsTrace(1)then
 self:T(string.format("Stopping scheduler ID=%s Remove=%s",tostring(ScheduleID),tostring(Remove)))
+end
 if Remove then
 if ScheduleID then
 _SCHEDULEDISPATCHER:RemoveSchedule(self,ScheduleID)
@@ -8116,7 +8186,9 @@ end
 end
 function SCHEDULER:Remove(ScheduleID)
 self:F3({ScheduleID})
+if self:IsTrace(1)then
 self:T(string.format("Removing scheduler ID=%s",tostring(ScheduleID)))
+end
 _SCHEDULEDISPATCHER:RemoveSchedule(self,ScheduleID)
 end
 function SCHEDULER:HasSchedule(ScheduleID)
@@ -8150,14 +8222,18 @@ self:F2({Scheduler,ScheduleFunction,ScheduleArguments,Start,Repeat,Randomize,Sto
 Start=Start or 0
 self.CallID=self.CallID+1
 local CallID=self.CallID.."#"..(MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID()or"")or""
+if self:IsTrace(2)then
 self:T2(string.format("Adding schedule #%d CallID=%s",self.CallID,CallID))
+end
 self.PersistentSchedulers=self.PersistentSchedulers or{}
 self.ObjectSchedulers=self.ObjectSchedulers or setmetatable({},{__mode="v"})
 if MasterObject then
 self.ObjectSchedulers[CallID]=Scheduler
 self.KeepAlive=self.KeepAlive or{}
 self.KeepAlive[Scheduler]=true
+if self:IsTrace(3)then
 self:F3({CallID=CallID,ObjectScheduler=tostring(self.ObjectSchedulers[CallID]),MasterObject=tostring(MasterObject)})
+end
 else
 self.PersistentSchedulers[CallID]=Scheduler
 self:F3({CallID=CallID,PersistentScheduler=self.PersistentSchedulers[CallID]})
@@ -8182,6 +8258,7 @@ if name_fsm then
 Info.name=name_fsm
 end
 end
+self.Schedule[Scheduler][CallID].Info=Info
 self:T3(self.Schedule[Scheduler][CallID])
 self.Schedule[Scheduler][CallID].CallHandler=function(Params)
 local CallID=Params.CallID
@@ -8203,9 +8280,8 @@ end
 local Schedules=Scheduler and self.Schedule and self.Schedule[Scheduler]
 local Schedule=Schedules and Schedules[CallID]
 if Scheduler and Schedule then
-local MasterObject=tostring(Schedule.MasterObject)
 local SchedulerObject=Schedule.MasterObject
-local ShowTrace=Scheduler.ShowTrace
+local ShowTrace=Scheduler.ShowTraceOn
 local ScheduleFunction=Schedule.Function
 local ScheduleArguments=Schedule.Arguments or{}
 local Start=Schedule.Start
@@ -8218,7 +8294,11 @@ local Status,Result
 if SchedulerObject then
 local function Timer()
 if ShowTrace then
-SchedulerObject:T(Prefix..Name..":"..Line.." ("..Source..")")
+local TraceObject=self
+if type(SchedulerObject)=="table"and type(SchedulerObject.T)=="function"then
+TraceObject=SchedulerObject
+end
+TraceObject:T(Prefix..Name..":"..Line.." ("..Source..")")
 end
 return ScheduleFunction(SchedulerObject,unpack(ScheduleArguments))
 end
@@ -8234,7 +8314,9 @@ Status,Result=xpcall(Timer,ErrorHandler)
 end
 local CurrentTime=timer.getTime()
 local StartTime=Schedule.StartTime
-self:F3({CallID=CallID,ScheduleID=ScheduleID,Master=MasterObject,CurrentTime=CurrentTime,StartTime=StartTime,Start=Start,Repeat=Repeat,Randomize=Randomize,Stop=Stop})
+if self:IsTrace(3)then
+self:F3({CallID=CallID,ScheduleID=ScheduleID,Master=tostring(Schedule.MasterObject),CurrentTime=CurrentTime,StartTime=StartTime,Start=Start,Repeat=Repeat,Randomize=Randomize,Stop=Stop})
+end
 if Schedules[CallID]~=Schedule or Schedule.ScheduleID~=ScheduleID then
 if Repeat==0 and Schedules[CallID]==Schedule and not Schedule.ScheduleID then
 self:_Reclaim(Scheduler,CallID)
@@ -8271,8 +8353,10 @@ local Schedule=Schedules and Schedules[CallID]
 if Schedule and not Schedule.ScheduleID then
 local Tnow=timer.getTime()
 Schedule.StartTime=Tnow
-Schedule.ScheduleID=timer.scheduleFunction(Schedule.CallHandler,{CallID=CallID,Info=Info},Tnow+Schedule.Start)
+Schedule.ScheduleID=timer.scheduleFunction(Schedule.CallHandler,{CallID=CallID,Info=Info or Schedule.Info},Tnow+Schedule.Start)
+if self:IsTrace(1)then
 self:T(string.format("Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s",tostring(CallID),tostring(Schedule.ScheduleID)))
+end
 end
 else
 for CallID,Schedule in pairs(Schedules or{})do
@@ -8286,11 +8370,15 @@ local Schedules=self.Schedule and self.Schedule[Scheduler]
 if CallID then
 local Schedule=Schedules and Schedules[CallID]
 if Schedule and Schedule.ScheduleID then
+if self:IsTrace(1)then
 self:T(string.format("SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s",tostring(CallID),tostring(Schedule.ScheduleID)))
+end
 timer.removeFunction(Schedule.ScheduleID)
 Schedule.ScheduleID=nil
 else
+if self:IsTrace(1)then
 self:T(string.format("Error no ScheduleID for CallID=%s",tostring(CallID)))
+end
 end
 else
 for CallID,Schedule in pairs(Schedules or{})do
@@ -8316,11 +8404,11 @@ end
 end
 function SCHEDULEDISPATCHER:ShowTrace(Scheduler)
 self:F2({Scheduler=Scheduler})
-Scheduler.ShowTrace=true
+Scheduler.ShowTraceOn=true
 end
 function SCHEDULEDISPATCHER:NoTrace(Scheduler)
 self:F2({Scheduler=Scheduler})
-Scheduler.ShowTrace=false
+Scheduler.ShowTraceOn=false
 end
 function SCHEDULEDISPATCHER:_Reclaim(Scheduler,CallID)
 local Schedules=self.Schedule and self.Schedule[Scheduler]
@@ -10975,10 +11063,9 @@ function ZONE_RADIUS:MarkZone(Points)
 local Point={}
 local Vec2=self:GetVec2()
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,(360/Points)do
-local Radial=Angle*RadialBase/360
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
 COORDINATE:NewFromVec2(Point):MarkToAll(self:GetName())
@@ -10999,9 +11086,9 @@ local Point={}
 local Vec2=self:GetVec2()
 local countryID=CountryID or country.id.USA
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,(360/Points)do
+for PointID=0,Points-1 do
+local Angle=PointID*360/Points
 local Radial=Angle*RadialBase/360
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
@@ -11030,13 +11117,12 @@ local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 AngleOffset=AngleOffset or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=(Angle+AngleOffset)*RadialBase/360
+for PointID=0,Points-1 do
+local Radial=(PointID*360/Points+AngleOffset)*RadialBase/360
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Smoke(SmokeColor)
+COORDINATE:NewFromVec2(Point,AddHeight):Smoke(SmokeColor)
 end
 return self
 end
@@ -11045,13 +11131,12 @@ local Point={}
 local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=Angle*RadialBase/360
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Flare(FlareColor,Azimuth)
+COORDINATE:NewFromVec2(Point,AddHeight):Flare(FlareColor,Azimuth)
 end
 return self
 end
@@ -12644,25 +12729,24 @@ self.Radius=Radius
 return self
 end
 function ZONE_DETECTION:BoundZone(Points,CountryID,UnBound)
-local Point={}
-local Vec2=self:GetVec2()
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,(360/Points)do
-local Radial=Angle*RadialBase/360
-Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
-Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
 local CountryName=_DATABASE.COUNTRY_NAME[CountryID]
+local CircleID=0
+for _,Coordinate in pairs(self.Detection:GetDetectedItemCoordinates())do
+CircleID=CircleID+1
+local Vec2=Coordinate:GetVec2()
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
 local Tire={
 ["country"]=CountryName,
 ["category"]="Fortifications",
 ["canCargo"]=false,
 ["shape_name"]="H-tyre_B_WF",
 ["type"]="Black_Tyre_WF",
-["y"]=Point.y,
-["x"]=Point.x,
-["name"]=string.format("%s-Tire #%0d",self:GetName(),Angle),
+["y"]=Vec2.y+math.sin(Radial)*self:GetRadius(),
+["x"]=Vec2.x+math.cos(Radial)*self:GetRadius(),
+["name"]=string.format("%s-Tire #%d-%d",self:GetName(),CircleID,PointID),
 ["heading"]=0,
 }
 local Group=coalition.addStaticObject(CountryID,Tire)
@@ -12670,38 +12754,37 @@ if UnBound and UnBound==true then
 Group:destroy()
 end
 end
+end
 return self
 end
 function ZONE_DETECTION:SmokeZone(SmokeColor,Points,AddHeight,AngleOffset)
 self:F2(SmokeColor)
-local Point={}
-local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 AngleOffset=AngleOffset or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=(Angle+AngleOffset)*RadialBase/360
-Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
-Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Smoke(SmokeColor)
+for _,Coordinate in pairs(self.Detection:GetDetectedItemCoordinates())do
+local Vec2=Coordinate:GetVec2()
+for PointID=0,Points-1 do
+local Radial=(PointID*360/Points+AngleOffset)*RadialBase/360
+local Point={x=Vec2.x+math.cos(Radial)*self:GetRadius(),y=Vec2.y+math.sin(Radial)*self:GetRadius()}
+COORDINATE:NewFromVec2(Point,AddHeight):Smoke(SmokeColor)
+end
 end
 return self
 end
 function ZONE_DETECTION:FlareZone(FlareColor,Points,Azimuth,AddHeight)
 self:F2({FlareColor,Azimuth})
-local Point={}
-local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=Angle*RadialBase/360
-Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
-Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Flare(FlareColor,Azimuth)
+for _,Coordinate in pairs(self.Detection:GetDetectedItemCoordinates())do
+local Vec2=Coordinate:GetVec2()
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
+local Point={x=Vec2.x+math.cos(Radial)*self:GetRadius(),y=Vec2.y+math.sin(Radial)*self:GetRadius()}
+COORDINATE:NewFromVec2(Point,AddHeight):Flare(FlareColor,Azimuth)
+end
 end
 return self
 end
@@ -12714,7 +12797,7 @@ function ZONE_DETECTION:SetRadius(Radius)
 self:F2(self.ZoneName)
 self.Radius=Radius
 self:T2({self.Radius})
-return self.Radius
+return self
 end
 function ZONE_DETECTION:IsVec2InZone(Vec2)
 self:F2(Vec2)
@@ -20587,9 +20670,8 @@ ClassName="FSM",
 }
 function FSM:New()
 self=BASE:Inherit(self,BASE:New())
-self.options=options or{}
-self.options.subs=self.options.subs or{}
-self.current=self.options.initial or'none'
+self.options={}
+self.current="none"
 self.Events={}
 self.subs={}
 self.endstates={}
@@ -20600,6 +20682,8 @@ self._Processes={}
 self._EndStates={}
 self._Scores={}
 self._EventSchedules={}
+self._StateEpoch=0
+self._RunID=0
 self.CallScheduler=SCHEDULER:New(self)
 return self
 end
@@ -20622,6 +20706,9 @@ function FSM:GetTransitions()
 return self._Transitions or{}
 end
 function FSM:AddProcess(From,Event,Process,ReturnEvents)
+if type(From)~="string"or From=="*"then
+error("FSM:AddProcess() requires a single From state name, got "..tostring(From).." for event "..tostring(Event))
+end
 local Sub={}
 Sub.From=From
 Sub.Event=Event
@@ -20680,7 +20767,7 @@ function FSM:GetScores()
 return self._Scores or{}
 end
 function FSM:GetSubs()
-return self.options.subs
+return self.subs
 end
 function FSM:LoadCallBacks(CallBackTable)
 for name,callback in pairs(CallBackTable or{})do
@@ -20698,25 +20785,23 @@ end
 function FSM:_submap(subs,sub,name)
 subs[sub.From]=subs[sub.From]or{}
 subs[sub.From][sub.Event]=subs[sub.From][sub.Event]or{}
-subs[sub.From][sub.Event][sub]={}
-subs[sub.From][sub.Event][sub].fsm=sub.fsm
-subs[sub.From][sub.Event][sub].StartEvent=sub.StartEvent
-subs[sub.From][sub.Event][sub].ReturnEvents=sub.ReturnEvents or{}
-subs[sub.From][sub.Event][sub].name=name
-subs[sub.From][sub.Event][sub].fsmparent=self
+sub.ReturnEvents=sub.ReturnEvents or{}
+sub.name=name
+sub.fsmparent=self
+subs[sub.From][sub.Event][sub]=sub
 end
 function FSM:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 if self[handler]then
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..tostring(errmsg))
+env.info("Error in FSM handler "..handler..": "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
 return errmsg
 end
 local Result,Value=xpcall(function()
-return self[handler](self,unpack(params))
+return self[handler](self,unpack(params,1,params.n or#params))
 end,ErrorHandler)
 return Value
 end
@@ -20728,7 +20813,13 @@ To=self.current
 end
 if Can then
 local From=self.current
-local Params={From,EventName,To,...}
+for _,sub in pairs(self:_gosub(From,EventName))do
+if sub.fsm:_IsSubProcessRunning()then
+self:T("*** FSM ***    Cancel *** "..From.." --> "..EventName.." *** sub-process is still running in state "..tostring(sub.fsm.current))
+return false
+end
+end
+local Params={n=3+select("#",...),From,EventName,To,...}
 if self["onleave"..From]or
 self["OnLeave"..From]or
 self["onbefore"..EventName]or
@@ -20757,31 +20848,43 @@ end
 end
 end
 else
+if self:IsTrace(1)then
 local ClassName=self:GetClassName()
 if ClassName=="FSM"then
 self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To)
 end
-if ClassName=="FSM_TASK"then
-self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To.." *** Task: "..self.TaskName)
-end
 if ClassName=="FSM_CONTROLLABLE"then
-self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To.." *** TaskUnit: "..self.Controllable.ControllableName.." *** ")
+self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To.." *** TaskUnit: "..tostring(self.Controllable and self.Controllable.ControllableName).." *** ")
 end
-if ClassName=="FSM_PROCESS"then
-self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To.." *** Task: "..self.Task:GetName()..", TaskUnit: "..self.Controllable.ControllableName.." *** ")
 end
 end
 self.current=To
+if To~=From then
+self._StateEpoch=self._StateEpoch+1
+end
+if EventName=="Stop"and self._ClearSchedulesOnStop then
+self:_ClearSchedules()
+end
+local SubStart=self._SubStartPending
+if SubStart and EventName==SubStart.StartEvent then
+self._SubStartPending=nil
+self:_ClearSchedules()
+self._RunID=self._RunID+1
+self.fsmparent=SubStart.Parent
+self.fsmparentfrom=SubStart.From
+self.fsmparentepoch=SubStart.Epoch
+self.ReturnEvents=SubStart.ReturnEvents
+end
 local execute=true
 local subtable=self:_gosub(From,EventName)
 for _,sub in pairs(subtable)do
 self:T("*** FSM ***    Sub *** "..sub.StartEvent)
-sub.fsm.fsmparent=self
-sub.fsm.ReturnEvents=sub.ReturnEvents
+sub.fsm._SubStartPending={StartEvent=sub.StartEvent,Parent=self,From=From,Epoch=self._StateEpoch,ReturnEvents=sub.ReturnEvents}
 sub.fsm[sub.StartEvent](sub.fsm)
+sub.fsm._SubStartPending=nil
 execute=false
 end
-local fsmparent,Event=self:_isendstate(To)
+local fsmparent,Event,ParentFrom,ParentEpoch,RunID=self:_isendstate(To)
 if fsmparent and Event then
 self:T("*** FSM ***    End *** "..Event)
 self:_call_handler("onenter",To,Params,EventName)
@@ -20789,7 +20892,13 @@ self:_call_handler("OnEnter",To,Params,EventName)
 self:_call_handler("onafter",EventName,Params,EventName)
 self:_call_handler("OnAfter",EventName,Params,EventName)
 self:_call_handler("onstate","change",Params,EventName)
+if self._RunID==RunID and self:_IsParentWaiting(fsmparent,ParentFrom,ParentEpoch)then
+fsmparent.current=To
+fsmparent._StateEpoch=fsmparent._StateEpoch+1
 fsmparent[Event](fsmparent)
+else
+self:T("*** FSM ***    No return *** parent changed its state during the end state handlers")
+end
 execute=false
 end
 if execute then
@@ -20807,6 +20916,7 @@ end
 function FSM:_delayed_transition(EventName)
 return function(self,DelaySeconds,...)
 self:T3("Delayed Event: "..EventName)
+local Args={n=select("#",...),...}
 local CallID=0
 if DelaySeconds~=nil then
 if DelaySeconds<0 then
@@ -20816,26 +20926,35 @@ if PendingID and not self.CallScheduler:HasSchedule(PendingID)then
 self._EventSchedules[EventName]=nil
 end
 if not self._EventSchedules[EventName]then
-local function DelayedHandler(Fsm,...)
+local function DelayedHandler(Fsm,Event,EventArgs)
 if Fsm._EventSchedules[EventName]==CallID then
 Fsm._EventSchedules[EventName]=nil
 end
-return Fsm._handler(Fsm,...)
+return Fsm:_delayed_handler(Event,EventArgs)
 end
-CallID=self.CallScheduler:Schedule(self,DelayedHandler,{EventName,...},DelaySeconds or 1,nil,nil,nil,4,true)
+CallID=self.CallScheduler:Schedule(self,DelayedHandler,{EventName,Args},DelaySeconds or 1,nil,nil,nil,4,true)
 self._EventSchedules[EventName]=CallID
+if self:IsTrace(2)then
 self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s",EventName,DelaySeconds,tostring(CallID)))
+end
 else
+if self:IsTrace(2)then
 self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.",EventName,DelaySeconds))
 end
+end
 else
-CallID=self.CallScheduler:Schedule(self,self._handler,{EventName,...},DelaySeconds or 1,nil,nil,nil,4,true)
+CallID=self.CallScheduler:Schedule(self,self._delayed_handler,{EventName,Args},DelaySeconds or 1,nil,nil,nil,4,true)
+if self:IsTrace(2)then
 self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s",EventName,DelaySeconds,tostring(CallID)))
+end
 end
 else
 error("FSM: An asynchronous event trigger requires a DelaySeconds parameter!!! This can be positive or negative! Sorry, but will not process this.")
 end
 end
+end
+function FSM:_delayed_handler(EventName,Args)
+return self._handler(self,EventName,unpack(Args,1,Args.n))
 end
 function FSM:_create_transition(EventName)
 return function(self,...)
@@ -20848,6 +20967,10 @@ self.CallScheduler:Remove(self._EventSchedules[EventName])
 self._EventSchedules[EventName]=nil
 end
 end
+function FSM:_ClearSchedules()
+self.CallScheduler:Clear()
+self._EventSchedules={}
+end
 function FSM:_gosub(ParentFrom,ParentEvent)
 local fsmtable={}
 if self.subs[ParentFrom]and self.subs[ParentFrom][ParentEvent]then
@@ -20859,15 +20982,22 @@ end
 function FSM:_isendstate(Current)
 local FSMParent=self.fsmparent
 if FSMParent and self.endstates[Current]then
-FSMParent.current=Current
-local ParentFrom=FSMParent.current
 local Event=self.ReturnEvents[Current]
+if Event and not self:_IsParentWaiting(FSMParent,self.fsmparentfrom,self.fsmparentepoch)then
+self:T("*** FSM ***    No return *** parent left state "..tostring(self.fsmparentfrom).." and is in state "..tostring(FSMParent.current))
+return nil
+end
 if Event then
-return FSMParent,Event
-else
+return FSMParent,Event,self.fsmparentfrom,self.fsmparentepoch,self._RunID
 end
 end
 return nil
+end
+function FSM:_IsParentWaiting(FSMParent,ParentFrom,ParentEpoch)
+return FSMParent~=nil and FSMParent.current==ParentFrom and FSMParent._StateEpoch==ParentEpoch
+end
+function FSM:_IsSubProcessRunning()
+return self.current~=self._StartState and not self.endstates[self.current]
 end
 function FSM:_add_to_map(Map,Event)
 self:F3({Map,Event})
@@ -20893,7 +21023,7 @@ return self.current==state
 end
 function FSM:can(e)
 local Event=self.Events[e]
-local To=Event and Event.map[self.current]or Event.map['*']
+local To=Event and(Event.map[self.current]or Event.map["*"])
 return To~=nil,To
 end
 function FSM:cannot(e)
@@ -20910,13 +21040,14 @@ if Controllable then
 self:SetControllable(Controllable)
 end
 self:AddTransition("*","Stop","Stopped")
+self._ClearSchedulesOnStop=true
 return self
 end
 function FSM_CONTROLLABLE:OnAfterStop(Controllable,From,Event,To)
-self.CallScheduler:Clear()
 end
 function FSM_CONTROLLABLE:SetControllable(FSMControllable)
 self.Controllable=FSMControllable
+return self
 end
 function FSM_CONTROLLABLE:GetControllable()
 return self.Controllable
@@ -20924,153 +21055,18 @@ end
 function FSM_CONTROLLABLE:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..tostring(errmsg))
+env.info("Error in FSM handler "..handler..": "..tostring(errmsg))
 if BASE.Debug~=nil then
 env.info(BASE.Debug.traceback())
 end
 return errmsg
 end
 if self[handler]then
-self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** TaskUnit: "..self.Controllable:GetName())
+if self:IsTrace(1)then
+self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** TaskUnit: "..tostring(self.Controllable and self.Controllable:GetName()))
+end
 local Result,Value=xpcall(function()
-return self[handler](self,self.Controllable,unpack(params))
-end,ErrorHandler)
-return Value
-end
-end
-end
-do
-FSM_PROCESS={ClassName="FSM_PROCESS"}
-function FSM_PROCESS:New(Controllable,Task)
-local self=BASE:Inherit(self,FSM_CONTROLLABLE:New())
-self:Assign(Controllable,Task)
-return self
-end
-function FSM_PROCESS:Init(FsmProcess)
-self:T("No Initialisation")
-end
-function FSM_PROCESS:_call_handler(step,trigger,params,EventName)
-local handler=step..trigger
-local ErrorHandler=function(errmsg)
-env.info("Error in FSM_PROCESS call handler:"..tostring(errmsg))
-if BASE.Debug~=nil then
-env.info(BASE.Debug.traceback())
-end
-return errmsg
-end
-if self[handler]then
-if handler~="onstatechange"then
-self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** Task: "..self.Task:GetName()..", TaskUnit: "..self.Controllable:GetName())
-end
-local Result,Value
-if self.Controllable and self.Controllable:IsAlive()==true then
-Result,Value=xpcall(function()
-return self[handler](self,self.Controllable,self.Task,unpack(params))
-end,ErrorHandler)
-end
-return Value
-end
-end
-function FSM_PROCESS:Copy(Controllable,Task)
-local NewFsm=self:New(Controllable,Task)
-NewFsm:Assign(Controllable,Task)
-NewFsm:Init(self)
-NewFsm:SetStartState(self:GetStartState())
-for TransitionID,Transition in pairs(self:GetTransitions())do
-NewFsm:AddTransition(Transition.From,Transition.Event,Transition.To)
-end
-for ProcessID,Process in pairs(self:GetProcesses())do
-local FsmProcess=NewFsm:AddProcess(Process.From,Process.Event,Process.fsm:Copy(Controllable,Task),Process.ReturnEvents)
-end
-for EndStateID,EndState in pairs(self:GetEndStates())do
-NewFsm:AddEndState(EndState)
-end
-for ScoreID,Score in pairs(self:GetScores())do
-NewFsm:AddScore(ScoreID,Score.ScoreText,Score.Score)
-end
-return NewFsm
-end
-function FSM_PROCESS:Remove()
-self:F({self:GetClassNameAndID()})
-self:F("Clearing Schedules")
-self.CallScheduler:Clear()
-for ProcessID,Process in pairs(self:GetProcesses())do
-if Process.fsm then
-Process.fsm:Remove()
-Process.fsm=nil
-end
-end
-return self
-end
-function FSM_PROCESS:SetTask(Task)
-self.Task=Task
-return self
-end
-function FSM_PROCESS:GetTask()
-return self.Task
-end
-function FSM_PROCESS:GetMission()
-return self.Task.Mission
-end
-function FSM_PROCESS:GetCommandCenter()
-return self:GetTask():GetMission():GetCommandCenter()
-end
-function FSM_PROCESS:Message(Message)
-self:F({Message=Message})
-local CC=self:GetCommandCenter()
-local TaskGroup=self.Controllable:GetGroup()
-local PlayerName=self.Controllable:GetPlayerName()
-PlayerName=PlayerName and" ("..PlayerName..")"or""
-local Callsign=self.Controllable:GetCallsign()
-local Prefix=Callsign and" @ "..Callsign..PlayerName or""
-Message=Prefix..": "..Message
-CC:MessageToGroup(Message,TaskGroup)
-end
-function FSM_PROCESS:Assign(ProcessUnit,Task)
-self:SetControllable(ProcessUnit)
-self:SetTask(Task)
-return self
-end
-function FSM_PROCESS:onenterFailed(ProcessUnit,Task,From,Event,To)
-self:T("*** FSM ***    Failed *** "..Task:GetName().."/"..ProcessUnit:GetName().." *** "..From.." --> "..Event.." --> "..To)
-self.Task:Fail()
-end
-function FSM_PROCESS:onstatechange(ProcessUnit,Task,From,Event,To)
-if From~=To then
-self:T("*** FSM ***    Change *** "..Task:GetName().."/"..ProcessUnit:GetName().." *** "..From.." --> "..Event.." --> "..To)
-end
-if self._Scores[To]then
-local Task=self.Task
-local Scoring=Task:GetScoring()
-if Scoring then
-Scoring:_AddMissionTaskScore(Task.Mission,ProcessUnit,self._Scores[To].ScoreText,self._Scores[To].Score)
-end
-end
-end
-end
-do
-FSM_TASK={
-ClassName="FSM_TASK",
-}
-function FSM_TASK:New(TaskName)
-local self=BASE:Inherit(self,FSM_CONTROLLABLE:New())
-self["onstatechange"]=self.OnStateChange
-self.TaskName=TaskName
-return self
-end
-function FSM_TASK:_call_handler(step,trigger,params,EventName)
-local handler=step..trigger
-local ErrorHandler=function(errmsg)
-env.info("Error in SCHEDULER function:"..tostring(errmsg))
-if BASE.Debug~=nil then
-env.info(BASE.Debug.traceback())
-end
-return errmsg
-end
-if self[handler]then
-self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** Task: "..self.TaskName)
-local Result,Value=xpcall(function()
-return self[handler](self,unpack(params))
+return self[handler](self,self.Controllable,unpack(params,1,params.n or#params))
 end,ErrorHandler)
 return Value
 end
@@ -21089,16 +21085,19 @@ return self
 end
 function FSM_SET:Set(FSMSet)
 self:F(FSMSet)
-self.Set=FSMSet
+self.FSMSet=FSMSet
+return self
 end
 function FSM_SET:Get()
-return self.Set
+return self.FSMSet
 end
 function FSM_SET:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 if self[handler]then
+if self:IsTrace(1)then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3])
-return self[handler](self,self.Set,unpack(params))
+end
+return self[handler](self,self.FSMSet,unpack(params,1,params.n or#params))
 end
 end
 end
@@ -23903,10 +23902,10 @@ return self
 end
 end
 MARKEROPS_BASE={
-ClassName="MARKEROPS",
+ClassName="MARKEROPS_BASE",
 Tag="mytag",
 Keywords={},
-version="0.1.5",
+version="0.1.6",
 debug=false,
 Casesensitive=true,
 }
@@ -23923,9 +23922,6 @@ self:AddTransition("*","MarkAdded","*")
 self:AddTransition("*","MarkChanged","*")
 self:AddTransition("*","MarkDeleted","*")
 self:AddTransition("Running","Stop","Stopped")
-self:HandleEvent(EVENTS.MarkAdded,self.OnEventMark)
-self:HandleEvent(EVENTS.MarkChange,self.OnEventMark)
-self:HandleEvent(EVENTS.MarkRemoved,self.OnEventMark)
 self:I(self.lid..string.format("started for %s",self.Tag))
 self:__Start(1)
 return self
@@ -23936,67 +23932,45 @@ if Event==nil or Event.idx==nil then
 self:E("Skipping onEvent. Event or Event.idx unknown.")
 return true
 end
+local Eventtext=tostring(Event.text)
+if not self:_MatchTag(Eventtext)then
+return
+end
+local coord=COORDINATE:NewFromVec3({y=Event.pos.y,x=Event.pos.x,z=Event.pos.z})
+local matchtable=self:_MatchKeywords(Eventtext)
 local coalition=Event.MarkCoalition
+local playername=Event.IniPlayerName
 if Event.id==world.event.S_EVENT_MARK_ADDED then
 self:T({event="S_EVENT_MARK_ADDED",carrier=Event.IniGroupName,vec3=Event.pos})
-local Eventtext=tostring(Event.text)
-if Eventtext~=nil then
-if self:_MatchTag(Eventtext)then
-local coord=COORDINATE:NewFromVec3({y=Event.pos.y,x=Event.pos.x,z=Event.pos.z})
 if self.debug then
-local coordtext=coord:ToStringLLDDM()
-local text=tostring(Event.text)
-local m=MESSAGE:New(string.format("Mark added at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
+MESSAGE:New(string.format("Mark added at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
 end
-local matchtable=self:_MatchKeywords(Eventtext)
-self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-end
-end
+self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
 elseif Event.id==world.event.S_EVENT_MARK_CHANGE then
 self:T({event="S_EVENT_MARK_CHANGE",carrier=Event.IniGroupName,vec3=Event.pos})
-local Eventtext=tostring(Event.text)
-if Eventtext~=nil then
-if self:_MatchTag(Eventtext)then
-local coord=COORDINATE:NewFromVec3({y=Event.pos.y,x=Event.pos.x,z=Event.pos.z})
 if self.debug then
-local coordtext=coord:ToStringLLDDM()
-local text=tostring(Event.text)
-local m=MESSAGE:New(string.format("Mark changed at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
+MESSAGE:New(string.format("Mark changed at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
 end
-local matchtable=self:_MatchKeywords(Eventtext)
-self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-end
-end
+self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
 elseif Event.id==world.event.S_EVENT_MARK_REMOVED then
 self:T({event="S_EVENT_MARK_REMOVED",carrier=Event.IniGroupName,vec3=Event.pos})
-local Eventtext=tostring(Event.text)
-if Eventtext~=nil then
-if self:_MatchTag(Eventtext)then
-self:MarkDeleted()
-end
-end
+self:MarkDeleted(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
 end
 end
 function MARKEROPS_BASE:_MatchTag(Eventtext)
-local matches=false
+local text=Eventtext
+local tag=self.Tag
 if self.Casesensitive==false then
-local type=string.lower(self.Tag)
-if string.find(string.lower(Eventtext),type,1,true)then
-matches=true
+text=string.lower(text)
+tag=string.lower(tag)
 end
-else
-local type=self.Tag
-if string.find(Eventtext,type)then
-matches=true
-end
-end
-return matches
+return string.find(text,tag,1,true)~=nil
 end
 function MARKEROPS_BASE:_MatchKeywords(Eventtext)
 local matchtable={}
-local keytable=self.Keywords
-for _index,_word in pairs(keytable)do
-if string.find(string.lower(Eventtext),string.lower(_word))then
+local text=string.lower(Eventtext)
+for _index,_word in pairs(self.Keywords)do
+if string.find(text,string.lower(_word),1,true)then
 table.insert(matchtable,_word)
 end
 end
@@ -24010,6 +23984,12 @@ self:T({self.lid,From,Event,To,Text,Keywords,Coord:ToStringLLDDM()})
 end
 function MARKEROPS_BASE:onbeforeMarkDeleted(From,Event,To)
 self:T({self.lid,From,Event,To})
+end
+function MARKEROPS_BASE:onenterRunning(From,Event,To)
+self:T({self.lid,From,Event,To})
+self:HandleEvent(EVENTS.MarkAdded,self.OnEventMark)
+self:HandleEvent(EVENTS.MarkChange,self.OnEventMark)
+self:HandleEvent(EVENTS.MarkRemoved,self.OnEventMark)
 end
 function MARKEROPS_BASE:onenterStopped(From,Event,To)
 self:T({self.lid,From,Event,To})
@@ -24033,14 +24013,17 @@ locale="en",
 entries={},
 textclass="",
 }
+local function _NormalizeLocale(Locale)
+return Locale and string.lower(Locale)or nil
+end
 function TEXTANDSOUND:New(ClassName,Defaultlocale)
 local self=BASE:Inherit(self,BASE:New())
 self.lid=string.format("%s (%s) | ",self.ClassName,self.version)
-self.locale=Defaultlocale or(_SETTINGS:GetLocale()or"en")
+self.locale=_NormalizeLocale(Defaultlocale or(_SETTINGS:GetLocale()or"en"))
 self.textclass=ClassName or"none"
 self.entries={}
 local initentry={}
-initentry.Classname=ClassName
+initentry.Classname=self.textclass
 initentry.Data={}
 initentry.Locale=self.locale
 self.entries[self.locale]=initentry
@@ -24050,9 +24033,10 @@ return self
 end
 function TEXTANDSOUND:AddEntry(Locale,ID,Text,Soundfile,Soundlength,Subtitle)
 self:T(self.lid.."AddEntry")
-local locale=Locale or self.locale
+local locale=_NormalizeLocale(Locale)or self.locale
+local id=ID or"1"
 local dataentry={}
-dataentry.ID=ID or"1"
+dataentry.ID=id
 dataentry.Text=Text or"none"
 dataentry.Soundfile=Soundfile
 dataentry.Soundlength=Soundlength or 0
@@ -24064,37 +24048,22 @@ initentry.Data={}
 initentry.Locale=locale
 self.entries[locale]=initentry
 end
-self.entries[locale].Data[ID]=dataentry
+self.entries[locale].Data[id]=dataentry
 self:T({self.entries[locale].Data})
 return self
 end
+function TEXTANDSOUND:_GetData(Locale,ID)
+local entry=self.entries[Locale]
+return entry and entry.Data[ID]or nil
+end
 function TEXTANDSOUND:GetEntry(ID,Locale)
 self:T(self.lid.."GetEntry")
-local locale=Locale or self.locale
-if not self.entries[locale]then
-locale=self.locale
-end
-local Text,Soundfile,Soundlength,Subtitle=nil,nil,0,nil
-if self.entries[locale]then
-if self.entries[locale].Data then
-local data=self.entries[locale].Data[ID]
-if data then
-Text=data.Text
-Soundfile=data.Soundfile
-Soundlength=data.Soundlength
-Subtitle=data.Subtitle
-elseif self.entries[self.locale].Data[ID]then
-local data=self.entries[self.locale].Data[ID]
-Text=data.Text
-Soundfile=data.Soundfile
-Soundlength=data.Soundlength
-Subtitle=data.Subtitle
-end
-end
-else
+local locale=_NormalizeLocale(Locale)or self.locale
+local data=self:_GetData(locale,ID)or self:_GetData(self.locale,ID)
+if not data then
 return nil,nil,0,nil
 end
-return Text,Soundfile,Soundlength,Subtitle
+return data.Text,data.Soundfile,data.Soundlength,data.Subtitle
 end
 function TEXTANDSOUND:GetDefaultLocale()
 self:T(self.lid.."GetDefaultLocale")
@@ -24102,23 +24071,25 @@ return self.locale
 end
 function TEXTANDSOUND:SetDefaultLocale(locale)
 self:T(self.lid.."SetDefaultLocale")
-self.locale=locale or"en"
+self.locale=_NormalizeLocale(locale)or"en"
 return self
 end
 function TEXTANDSOUND:HasLocale(Locale)
 self:T(self.lid.."HasLocale")
-return self.entries[Locale]and true or false
+local locale=_NormalizeLocale(Locale)
+return locale~=nil and self.entries[locale]~=nil
 end
 function TEXTANDSOUND:FlushToLog()
 self:I(self.lid.."Flushing entries:")
 local text=string.format("Textclass: %s | Default Locale: %s",self.textclass,self.locale)
+self:I(text)
 for _,_entry in pairs(self.entries)do
 local entry=_entry
 local text=string.format("Textclassname: %s | Locale: %s",entry.Classname,entry.Locale)
 self:I(text)
 for _ID,_data in pairs(entry.Data)do
 local data=_data
-local text=string.format("ID: %s\nText: %s\nSoundfile: %s With length: %d\nSubtitle: %s",tostring(_ID),data.Text or"none",data.Soundfile or"none",data.Soundlength or 0,data.Subtitle or"none")
+local text=string.format("ID: %s\nText: %s\nSoundfile: %s With length: %s\nSubtitle: %s",tostring(_ID),data.Text or"none",data.Soundfile or"none",tostring(data.Soundlength or 0),data.Subtitle or"none")
 self:I(text)
 end
 end
@@ -24474,12 +24445,14 @@ end
 CLIENTMENUMANAGER={
 ClassName="CLIENTMENUMANAGER",
 lid="",
-version="0.1.9",
+version="0.1.10",
 name=nil,
 clientset=nil,
 menutree={},
 flattree={},
 playertree={},
+groupowner={},
+warnedgroups={},
 entrycount=0,
 rootentries={},
 debug=true,
@@ -24490,6 +24463,8 @@ function CLIENTMENUMANAGER:New(ClientSet,Alias,Coalition)
 local self=BASE:Inherit(self,BASE:New())
 self.clientset=ClientSet
 self.PlayerMenu={}
+self.groupowner={}
+self.warnedgroups={}
 self.name=Alias or"Nightshift"
 self.Coalition=Coalition
 self.lid=string.format("CLIENTMENUMANAGER %s | %s | ",self.version,self.name)
@@ -24589,6 +24564,31 @@ centry.Once=Entry.Once
 centry:SetController(self)
 self.playertree[PlayerName][Entry.UUID]=centry
 return centry
+end
+function CLIENTMENUMANAGER:_IsPlayerInGroup(PlayerName,GroupName)
+for _,_client in pairs(self.clientset.Set)do
+local client=_client
+if client and client:IsAlive()and(client:GetPlayerName()or"none")==PlayerName and client:GetGroup():GetName()==GroupName then
+return true
+end
+end
+return false
+end
+function CLIENTMENUMANAGER:_ClaimGroup(Client,PlayerName)
+local groupname=Client:GetGroup():GetName()
+local owner=self.groupowner[groupname]
+if owner and owner~=PlayerName then
+if self:_IsPlayerInGroup(owner,groupname)then
+if not self.warnedgroups[groupname]then
+self.warnedgroups[groupname]=true
+self:E(self.lid..string.format("Group %s has several players, the F10 menu is shared and only built for %s. Use one player slot per group.",groupname,owner))
+end
+return false
+end
+self:_ResetMenuForPlayer(owner)
+end
+self.groupowner[groupname]=PlayerName
+return true
 end
 function CLIENTMENUMANAGER:_RemoveOnceEntry(ClientEntry)
 self:T(self.lid.."_RemoveOnceEntry")
@@ -24691,7 +24691,7 @@ local playerunit=client:GetName()
 local playername=client:GetPlayerName()or"none"
 if knownunits[playerunit]then
 self:I("Player in multi seat unit: "..playername)
-else
+elseif self:_ClaimGroup(client,playername)then
 knownunits[playerunit]=true
 if not self.playertree[playername]then
 self.playertree[playername]={}
@@ -24700,7 +24700,7 @@ for level=1,maxlevel do
 local branch=self.menutree[level]
 if branch then
 self:T("Building branch:"..level)
-for _,leaf in pairs(branch)do
+for _,leaf in ipairs(branch)do
 self:T("Building leaf:"..leaf)
 local entry=self.flattree[leaf]
 if entry then
@@ -24738,7 +24738,7 @@ local playername=client:GetPlayerName()or"none"
 local unitname=client:GetName()
 if knownunits[unitname]then
 self:I("Player in multi seat unit: "..playername)
-else
+elseif self:_ClaimGroup(client,playername)then
 knownunits[unitname]=true
 self:T("Adding generic entry:"..Entry.UUID)
 if not self.playertree[playername]then
@@ -24752,21 +24752,25 @@ return self
 end
 function CLIENTMENUMANAGER:ResetMenu(Client)
 self:T(self.lid.."ResetMenu")
-for _,_entry in pairs(self.rootentries)do
-if _entry then
-self:DeleteF10Entry(_entry,Client)
+local Set=self.clientset.Set
+if Client then
+Set={Client}
+end
+for _,_client in pairs(Set)do
+if _client and _client:IsAlive()then
+self:_ResetMenuForPlayer(_client:GetPlayerName()or"none")
 end
 end
 return self
 end
 function CLIENTMENUMANAGER:ResetMenuComplete()
 self:T(self.lid.."ResetMenuComplete")
-for _,_entry in pairs(self.rootentries)do
-if _entry then
-self:DeleteF10Entry(_entry)
-end
+for _playername,_ in pairs(self.playertree)do
+self:_ResetMenuForPlayer(_playername)
 end
 self.playertree={}
+self.groupowner={}
+self.warnedgroups={}
 self.rootentries={}
 self.menutree={}
 self.flattree={}
@@ -24774,13 +24778,20 @@ return self
 end
 function CLIENTMENUMANAGER:_ResetMenuForPlayer(PlayerName)
 self:T(self.lid.."_ResetMenuForPlayer "..tostring(PlayerName))
-if PlayerName and self.playertree[PlayerName]then
-for _,_entry in pairs(self.rootentries)do
-if _entry then
-self:_DeleteF10EntryForPlayer(_entry,PlayerName)
+local tree=PlayerName and self.playertree[PlayerName]
+if tree then
+for _,_centry in pairs(tree)do
+local parent=_centry.Parent
+if not(parent and parent.ClassName=="CLIENTMENU"and not parent.Generic)then
+_centry:Clear()
 end
 end
 self.playertree[PlayerName]=nil
+end
+for _groupname,_owner in pairs(self.groupowner)do
+if _owner==PlayerName then
+self.groupowner[_groupname]=nil
+end
 end
 return self
 end
@@ -24821,13 +24832,13 @@ return self
 end
 function CLIENTMENUMANAGER:DeleteF10Entry(Entry,Client)
 self:T(self.lid.."DeleteF10Entry")
-local Set=self.clientset.Set
 if Client then
-Set={Client}
+if Client:IsAlive()then
+self:_DeleteF10EntryForPlayer(Entry,Client:GetPlayerName()or"none")
 end
-for _,_client in pairs(Set)do
-if _client and _client:IsAlive()then
-self:_DeleteF10EntryForPlayer(Entry,_client:GetPlayerName())
+else
+for _playername,_ in pairs(self.playertree)do
+self:_DeleteF10EntryForPlayer(Entry,_playername)
 end
 end
 return self
@@ -24836,9 +24847,10 @@ function CLIENTMENUMANAGER:DeleteGenericEntry(Entry)
 self:T(self.lid.."DeleteGenericEntry")
 local uuid=Entry.UUID
 for _,branch in pairs(self.menutree)do
-for _id,_uuid in pairs(branch)do
+for _id=#branch,1,-1 do
+local _uuid=branch[_id]
 if self:_IsSelfOrDescendant(_uuid,uuid)then
-branch[_id]=nil
+table.remove(branch,_id)
 self.flattree[_uuid]=nil
 end
 end
@@ -24857,9 +24869,10 @@ function CLIENTMENUMANAGER:RemoveGenericSubEntries(Entry)
 self:T(self.lid.."RemoveGenericSubEntries")
 local uuid=Entry.UUID
 for _,branch in pairs(self.menutree)do
-for _id,_uuid in pairs(branch)do
+for _id=#branch,1,-1 do
+local _uuid=branch[_id]
 if _uuid~=uuid and self:_IsSelfOrDescendant(_uuid,uuid)then
-branch[_id]=nil
+table.remove(branch,_id)
 self.flattree[_uuid]=nil
 end
 end
@@ -24869,13 +24882,13 @@ return self
 end
 function CLIENTMENUMANAGER:RemoveF10SubEntries(Entry,Client)
 self:T(self.lid.."RemoveF10SubEntries")
-local Set=self.clientset.Set
 if Client then
-Set={Client}
+if Client:IsAlive()then
+self:_DeleteF10EntryForPlayer(Entry,Client:GetPlayerName()or"none",true)
 end
-for _,_client in pairs(Set)do
-if _client and _client:IsAlive()then
-self:_DeleteF10EntryForPlayer(Entry,_client:GetPlayerName(),true)
+else
+for _playername,_ in pairs(self.playertree)do
+self:_DeleteF10EntryForPlayer(Entry,_playername,true)
 end
 end
 return self
@@ -25877,7 +25890,7 @@ PositionableRandomVec3.z=PositionablePointVec3.z+math.sin(angle)*math.random()*R
 self:T3(PositionableRandomVec3)
 return PositionableRandomVec3
 else
-self:F("Radius is nil, returning the PointVec3 of the POSITIONABLE",PositionablePointVec3)
+self:F({"Radius is nil, returning the PointVec3 of the POSITIONABLE",PositionablePointVec3})
 return PositionablePointVec3
 end
 end
@@ -25971,7 +25984,7 @@ PositionableHeading=PositionableHeading*180/math.pi
 return PositionableHeading
 end
 end
-self:E({"Cannot GetHeading",Positionable=self,Alive=self:IsAlive()})
+self:T({"Cannot GetHeading",Positionable=self,Alive=self:IsAlive()})
 return nil
 end
 function POSITIONABLE:IsAir()
@@ -30875,7 +30888,7 @@ end
 return math.floor(mean)%360
 end
 end
-BASE:E({"Cannot GetHeading",Group=self,Alive=self:IsAlive()})
+BASE:T({"Cannot GetHeading",Group=self,Alive=self:IsAlive()})
 return nil
 end
 function GROUP:GetFuelMin()
@@ -66832,7 +66845,7 @@ self.FighterGroupName.." Target="..self.TargetGroupName)
 return self
 end
 function REDGCI:SetLocale(Locale)
-self.Locale=Locale or"ru"
+self.Locale=string.lower(Locale or"ru")
 return self
 end
 function REDGCI:SetAIMode(IsAI,HomeBaseName)
@@ -68483,7 +68496,7 @@ self._callsign_counter=self.StartCallsign
 return self
 end
 function REDGCIDISPATCHER:SetLocale(Locale)
-self.Locale=Locale or"ru"
+self.Locale=string.lower(Locale or"ru")
 return self
 end
 function REDGCIDISPATCHER:SetSRS(Path,Frequency,Modulation,Culture,Voice,Port,Speed)
@@ -69932,7 +69945,7 @@ self.FighterGroupName.." Target="..self.TargetGroupName)
 return self
 end
 function REDGCI:SetLocale(Locale)
-self.Locale=Locale or"ru"
+self.Locale=string.lower(Locale or"ru")
 return self
 end
 function REDGCI:SetAIMode(IsAI,HomeBaseName)
@@ -71583,7 +71596,7 @@ self._callsign_counter=self.StartCallsign
 return self
 end
 function REDGCIDISPATCHER:SetLocale(Locale)
-self.Locale=Locale or"ru"
+self.Locale=string.lower(Locale or"ru")
 return self
 end
 function REDGCIDISPATCHER:SetSRS(Path,Frequency,Modulation,Culture,Voice,Port,Speed)
@@ -83090,7 +83103,7 @@ local self=BASE:Inherit(self,FSM:New())
 self.airbasename=AirbaseName
 self.airbase=AIRBASE:FindByName(AirbaseName)
 if self.airbase==nil then
-self:E("ERROR: Airbase %s for ATIS could not be found!",tostring(AirbaseName))
+self:E(string.format("ERROR: Airbase %s for ATIS could not be found!",tostring(AirbaseName)))
 return nil
 end
 self.frequency=Frequency or 143.00
@@ -83133,7 +83146,7 @@ end
 return self
 end
 function ATIS:SetLocale(locale)
-self.locale=string.lower(locale)
+self.locale=string.lower(locale or"en")
 return self
 end
 function ATIS:SetSoundfilesPath(pathMain,pathAirports,pathNato)
@@ -102897,7 +102910,7 @@ return self
 end
 function AWACS:SetLocale(Locale)
 self:T(self.lid.."SetLocale")
-self.locale=Locale or"en"
+self.locale=string.lower(Locale or"en")
 return self
 end
 function AWACS:SetBullsCoordinate(Coordinate)
@@ -126810,8 +126823,8 @@ self:SetPriority()
 self:SetTime()
 self:SetRequiredCarriers()
 self.formationArmy=ENUMS.Formation.Vehicle.OnRoad
-self.formationHelo=ENUMS.Formation.RotaryWing.Wedge
-self.formationPlane=ENUMS.Formation.FixedWing.Wedge
+self.formationHelo=ENUMS.Formation.RotaryWing.Wedge.D70
+self.formationPlane=ENUMS.Formation.FixedWing.Wedge.Close
 self.carriers={}
 self.Ncargo=0
 self.Ncarrier=0
@@ -129947,7 +129960,7 @@ return self
 end
 function PLAYERTASKCONTROLLER:SetLocale(Locale)
 self:T(self.lid.."SetLocale")
-self.locale=Locale or"en"
+self.locale=string.lower(Locale or"en")
 return self
 end
 function PLAYERTASKCONTROLLER:SuppressScreenOutput(OnOff)
@@ -141059,9 +141072,10 @@ ClassName="BEACONS",
 verbose=1,
 beacons={},
 }
-BEACONS.version="0.1.0"
+BEACONS.version="0.1.1"
 function BEACONS:NewFromTable(BeaconTable)
 self=BASE:Inherit(self,BASE:New())
+self.beacons={}
 for _,_beacon in pairs(BeaconTable)do
 local beacon=_beacon
 beacon.vec3={x=beacon.position[1],y=beacon.position[2],z=beacon.position[3]}
@@ -141091,14 +141105,16 @@ end
 return self
 end
 function BEACONS:NewFromFile(FileName)
-self=BASE:Inherit(self,BASE:New())
 local exists=UTILS.FileExists(FileName)
 if exists==false then
-self:E(string.format("ERROR: file with beacon info does not exist!"))
+BASE:E(string.format("ERROR: file with beacon info does not exist! File=%s",tostring(FileName)))
 return nil
 end
+local beaconsbak=beacons
 dofile(FileName)
-self=self:NewFromTable(beacons)
+local beacontable=beacons
+beacons=beaconsbak
+self=self:NewFromTable(beacontable)
 return self
 end
 function BEACONS:GetVec3(beacon)
@@ -141239,9 +141255,10 @@ ClassName="RADIOS",
 verbose=0,
 radios={},
 }
-RADIOS.version="0.1.0"
+RADIOS.version="0.1.1"
 function RADIOS:NewFromTable(RadioTable)
 self=BASE:Inherit(self,BASE:New())
+self.radios={}
 local airdromes=AIRBASE.GetAllAirbases(nil,Airbase.Category.AIRDROME)
 for _,_radio in pairs(RadioTable)do
 local radio=_radio
@@ -141270,10 +141287,9 @@ self:I(string.format("Added %d radios",#self.radios))
 return self
 end
 function RADIOS:NewFromFile(FileName)
-self=BASE:Inherit(self,BASE:New())
 local exists=UTILS.FileExists(FileName)
 if exists==false then
-self:E(string.format("ERROR: file with radios info does not exist! File=%s",tostring(FileName)))
+BASE:E(string.format("ERROR: file with radios info does not exist! File=%s",tostring(FileName)))
 return nil
 end
 local radiobak=UTILS.DeepCopy(radio)
@@ -141510,6 +141526,7 @@ function TOWNS:_GetMarkerText(town)
 local text=string.format("Town %s",town.name)
 return text
 end
+env.setErrorMessageBoxEnabled(false)
 _EVENTDISPATCHER=EVENT:New()
 _SCHEDULEDISPATCHER=SCHEDULEDISPATCHER:New()
 _DATABASE=DATABASE:New()
