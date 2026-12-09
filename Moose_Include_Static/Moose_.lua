@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T09:07:52+01:00-9687eff7c5e0031f67e3163884a52669cb487085 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T09:40:21+01:00-dd9569d9533a785a7999ab8ebed3c9fe68df33d3 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -24098,14 +24098,17 @@ locale="en",
 entries={},
 textclass="",
 }
+local function _NormalizeLocale(Locale)
+return Locale and string.lower(Locale)or nil
+end
 function TEXTANDSOUND:New(ClassName,Defaultlocale)
 local self=BASE:Inherit(self,BASE:New())
 self.lid=string.format("%s (%s) | ",self.ClassName,self.version)
-self.locale=Defaultlocale or(_SETTINGS:GetLocale()or"en")
+self.locale=_NormalizeLocale(Defaultlocale or(_SETTINGS:GetLocale()or"en"))
 self.textclass=ClassName or"none"
 self.entries={}
 local initentry={}
-initentry.Classname=ClassName
+initentry.Classname=self.textclass
 initentry.Data={}
 initentry.Locale=self.locale
 self.entries[self.locale]=initentry
@@ -24115,9 +24118,10 @@ return self
 end
 function TEXTANDSOUND:AddEntry(Locale,ID,Text,Soundfile,Soundlength,Subtitle)
 self:T(self.lid.."AddEntry")
-local locale=Locale or self.locale
+local locale=_NormalizeLocale(Locale)or self.locale
+local id=ID or"1"
 local dataentry={}
-dataentry.ID=ID or"1"
+dataentry.ID=id
 dataentry.Text=Text or"none"
 dataentry.Soundfile=Soundfile
 dataentry.Soundlength=Soundlength or 0
@@ -24129,37 +24133,22 @@ initentry.Data={}
 initentry.Locale=locale
 self.entries[locale]=initentry
 end
-self.entries[locale].Data[ID]=dataentry
+self.entries[locale].Data[id]=dataentry
 self:T({self.entries[locale].Data})
 return self
 end
+function TEXTANDSOUND:_GetData(Locale,ID)
+local entry=self.entries[Locale]
+return entry and entry.Data[ID]or nil
+end
 function TEXTANDSOUND:GetEntry(ID,Locale)
 self:T(self.lid.."GetEntry")
-local locale=Locale or self.locale
-if not self.entries[locale]then
-locale=self.locale
-end
-local Text,Soundfile,Soundlength,Subtitle=nil,nil,0,nil
-if self.entries[locale]then
-if self.entries[locale].Data then
-local data=self.entries[locale].Data[ID]
-if data then
-Text=data.Text
-Soundfile=data.Soundfile
-Soundlength=data.Soundlength
-Subtitle=data.Subtitle
-elseif self.entries[self.locale].Data[ID]then
-local data=self.entries[self.locale].Data[ID]
-Text=data.Text
-Soundfile=data.Soundfile
-Soundlength=data.Soundlength
-Subtitle=data.Subtitle
-end
-end
-else
+local locale=_NormalizeLocale(Locale)or self.locale
+local data=self:_GetData(locale,ID)or self:_GetData(self.locale,ID)
+if not data then
 return nil,nil,0,nil
 end
-return Text,Soundfile,Soundlength,Subtitle
+return data.Text,data.Soundfile,data.Soundlength,data.Subtitle
 end
 function TEXTANDSOUND:GetDefaultLocale()
 self:T(self.lid.."GetDefaultLocale")
@@ -24167,23 +24156,25 @@ return self.locale
 end
 function TEXTANDSOUND:SetDefaultLocale(locale)
 self:T(self.lid.."SetDefaultLocale")
-self.locale=locale or"en"
+self.locale=_NormalizeLocale(locale)or"en"
 return self
 end
 function TEXTANDSOUND:HasLocale(Locale)
 self:T(self.lid.."HasLocale")
-return self.entries[Locale]and true or false
+local locale=_NormalizeLocale(Locale)
+return locale~=nil and self.entries[locale]~=nil
 end
 function TEXTANDSOUND:FlushToLog()
 self:I(self.lid.."Flushing entries:")
 local text=string.format("Textclass: %s | Default Locale: %s",self.textclass,self.locale)
+self:I(text)
 for _,_entry in pairs(self.entries)do
 local entry=_entry
 local text=string.format("Textclassname: %s | Locale: %s",entry.Classname,entry.Locale)
 self:I(text)
 for _ID,_data in pairs(entry.Data)do
 local data=_data
-local text=string.format("ID: %s\nText: %s\nSoundfile: %s With length: %d\nSubtitle: %s",tostring(_ID),data.Text or"none",data.Soundfile or"none",data.Soundlength or 0,data.Subtitle or"none")
+local text=string.format("ID: %s\nText: %s\nSoundfile: %s With length: %s\nSubtitle: %s",tostring(_ID),data.Text or"none",data.Soundfile or"none",tostring(data.Soundlength or 0),data.Subtitle or"none")
 self:I(text)
 end
 end
@@ -66897,7 +66888,7 @@ self.FighterGroupName.." Target="..self.TargetGroupName)
 return self
 end
 function REDGCI:SetLocale(Locale)
-self.Locale=Locale or"ru"
+self.Locale=string.lower(Locale or"ru")
 return self
 end
 function REDGCI:SetAIMode(IsAI,HomeBaseName)
@@ -68548,7 +68539,7 @@ self._callsign_counter=self.StartCallsign
 return self
 end
 function REDGCIDISPATCHER:SetLocale(Locale)
-self.Locale=Locale or"ru"
+self.Locale=string.lower(Locale or"ru")
 return self
 end
 function REDGCIDISPATCHER:SetSRS(Path,Frequency,Modulation,Culture,Voice,Port,Speed)
@@ -80098,7 +80089,7 @@ end
 return self
 end
 function ATIS:SetLocale(locale)
-self.locale=string.lower(locale)
+self.locale=string.lower(locale or"en")
 return self
 end
 function ATIS:SetSoundfilesPath(pathMain,pathAirports,pathNato)
@@ -99862,7 +99853,7 @@ return self
 end
 function AWACS:SetLocale(Locale)
 self:T(self.lid.."SetLocale")
-self.locale=Locale or"en"
+self.locale=string.lower(Locale or"en")
 return self
 end
 function AWACS:SetBullsCoordinate(Coordinate)
@@ -126912,7 +126903,7 @@ return self
 end
 function PLAYERTASKCONTROLLER:SetLocale(Locale)
 self:T(self.lid.."SetLocale")
-self.locale=Locale or"en"
+self.locale=string.lower(Locale or"en")
 return self
 end
 function PLAYERTASKCONTROLLER:SuppressScreenOutput(OnOff)
