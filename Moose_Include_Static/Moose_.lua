@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-08T20:09:27+01:00-915437e1174ed5234e6faf56d346eeb8c5409707 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T10:14:59+01:00-669e492a8a4e4a0d08915a234469cfaffe9f651e ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -6635,6 +6635,8 @@ local _TraceLevel=1
 local _TraceAll=false
 local _TraceClass={}
 local _TraceClassMethod={}
+local _TraceMaxDepth=4
+local _TraceMaxLength=4000
 local _ClassID=0
 BASE={
 ClassName="BASE",
@@ -6965,6 +6967,36 @@ end
 function BASE:GetProperties()
 return self.Properties
 end
+local function _TraceSelect(self,Level,StackLevel)
+if not(BASE.Debug and _TraceOnOff and _TraceLevel>=Level)then
+return false
+end
+local ClassName=self.ClassName
+if _TraceAll or _TraceClass[ClassName]then
+return true
+end
+local ClassMethods=_TraceClassMethod[ClassName]
+if not ClassMethods then
+return false
+end
+local DebugInfo=BASE.Debug.getinfo(StackLevel+1,"nf")
+if not DebugInfo then
+return false
+end
+local Name=DebugInfo.name
+local NameWhat=DebugInfo.namewhat
+if Name and Name~="?"and(NameWhat=="method"or NameWhat=="field"or NameWhat=="global")then
+return ClassMethods.Method[Name]==true
+end
+if DebugInfo.func~=nil then
+for Method in pairs(ClassMethods.Method)do
+if self[Method]==DebugInfo.func then
+return true
+end
+end
+end
+return false
+end
 function BASE:TraceOn()
 self:TraceOnOff(true)
 end
@@ -6980,15 +7012,15 @@ self:I("Tracing in MOOSE is ON")
 _TraceOnOff=true
 end
 end
-function BASE:IsTrace()
-if BASE.Debug and _TraceOnOff==true and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
-return true
-else
-return false
+function BASE:IsTrace(Level)
+if Level==nil then
+return(BASE.Debug and _TraceOnOff and(_TraceAll or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName]))and true or false
 end
+local Selected=_TraceSelect(self,tonumber(Level)or 1,2)
+return Selected
 end
 function BASE:TraceLevel(Level)
-_TraceLevel=Level or 1
+_TraceLevel=tonumber(Level)or 1
 self:I("Tracing level ".._TraceLevel)
 end
 function BASE:TraceAll(TraceAll)
@@ -7004,145 +7036,213 @@ self:I("Switched off tracing all methods in MOOSE")
 end
 end
 function BASE:TraceClass(Class)
+if Class==nil then
+self:E("TraceClass needs a class name")
+return
+end
 _TraceClass[Class]=true
-self:I("Tracing class "..Class)
+self:I("Tracing class "..tostring(Class))
 end
 function BASE:TraceClassMethod(Class,Method)
+if Class==nil or Method==nil then
+self:E("TraceClassMethod needs a class name and a method name")
+return
+end
 _TraceClassMethod[Class]=_TraceClassMethod[Class]or{Method={}}
 _TraceClassMethod[Class].Method[Method]=true
-self:I("Tracing method "..Method.." of class "..Class)
+self:I("Tracing method "..tostring(Method).." of class "..tostring(Class))
+end
+local function _TraceCut(Text,Length)
+if#Text<=Length then
+return Text
+end
+while Length>0 do
+local Byte=string.byte(Text,Length+1)
+if Byte<0x80 or Byte>0xBF then
+break
+end
+Length=Length-1
+end
+return string.sub(Text,1,Length)
+end
+local function _TraceKeyLess(a,b)
+local TypeA,TypeB=type(a),type(b)
+if TypeA~=TypeB then
+if TypeA=="number"or TypeB=="number"then
+return TypeA=="number"
+end
+return TypeA<TypeB
+end
+if TypeA=="number"or TypeA=="string"then
+return a<b
+end
+return tostring(a)<tostring(b)
+end
+local _TraceEscapes={["\n"]="\\n",["\r"]="\\r",["\t"]="\\t",['"']='\\"',["\\"]="\\\\"}
+local function _TraceEscape(Text)
+return(string.gsub(Text,'[%c"\\]',function(Char)
+return _TraceEscapes[Char]or string.format("\\%03d",string.byte(Char))
+end))
+end
+local _TraceObjectNameFields={"ObjectName","GroupName","UnitName","ControllableName","PositionableName","ZoneName","AirbaseName","IdentifiableName"}
+local function _TraceAppend(Value,Depth,Output)
+local function Add(Text)
+if not Output.Full then
+local Remaining=_TraceMaxLength-Output.Length
+if#Text>=Remaining then
+Text=_TraceCut(Text,Remaining)
+Output.Full=true
+end
+Output.Parts[#Output.Parts+1]=Text
+Output.Length=Output.Length+#Text
+end
+end
+local ValueType=type(Value)
+if ValueType=="string"then
+Add('"'.._TraceEscape(_TraceCut(Value,_TraceMaxLength))..'"')
+elseif ValueType~="table"then
+Add(tostring(Value))
+elseif rawget(Value,"ClassName")and type(Value.ClassID)=="number"and type(Value.GetClassNameAndID)=="function"then
+local Text="<"..tostring(Value.ClassName).."#"..Value.ClassID
+for _,Field in ipairs(_TraceObjectNameFields)do
+local Name=rawget(Value,Field)
+if type(Name)=="string"then
+Text=Text..' name="'.._TraceEscape(Name)..'"'
+break
+end
+end
+Add(Text..">")
+elseif Output.Seen[Value]then
+Add("<cycle>")
+elseif Depth>_TraceMaxDepth then
+Add("{...}")
+else
+Output.Seen[Value]=true
+local Keys={}
+for Key in pairs(Value)do
+Keys[#Keys+1]=Key
+end
+table.sort(Keys,_TraceKeyLess)
+Add("{ ")
+for Index,Key in ipairs(Keys)do
+if Output.Full then
+break
+end
+if Index>1 then
+Add(", ")
+end
+if type(Key)=="string"and Key:match("^[%a_][%w_]*$")then
+Add(Key.." = ")
+elseif type(Key)=="string"then
+Add('["'.._TraceEscape(Key)..'"] = ')
+else
+Add("["..tostring(Key).."] = ")
+end
+_TraceAppend(Value[Key],Depth+1,Output)
+end
+Add(#Keys>0 and" }"or"}")
+Output.Seen[Value]=nil
+end
 end
 function BASE:_Serialize(Arguments)
-local text=UTILS.PrintTableToLog({Arguments},0,true)
-text=string.gsub(text,"(\n+)","")
-text=string.gsub(text,"%(%(","%(")
-text=string.gsub(text,"%)%)","%)")
-text=string.gsub(text,"(%s+)"," ")
-return text
+if Arguments==nil then
+return""
+elseif type(Arguments)=="string"then
+if#Arguments>_TraceMaxLength then
+return _TraceCut(Arguments,_TraceMaxLength).." ..."
 end
-function BASE:_F(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
-local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
-local Function="function"
-if DebugInfoCurrent.name then
-Function=DebugInfoCurrent.name
+return Arguments
 end
-if _TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName].Method[Function]then
-local LineCurrent=0
-if DebugInfoCurrent.currentline then
-LineCurrent=DebugInfoCurrent.currentline
+local Output={Parts={},Length=0,Seen={},Full=false}
+_TraceAppend(Arguments,1,Output)
+local Text=table.concat(Output.Parts)
+if Output.Full then
+Text=Text.." ..."
 end
-local LineFrom=0
-if DebugInfoFrom then
-LineFrom=DebugInfoFrom.currentline
+return Text
 end
-env.info(string.format("%6d(%6d)/%1s:%30s%05d.%s(%s)",LineCurrent,LineFrom,"F",self.ClassName,self.ClassID,Function,BASE:_Serialize(Arguments)))
+local function _TraceWrite(self,Kind,Arguments,DebugInfoCurrent,DebugInfoFrom)
+local function Line(DebugInfo)
+local LineNumber=DebugInfo and DebugInfo.currentline
+if LineNumber and LineNumber>0 then
+return"L"..LineNumber
+end
+return"L?"
+end
+local function Name(DebugInfo)
+local FunctionName=DebugInfo and DebugInfo.name
+if FunctionName and FunctionName~=""then
+return FunctionName
 end
 end
+local Function=Name(DebugInfoCurrent)or"?"
+local Caller=Line(DebugInfoFrom)
+if Name(DebugInfoFrom)then
+Caller=Name(DebugInfoFrom)..":"..Caller
+end
+env.info(string.format("[%s] %s#%s.%s [%s <- %s] | %s",Kind,tostring(self.ClassName),tostring(self.ClassID),Function,Line(DebugInfoCurrent),Caller,BASE:_Serialize(Arguments)))
+end
+function BASE:_F(Arguments,DebugInfoCurrent,DebugInfoFrom,Level)
+if not BASE.Debug then
+return
+end
+DebugInfoCurrent=DebugInfoCurrent or BASE.Debug.getinfo(2,"nl")
+DebugInfoFrom=DebugInfoFrom or BASE.Debug.getinfo(3,"nl")
+_TraceWrite(self,(Level or 1)>1 and"F"..Level or"F",Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 function BASE:F(Arguments)
-if BASE.Debug and _TraceOnOff==true then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=1 then
-self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
+if _TraceOnOff and _TraceSelect(self,1,2)then
+self:_F(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"))
 end
 end
 function BASE:F2(Arguments)
-if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
+if _TraceOnOff and _TraceSelect(self,2,2)then
+self:_F(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"),2)
 end
 end
 function BASE:F3(Arguments)
-if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-self:_F(Arguments,DebugInfoCurrent,DebugInfoFrom)
+if _TraceOnOff and _TraceSelect(self,3,2)then
+self:_F(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"),3)
 end
 end
-function BASE:_T(Arguments,DebugInfoCurrentParam,DebugInfoFromParam)
-if BASE.Debug and(_TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName])then
-local DebugInfoCurrent=DebugInfoCurrentParam and DebugInfoCurrentParam or BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=DebugInfoFromParam and DebugInfoFromParam or BASE.Debug.getinfo(3,"l")
-local Function="function"
-if DebugInfoCurrent.name then
-Function=DebugInfoCurrent.name
+function BASE:_T(Arguments,DebugInfoCurrent,DebugInfoFrom,Level)
+if not BASE.Debug then
+return
 end
-if _TraceAll==true or _TraceClass[self.ClassName]or _TraceClassMethod[self.ClassName].Method[Function]then
-local LineCurrent=0
-if DebugInfoCurrent.currentline then
-LineCurrent=DebugInfoCurrent.currentline
-end
-local LineFrom=0
-if DebugInfoFrom then
-LineFrom=DebugInfoFrom.currentline
-end
-env.info(string.format("%6d(%6d)/%1s:%30s%05d.%s",LineCurrent,LineFrom,"T",self.ClassName,self.ClassID,BASE:_Serialize(Arguments)))
-end
-end
+DebugInfoCurrent=DebugInfoCurrent or BASE.Debug.getinfo(2,"nl")
+DebugInfoFrom=DebugInfoFrom or BASE.Debug.getinfo(3,"nl")
+_TraceWrite(self,(Level or 1)>1 and"T"..Level or"T",Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 function BASE:T(Arguments)
-if BASE.Debug and _TraceOnOff==true then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-if _TraceLevel>=1 then
-self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
-end
+if _TraceOnOff and _TraceSelect(self,1,2)then
+self:_T(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"))
 end
 end
 function BASE:T2(Arguments)
-if BASE.Debug and _TraceOnOff==true and _TraceLevel>=2 then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
+if _TraceOnOff and _TraceSelect(self,2,2)then
+self:_T(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"),2)
 end
 end
 function BASE:T3(Arguments)
-if BASE.Debug and _TraceOnOff==true and _TraceLevel>=3 then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-self:_T(Arguments,DebugInfoCurrent,DebugInfoFrom)
+if _TraceOnOff and _TraceSelect(self,3,2)then
+self:_T(Arguments,BASE.Debug.getinfo(2,"nl"),BASE.Debug.getinfo(3,"nl"),3)
 end
 end
 function BASE:E(Arguments)
+local DebugInfoCurrent,DebugInfoFrom
 if BASE.Debug then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-local Function="function"
-if DebugInfoCurrent.name then
-Function=DebugInfoCurrent.name
+DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
+DebugInfoFrom=BASE.Debug.getinfo(3,"nl")
 end
-local LineCurrent=DebugInfoCurrent.currentline
-local LineFrom=-1
-if DebugInfoFrom then
-LineFrom=DebugInfoFrom.currentline
-end
-env.info(string.format("%6d(%6d)/%1s:%30s%05d.%s(%s)",LineCurrent,LineFrom,"E",self.ClassName,self.ClassID,Function,UTILS.BasicSerialize(Arguments)))
-else
-env.info(string.format("%1s:%30s%05d(%s)","E",self.ClassName,self.ClassID,UTILS.BasicSerialize(Arguments)))
-end
+_TraceWrite(self,"E",Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 function BASE:I(Arguments)
+local DebugInfoCurrent,DebugInfoFrom
 if BASE.Debug then
-local DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
-local DebugInfoFrom=BASE.Debug.getinfo(3,"l")
-local Function="function"
-if DebugInfoCurrent.name then
-Function=DebugInfoCurrent.name
+DebugInfoCurrent=BASE.Debug.getinfo(2,"nl")
+DebugInfoFrom=BASE.Debug.getinfo(3,"nl")
 end
-local LineCurrent=DebugInfoCurrent.currentline
-local LineFrom=-1
-if DebugInfoFrom then
-LineFrom=DebugInfoFrom.currentline
-end
-env.info(string.format("%6d(%6d)/%1s:%30s%05d.%s(%s)",LineCurrent,LineFrom,"I",self.ClassName,self.ClassID,Function,UTILS.BasicSerialize(Arguments)))
-else
-env.info(string.format("%1s:%30s%05d(%s)","I",self.ClassName,self.ClassID,UTILS.BasicSerialize(Arguments)))
-end
+_TraceWrite(self,"I",Arguments,DebugInfoCurrent,DebugInfoFrom)
 end
 ASTAR={
 ClassName="ASTAR",
@@ -8093,13 +8193,13 @@ SCHEDULER={
 ClassName="SCHEDULER",
 Schedules={},
 MasterObject=nil,
-ShowTrace=nil,
+ShowTraceOn=false,
 }
 function SCHEDULER:New(MasterObject,SchedulerFunction,SchedulerArguments,Start,Repeat,RandomizeFactor,Stop)
 local self=BASE:Inherit(self,BASE:New())
 self:F2({Start,Repeat,RandomizeFactor,Stop})
 local ScheduleID=nil
-self.ShowTrace=false
+self.ShowTraceOn=false
 if SchedulerFunction then
 ScheduleID=self:Schedule(MasterObject,SchedulerFunction,SchedulerArguments,Start,Repeat,RandomizeFactor,Stop,3)
 end
@@ -8108,11 +8208,13 @@ end
 function SCHEDULER:Schedule(MasterObject,SchedulerFunction,SchedulerArguments,Start,Repeat,RandomizeFactor,Stop,TraceLevel,Fsm)
 self:F2({Start,Repeat,RandomizeFactor,Stop})
 self:T3({SchedulerArguments})
+if self:IsTrace(3)then
 local ObjectName="-"
 if MasterObject and MasterObject.ClassName and MasterObject.ClassID then
 ObjectName=MasterObject.ClassName..MasterObject.ClassID
 end
 self:F3({"Schedule :",ObjectName,tostring(MasterObject),Start,Repeat,RandomizeFactor,Stop})
+end
 local ScheduleID=_SCHEDULEDISPATCHER:AddSchedule(self,
 SchedulerFunction,
 SchedulerArguments,
@@ -8128,12 +8230,16 @@ return ScheduleID
 end
 function SCHEDULER:Start(ScheduleID)
 self:F3({ScheduleID})
+if self:IsTrace(1)then
 self:T(string.format("Starting scheduler ID=%s",tostring(ScheduleID)))
+end
 _SCHEDULEDISPATCHER:Start(self,ScheduleID)
 end
 function SCHEDULER:Stop(ScheduleID,Remove)
 self:F3({ScheduleID,Remove})
+if self:IsTrace(1)then
 self:T(string.format("Stopping scheduler ID=%s Remove=%s",tostring(ScheduleID),tostring(Remove)))
+end
 if Remove then
 if ScheduleID then
 _SCHEDULEDISPATCHER:RemoveSchedule(self,ScheduleID)
@@ -8146,7 +8252,9 @@ end
 end
 function SCHEDULER:Remove(ScheduleID)
 self:F3({ScheduleID})
+if self:IsTrace(1)then
 self:T(string.format("Removing scheduler ID=%s",tostring(ScheduleID)))
+end
 _SCHEDULEDISPATCHER:RemoveSchedule(self,ScheduleID)
 end
 function SCHEDULER:HasSchedule(ScheduleID)
@@ -8180,14 +8288,18 @@ self:F2({Scheduler,ScheduleFunction,ScheduleArguments,Start,Repeat,Randomize,Sto
 Start=Start or 0
 self.CallID=self.CallID+1
 local CallID=self.CallID.."#"..(MasterObject and MasterObject.GetClassNameAndID and MasterObject:GetClassNameAndID()or"")or""
+if self:IsTrace(2)then
 self:T2(string.format("Adding schedule #%d CallID=%s",self.CallID,CallID))
+end
 self.PersistentSchedulers=self.PersistentSchedulers or{}
 self.ObjectSchedulers=self.ObjectSchedulers or setmetatable({},{__mode="v"})
 if MasterObject then
 self.ObjectSchedulers[CallID]=Scheduler
 self.KeepAlive=self.KeepAlive or{}
 self.KeepAlive[Scheduler]=true
+if self:IsTrace(3)then
 self:F3({CallID=CallID,ObjectScheduler=tostring(self.ObjectSchedulers[CallID]),MasterObject=tostring(MasterObject)})
+end
 else
 self.PersistentSchedulers[CallID]=Scheduler
 self:F3({CallID=CallID,PersistentScheduler=self.PersistentSchedulers[CallID]})
@@ -8212,6 +8324,7 @@ if name_fsm then
 Info.name=name_fsm
 end
 end
+self.Schedule[Scheduler][CallID].Info=Info
 self:T3(self.Schedule[Scheduler][CallID])
 self.Schedule[Scheduler][CallID].CallHandler=function(Params)
 local CallID=Params.CallID
@@ -8233,9 +8346,8 @@ end
 local Schedules=Scheduler and self.Schedule and self.Schedule[Scheduler]
 local Schedule=Schedules and Schedules[CallID]
 if Scheduler and Schedule then
-local MasterObject=tostring(Schedule.MasterObject)
 local SchedulerObject=Schedule.MasterObject
-local ShowTrace=Scheduler.ShowTrace
+local ShowTrace=Scheduler.ShowTraceOn
 local ScheduleFunction=Schedule.Function
 local ScheduleArguments=Schedule.Arguments or{}
 local Start=Schedule.Start
@@ -8248,7 +8360,11 @@ local Status,Result
 if SchedulerObject then
 local function Timer()
 if ShowTrace then
-SchedulerObject:T(Prefix..Name..":"..Line.." ("..Source..")")
+local TraceObject=self
+if type(SchedulerObject)=="table"and type(SchedulerObject.T)=="function"then
+TraceObject=SchedulerObject
+end
+TraceObject:T(Prefix..Name..":"..Line.." ("..Source..")")
 end
 return ScheduleFunction(SchedulerObject,unpack(ScheduleArguments))
 end
@@ -8264,7 +8380,9 @@ Status,Result=xpcall(Timer,ErrorHandler)
 end
 local CurrentTime=timer.getTime()
 local StartTime=Schedule.StartTime
-self:F3({CallID=CallID,ScheduleID=ScheduleID,Master=MasterObject,CurrentTime=CurrentTime,StartTime=StartTime,Start=Start,Repeat=Repeat,Randomize=Randomize,Stop=Stop})
+if self:IsTrace(3)then
+self:F3({CallID=CallID,ScheduleID=ScheduleID,Master=tostring(Schedule.MasterObject),CurrentTime=CurrentTime,StartTime=StartTime,Start=Start,Repeat=Repeat,Randomize=Randomize,Stop=Stop})
+end
 if Schedules[CallID]~=Schedule or Schedule.ScheduleID~=ScheduleID then
 if Repeat==0 and Schedules[CallID]==Schedule and not Schedule.ScheduleID then
 self:_Reclaim(Scheduler,CallID)
@@ -8301,8 +8419,10 @@ local Schedule=Schedules and Schedules[CallID]
 if Schedule and not Schedule.ScheduleID then
 local Tnow=timer.getTime()
 Schedule.StartTime=Tnow
-Schedule.ScheduleID=timer.scheduleFunction(Schedule.CallHandler,{CallID=CallID,Info=Info},Tnow+Schedule.Start)
+Schedule.ScheduleID=timer.scheduleFunction(Schedule.CallHandler,{CallID=CallID,Info=Info or Schedule.Info},Tnow+Schedule.Start)
+if self:IsTrace(1)then
 self:T(string.format("Starting SCHEDULEDISPATCHER Call ID=%s ==> Schedule ID=%s",tostring(CallID),tostring(Schedule.ScheduleID)))
+end
 end
 else
 for CallID,Schedule in pairs(Schedules or{})do
@@ -8316,11 +8436,15 @@ local Schedules=self.Schedule and self.Schedule[Scheduler]
 if CallID then
 local Schedule=Schedules and Schedules[CallID]
 if Schedule and Schedule.ScheduleID then
+if self:IsTrace(1)then
 self:T(string.format("SCHEDULEDISPATCHER stopping scheduler CallID=%s, ScheduleID=%s",tostring(CallID),tostring(Schedule.ScheduleID)))
+end
 timer.removeFunction(Schedule.ScheduleID)
 Schedule.ScheduleID=nil
 else
+if self:IsTrace(1)then
 self:T(string.format("Error no ScheduleID for CallID=%s",tostring(CallID)))
+end
 end
 else
 for CallID,Schedule in pairs(Schedules or{})do
@@ -8346,11 +8470,11 @@ end
 end
 function SCHEDULEDISPATCHER:ShowTrace(Scheduler)
 self:F2({Scheduler=Scheduler})
-Scheduler.ShowTrace=true
+Scheduler.ShowTraceOn=true
 end
 function SCHEDULEDISPATCHER:NoTrace(Scheduler)
 self:F2({Scheduler=Scheduler})
-Scheduler.ShowTrace=false
+Scheduler.ShowTraceOn=false
 end
 function SCHEDULEDISPATCHER:_Reclaim(Scheduler,CallID)
 local Schedules=self.Schedule and self.Schedule[Scheduler]
@@ -11005,10 +11129,9 @@ function ZONE_RADIUS:MarkZone(Points)
 local Point={}
 local Vec2=self:GetVec2()
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,(360/Points)do
-local Radial=Angle*RadialBase/360
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
 COORDINATE:NewFromVec2(Point):MarkToAll(self:GetName())
@@ -11029,9 +11152,9 @@ local Point={}
 local Vec2=self:GetVec2()
 local countryID=CountryID or country.id.USA
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,(360/Points)do
+for PointID=0,Points-1 do
+local Angle=PointID*360/Points
 local Radial=Angle*RadialBase/360
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
@@ -11060,13 +11183,12 @@ local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 AngleOffset=AngleOffset or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=(Angle+AngleOffset)*RadialBase/360
+for PointID=0,Points-1 do
+local Radial=(PointID*360/Points+AngleOffset)*RadialBase/360
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Smoke(SmokeColor)
+COORDINATE:NewFromVec2(Point,AddHeight):Smoke(SmokeColor)
 end
 return self
 end
@@ -11075,13 +11197,12 @@ local Point={}
 local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=Angle*RadialBase/360
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
 Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
 Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Flare(FlareColor,Azimuth)
+COORDINATE:NewFromVec2(Point,AddHeight):Flare(FlareColor,Azimuth)
 end
 return self
 end
@@ -12674,25 +12795,24 @@ self.Radius=Radius
 return self
 end
 function ZONE_DETECTION:BoundZone(Points,CountryID,UnBound)
-local Point={}
-local Vec2=self:GetVec2()
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,(360/Points)do
-local Radial=Angle*RadialBase/360
-Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
-Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
 local CountryName=_DATABASE.COUNTRY_NAME[CountryID]
+local CircleID=0
+for _,Coordinate in pairs(self.Detection:GetDetectedItemCoordinates())do
+CircleID=CircleID+1
+local Vec2=Coordinate:GetVec2()
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
 local Tire={
 ["country"]=CountryName,
 ["category"]="Fortifications",
 ["canCargo"]=false,
 ["shape_name"]="H-tyre_B_WF",
 ["type"]="Black_Tyre_WF",
-["y"]=Point.y,
-["x"]=Point.x,
-["name"]=string.format("%s-Tire #%0d",self:GetName(),Angle),
+["y"]=Vec2.y+math.sin(Radial)*self:GetRadius(),
+["x"]=Vec2.x+math.cos(Radial)*self:GetRadius(),
+["name"]=string.format("%s-Tire #%d-%d",self:GetName(),CircleID,PointID),
 ["heading"]=0,
 }
 local Group=coalition.addStaticObject(CountryID,Tire)
@@ -12700,38 +12820,37 @@ if UnBound and UnBound==true then
 Group:destroy()
 end
 end
+end
 return self
 end
 function ZONE_DETECTION:SmokeZone(SmokeColor,Points,AddHeight,AngleOffset)
 self:F2(SmokeColor)
-local Point={}
-local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 AngleOffset=AngleOffset or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=(Angle+AngleOffset)*RadialBase/360
-Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
-Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Smoke(SmokeColor)
+for _,Coordinate in pairs(self.Detection:GetDetectedItemCoordinates())do
+local Vec2=Coordinate:GetVec2()
+for PointID=0,Points-1 do
+local Radial=(PointID*360/Points+AngleOffset)*RadialBase/360
+local Point={x=Vec2.x+math.cos(Radial)*self:GetRadius(),y=Vec2.y+math.sin(Radial)*self:GetRadius()}
+COORDINATE:NewFromVec2(Point,AddHeight):Smoke(SmokeColor)
+end
 end
 return self
 end
 function ZONE_DETECTION:FlareZone(FlareColor,Points,Azimuth,AddHeight)
 self:F2({FlareColor,Azimuth})
-local Point={}
-local Vec2=self:GetVec2()
 AddHeight=AddHeight or 0
 Points=Points and Points or 360
-local Angle
 local RadialBase=math.pi*2
-for Angle=0,360,360/Points do
-local Radial=Angle*RadialBase/360
-Point.x=Vec2.x+math.cos(Radial)*self:GetRadius()
-Point.y=Vec2.y+math.sin(Radial)*self:GetRadius()
-COORDINATE:New(Point.x,AddHeight,Point.y):Flare(FlareColor,Azimuth)
+for _,Coordinate in pairs(self.Detection:GetDetectedItemCoordinates())do
+local Vec2=Coordinate:GetVec2()
+for PointID=0,Points-1 do
+local Radial=PointID*RadialBase/Points
+local Point={x=Vec2.x+math.cos(Radial)*self:GetRadius(),y=Vec2.y+math.sin(Radial)*self:GetRadius()}
+COORDINATE:NewFromVec2(Point,AddHeight):Flare(FlareColor,Azimuth)
+end
 end
 return self
 end
@@ -12744,7 +12863,7 @@ function ZONE_DETECTION:SetRadius(Radius)
 self:F2(self.ZoneName)
 self.Radius=Radius
 self:T2({self.Radius})
-return self.Radius
+return self
 end
 function ZONE_DETECTION:IsVec2InZone(Vec2)
 self:F2(Vec2)
@@ -20795,12 +20914,14 @@ end
 end
 end
 else
+if self:IsTrace(1)then
 local ClassName=self:GetClassName()
 if ClassName=="FSM"then
 self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To)
 end
 if ClassName=="FSM_CONTROLLABLE"then
 self:T("*** FSM ***    Transit *** "..self.current.." --> "..EventName.." --> "..To.." *** TaskUnit: "..tostring(self.Controllable and self.Controllable.ControllableName).." *** ")
+end
 end
 end
 self.current=To
@@ -20879,13 +21000,19 @@ return Fsm:_delayed_handler(Event,EventArgs)
 end
 CallID=self.CallScheduler:Schedule(self,DelayedHandler,{EventName,Args},DelaySeconds or 1,nil,nil,nil,4,true)
 self._EventSchedules[EventName]=CallID
+if self:IsTrace(2)then
 self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec SCHEDULED with CallID=%s",EventName,DelaySeconds,tostring(CallID)))
+end
 else
+if self:IsTrace(2)then
 self:T2(string.format("NEGATIVE Event %s delayed by %.3f sec CANCELLED as we already have such an event in the queue.",EventName,DelaySeconds))
+end
 end
 else
 CallID=self.CallScheduler:Schedule(self,self._delayed_handler,{EventName,Args},DelaySeconds or 1,nil,nil,nil,4,true)
+if self:IsTrace(2)then
 self:T2(string.format("Event %s delayed by %.3f sec SCHEDULED with CallID=%s",EventName,DelaySeconds,tostring(CallID)))
+end
 end
 else
 error("FSM: An asynchronous event trigger requires a DelaySeconds parameter!!! This can be positive or negative! Sorry, but will not process this.")
@@ -21001,7 +21128,9 @@ end
 return errmsg
 end
 if self[handler]then
+if self:IsTrace(1)then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3].." *** TaskUnit: "..tostring(self.Controllable and self.Controllable:GetName()))
+end
 local Result,Value=xpcall(function()
 return self[handler](self,self.Controllable,unpack(params,1,params.n or#params))
 end,ErrorHandler)
@@ -21031,7 +21160,9 @@ end
 function FSM_SET:_call_handler(step,trigger,params,EventName)
 local handler=step..trigger
 if self[handler]then
+if self:IsTrace(1)then
 self:T("*** FSM ***    "..step.." *** "..params[1].." --> "..params[2].." --> "..params[3])
+end
 return self[handler](self,self.FSMSet,unpack(params,1,params.n or#params))
 end
 end
@@ -23967,14 +24098,17 @@ locale="en",
 entries={},
 textclass="",
 }
+local function _NormalizeLocale(Locale)
+return Locale and string.lower(Locale)or nil
+end
 function TEXTANDSOUND:New(ClassName,Defaultlocale)
 local self=BASE:Inherit(self,BASE:New())
 self.lid=string.format("%s (%s) | ",self.ClassName,self.version)
-self.locale=Defaultlocale or(_SETTINGS:GetLocale()or"en")
+self.locale=_NormalizeLocale(Defaultlocale or(_SETTINGS:GetLocale()or"en"))
 self.textclass=ClassName or"none"
 self.entries={}
 local initentry={}
-initentry.Classname=ClassName
+initentry.Classname=self.textclass
 initentry.Data={}
 initentry.Locale=self.locale
 self.entries[self.locale]=initentry
@@ -23984,9 +24118,10 @@ return self
 end
 function TEXTANDSOUND:AddEntry(Locale,ID,Text,Soundfile,Soundlength,Subtitle)
 self:T(self.lid.."AddEntry")
-local locale=Locale or self.locale
+local locale=_NormalizeLocale(Locale)or self.locale
+local id=ID or"1"
 local dataentry={}
-dataentry.ID=ID or"1"
+dataentry.ID=id
 dataentry.Text=Text or"none"
 dataentry.Soundfile=Soundfile
 dataentry.Soundlength=Soundlength or 0
@@ -23998,37 +24133,22 @@ initentry.Data={}
 initentry.Locale=locale
 self.entries[locale]=initentry
 end
-self.entries[locale].Data[ID]=dataentry
+self.entries[locale].Data[id]=dataentry
 self:T({self.entries[locale].Data})
 return self
 end
+function TEXTANDSOUND:_GetData(Locale,ID)
+local entry=self.entries[Locale]
+return entry and entry.Data[ID]or nil
+end
 function TEXTANDSOUND:GetEntry(ID,Locale)
 self:T(self.lid.."GetEntry")
-local locale=Locale or self.locale
-if not self.entries[locale]then
-locale=self.locale
-end
-local Text,Soundfile,Soundlength,Subtitle=nil,nil,0,nil
-if self.entries[locale]then
-if self.entries[locale].Data then
-local data=self.entries[locale].Data[ID]
-if data then
-Text=data.Text
-Soundfile=data.Soundfile
-Soundlength=data.Soundlength
-Subtitle=data.Subtitle
-elseif self.entries[self.locale].Data[ID]then
-local data=self.entries[self.locale].Data[ID]
-Text=data.Text
-Soundfile=data.Soundfile
-Soundlength=data.Soundlength
-Subtitle=data.Subtitle
-end
-end
-else
+local locale=_NormalizeLocale(Locale)or self.locale
+local data=self:_GetData(locale,ID)or self:_GetData(self.locale,ID)
+if not data then
 return nil,nil,0,nil
 end
-return Text,Soundfile,Soundlength,Subtitle
+return data.Text,data.Soundfile,data.Soundlength,data.Subtitle
 end
 function TEXTANDSOUND:GetDefaultLocale()
 self:T(self.lid.."GetDefaultLocale")
@@ -24036,23 +24156,25 @@ return self.locale
 end
 function TEXTANDSOUND:SetDefaultLocale(locale)
 self:T(self.lid.."SetDefaultLocale")
-self.locale=locale or"en"
+self.locale=_NormalizeLocale(locale)or"en"
 return self
 end
 function TEXTANDSOUND:HasLocale(Locale)
 self:T(self.lid.."HasLocale")
-return self.entries[Locale]and true or false
+local locale=_NormalizeLocale(Locale)
+return locale~=nil and self.entries[locale]~=nil
 end
 function TEXTANDSOUND:FlushToLog()
 self:I(self.lid.."Flushing entries:")
 local text=string.format("Textclass: %s | Default Locale: %s",self.textclass,self.locale)
+self:I(text)
 for _,_entry in pairs(self.entries)do
 local entry=_entry
 local text=string.format("Textclassname: %s | Locale: %s",entry.Classname,entry.Locale)
 self:I(text)
 for _ID,_data in pairs(entry.Data)do
 local data=_data
-local text=string.format("ID: %s\nText: %s\nSoundfile: %s With length: %d\nSubtitle: %s",tostring(_ID),data.Text or"none",data.Soundfile or"none",data.Soundlength or 0,data.Subtitle or"none")
+local text=string.format("ID: %s\nText: %s\nSoundfile: %s With length: %s\nSubtitle: %s",tostring(_ID),data.Text or"none",data.Soundfile or"none",tostring(data.Soundlength or 0),data.Subtitle or"none")
 self:I(text)
 end
 end
@@ -25811,7 +25933,7 @@ PositionableRandomVec3.z=PositionablePointVec3.z+math.sin(angle)*math.random()*R
 self:T3(PositionableRandomVec3)
 return PositionableRandomVec3
 else
-self:F("Radius is nil, returning the PointVec3 of the POSITIONABLE",PositionablePointVec3)
+self:F({"Radius is nil, returning the PointVec3 of the POSITIONABLE",PositionablePointVec3})
 return PositionablePointVec3
 end
 end
@@ -66766,7 +66888,7 @@ self.FighterGroupName.." Target="..self.TargetGroupName)
 return self
 end
 function REDGCI:SetLocale(Locale)
-self.Locale=Locale or"ru"
+self.Locale=string.lower(Locale or"ru")
 return self
 end
 function REDGCI:SetAIMode(IsAI,HomeBaseName)
@@ -68417,7 +68539,7 @@ self._callsign_counter=self.StartCallsign
 return self
 end
 function REDGCIDISPATCHER:SetLocale(Locale)
-self.Locale=Locale or"ru"
+self.Locale=string.lower(Locale or"ru")
 return self
 end
 function REDGCIDISPATCHER:SetSRS(Path,Frequency,Modulation,Culture,Voice,Port,Speed)
@@ -79924,7 +80046,7 @@ local self=BASE:Inherit(self,FSM:New())
 self.airbasename=AirbaseName
 self.airbase=AIRBASE:FindByName(AirbaseName)
 if self.airbase==nil then
-self:E("ERROR: Airbase %s for ATIS could not be found!",tostring(AirbaseName))
+self:E(string.format("ERROR: Airbase %s for ATIS could not be found!",tostring(AirbaseName)))
 return nil
 end
 self.frequency=Frequency or 143.00
@@ -79967,7 +80089,7 @@ end
 return self
 end
 function ATIS:SetLocale(locale)
-self.locale=string.lower(locale)
+self.locale=string.lower(locale or"en")
 return self
 end
 function ATIS:SetSoundfilesPath(pathMain,pathAirports,pathNato)
@@ -99731,7 +99853,7 @@ return self
 end
 function AWACS:SetLocale(Locale)
 self:T(self.lid.."SetLocale")
-self.locale=Locale or"en"
+self.locale=string.lower(Locale or"en")
 return self
 end
 function AWACS:SetBullsCoordinate(Coordinate)
@@ -126781,7 +126903,7 @@ return self
 end
 function PLAYERTASKCONTROLLER:SetLocale(Locale)
 self:T(self.lid.."SetLocale")
-self.locale=Locale or"en"
+self.locale=string.lower(Locale or"en")
 return self
 end
 function PLAYERTASKCONTROLLER:SuppressScreenOutput(OnOff)
