@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T20:35:41+01:00-f82fc3b4720e0307b1c35a8017dd2ef9f72c3cb4 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T21:05:04+01:00-5367aaa99448934ad0c7e41b8e079ed779f7d1fe ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -3737,10 +3737,7 @@ end
 if Path==nil and not lfs then
 BASE:E("WARNING: lfs not desanitized. File will be saved in DCS installation root directory rather than your \"Saved Games\\DCS\" folder.")
 end
-local path=nil
-if lfs then
-path=Path or lfs.writedir()
-end
+local path=Path or(lfs and lfs.writedir())
 local filename=Filename
 if path~=nil then
 filename=path.."\\"..filename
@@ -3758,10 +3755,7 @@ end
 if Path==nil and not lfs then
 BASE:E("WARNING: lfs not desanitized. Loading will look into your DCS installation root directory rather than your \"Saved Games\\DCS\" folder.")
 end
-local path=nil
-if lfs then
-path=Path or lfs.writedir()
-end
+local path=Path or(lfs and lfs.writedir())
 local filename=Filename
 if path~=nil then
 filename=path.."\\"..filename
@@ -3796,10 +3790,7 @@ end
 if Path==nil and not lfs then
 BASE:E("WARNING: lfs not desanitized. Loading will look into your DCS installation root directory rather than your \"Saved Games\\DCS\" folder.")
 end
-local path=nil
-if lfs then
-path=Path or lfs.writedir()
-end
+local path=Path or(lfs and lfs.writedir())
 local filename=Filename
 if path~=nil then
 filename=path.."\\"..filename
@@ -36797,7 +36788,7 @@ self:RemoveAmount(Type,1)
 local n=self:GetAmount(Type)
 unlimited=unlimited or n>2^29 or n==N
 if not unlimited then
-self:AddAmount(Type,1)
+self:SetAmount(Type,N)
 end
 self:T(self.lid..string.format("Type=%s: unlimited=%s (N=%d n=%d)",tostring(Type),tostring(unlimited),N,n))
 end
@@ -36840,130 +36831,147 @@ if not io then
 BASE:E("ERROR: io not desanitized. Can't save the files.")
 return false
 end
+if not self.warehouse then
+self:E(self.lid.."ERROR: No DCS warehouse. Can't save the files.")
+return false
+end
 if Path==nil and not lfs then
 BASE:E("WARNING: lfs not desanitized. File will be saved in DCS installation root directory rather than your given path.")
 end
-local ac,lq,wp=self:GetInventory()
-local DataAircraft=""
-local DataLiquids=""
-local DataWeapons=""
-if UTILS.TableLength(lq)>0 then
-DataLiquids=DataLiquids.."Liquids in Storage:\n"
-for key,amount in pairs(lq)do
-DataLiquids=DataLiquids..tostring(key).."="..tostring(amount).."\n"
+local inventory=self.warehouse:getInventory()
+if type(inventory)~="table"then
+self:E(self.lid.."ERROR: Inventory query failed. Existing files are kept.")
+return false
 end
-UTILS.SaveToFile(Path,Filename.."_Liquids.csv",DataLiquids)
-if self.verbose and self.verbose>0 then
-self:I(self.lid.."Saving Liquids to "..tostring(Path).."\\"..tostring(Filename).."_Liquids.csv")
+if self:IsLimitedLiquids()then
+self:_SaveInventoryFile(Path,Filename.."_Liquids.csv","Liquids in Storage",inventory.liquids)
 end
+if self:IsLimitedAircraft()then
+self:_SaveInventoryFile(Path,Filename.."_Aircraft.csv","Aircraft in Storage",inventory.aircraft)
 end
-if UTILS.TableLength(ac)>0 then
-DataAircraft=DataAircraft.."Aircraft in Storage:\n"
-for key,amount in pairs(ac)do
-DataAircraft=DataAircraft..tostring(key).."="..tostring(amount).."\n"
-end
-UTILS.SaveToFile(Path,Filename.."_Aircraft.csv",DataAircraft)
-if self.verbose and self.verbose>0 then
-self:I(self.lid.."Saving Aircraft to "..tostring(Path).."\\"..tostring(Filename).."_Aircraft.csv")
-end
-end
-if UTILS.TableLength(wp)>0 then
-DataWeapons=DataWeapons.."Weapons and Materiel in Storage:\n"
-for _,_category in pairs(ENUMS.Storage.weapons)do
-for _,_key in pairs(_category)do
-local amount=self:GetAmount(_key)
-if type(_key)=="table"then
-_key="{"..table.concat(_key,",").."}"
-end
-DataWeapons=DataWeapons..tostring(_key).."="..tostring(amount).."\n"
-end
-end
-UTILS.SaveToFile(Path,Filename.."_Weapons.csv",DataWeapons)
-if self.verbose and self.verbose>0 then
-self:I(self.lid.."Saving Weapons to "..tostring(Path).."\\"..tostring(Filename).."_Weapons.csv")
-end
+if self:IsLimitedWeapons()then
+self:_SaveInventoryFile(Path,Filename.."_Weapons.csv","Weapons and Materiel in Storage",inventory.weapon)
 end
 return self
+end
+function STORAGE:_SaveInventoryFile(Path,Filename,Title,Inventory)
+if type(Inventory)~="table"then
+self:E(self.lid.."ERROR: Category missing in the inventory. Existing file is kept: "..tostring(Filename))
+return
+end
+local keys={}
+for key in pairs(Inventory)do
+keys[#keys+1]=key
+end
+table.sort(keys,function(a,b)return tostring(a)<tostring(b)end)
+local lines={Title.." (complete):"}
+for _,key in ipairs(keys)do
+lines[#lines+1]=tostring(key).."="..tostring(Inventory[key])
+end
+lines[#lines+1]=string.format("End of Storage: %d entries",#keys)
+UTILS.SaveToFile(Path,Filename,table.concat(lines,"\n").."\n")
+if self.verbose and self.verbose>0 then
+self:I(self.lid.."Saving "..tostring(Path).."\\"..tostring(Filename))
+end
 end
 function STORAGE:LoadFromFile(Path,Filename)
 if not io then
 BASE:E("ERROR: io not desanitized. Can't read the files.")
 return false
 end
+if not self.warehouse then
+self:E(self.lid.."ERROR: No DCS warehouse. Can't load the files.")
+return false
+end
 if Path==nil and not lfs then
 BASE:E("WARNING: lfs not desanitized. File will be read from DCS installation root directory rather than your give path.")
 end
+local inventory=self.warehouse:getInventory()
+if type(inventory)~="table"then
+self:E(self.lid.."ERROR: Inventory query failed. Complete files are not applied.")
+inventory={}
+end
 if self:IsLimitedLiquids()then
-local Ok,Liquids=UTILS.LoadFromFile(Path,Filename.."_Liquids.csv")
-if Ok then
-if self.verbose and self.verbose>0 then
-self:I(self.lid.."Loading Liquids from "..tostring(Path).."\\"..tostring(Filename).."_Liquids.csv")
-end
-for _id,_line in pairs(Liquids)do
-if string.find(_line,"Storage")==nil then
-local tbl=UTILS.Split(_line,"=")
-local lqno=tonumber(tbl[1])
-local lqam=tonumber(tbl[2])
-if lqno and lqam then
-self:SetLiquid(lqno,lqam)
-end
-end
-end
-else
-self:E("File for Liquids could not be found: "..tostring(Path).."\\"..tostring(Filename).."_Liquids.csv")
-end
+self:_LoadInventoryFile(Path,Filename.."_Liquids.csv","Liquids in Storage",inventory.liquids,true)
 end
 if self:IsLimitedAircraft()then
-local Ok,Aircraft=UTILS.LoadFromFile(Path,Filename.."_Aircraft.csv")
-if Ok then
-if self.verbose and self.verbose>0 then
-self:I(self.lid.."Loading Aircraft from "..tostring(Path).."\\"..tostring(Filename).."_Aircraft.csv")
-end
-for _id,_line in pairs(Aircraft)do
-if string.find(_line,"Storage")==nil then
-local tbl=UTILS.Split(_line,"=")
-local acname=tbl[1]
-local acnumber=tonumber(tbl[2])
-if acname and acnumber then
-self:SetAmount(acname,acnumber)
-end
-end
-end
-else
-self:E("File for Aircraft could not be found: "..tostring(Path).."\\"..tostring(Filename).."_Aircraft.csv")
-end
+self:_LoadInventoryFile(Path,Filename.."_Aircraft.csv","Aircraft in Storage",inventory.aircraft)
 end
 if self:IsLimitedWeapons()then
-local Ok,Weapons=UTILS.LoadFromFile(Path,Filename.."_Weapons.csv")
-if Ok then
-if self.verbose and self.verbose>0 then
-self:I(self.lid.."Loading Weapons from "..tostring(Path).."\\"..tostring(Filename).."_Weapons.csv")
-end
-for _id,_line in pairs(Weapons)do
-if string.find(_line,"Storage")==nil then
-local tbl=UTILS.Split(_line,"=")
-local wpname=tbl[1]
-local wpnumber=tonumber(tbl[2])
-if wpname==nil or wpnumber==nil then
-elseif string.find(wpname,"{")==1 then
-wpname=string.gsub(wpname,"{","")
-wpname=string.gsub(wpname,"}","")
-local tbl=UTILS.Split(wpname,",")
-local wptbl={}
-for _id,_key in ipairs(tbl)do
-table.insert(wptbl,_id,tonumber(_key)or _key)
-end
-self:SetAmount(wptbl,wpnumber)
-else
-self:SetAmount(wpname,wpnumber)
-end
-end
-end
-else
-self:E("File for Weapons could not be found: "..tostring(Path).."\\"..tostring(Filename).."_Weapons.csv")
-end
+self:_LoadInventoryFile(Path,Filename.."_Weapons.csv","Weapons and Materiel in Storage",inventory.weapon)
 end
 return self
+end
+function STORAGE:_LoadInventoryFile(Path,Filename,Title,Inventory,Liquids)
+local file=tostring(Path).."\\"..tostring(Filename)
+local Ok,Lines=UTILS.LoadFromFile(Path,Filename)
+if not Ok then
+self:E("File could not be found: "..file)
+return
+end
+if self.verbose and self.verbose>0 then
+self:I(self.lid.."Loading "..file)
+end
+local complete=false
+local entries=nil
+local count=0
+local malformed=0
+local amounts={}
+for _,line in ipairs(Lines)do
+line=string.gsub(line,"%s+$","")
+if line==Title.." (complete):"then
+complete=true
+elseif line==Title..":"then
+elseif string.find(line,"^End of Storage: %d+ entries$")then
+entries=tonumber(string.match(line,"%d+"))
+elseif line~=""then
+count=count+1
+local name,value=string.match(line,"^([^=]+)=([^=]+)$")
+local amount=tonumber(value)
+if name and amount then
+if Liquids then
+name=tonumber(name)
+elseif string.find(name,"{")==1 then
+local wsType={}
+for _,part in ipairs(UTILS.Split(string.gsub(name,"[{}]",""),","))do
+wsType[#wsType+1]=tonumber(part)or part
+end
+name=wsType
+end
+else
+name=nil
+end
+if name~=nil then
+amounts[name]=amount
+else
+malformed=malformed+1
+end
+end
+end
+if complete then
+local reason=nil
+if malformed>0 then
+reason=string.format("%d malformed lines",malformed)
+elseif entries~=count then
+reason=string.format("end line expects %s entries, file has %d (truncated?)",tostring(entries),count)
+elseif type(Inventory)~="table"then
+reason="inventory query failed"
+end
+if reason then
+self:E(self.lid.."ERROR: File rejected, "..reason..". Nothing changed: "..file)
+return
+end
+for name in pairs(Inventory)do
+if amounts[name]==nil then
+self:SetAmount(name,0)
+end
+end
+elseif malformed>0 then
+self:E(self.lid..string.format("WARNING: %d malformed lines skipped in %s",malformed,file))
+end
+for name,amount in pairs(amounts)do
+self:SetAmount(name,amount)
+end
 end
 function STORAGE:StartAutoSave(Path,Filename,Interval,LoadOnce)
 if LoadOnce~=false then
