@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T10:14:59+01:00-669e492a8a4e4a0d08915a234469cfaffe9f651e ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T11:29:02+01:00-3b4b25a5d892bbbc5b5b90e9d4ce8b893e7ec89b ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -23968,10 +23968,10 @@ return self
 end
 end
 MARKEROPS_BASE={
-ClassName="MARKEROPS",
+ClassName="MARKEROPS_BASE",
 Tag="mytag",
 Keywords={},
-version="0.1.5",
+version="0.1.6",
 debug=false,
 Casesensitive=true,
 }
@@ -23988,9 +23988,6 @@ self:AddTransition("*","MarkAdded","*")
 self:AddTransition("*","MarkChanged","*")
 self:AddTransition("*","MarkDeleted","*")
 self:AddTransition("Running","Stop","Stopped")
-self:HandleEvent(EVENTS.MarkAdded,self.OnEventMark)
-self:HandleEvent(EVENTS.MarkChange,self.OnEventMark)
-self:HandleEvent(EVENTS.MarkRemoved,self.OnEventMark)
 self:I(self.lid..string.format("started for %s",self.Tag))
 self:__Start(1)
 return self
@@ -24001,67 +23998,45 @@ if Event==nil or Event.idx==nil then
 self:E("Skipping onEvent. Event or Event.idx unknown.")
 return true
 end
+local Eventtext=tostring(Event.text)
+if not self:_MatchTag(Eventtext)then
+return
+end
+local coord=COORDINATE:NewFromVec3({y=Event.pos.y,x=Event.pos.x,z=Event.pos.z})
+local matchtable=self:_MatchKeywords(Eventtext)
 local coalition=Event.MarkCoalition
+local playername=Event.IniPlayerName
 if Event.id==world.event.S_EVENT_MARK_ADDED then
 self:T({event="S_EVENT_MARK_ADDED",carrier=Event.IniGroupName,vec3=Event.pos})
-local Eventtext=tostring(Event.text)
-if Eventtext~=nil then
-if self:_MatchTag(Eventtext)then
-local coord=COORDINATE:NewFromVec3({y=Event.pos.y,x=Event.pos.x,z=Event.pos.z})
 if self.debug then
-local coordtext=coord:ToStringLLDDM()
-local text=tostring(Event.text)
-local m=MESSAGE:New(string.format("Mark added at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
+MESSAGE:New(string.format("Mark added at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
 end
-local matchtable=self:_MatchKeywords(Eventtext)
-self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-end
-end
+self:MarkAdded(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
 elseif Event.id==world.event.S_EVENT_MARK_CHANGE then
 self:T({event="S_EVENT_MARK_CHANGE",carrier=Event.IniGroupName,vec3=Event.pos})
-local Eventtext=tostring(Event.text)
-if Eventtext~=nil then
-if self:_MatchTag(Eventtext)then
-local coord=COORDINATE:NewFromVec3({y=Event.pos.y,x=Event.pos.x,z=Event.pos.z})
 if self.debug then
-local coordtext=coord:ToStringLLDDM()
-local text=tostring(Event.text)
-local m=MESSAGE:New(string.format("Mark changed at %s with text: %s",coordtext,text),10,"Info",false):ToAll()
+MESSAGE:New(string.format("Mark changed at %s with text: %s",coord:ToStringLLDDM(),Eventtext),10,"Info",false):ToAll()
 end
-local matchtable=self:_MatchKeywords(Eventtext)
-self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,Event.PlayerName,Event)
-end
-end
+self:MarkChanged(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
 elseif Event.id==world.event.S_EVENT_MARK_REMOVED then
 self:T({event="S_EVENT_MARK_REMOVED",carrier=Event.IniGroupName,vec3=Event.pos})
-local Eventtext=tostring(Event.text)
-if Eventtext~=nil then
-if self:_MatchTag(Eventtext)then
-self:MarkDeleted()
-end
-end
+self:MarkDeleted(Eventtext,matchtable,coord,Event.idx,coalition,playername,Event)
 end
 end
 function MARKEROPS_BASE:_MatchTag(Eventtext)
-local matches=false
+local text=Eventtext
+local tag=self.Tag
 if self.Casesensitive==false then
-local type=string.lower(self.Tag)
-if string.find(string.lower(Eventtext),type,1,true)then
-matches=true
+text=string.lower(text)
+tag=string.lower(tag)
 end
-else
-local type=self.Tag
-if string.find(Eventtext,type)then
-matches=true
-end
-end
-return matches
+return string.find(text,tag,1,true)~=nil
 end
 function MARKEROPS_BASE:_MatchKeywords(Eventtext)
 local matchtable={}
-local keytable=self.Keywords
-for _index,_word in pairs(keytable)do
-if string.find(string.lower(Eventtext),string.lower(_word))then
+local text=string.lower(Eventtext)
+for _index,_word in pairs(self.Keywords)do
+if string.find(text,string.lower(_word),1,true)then
 table.insert(matchtable,_word)
 end
 end
@@ -24075,6 +24050,12 @@ self:T({self.lid,From,Event,To,Text,Keywords,Coord:ToStringLLDDM()})
 end
 function MARKEROPS_BASE:onbeforeMarkDeleted(From,Event,To)
 self:T({self.lid,From,Event,To})
+end
+function MARKEROPS_BASE:onenterRunning(From,Event,To)
+self:T({self.lid,From,Event,To})
+self:HandleEvent(EVENTS.MarkAdded,self.OnEventMark)
+self:HandleEvent(EVENTS.MarkChange,self.OnEventMark)
+self:HandleEvent(EVENTS.MarkRemoved,self.OnEventMark)
 end
 function MARKEROPS_BASE:onenterStopped(From,Event,To)
 self:T({self.lid,From,Event,To})
@@ -24530,12 +24511,14 @@ end
 CLIENTMENUMANAGER={
 ClassName="CLIENTMENUMANAGER",
 lid="",
-version="0.1.9",
+version="0.1.10",
 name=nil,
 clientset=nil,
 menutree={},
 flattree={},
 playertree={},
+groupowner={},
+warnedgroups={},
 entrycount=0,
 rootentries={},
 debug=true,
@@ -24546,6 +24529,8 @@ function CLIENTMENUMANAGER:New(ClientSet,Alias,Coalition)
 local self=BASE:Inherit(self,BASE:New())
 self.clientset=ClientSet
 self.PlayerMenu={}
+self.groupowner={}
+self.warnedgroups={}
 self.name=Alias or"Nightshift"
 self.Coalition=Coalition
 self.lid=string.format("CLIENTMENUMANAGER %s | %s | ",self.version,self.name)
@@ -24645,6 +24630,31 @@ centry.Once=Entry.Once
 centry:SetController(self)
 self.playertree[PlayerName][Entry.UUID]=centry
 return centry
+end
+function CLIENTMENUMANAGER:_IsPlayerInGroup(PlayerName,GroupName)
+for _,_client in pairs(self.clientset.Set)do
+local client=_client
+if client and client:IsAlive()and(client:GetPlayerName()or"none")==PlayerName and client:GetGroup():GetName()==GroupName then
+return true
+end
+end
+return false
+end
+function CLIENTMENUMANAGER:_ClaimGroup(Client,PlayerName)
+local groupname=Client:GetGroup():GetName()
+local owner=self.groupowner[groupname]
+if owner and owner~=PlayerName then
+if self:_IsPlayerInGroup(owner,groupname)then
+if not self.warnedgroups[groupname]then
+self.warnedgroups[groupname]=true
+self:E(self.lid..string.format("Group %s has several players, the F10 menu is shared and only built for %s. Use one player slot per group.",groupname,owner))
+end
+return false
+end
+self:_ResetMenuForPlayer(owner)
+end
+self.groupowner[groupname]=PlayerName
+return true
 end
 function CLIENTMENUMANAGER:_RemoveOnceEntry(ClientEntry)
 self:T(self.lid.."_RemoveOnceEntry")
@@ -24747,7 +24757,7 @@ local playerunit=client:GetName()
 local playername=client:GetPlayerName()or"none"
 if knownunits[playerunit]then
 self:I("Player in multi seat unit: "..playername)
-else
+elseif self:_ClaimGroup(client,playername)then
 knownunits[playerunit]=true
 if not self.playertree[playername]then
 self.playertree[playername]={}
@@ -24756,7 +24766,7 @@ for level=1,maxlevel do
 local branch=self.menutree[level]
 if branch then
 self:T("Building branch:"..level)
-for _,leaf in pairs(branch)do
+for _,leaf in ipairs(branch)do
 self:T("Building leaf:"..leaf)
 local entry=self.flattree[leaf]
 if entry then
@@ -24794,7 +24804,7 @@ local playername=client:GetPlayerName()or"none"
 local unitname=client:GetName()
 if knownunits[unitname]then
 self:I("Player in multi seat unit: "..playername)
-else
+elseif self:_ClaimGroup(client,playername)then
 knownunits[unitname]=true
 self:T("Adding generic entry:"..Entry.UUID)
 if not self.playertree[playername]then
@@ -24808,21 +24818,25 @@ return self
 end
 function CLIENTMENUMANAGER:ResetMenu(Client)
 self:T(self.lid.."ResetMenu")
-for _,_entry in pairs(self.rootentries)do
-if _entry then
-self:DeleteF10Entry(_entry,Client)
+local Set=self.clientset.Set
+if Client then
+Set={Client}
+end
+for _,_client in pairs(Set)do
+if _client and _client:IsAlive()then
+self:_ResetMenuForPlayer(_client:GetPlayerName()or"none")
 end
 end
 return self
 end
 function CLIENTMENUMANAGER:ResetMenuComplete()
 self:T(self.lid.."ResetMenuComplete")
-for _,_entry in pairs(self.rootentries)do
-if _entry then
-self:DeleteF10Entry(_entry)
-end
+for _playername,_ in pairs(self.playertree)do
+self:_ResetMenuForPlayer(_playername)
 end
 self.playertree={}
+self.groupowner={}
+self.warnedgroups={}
 self.rootentries={}
 self.menutree={}
 self.flattree={}
@@ -24830,13 +24844,20 @@ return self
 end
 function CLIENTMENUMANAGER:_ResetMenuForPlayer(PlayerName)
 self:T(self.lid.."_ResetMenuForPlayer "..tostring(PlayerName))
-if PlayerName and self.playertree[PlayerName]then
-for _,_entry in pairs(self.rootentries)do
-if _entry then
-self:_DeleteF10EntryForPlayer(_entry,PlayerName)
+local tree=PlayerName and self.playertree[PlayerName]
+if tree then
+for _,_centry in pairs(tree)do
+local parent=_centry.Parent
+if not(parent and parent.ClassName=="CLIENTMENU"and not parent.Generic)then
+_centry:Clear()
 end
 end
 self.playertree[PlayerName]=nil
+end
+for _groupname,_owner in pairs(self.groupowner)do
+if _owner==PlayerName then
+self.groupowner[_groupname]=nil
+end
 end
 return self
 end
@@ -24877,13 +24898,13 @@ return self
 end
 function CLIENTMENUMANAGER:DeleteF10Entry(Entry,Client)
 self:T(self.lid.."DeleteF10Entry")
-local Set=self.clientset.Set
 if Client then
-Set={Client}
+if Client:IsAlive()then
+self:_DeleteF10EntryForPlayer(Entry,Client:GetPlayerName()or"none")
 end
-for _,_client in pairs(Set)do
-if _client and _client:IsAlive()then
-self:_DeleteF10EntryForPlayer(Entry,_client:GetPlayerName())
+else
+for _playername,_ in pairs(self.playertree)do
+self:_DeleteF10EntryForPlayer(Entry,_playername)
 end
 end
 return self
@@ -24892,9 +24913,10 @@ function CLIENTMENUMANAGER:DeleteGenericEntry(Entry)
 self:T(self.lid.."DeleteGenericEntry")
 local uuid=Entry.UUID
 for _,branch in pairs(self.menutree)do
-for _id,_uuid in pairs(branch)do
+for _id=#branch,1,-1 do
+local _uuid=branch[_id]
 if self:_IsSelfOrDescendant(_uuid,uuid)then
-branch[_id]=nil
+table.remove(branch,_id)
 self.flattree[_uuid]=nil
 end
 end
@@ -24913,9 +24935,10 @@ function CLIENTMENUMANAGER:RemoveGenericSubEntries(Entry)
 self:T(self.lid.."RemoveGenericSubEntries")
 local uuid=Entry.UUID
 for _,branch in pairs(self.menutree)do
-for _id,_uuid in pairs(branch)do
+for _id=#branch,1,-1 do
+local _uuid=branch[_id]
 if _uuid~=uuid and self:_IsSelfOrDescendant(_uuid,uuid)then
-branch[_id]=nil
+table.remove(branch,_id)
 self.flattree[_uuid]=nil
 end
 end
@@ -24925,13 +24948,13 @@ return self
 end
 function CLIENTMENUMANAGER:RemoveF10SubEntries(Entry,Client)
 self:T(self.lid.."RemoveF10SubEntries")
-local Set=self.clientset.Set
 if Client then
-Set={Client}
+if Client:IsAlive()then
+self:_DeleteF10EntryForPlayer(Entry,Client:GetPlayerName()or"none",true)
 end
-for _,_client in pairs(Set)do
-if _client and _client:IsAlive()then
-self:_DeleteF10EntryForPlayer(Entry,_client:GetPlayerName(),true)
+else
+for _playername,_ in pairs(self.playertree)do
+self:_DeleteF10EntryForPlayer(Entry,_playername,true)
 end
 end
 return self
