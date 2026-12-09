@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-09T18:50:18+01:00-5a9300548ba3810858d99e17b61db0f93d708287 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-09T20:06:13+01:00-32ca53c57f55196b5e1a0b325b103af8ec170d63 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -42714,7 +42714,7 @@ function SPAWN:InitRandomizeZones( SpawnZoneTable, RandomizePositionInZone )
   return self
 end
 
---- [AIR/Fighter only!] This method randomizes the callsign for a new group.
+--- [AIR/Fighter only!] This method randomizes the callsign for a new group, i.e. the callsign name and the flight number (1-9), e.g. Colt-4-1.
 -- @param #SPAWN self
 -- @return #SPAWN self
 function SPAWN:InitRandomizeCallsign()
@@ -45221,12 +45221,14 @@ function SPAWN:_Prepare( SpawnTemplatePrefix, SpawnIndex ) -- R2.2
           callsignname = name
         end
       end
+      -- Fix: random flight number 1-9, same for all units of the group. Was always 1, so groups with the same random name had identical callsigns.
+      local flightnr = math.random(1,9)
       for UnitID = 1, #SpawnTemplate.units do
         SpawnTemplate.units[UnitID].callsign[1] = callsignnr
         -- FIX: [2] = flight number, [3] = unit number (were swapped)
-        SpawnTemplate.units[UnitID].callsign[2] = 1
+        SpawnTemplate.units[UnitID].callsign[2] = flightnr
         SpawnTemplate.units[UnitID].callsign[3] = UnitID
-        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname).."1"..tostring(UnitID)
+        SpawnTemplate.units[UnitID].callsign["name"] = tostring(callsignname)..tostring(flightnr)..tostring(UnitID)
         -- UTILS.PrintTableToLog(SpawnTemplate.units[UnitID].callsign,1) 
       end         
     else
