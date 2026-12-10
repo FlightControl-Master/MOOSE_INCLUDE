@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T12:49:58+01:00-ac5b06cfc1cc862555701f333eb9f3a779e6106b ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T13:00:28+01:00-5c5654c38bb8f0fc58807044b0834af589c95e50 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -125444,7 +125444,7 @@ OPSZONE.ZoneType={
 Circular="Circular",
 Polygon="Polygon",
 }
-OPSZONE.version="0.6.2"
+OPSZONE.version="0.7.0"
 function OPSZONE:New(Zone,CoalitionOwner)
 local self=BASE:Inherit(self,FSM:New())
 if Zone then
@@ -125548,6 +125548,19 @@ return self
 end
 function OPSZONE:SetCaptureTime(Tcapture)
 self.TminCaptured=Tcapture or 0
+return self
+end
+function OPSZONE:SetCaptureGroups(Groups,Coalition)
+self.captureGroups=self:_SetCaptureSet(self.captureGroups,Groups,SET_GROUP,Coalition)
+return self
+end
+function OPSZONE:SetCaptureStatics(Statics,Coalition)
+self.captureStatics=self:_SetCaptureSet(self.captureStatics,Statics,SET_STATIC,Coalition)
+return self
+end
+function OPSZONE:SetCaptureFunction(Function,...)
+self.captureFunc=Function
+self.captureFuncArgs={n=select("#",...),...}
 return self
 end
 function OPSZONE:SetNeutralCanCapture(CanCapture)
@@ -125931,10 +125944,13 @@ local Nred=self.Nred
 local Nblu=self.Nblu
 local Nnut=self.Nnut
 local Tnow=timer.getAbsTime()
+local capturing=nil
 local function captured(coal)
-if not self.airbase then
-if not self.Tcaptured then
+if not self.airbase and self:_CheckCaptureConditions(coal)then
+capturing=coal
+if not self.Tcaptured or self.captureCoalition~=coal then
 self.Tcaptured=Tnow
+self.captureCoalition=coal
 end
 if Tnow-self.Tcaptured>=self.TminCaptured then
 self:Captured(coal)
@@ -126007,6 +126023,10 @@ end
 else
 self:E(self.lid.."ERROR: Unknown coaliton!")
 end
+if not capturing then
+self.Tcaptured=nil
+self.captureCoalition=nil
+end
 if Nblu==0 and Nred==0 and Nnut==0 and(not self:IsEmpty())then
 self:Empty()
 end
@@ -126060,6 +126080,77 @@ self.ZoneOwnerNeutral=Neutral or{1,1,1}
 self.ZoneOwnerBlue=Blue or{0,0,1}
 self.ZoneOwnerRed=Red or{1,0,0}
 return self
+end
+function OPSZONE:_SetCaptureSet(Sets,Objects,SetClass,Coalition)
+local set=nil
+if type(Objects)=="string"or(type(Objects)=="table"and not Objects.ClassName)then
+set=SetClass:New():FilterPrefixes(Objects):FilterStart()
+elseif type(Objects)=="table"and Objects:IsInstanceOf(SetClass.ClassName)then
+set=Objects
+elseif type(Objects)=="table"and Objects:IsInstanceOf("GROUP")and SetClass==SET_GROUP then
+set=SET_GROUP:New()
+set:AddGroup(Objects,true)
+elseif type(Objects)=="table"and Objects:IsInstanceOf("STATIC")and SetClass==SET_STATIC then
+set=SET_STATIC:New()
+set:AddStatic(Objects)
+elseif Objects~=nil then
+self:E(self.lid..string.format("ERROR: Capture condition must be a %s, an object or a string! Condition is ignored",SetClass.ClassName))
+return Sets
+end
+if set and self.airbase then
+self:E(self.lid.."WARNING: Capture conditions have no effect because DCS decides who owns an airbase!")
+end
+Sets=Sets or{}
+for _,side in pairs(coalition.side)do
+if Coalition==nil or Coalition==side then
+Sets[side]=set
+end
+end
+return Sets
+end
+function OPSZONE:_CheckCaptureConditions(Coalition)
+local groups=self.captureGroups and self.captureGroups[Coalition]
+if groups then
+local found=false
+for _,_group in pairs(groups:GetSet())do
+local group=_group
+if group:IsAlive()and group:GetCoalition()==Coalition and group:IsAnyInZone(self.zone)then
+found=true
+break
+end
+end
+if not found then
+self:T(self.lid..string.format("Cannot be captured by coalition=%d: group missing",Coalition))
+return false
+end
+end
+local statics=self.captureStatics and self.captureStatics[Coalition]
+if statics then
+local found=false
+for _,_static in pairs(statics:GetSet())do
+local static=_static
+if static:IsAlive()and static:GetCoalition()==Coalition and static:IsInZone(self.zone)then
+found=true
+break
+end
+end
+if not found then
+self:T(self.lid..string.format("Cannot be captured by coalition=%d: static missing",Coalition))
+return false
+end
+end
+if self.captureFunc then
+local args=self.captureFuncArgs
+local ok,result=pcall(self.captureFunc,self,Coalition,unpack(args,1,args.n))
+if not ok then
+self:E(self.lid..string.format("ERROR in capture function: %s",tostring(result)))
+return false
+elseif not result then
+self:T(self.lid..string.format("Cannot be captured by coalition=%d: capture function not true",Coalition))
+return false
+end
+end
+return true
 end
 function OPSZONE:_UpdateMarker()
 if self.markZone then
