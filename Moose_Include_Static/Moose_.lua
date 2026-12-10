@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T14:14:39+01:00-bdb39d3c9c33d1cda24163efe52cd9aab6e768f5 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T14:59:14+01:00-50ad18b045dc6cd11d51d44c4b710088491e62ae ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -124521,7 +124521,7 @@ OPSGROUP="OPSGROUP",
 STORAGE="STORAGE",
 }
 _OPSTRANSPORTID=0
-OPSTRANSPORT.version="0.9.1"
+OPSTRANSPORT.version="0.9.2"
 function OPSTRANSPORT:New(CargoGroups,PickupZone,DeployZone)
 local self=BASE:Inherit(self,FSM:New())
 _OPSTRANSPORTID=_OPSTRANSPORTID+1
@@ -125292,19 +125292,30 @@ end
 end
 function OPSTRANSPORT:_CheckRequiredCargos(TransportZoneCombo,CarrierGroup)
 TransportZoneCombo=TransportZoneCombo or self.tzcDefault
-local requiredCargos=TransportZoneCombo.Cargos
+local requiredCargos={}
 if TransportZoneCombo.RequiredCargos and#TransportZoneCombo.RequiredCargos>0 then
-requiredCargos=TransportZoneCombo.RequiredCargos
-else
-requiredCargos={}
+local delivered={}
 for _,_cargo in pairs(TransportZoneCombo.Cargos)do
 local cargo=_cargo
-if not cargo.delivered then
+if cargo.opsgroup and cargo.delivered then
+delivered[cargo.opsgroup.groupname]=true
+end
+end
+for _,_opsgroup in pairs(TransportZoneCombo.RequiredCargos)do
+local opsgroup=_opsgroup
+if not(delivered[opsgroup.groupname]or opsgroup:IsDead())then
+table.insert(requiredCargos,opsgroup)
+end
+end
+else
+for _,_cargo in pairs(TransportZoneCombo.Cargos)do
+local cargo=_cargo
+if cargo.opsgroup and not(cargo.delivered or cargo.opsgroup:IsDead()or self:_IsCargoAbsent(cargo.opsgroup,TransportZoneCombo))then
 table.insert(requiredCargos,cargo.opsgroup)
 end
 end
 end
-if requiredCargos==nil or#requiredCargos==0 then
+if#requiredCargos==0 then
 return true
 end
 local carrierNames=self:_GetCarrierNames()
@@ -125327,6 +125338,22 @@ return false
 else
 return true
 end
+end
+return true
+end
+function OPSTRANSPORT:_IsCargoAbsent(CargoGroup,TransportZoneCombo)
+if CargoGroup:IsLoaded()or CargoGroup:IsBoarding()or CargoGroup:IsInUtero()then
+return false
+end
+if CargoGroup:IsInZone(TransportZoneCombo.EmbarkZone)then
+return false
+end
+if(CargoGroup:GetVelocity()or 0)>1 then
+return false
+end
+local mission=CargoGroup:GetMissionCurrent()
+if mission and mission.opstransport and mission.opstransport.uid==self.uid then
+return false
 end
 return true
 end
