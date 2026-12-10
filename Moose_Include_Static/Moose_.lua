@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T14:17:30+01:00-98cea57929087085984613e153492b6580017300 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T15:48:39+01:00-d760448ffeab71bc27a2e0569a5154c9ec0c82d9 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -113382,7 +113382,7 @@ UAV="UAV",
 OTHER="Other",
 }
 FLIGHTGROUP.RadioMessage={
-AIRBORNE={normal="Airborn",enhanced="Airborn"},
+AIRBORNE={normal="Airborne",enhanced="Airborne"},
 TAXIING={normal="Taxiing",enhanced="Taxiing"},
 }
 FLIGHTGROUP.PlayerSkill={
@@ -113392,7 +113392,7 @@ GRADUATE="Graduate",
 INSTRUCTOR="Instructor",
 }
 FLIGHTGROUP.Players={}
-FLIGHTGROUP.version="1.0.5"
+FLIGHTGROUP.version="1.0.8"
 function FLIGHTGROUP:New(group)
 local og=_DATABASE:GetOpsGroup(group)
 if og then
@@ -113556,8 +113556,8 @@ return self
 end
 function FLIGHTGROUP:SetFlightControl(flightcontrol)
 if self.flightcontrol then
-if self.flightcontrol:IsControlling(self)then
-return
+if self.flightcontrol.airbasename==flightcontrol.airbasename then
+return self
 else
 self.flightcontrol:_RemoveFlight(self)
 end
@@ -113724,19 +113724,19 @@ return isgood
 end
 function FLIGHTGROUP:CanAirToGround(ExcludeGuns)
 local ammo=self:GetAmmoTot()
-if ExcludeGuns then
-return ammo.MissilesAG+ammo.Rockets+ammo.Bombs>0
-else
-return ammo.MissilesAG+ammo.Rockets+ammo.Bombs+ammo.Guns>0
+local n=ammo.MissilesAG+ammo.MissilesAS+ammo.MissilesCR+ammo.Rockets+ammo.Bombs
+if not ExcludeGuns then
+n=n+ammo.Guns+ammo.Cannons
 end
+return n>0
 end
 function FLIGHTGROUP:CanAirToAir(ExcludeGuns)
 local ammo=self:GetAmmoTot()
-if ExcludeGuns then
-return ammo.MissilesAA>0
-else
-return ammo.MissilesAA+ammo.Guns>0
+local n=ammo.MissilesAA
+if not ExcludeGuns then
+n=n+ammo.Guns+ammo.Cannons
 end
+return n>0
 end
 function FLIGHTGROUP:StartUncontrolled(delay)
 if delay and delay>0 then
@@ -113780,10 +113780,9 @@ local fuelmin=math.huge
 for i,_element in pairs(self.elements)do
 local element=_element
 local unit=element.unit
-local life=unit:GetLife()
-if unit and unit:IsAlive()and life>1 then
+if unit and unit:IsAlive()and unit:GetLife()>1 then
 local fuel=unit:GetFuel()
-if fuel<fuelmin then
+if fuel and fuel<fuelmin then
 fuelmin=fuel
 end
 end
@@ -113803,11 +113802,8 @@ self:_CheckAmmoStatus()
 self:_CheckDamage()
 self:_CheckStuck()
 local mission=self:GetMissionCurrent()
-if self:IsWaiting()then
-if self.Twaiting and self.dTwait then
-if timer.getAbsTime()>self.Twaiting+self.dTwait then
-end
-end
+if mission or self.taskcurrent>0 or self.cargoTransport then
+self.waitOrdered=nil
 end
 if mission and mission.missionHoldingCoord and self.isHoldingAtHoldingPoint==true then
 self:T(self.lid.."...yes")
@@ -113850,7 +113846,8 @@ if self:IsParking()then
 for _,_element in pairs(self.elements)do
 local element=_element
 if element.parking then
-local dist=self:_GetDistToParking(element.parking,element.unit:GetCoord())
+local coord=element.unit and element.unit:GetCoord()
+local dist=coord and self:_GetDistToParking(element.parking,coord)or 0
 self:T(self.lid..string.format("Distance to parking spot %d = %.1f meters",element.parking.TerminalID,dist))
 if dist>12 and element.engineOn then
 self:ElementTaxiing(element)
@@ -113981,9 +113978,13 @@ self:_CheckCargoTransport()
 self:_PrintTaskAndMissionStatus()
 local mission=self:GetMissionCurrent()
 if not mission then
+local waiting=self.waitOrdered and self.Twaiting and self.dTwait and timer.getAbsTime()<self.Twaiting+self.dTwait
+if not waiting then
+self.waitOrdered=nil
 self.Twaiting=nil
 self.dTwait=nil
 self:_CheckGroupDone()
+end
 end
 end
 function FLIGHTGROUP:OnEventEngineStartup(EventData)
@@ -114091,9 +114092,25 @@ else
 local spot=self:GetParkingSpot(Element,10)
 if spot then
 self:__ElementParking(0.11,Element,spot)
+elseif self.isHelo then
+self:ScheduleOnce(1,FLIGHTGROUP._CheckElementSpawned,self,Element)
 else
 self:T(self.lid..string.format("Element spawned not in air but not on any parking spot."))
 self:__ElementParking(0.11,Element)
+end
+end
+end
+function FLIGHTGROUP:_CheckElementSpawned(Element)
+local check=Element.status==OPSGROUP.ElementStatus.SPAWNED or Element.status==OPSGROUP.ElementStatus.ENGINEON
+if check and Element.unit and Element.unit:IsAlive()then
+if Element.unit:InAir()then
+self:ElementAirborne(Element)
+else
+self:T(self.lid..string.format("Element spawned not in air but not on any parking spot."))
+self:ElementParking(Element)
+if Element.engineOn then
+self:ElementEngineOn(Element)
+end
 end
 end
 end
@@ -114168,11 +114185,8 @@ function FLIGHTGROUP:onafterElementDestroyed(From,Event,To,Element)
 self:GetParent(self).onafterElementDestroyed(self,From,Event,To,Element)
 end
 function FLIGHTGROUP:onafterElementDead(From,Event,To,Element)
-if self.flightcontrol and Element.parking then
-self.flightcontrol:SetParkingFree(Element.parking)
-end
+self:_SetElementParkingFree(Element)
 self:GetParent(self).onafterElementDead(self,From,Event,To,Element)
-Element.parking=nil
 end
 function FLIGHTGROUP:onafterSpawned(From,Event,To)
 self:T(self.lid..string.format("Flight spawned"))
@@ -114233,6 +114247,21 @@ self:GetGroup():SetOption(AI.Option.Air.id.PROHIBIT_JETT,self.jettisonWeapons)
 self:GetGroup():SetOption(AI.Option.Air.id.PROHIBIT_AB,self.prohibitAB)
 self:GetGroup():SetOption(AI.Option.Air.id.RTB_ON_BINGO,false)
 self:GetGroup():SetOption(AI.Option.Air.id.JETT_TANKS_IF_EMPTY,self.jettisonEmptyTanks)
+if self.OptionLandingStraightIn then
+self:SetOptionLandingStraightIn()
+end
+if self.OptionLandingForcePair then
+self:SetOptionLandingForcePair()
+end
+if self.OptionLandingRestrictPair then
+self:SetOptionLandingRestrictPair()
+end
+if self.OptionLandingOverheadBreak then
+self:SetOptionLandingOverheadBreak()
+end
+if self.OptionPreferVertical then
+self:SetOptionPreferVertical()
+end
 self:__UpdateRoute(-0.5)
 else
 if self.currbase then
@@ -114249,7 +114278,7 @@ end
 end
 function FLIGHTGROUP:onafterParking(From,Event,To)
 local airbase=self:GetClosestAirbase()
-local airbasename=airbase:GetName()or"unknown"
+local airbasename=airbase and airbase:GetName()or"unknown"
 self:T(self.lid..string.format("Flight is parking at airbase %s",airbasename))
 self.currbase=airbase
 if not self.homebase then
@@ -114470,7 +114499,7 @@ allowed=false
 end
 self:T2(self.lid..string.format("Onbefore Updateroute in state %s: allowed=%s (repeat in %s)",self:GetState(),tostring(allowed),tostring(trepeat)))
 if trepeat then
-self:__UpdateRoute(trepeat,n)
+self:__UpdateRoute(trepeat,n,N)
 end
 return allowed
 end
@@ -114497,6 +114526,7 @@ local hb=self.homebase and self.homebase:GetName()or"unknown"
 local db=self.destbase and self.destbase:GetName()or"unknown"
 self:T(self.lid..string.format("Updating route for WP #%d-%d [%s], homebase=%s destination=%s",n,#wp,self:GetState(),hb,db))
 if#wp>1 then
+self.waitOrdered=nil
 self:Route(wp)
 else
 if self:IsAirborne()then
@@ -114526,7 +114556,7 @@ local fsmstate=self:GetState()
 if self:IsAlive()and self.isAI then
 if delay and delay>0 then
 self:T(self.lid..string.format("Check FLIGHTGROUP [state=%s] done in %.3f seconds... (t=%.4f)",fsmstate,delay,timer.getTime()))
-self:ScheduleOnce(delay,FLIGHTGROUP._CheckGroupDone,self)
+self:ScheduleOnce(delay,FLIGHTGROUP._CheckGroupDone,self,0,waittime)
 else
 self:T(self.lid..string.format("Check FLIGHTGROUP [state=%s] done? (t=%.4f)",fsmstate,timer.getTime()))
 if self:IsEngaging()then
@@ -114597,14 +114627,14 @@ end
 end
 end
 end
-function FLIGHTGROUP:onbeforeRTB(From,Event,To,airbase,SpeedTo,SpeedHold)
+function FLIGHTGROUP:onbeforeRTB(From,Event,To,airbase,SpeedTo,SpeedHold,SpeedLand)
 self:T(self.lid..string.format("RTB: before event=%s: %s --> %s to %s",Event,From,To,airbase and airbase:GetName()or"None"))
 if self:IsAlive()then
 local allowed=true
 local Tsuspend=nil
 if airbase==nil then
 self:T(self.lid.."ERROR: Airbase is nil in RTB() call!")
-allowed=false
+return false
 end
 if airbase and airbase:GetCoalition()~=self.group:GetCoalition()and airbase:GetCoalition()>0 then
 self:T(self.lid..string.format("ERROR: Wrong airbase coalition %d in RTB() call! We allow only same as group %d or neutral airbases 0",airbase:GetCoalition(),self.group:GetCoalition()))
@@ -114630,7 +114660,7 @@ if self.RTBRecallCount>6 then
 self:T(self.lid..string.format("WARNING: Group [%s] is not moving and was called RTB %d times. Assuming a problem and despawning!",self:GetState(),self.RTBRecallCount))
 self.RTBRecallCount=0
 self:Despawn(5)
-return
+return false
 end
 end
 if self:IsFuelGood()then
@@ -114657,7 +114687,7 @@ end
 end
 if Tsuspend and not allowed then
 self:T(self.lid.."Calling RTB in onbeforeRTB")
-self:__RTB(Tsuspend,airbase,SpeedTo,SpeedHold)
+self:__RTB(Tsuspend,airbase,SpeedTo,SpeedHold,SpeedLand)
 end
 return allowed
 else
@@ -114668,6 +114698,7 @@ end
 function FLIGHTGROUP:onafterRTB(From,Event,To,airbase,SpeedTo,SpeedHold,SpeedLand)
 self:T(self.lid..string.format("RTB: event=%s: %s --> %s to %s",Event,From,To,airbase:GetName()))
 self.destbase=airbase
+self.RTBRecallCount=0
 self:CancelAllMissions()
 self:_LandAtAirbase(airbase,SpeedTo,SpeedHold,SpeedLand)
 end
@@ -114677,7 +114708,7 @@ local allowed=true
 local Tsuspend=nil
 if airbase==nil then
 self:T(self.lid.."ERROR: Airbase is nil in LandAtAirbase() call!")
-allowed=false
+return false
 end
 if airbase and airbase:GetCoalition()~=self.group:GetCoalition()and airbase:GetCoalition()>0 then
 self:T(self.lid..string.format("ERROR: Wrong airbase coalition %d in LandAtAirbase() call! We allow only same as group %d or neutral airbases 0",airbase:GetCoalition(),self.group:GetCoalition()))
@@ -114698,7 +114729,7 @@ self:T(self.lid.."WARNING: Flight is parking. LandAtAirbase call delayed by 30 s
 elseif self:IsTaxiing()then
 allowed=false
 Tsuspend=-1
-self:T(self.lid.."WARNING: Flight is parking. LandAtAirbase call delayed by 1 sec")
+self:T(self.lid.."WARNING: Flight is taxiing. LandAtAirbase call delayed by 1 sec")
 end
 if Tsuspend and not allowed then
 self:__LandAtAirbase(Tsuspend,airbase)
@@ -114748,7 +114779,12 @@ self.flightcontrol:SetFlightStatus(self,FLIGHTCONTROL.FlightStatus.INBOUND)
 local callsign=self:GetCallsignName()
 local text=string.format("%s, %s, inbound for landing",fc.alias,callsign)
 fc:TransmissionPilot(text,self)
-local text=string.format("%s, %s, roger, hold at angels %d. Report entering the pattern.",callsign,fc.alias,stack.angels)
+local text=nil
+if stack then
+text=string.format("%s, %s, roger, hold at angels %d. Report entering the pattern.",callsign,fc.alias,stack.angels)
+else
+text=string.format("%s, %s, roger, hold near the airbase. Report entering the pattern.",callsign,fc.alias)
+end
 fc:TransmissionTower(text,self,10)
 end
 local c1=c0:GetIntermediateCoordinate(p0,0.25):SetAltitude(self.altitudeCruise,true)
@@ -114780,7 +114816,7 @@ if runway then
 rheading=runway.heading-180
 else
 local wind=airbase:GetCoordinate():GetWind()
-rheading=-wind
+rheading=wind-180
 end
 local papp=airbase:GetCoordinate():Translate(x1,rheading):SetAltitude(h1)
 wp[#wp+1]=papp:WaypointAirTurningPoint("BARO",UTILS.KnotsToKmph(SpeedLand),{TaskFinal},"Final Approach")
@@ -114817,22 +114853,18 @@ else
 Altitude=self.altitudeCruise
 end
 Speed=Speed or(self.isHelo and 20 or 250)
-local text=string.format("Group set to wait/orbit at altitude %d m and speed %.1f km/h for %s seconds",Altitude,Speed,tostring(Duration))
+local text=string.format("Group set to wait/orbit at altitude %d m and speed %.1f knots for %s seconds",Altitude,Speed,tostring(Duration))
 self:T(self.lid..text)
 self.flaghold:Set(0)
 local TaskOrbit=self.group:TaskOrbit(Coord,Altitude,UTILS.KnotsToMps(Speed))
 local TaskStop=self.group:TaskCondition(nil,self.flaghold.UserFlagName,1,nil,Duration)
 local TaskCntr=self.group:TaskControlled(TaskOrbit,TaskStop)
 local TaskOver=self.group:TaskFunction("FLIGHTGROUP._FinishedWaiting",self)
-local DCSTasks
-if Duration or true then
-DCSTasks=self.group:TaskCombo({TaskCntr,TaskOver})
-else
-DCSTasks=self.group:TaskCombo({TaskOrbit,TaskOver})
-end
+local DCSTasks=self.group:TaskCombo({TaskCntr,TaskOver})
 self:PushTask(DCSTasks)
 self.Twaiting=timer.getAbsTime()
 self.dTwait=Duration
+self.waitOrdered=Duration~=nil
 end
 function FLIGHTGROUP:onafterRefuel(From,Event,To,Coordinate)
 local text=string.format("Flight group set to refuel at the nearest tanker")
@@ -114877,7 +114909,12 @@ if self.stack then
 text=text..string.format(", angels %d.",self.stack.angels)
 end
 self.flightcontrol:TransmissionPilot(text,self)
-local text=string.format("%s, roger, fly heading %d and wait for landing clearance",callsign,self.stack.heading)
+local text=nil
+if self.stack then
+text=string.format("%s, roger, fly heading %d and wait for landing clearance",callsign,self.stack.heading)
+else
+text=string.format("%s, roger, wait for landing clearance",callsign)
+end
 self.flightcontrol:TransmissionTower(text,self,10)
 end
 elseif self.airboss then
@@ -114892,8 +114929,8 @@ local TaskOrbit=self.group:TaskOrbit(oc,nil,UTILS.KnotsToMps(50))
 local TaskLand=self.group:TaskCondition(nil,self.flaghold.UserFlagName,1)
 local TaskHold=self.group:TaskControlled(TaskOrbit,TaskLand)
 local TaskKlar=self.group:TaskFunction("FLIGHTGROUP._ClearedToLand",self)
-local DCSTask=self.group:TaskCombo({TaskOrbit,TaskHold,TaskKlar})
-self:SetTask(DCSTask)
+local DCSTask=self.group:TaskCombo({TaskHold,TaskKlar})
+self:PushTask(DCSTask)
 end
 end
 end
@@ -115044,9 +115081,11 @@ callsign[1]=cs:sub(1,1)
 callsign[2]=cs:sub(2,2)
 callsign[3]=cs:sub(3,3)
 end
+if type(callsign)=="table"then
 self.callsign.NumberSquad=tonumber(callsign[1])
 self.callsign.NumberGroup=tonumber(callsign[2])
 self.callsign.NameSquad=UTILS.GetCallsignName(self.callsign.NumberSquad)
+end
 end
 if self.isHelo then
 self.optionDefault.Formation=ENUMS.Formation.RotaryWing.EchelonLeft.D300
@@ -115079,36 +115118,48 @@ self.groupinitialized=true
 end
 return self
 end
+function FLIGHTGROUP:_GetAirbaseFromWaypoint(wp)
+local airbaseID=wp.airdromeId or wp.helipadId or wp.linkUnit
+if airbaseID==nil then
+return nil
+end
+local isAirdrome=wp.airdromeId~=nil
+local found=nil
+for _,_airbase in pairs(_DATABASE.AIRBASES)do
+local airbase=_airbase
+if airbase:GetID()==airbaseID then
+if isAirdrome==(airbase:IsAirdrome()==true)then
+return airbase
+end
+found=found or airbase
+end
+end
+return found
+end
 function FLIGHTGROUP:GetHomebaseFromWaypoints()
 local wp=self.waypoints0 and self.waypoints0[1]or nil
 if wp then
 if wp and wp.action and wp.action==COORDINATE.WaypointAction.FromParkingArea
 or wp.action==COORDINATE.WaypointAction.FromParkingAreaHot
 or wp.action==COORDINATE.WaypointAction.FromRunway then
-local airbaseID=nil
-if wp.airdromeId then
-airbaseID=wp.airdromeId
-else
-airbaseID=-wp.helipadId
-end
-local airbase=AIRBASE:FindByID(airbaseID)
-return airbase
+return self:_GetAirbaseFromWaypoint(wp)
 end
 end
 return nil
 end
 function FLIGHTGROUP:FindNearestAirbase(Radius)
 local coord=self:GetCoordinate()
-local dmin=math.huge
+local dmin=UTILS.NMToMeters(Radius or 50)
 local airbase=nil
 for _,_airbase in pairs(AIRBASE.GetAllAirbases())do
 local ab=_airbase
 local coalitionAB=ab:GetCoalition()
 if coalitionAB==self:GetCoalition()or coalitionAB==coalition.side.NEUTRAL then
-if airbase then
-local d=ab:GetCoordinate():Get2DDistance(coord)
-if d<dmin then
-d=dmin
+local abcoord=ab:GetCoordinate()
+if coord and abcoord then
+local d=abcoord:Get2DDistance(coord)
+if d<=dmin then
+dmin=d
 airbase=ab
 end
 end
@@ -115144,9 +115195,7 @@ function FLIGHTGROUP:GetDestinationFromWaypoints()
 local wp=self.waypoints0 and self.waypoints0[#self.waypoints0]or nil
 if wp then
 if wp and wp.action and wp.action==COORDINATE.WaypointAction.Landing then
-local airbaseID=wp.airdromeId or wp.helipadId
-local airbase=AIRBASE:FindByID(airbaseID)
-return airbase
+return self:_GetAirbaseFromWaypoint(wp)
 end
 end
 return nil
@@ -115243,9 +115292,9 @@ local wpnumber=self:GetWaypointIndexAfterID(AfterWaypointWithID)
 if wpnumber>self.currentwp then
 self:_PassedFinalWaypoint(false,"AddWaypointLanding")
 end
-Speed=Speed or self.speedCruise
+Speed=Speed or self:GetSpeedCruise()
 local Coordinate=Airbase:GetCoordinate()
-local wp=Coordinate:WaypointAir(COORDINATE.WaypointAltType.BARO,COORDINATE.WaypointType.Land,COORDINATE.WaypointAction.Landing,Speed,nil,Airbase,{},"Landing Temp",nil)
+local wp=Coordinate:WaypointAir(COORDINATE.WaypointAltType.BARO,COORDINATE.WaypointType.Land,COORDINATE.WaypointAction.Landing,UTILS.KnotsToKmph(Speed),nil,Airbase,{},"Landing Temp",nil)
 local waypoint=self:_CreateWaypoint(wp)
 if Altitude then
 waypoint.alt=UTILS.FeetToMeters(Altitude)
@@ -115281,15 +115330,16 @@ local fc=_DATABASE:GetFlightControl(Spot.AirbaseName)
 if fc and not self.flightcontrol then
 self:SetFlightControl(fc)
 end
-if self.flightcontrol then
-self.flightcontrol:SetParkingOccupied(Element.parking,Element.name)
+if fc then
+fc:SetParkingOccupied(Element.parking,Element.name)
 end
 end
 end
 function FLIGHTGROUP:_SetElementParkingFree(Element)
 if Element.parking then
-if self.flightcontrol then
-self.flightcontrol:SetParkingFree(Element.parking)
+local fc=_DATABASE:GetFlightControl(Element.parking.AirbaseName)
+if fc then
+fc:SetParkingFree(Element.parking)
 end
 Element.parking=nil
 end
@@ -115339,12 +115389,17 @@ return nil,nil
 end
 function FLIGHTGROUP:GetParkingSpot(element,maxdist,airbase)
 local coord=element.unit:GetCoordinate()
+if coord==nil then
+self:T(self.lid.."No coordinate found for element "..element.name)
+return nil
+end
+maxdist=maxdist or 5
 airbase=airbase or self:GetClosestAirbase()
 if airbase==nil then
 self:T(self.lid.."No airbase found for element "..element.name)
 return nil
 end
-local parking=airbase.parking
+local parking=airbase.parking or{}
 if airbase and airbase:IsShip()then
 if#parking>1 then
 coord=airbase:GetRelativeCoordinate(coord.x,coord.y,coord.z)
@@ -115437,10 +115492,6 @@ local _size=self:_GetObjectSize(unit:GetDCSObject())
 local _name=unit:GetName()
 table.insert(obstacles,{coord=_coord,size=_size,name=_name,type="unit"})
 end
-local clientcoords=_clients()
-for clientname,_coord in pairs(clientcoords)do
-table.insert(obstacles,{coord=_coord,size=15,name=clientname,type="client"})
-end
 for _,static in pairs(_statics)do
 local _vec3=static:getPoint()
 local _coord=COORDINATE:NewFromVec3(_vec3)
@@ -115456,9 +115507,20 @@ local _size=self:_GetObjectSize(scenery)
 table.insert(obstacles,{coord=_coord,size=_size,name=_name,type="scenery"})
 end
 end
+local clientcoords=_clients()
+for clientname,_coord in pairs(clientcoords)do
+table.insert(obstacles,{coord=_coord,size=15,name=clientname,type="client"})
+end
 local parking={}
 local terminaltype=self:_GetTerminal(self.attribute,airbase:GetAirbaseCategory())
-for i,_element in pairs(self.elements)do
+local elements={}
+for _,_element in pairs(self.elements)do
+local element=_element
+if element.status~=OPSGROUP.ElementStatus.DEAD then
+table.insert(elements,element)
+end
+end
+for i,_element in pairs(elements)do
 local element=_element
 local gotit=false
 for _,_parkingspot in pairs(parkingdata)do
@@ -115515,56 +115577,31 @@ end
 return 0,0,0,0
 end
 function FLIGHTGROUP:_GetAttribute()
-local attribute=FLIGHTGROUP.Attribute.OTHER
-local group=self.group
-if group then
-local transportplane=group:HasAttribute("Transports")and group:HasAttribute("Planes")
-local awacs=group:HasAttribute("AWACS")
-local fighter=group:HasAttribute("Fighters")or group:HasAttribute("Interceptors")or group:HasAttribute("Multirole fighters")or(group:HasAttribute("Bombers")and not group:HasAttribute("Strategic bombers"))
-local bomber=group:HasAttribute("Strategic bombers")
-local tanker=group:HasAttribute("Tankers")
-local uav=group:HasAttribute("UAVs")
-local transporthelo=group:HasAttribute("Transport helicopters")
-local attackhelicopter=group:HasAttribute("Attack helicopters")
-if transportplane then
-attribute=FLIGHTGROUP.Attribute.AIR_TRANSPORTPLANE
-elseif awacs then
-attribute=FLIGHTGROUP.Attribute.AIR_AWACS
-elseif fighter then
-attribute=FLIGHTGROUP.Attribute.AIR_FIGHTER
-elseif bomber then
-attribute=FLIGHTGROUP.Attribute.AIR_BOMBER
-elseif tanker then
-attribute=FLIGHTGROUP.Attribute.AIR_TANKER
-elseif transporthelo then
-attribute=FLIGHTGROUP.Attribute.AIR_TRANSPORTHELO
-elseif attackhelicopter then
-attribute=FLIGHTGROUP.Attribute.AIR_ATTACKHELO
-elseif uav then
-attribute=FLIGHTGROUP.Attribute.AIR_UAV
+if self.group then
+return self.group:GetAttribute()
 end
-end
-return attribute
+return GROUP.Attribute.OTHER_UNKNOWN
 end
 function FLIGHTGROUP:_GetTerminal(_attribute,_category)
 local _terminal=AIRBASE.TerminalType.OpenBig
-if _attribute==FLIGHTGROUP.Attribute.AIR_FIGHTER or _attribute==FLIGHTGROUP.Attribute.AIR_UAV then
+if _attribute==GROUP.Attribute.AIR_FIGHTER or _attribute==GROUP.Attribute.AIR_UAV then
 _terminal=AIRBASE.TerminalType.FighterAircraft
-elseif _attribute==FLIGHTGROUP.Attribute.AIR_BOMBER or _attribute==FLIGHTGROUP.Attribute.AIR_TRANSPORTPLANE or _attribute==FLIGHTGROUP.Attribute.AIR_TANKER or _attribute==FLIGHTGROUP.Attribute.AIR_AWACS then
+elseif _attribute==GROUP.Attribute.AIR_BOMBER or _attribute==GROUP.Attribute.AIR_TRANSPORTPLANE or _attribute==GROUP.Attribute.AIR_TANKER or _attribute==GROUP.Attribute.AIR_AWACS then
 _terminal=AIRBASE.TerminalType.OpenBig
-elseif _attribute==FLIGHTGROUP.Attribute.AIR_TRANSPORTHELO or _attribute==FLIGHTGROUP.Attribute.AIR_ATTACKHELO then
+elseif _attribute==GROUP.Attribute.AIR_TRANSPORTHELO or _attribute==GROUP.Attribute.AIR_ATTACKHELO then
 _terminal=AIRBASE.TerminalType.HelicopterUsable
 else
 end
 if _category==Airbase.Category.SHIP then
-if not(_attribute==FLIGHTGROUP.Attribute.AIR_TRANSPORTHELO or _attribute==FLIGHTGROUP.Attribute.AIR_ATTACKHELO)then
+if not(_attribute==GROUP.Attribute.AIR_TRANSPORTHELO or _attribute==GROUP.Attribute.AIR_ATTACKHELO)then
 _terminal=AIRBASE.TerminalType.OpenMedOrBig
 end
 end
 return _terminal
 end
-function FLIGHTGROUP:_CheckStuck(Despawn)
+function FLIGHTGROUP:_CheckStuck()
 if not self:IsTaxiing()then
+self.stuckTimestamp=nil
 return nil
 end
 local Tnow=timer.getTime()
@@ -115618,6 +115655,9 @@ MESSAGE:New(text,5):ToGroup(self.group)
 self:T(self.lid..text)
 end
 local position=self:GetCoordinate(nil,player.name)
+if position==nil then
+return
+end
 local fc={}
 for airbasename,_flightcontrol in pairs(_DATABASE.FLIGHTCONTROLS)do
 local flightcontrol=_flightcontrol
@@ -115675,6 +115715,9 @@ function FLIGHTGROUP:_PlayerMyStatus()
 local fc=self.flightcontrol
 local playerdata=self:_GetPlayerData()
 local playerElement=self:GetPlayerElement()
+if playerdata==nil or playerElement==nil then
+return
+end
 local text=string.format("My Status:")
 text=text..string.format("\nPlayer Name: %s",tostring(playerdata.name))
 text=text..string.format("\nCallsign: %s",tostring(self:GetCallsignName()))
@@ -115713,7 +115756,7 @@ local text=string.format("Your parking spot, %s\nTerminal ID=%d [%s]",playerName
 message=string.format("%s, your parking spot is Terminal ID=%d [%s]. Check the marker on the F10 map.",playerName,terminalID,spotStatus)
 playerElement.parking.Coordinate:MarkToGroup(text,self.group)
 end
-MESSAGE:New(string.format(message,playerName),10):ToGroup(self.group)
+MESSAGE:New(message,10):ToGroup(self.group)
 end
 end
 function FLIGHTGROUP:_PlayerSkill(Skill)
@@ -115728,7 +115771,7 @@ function FLIGHTGROUP:_InitPlayerData(PlayerName)
 if PlayerName then
 local playerData=FLIGHTGROUP.Players[PlayerName]
 if not playerData then
-local playerData={}
+playerData={}
 playerData.name=PlayerName
 playerData.skill=FLIGHTGROUP.PlayerSkill.STUDENT
 playerData.subtitles=true
@@ -120717,7 +120760,7 @@ ASSIGNED="assigned to carrier",
 BOARDING="boarding",
 LOADED="loaded",
 }
-OPSGROUP.version="1.0.8"
+OPSGROUP.version="1.0.9"
 function OPSGROUP:New(group)
 local self=BASE:Inherit(self,FSM:New())
 if type(group)=="string"then
@@ -124498,6 +124541,7 @@ function OPSGROUP:onafterStop(From,Event,To)
 self:UnHandleEvent(EVENTS.Birth)
 self:UnHandleEvent(EVENTS.Dead)
 self:UnHandleEvent(EVENTS.RemoveUnit)
+self:UnHandleEvent(EVENTS.UnitLost)
 if self.isFlightgroup then
 self:UnHandleEvent(EVENTS.EngineStartup)
 self:UnHandleEvent(EVENTS.Takeoff)
@@ -124506,6 +124550,8 @@ self:UnHandleEvent(EVENTS.EngineShutdown)
 self:UnHandleEvent(EVENTS.PilotDead)
 self:UnHandleEvent(EVENTS.Ejection)
 self:UnHandleEvent(EVENTS.Crash)
+self:UnHandleEvent(EVENTS.Kill)
+self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
 self.currbase=nil
 elseif self.isArmygroup then
 self:UnHandleEvent(EVENTS.Hit)
@@ -127621,7 +127667,7 @@ OPSGROUP="OPSGROUP",
 STORAGE="STORAGE",
 }
 _OPSTRANSPORTID=0
-OPSTRANSPORT.version="0.9.1"
+OPSTRANSPORT.version="0.9.2"
 function OPSTRANSPORT:New(CargoGroups,PickupZone,DeployZone)
 local self=BASE:Inherit(self,FSM:New())
 _OPSTRANSPORTID=_OPSTRANSPORTID+1
@@ -128392,19 +128438,30 @@ end
 end
 function OPSTRANSPORT:_CheckRequiredCargos(TransportZoneCombo,CarrierGroup)
 TransportZoneCombo=TransportZoneCombo or self.tzcDefault
-local requiredCargos=TransportZoneCombo.Cargos
+local requiredCargos={}
 if TransportZoneCombo.RequiredCargos and#TransportZoneCombo.RequiredCargos>0 then
-requiredCargos=TransportZoneCombo.RequiredCargos
-else
-requiredCargos={}
+local delivered={}
 for _,_cargo in pairs(TransportZoneCombo.Cargos)do
 local cargo=_cargo
-if not cargo.delivered then
+if cargo.opsgroup and cargo.delivered then
+delivered[cargo.opsgroup.groupname]=true
+end
+end
+for _,_opsgroup in pairs(TransportZoneCombo.RequiredCargos)do
+local opsgroup=_opsgroup
+if not(delivered[opsgroup.groupname]or opsgroup:IsDead())then
+table.insert(requiredCargos,opsgroup)
+end
+end
+else
+for _,_cargo in pairs(TransportZoneCombo.Cargos)do
+local cargo=_cargo
+if cargo.opsgroup and not(cargo.delivered or cargo.opsgroup:IsDead()or self:_IsCargoAbsent(cargo.opsgroup,TransportZoneCombo))then
 table.insert(requiredCargos,cargo.opsgroup)
 end
 end
 end
-if requiredCargos==nil or#requiredCargos==0 then
+if#requiredCargos==0 then
 return true
 end
 local carrierNames=self:_GetCarrierNames()
@@ -128427,6 +128484,22 @@ return false
 else
 return true
 end
+end
+return true
+end
+function OPSTRANSPORT:_IsCargoAbsent(CargoGroup,TransportZoneCombo)
+if CargoGroup:IsLoaded()or CargoGroup:IsBoarding()or CargoGroup:IsInUtero()then
+return false
+end
+if CargoGroup:IsInZone(TransportZoneCombo.EmbarkZone)then
+return false
+end
+if(CargoGroup:GetVelocity()or 0)>1 then
+return false
+end
+local mission=CargoGroup:GetMissionCurrent()
+if mission and mission.opstransport and mission.opstransport.uid==self.uid then
+return false
 end
 return true
 end
