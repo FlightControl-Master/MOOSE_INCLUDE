@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T12:59:49+01:00-0c2a2fcab147a02b604e595a4f67ccc4e564ed1e ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T13:31:40+01:00-8938655ad7ce73a518346f26636c372ac54558d4 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -12006,11 +12006,12 @@ local vec1,vec3=self:GetBoundingVec2()
 local vec2={x=vec1.x,y=vec3.y}
 local vec4={x=vec3.x,y=vec1.y}
 local points={vec1,vec2,vec3,vec4}
+local Class=_G["ZONE_POLYGON"]
 local zone=nil
 if ZoneName and not DoNotRegisterZone then
-zone=ZONE_POLYGON:NewFromPointsArray(ZoneName,points)
+zone=Class:NewFromPointsArray(ZoneName,points)
 else
-zone=BASE:Inherit(ZONE_POLYGON,ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName,points))
+zone=BASE:Inherit(Class,ZONE_POLYGON_BASE:New(ZoneName or self.ZoneName,points))
 end
 return zone
 end
@@ -44721,7 +44722,7 @@ local wpstatus=ratcraft.wpstatus[wpid]
 self:T(self.lid..string.format("RAT passed waypoint %s [uid=%d]: %s [status=%s]",waypoint.name,wpid,wpdescription,wpstatus))
 self:_SetStatus(group,wpstatus)
 if chatter then
-chatter:_FlightEvent(groupname,wpstatus and RATCHATTER.WaypointEvent[wpstatus])
+chatter:_FlightEvent(groupname,wpstatus and chatter.WaypointEvent[wpstatus])
 end
 if waypoint.uid==3 then
 end
@@ -44758,17 +44759,17 @@ end
 RAT._ATCRegisterFlight(groupname,timer.getTime())
 end
 if chatter then
-chatter:_FlightEvent(groupname,RATCHATTER.Event.Holding)
+chatter:_FlightEvent(groupname,chatter.Event.Holding)
 end
 end
 function flightgroup.OnAfterAirborne(Flightgroup,From,Event,To)
 if chatter then
-chatter:_FlightEvent(groupname,RATCHATTER.Event.Airborne)
+chatter:_FlightEvent(groupname,chatter.Event.Airborne)
 end
 end
 function flightgroup.OnAfterLanding(Flightgroup,From,Event,To)
 if chatter then
-chatter:_FlightEvent(groupname,RATCHATTER.Event.Landing)
+chatter:_FlightEvent(groupname,chatter.Event.Landing)
 end
 end
 function flightgroup.OnAfterLanded(Flightgroup,From,Event,To,Airport)
@@ -46994,7 +46995,7 @@ budgetT0=0,
 priority=30,
 metric=false,
 }
-RATCHATTER.version="0.1.2"
+RATCHATTER.version="0.1.3"
 RATCHATTER.Event={
 Taxi="Taxi",
 Lineup="Lineup",
@@ -96777,7 +96778,7 @@ HELICOPTER="Helicopter",
 GROUND="Ground",
 NAVAL="Naval",
 }
-AUFTRAG.version="1.4.2"
+AUFTRAG.version="1.4.3"
 function AUFTRAG:New(Type)
 local self=BASE:Inherit(self,FSM:New())
 _AUFTRAGSNR=_AUFTRAGSNR+1
@@ -96849,8 +96850,8 @@ end
 mission:_TargetFromObject(Coordinate)
 mission.hoverSpeed=0.1
 mission.hoverTime=Time or 300
-self:SetMissionSpeed(Speed or 150)
-self:SetMissionAltitude(MissionAlt or 1000)
+mission:SetMissionSpeed(Speed or 150)
+mission:SetMissionAltitude(MissionAlt or 1000)
 mission.missionFraction=0.9
 mission.optionROE=ENUMS.ROE.ReturnFire
 mission.optionROT=ENUMS.ROT.PassiveDefense
@@ -96865,8 +96866,8 @@ mission.stayTime=Time or 300
 mission.stayAt=Coordinate
 mission.combatLand=CombatLanding
 mission.directionAfter=DirectionAfterLand
-self:SetMissionSpeed(Speed or 150)
-self:SetMissionAltitude(MissionAlt or 1000)
+mission:SetMissionSpeed(Speed or 150)
+mission:SetMissionAltitude(MissionAlt or 1000)
 if OuterRadius then
 mission.stayAt=Coordinate:GetRandomCoordinateInRadius(UTILS.FeetToMeters(OuterRadius),UTILS.FeetToMeters(InnerRadius or 0))
 end
@@ -96886,7 +96887,7 @@ else
 mission.TrackAltitude=UTILS.FeetToMeters(20000)
 end
 mission.TrackPoint1=Coordinate
-local leg=UTILS.NMToMeters(Leg)or UTILS.NMToMeters(10)
+local leg=UTILS.NMToMeters(Leg or 10)
 local heading=Heading or 90
 if heading<0 or heading>360 then heading=90 end
 mission.TrackPoint2=Coordinate:Translate(leg,heading,true)
@@ -97349,29 +97350,28 @@ mission.missionTask=mission:GetMissionTaskforMissionType(AUFTRAG.Type.CARGOTRANS
 mission.optionROE=ENUMS.ROE.ReturnFire
 mission.optionROT=ENUMS.ROT.PassiveDefense
 mission.categories={AUFTRAG.Category.HELICOPTER}
+mission.DCStaskParams={groupId=StaticCargo:GetID(),zoneId=DropZone.ZoneID,zone=DropZone,cargo=StaticCargo}
 mission.DCStask=mission:GetDCSMissionTask()
-mission.DCStask.params.groupId=StaticCargo:GetID()
-mission.DCStask.params.zoneId=DropZone.ZoneID
-mission.DCStask.params.zone=DropZone
-mission.DCStask.params.cargo=StaticCargo
 return mission
 end
 function AUFTRAG:NewFREIGHTTRANSPORT(StaticCargo,Destination)
-if Destination==nil then
-BASE:E(self.lid..string.format("ERROR: Destination is nil for AUFTRAG:NewFREIGHTTRANSPORT! You must specify the destination airbase"))
-return nil
-elseif type(Destination)=="string"then
+if type(Destination)=="string"then
 Destination=AIRBASE:FindByName(Destination)
 end
-if StaticCargo==nil then
-BASE:E(self.lid..string.format("ERROR: StaticCargo is nil for AUFTRAG:NewFREIGHTTRANSPORT! You must specify the static object that represents the cargo"))
+if type(StaticCargo)=="string"then
+StaticCargo=STATIC:FindByName(StaticCargo,false)
+end
+if Destination==nil then
+BASE:E("ERROR: Destination is nil for AUFTRAG:NewFREIGHTTRANSPORT! You must specify the destination airbase")
 return nil
-elseif type(StaticCargo)=="string"then
-StaticCargo=STATIC:FindByName(StaticCargo)
+end
+if StaticCargo==nil then
+BASE:E("ERROR: StaticCargo is nil for AUFTRAG:NewFREIGHTTRANSPORT! You must specify the static object that represents the cargo")
+return nil
 end
 if StaticCargo:IsInstanceOf("STATIC")then
 local StaticCargoSet=SET_STATIC:New()
-StaticCargoSet:AddCargo(StaticCargo)
+StaticCargoSet:AddStatic(StaticCargo)
 StaticCargo=StaticCargoSet
 end
 local mission=AUFTRAG:New(AUFTRAG.Type.FREIGHTTRANSPORT)
@@ -97387,9 +97387,8 @@ mission.missionTask=mission:GetMissionTaskforMissionType(AUFTRAG.Type.FREIGHTTRA
 mission.optionROE=ENUMS.ROE.ReturnFire
 mission.optionROT=ENUMS.ROT.PassiveDefense
 mission.categories={AUFTRAG.Category.HELICOPTER,AUFTRAG.Category.AIRCRAFT}
+mission.DCStaskParams={cargo=StaticCargo,destination=Destination}
 mission.DCStask=mission:GetDCSMissionTask()
-mission.DCStask.params.cargo=StaticCargo
-mission.DCStask.params.destination=Destination
 return mission
 end
 function AUFTRAG:NewARTY(Target,Nshots,Radius,Altitude)
@@ -97439,8 +97438,8 @@ mission.missionFraction=1.0
 mission.missionSpeed=Speed and UTILS.KnotsToKmph(Speed)or nil
 mission.missionAltitude=Altitude and UTILS.FeetToMeters(Altitude)or nil
 mission.categories={AUFTRAG.Category.ALL}
+mission.DCStaskParams={formation=Formation or"Off Road"}
 mission.DCStask=mission:GetDCSMissionTask()
-mission.DCStask.params.formation=Formation or"Off Road"
 return mission
 end
 function AUFTRAG:NewCAPTUREZONE(OpsZone,Coalition,Speed,Altitude,Formation,StayInZoneTime)
@@ -97456,14 +97455,14 @@ mission.missionFraction=0.1
 mission.missionSpeed=Speed and UTILS.KnotsToKmph(Speed)or nil
 mission.missionAltitude=Altitude and UTILS.FeetToMeters(Altitude)or nil
 mission.categories={AUFTRAG.Category.ALL}
-mission.DCStask=mission:GetDCSMissionTask()
 mission.updateDCSTask=true
 local params={}
 params.formation=Formation or"Off Road"
 params.zone=mission:GetObjective()
 params.altitude=mission.missionAltitude
 params.speed=mission.missionSpeed and UTILS.KmphToMps(mission.missionSpeed)or nil
-mission.DCStask.params=params
+mission.DCStaskParams=params
+mission.DCStask=mission:GetDCSMissionTask()
 return mission
 end
 function AUFTRAG:NewARMORATTACK(Target,Speed,Formation)
@@ -97481,9 +97480,8 @@ mission.optionFormation="On Road"
 mission.missionFraction=0.70
 mission.missionSpeed=Speed and UTILS.KnotsToKmph(Speed)or nil
 mission.categories={AUFTRAG.Category.GROUND}
+mission.DCStaskParams={formation=Formation or ENUMS.Formation.Vehicle.Vee}
 mission.DCStask=mission:GetDCSMissionTask()
-mission.DCStask.params.speed=mission.missionSpeed and UTILS.KmphToMps(mission.missionSpeed)or nil
-mission.DCStask.params.formation=Formation or ENUMS.Formation.Vehicle.Vee
 return mission
 end
 function AUFTRAG:NewNAVALENGAGEMENT(Target,Speed,Depth)
@@ -97517,10 +97515,8 @@ mission.missionFraction=0.5
 mission.missionSpeed=Speed and UTILS.KnotsToKmph(Speed)or nil
 mission.missionAltitude=Altitude and UTILS.FeetToMeters(Altitude)or UTILS.FeetToMeters(2000)
 mission.categories={AUFTRAG.Category.ALL}
+mission.DCStaskParams={adinfinitum=Adinfinitum,randomly=Randomly,formation=Formation}
 mission.DCStask=mission:GetDCSMissionTask()
-mission.DCStask.params.adinfinitum=Adinfinitum
-mission.DCStask.params.randomly=Randomly
-mission.DCStask.params.formation=Formation
 return mission
 end
 function AUFTRAG:NewAMMOSUPPLY(Zone)
@@ -97603,12 +97599,11 @@ mission.optionROE=ENUMS.ROE.ReturnFire
 mission.optionAlarm=ENUMS.AlarmState.Auto
 mission.missionFraction=0.0
 mission.categories={AUFTRAG.Category.ALL}
+mission.DCStaskParams={legion=Legion,cohort=Cohort}
 mission.DCStask=mission:GetDCSMissionTask()
 if Cohort.isGround then
 mission.optionFormation=ENUMS.Formation.Vehicle.OnRoad
 end
-mission.DCStask.params.legion=Legion
-mission.DCStask.params.cohort=Cohort
 return mission
 end
 function AUFTRAG:NewNOTHING(RelaxZone)
@@ -97706,7 +97701,7 @@ end
 elseif category==Group.Category.SHIP then
 auftrag=AUFTRAG.Type.ANTISHIP
 else
-self:T(self.lid.."ERROR: Unknown Group category!")
+self:T("ERROR: Unknown Group category!")
 end
 elseif airbase then
 auftrag=AUFTRAG.Type.BOMBRUNWAY
@@ -97723,48 +97718,20 @@ local Target=EngageGroup
 local auftrag=self:_DetermineAuftragType(EngageGroup)
 if auftrag==AUFTRAG.Type.ANTISHIP then
 mission=AUFTRAG:NewANTISHIP(Target)
-elseif auftrag==AUFTRAG.Type.ARTY then
-mission=AUFTRAG:NewARTY(Target,0.2)
-elseif auftrag==AUFTRAG.Type.AWACS then
-mission=AUFTRAG:NewAWACS(Coordinate,Altitude,Speed,Heading,Leg)
 elseif auftrag==AUFTRAG.Type.BAI then
-mission=AUFTRAG:NewBAI(Target,Altitude)
+mission=AUFTRAG:NewBAI(Target)
 elseif auftrag==AUFTRAG.Type.BOMBING then
-mission=AUFTRAG:NewBOMBING(Target,Altitude)
+mission=AUFTRAG:NewBOMBING(Target)
 elseif auftrag==AUFTRAG.Type.BOMBRUNWAY then
-mission=AUFTRAG:NewBOMBRUNWAY(Airdrome,Altitude)
-elseif auftrag==AUFTRAG.Type.BOMBCARPET then
-mission=AUFTRAG:NewBOMBCARPET(Target,Altitude,CarpetLength)
-elseif auftrag==AUFTRAG.Type.CAP then
-mission=AUFTRAG:NewCAP(ZoneCAP,Altitude,Speed,Coordinate,Heading,Leg,TargetTypes)
+mission=AUFTRAG:NewBOMBRUNWAY(Target)
 elseif auftrag==AUFTRAG.Type.CAS then
-mission=AUFTRAG:NewCAS(ZoneCAS,Altitude,Speed,Coordinate,Heading,Leg,TargetTypes)
-elseif auftrag==AUFTRAG.Type.ESCORT then
-mission=AUFTRAG:NewESCORT(EscortGroup,OffsetVector,EngageMaxDistance,TargetTypes)
-elseif auftrag==AUFTRAG.Type.FACA then
-mission=AUFTRAG:NewFACA(Target,Designation,DataLink,Frequency,Modulation)
-elseif auftrag==AUFTRAG.Type.FERRY then
-elseif auftrag==AUFTRAG.Type.GCICAP then
-mission=AUFTRAG:NewGCICAP(Coordinate,Altitude,Speed,Heading,Leg)
+mission=AUFTRAG:NewCAS(ZONE_RADIUS:New(Target:GetName(),Target:GetVec2(),1000))
 elseif auftrag==AUFTRAG.Type.INTERCEPT then
 mission=AUFTRAG:NewINTERCEPT(Target)
-elseif auftrag==AUFTRAG.Type.ORBIT then
-mission=AUFTRAG:NewORBIT(Coordinate,Altitude,Speed,Heading,Leg)
-elseif auftrag==AUFTRAG.Type.RECON then
-mission=AUFTRAG:NewRECON(ZoneSet,Speed,Altitude,Adinfinitum,Randomly,Formation)
-elseif auftrag==AUFTRAG.Type.RESCUEHELO then
-mission=AUFTRAG:NewRESCUEHELO(Carrier)
 elseif auftrag==AUFTRAG.Type.SEAD then
-mission=AUFTRAG:NewSEAD(Target,Altitude)
+mission=AUFTRAG:NewSEAD(Target)
 elseif auftrag==AUFTRAG.Type.STRIKE then
-mission=AUFTRAG:NewSTRIKE(Target,Altitude)
-elseif auftrag==AUFTRAG.Type.TANKER then
-mission=AUFTRAG:NewTANKER(Coordinate,Altitude,Speed,Heading,Leg,RefuelSystem)
-elseif auftrag==AUFTRAG.Type.TROOPTRANSPORT then
-mission=AUFTRAG:NewTROOPTRANSPORT(TransportGroupSet,DropoffCoordinate,PickupCoordinate)
-elseif auftrag==AUFTRAG.Type.PATROLRACETRACK then
-mission=AUFTRAG:NewPATROL_RACETRACK(Coordinate,Altitude,Speed,Heading,Leg,Formation)
-else
+mission=AUFTRAG:NewSTRIKE(Target)
 end
 if mission then
 mission:SetPriority(10,true)
@@ -99350,7 +99317,7 @@ end
 if name then
 requestid=self.requestID[name]
 end
-return nil
+return requestid
 end
 function AUFTRAG:_GetRequest(Legion)
 local request=nil
@@ -99410,11 +99377,11 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 local DCStasks={}
 if self.type==AUFTRAG.Type.ANTISHIP then
 local DCStask=CONTROLLABLE.EnRouteTaskAntiShip(nil)
-table.insert(self.enrouteTasks,DCStask)
+self:_AddEnrouteTask(DCStask)
 self:_GetDCSAttackTask(self.engageTarget,DCStasks)
 elseif self.type==AUFTRAG.Type.AWACS then
 local DCStask=CONTROLLABLE.EnRouteTaskAWACS(nil)
-table.insert(self.enrouteTasks,DCStask)
+self:_AddEnrouteTask(DCStask)
 elseif self.type==AUFTRAG.Type.BAI then
 self:_GetDCSAttackTask(self.engageTarget,DCStasks)
 elseif self.type==AUFTRAG.Type.BOMBING then
@@ -99441,10 +99408,10 @@ else
 Radius=self.engageZone:GetRadius()
 end
 local DCStask=CONTROLLABLE.EnRouteTaskEngageTargetsInZone(nil,Vec2,Radius,self.engageTargetTypes,Priority)
-table.insert(self.enrouteTasks,DCStask)
+self:_AddEnrouteTask(DCStask)
 elseif self.type==AUFTRAG.Type.CAS then
 local DCStask=CONTROLLABLE.EnRouteTaskEngageTargetsInZone(nil,self.engageZone:GetVec2(),self.engageZone:GetRadius(),self.engageTargetTypes,Priority)
-table.insert(self.enrouteTasks,DCStask)
+self:_AddEnrouteTask(DCStask)
 elseif self.type==AUFTRAG.Type.ESCORT then
 local FollowGroup=self.engageTarget:GetObject()
 local DCStask=nil
@@ -99470,7 +99437,7 @@ param.speed=self.missionSpeed and UTILS.KmphToMps(self.missionSpeed)or nil
 DCStask.params=param
 table.insert(DCStasks,DCStask)
 local DCSenroute=CONTROLLABLE.EnRouteTaskFAC(self,self.facFreq,self.facModu)
-table.insert(self.enrouteTasks,DCSenroute)
+self:_AddEnrouteTask(DCSenroute)
 elseif self.type==AUFTRAG.Type.FERRY then
 local DCStask={}
 DCStask.id=AUFTRAG.SpecialTask.FERRY
@@ -99523,7 +99490,7 @@ table.insert(DCStasks,DCStask)
 end
 elseif self.type==AUFTRAG.Type.TANKER or self.type==AUFTRAG.Type.RECOVERYTANKER then
 local DCStask=CONTROLLABLE.EnRouteTaskTanker(nil)
-table.insert(self.enrouteTasks,DCStask)
+self:_AddEnrouteTask(DCStask)
 elseif self.type==AUFTRAG.Type.TROOPTRANSPORT then
 local TaskEmbark=CONTROLLABLE.TaskEmbarking(TaskControllable,self.transportPickup,self.transportGroupSet,self.transportWaitForCargo)
 local TaskDisEmbark=CONTROLLABLE.TaskDisembarking(TaskControllable,self.transportDropoff,self.transportGroupSet)
@@ -99617,7 +99584,7 @@ param.altitude=self.missionAltitude
 param.speed=self.missionSpeed and UTILS.KmphToMps(self.missionSpeed)or nil
 DCStask.params=param
 table.insert(DCStasks,DCStask)
-elseif self.type==AUFTRAG.Type.GROUNDATTACK then
+elseif self.type==AUFTRAG.Type.GROUNDATTACK or self.type==AUFTRAG.Type.ARMORATTACK then
 local DCStask={}
 DCStask.id=AUFTRAG.SpecialTask.GROUNDATTACK
 local param={}
@@ -99718,7 +99685,7 @@ param.zone=self:GetObjective()
 DCStask.params=param
 table.insert(DCStasks,DCStask)
 local Enroutetask=CONTROLLABLE.EnRouteTaskEWR()
-table.insert(self.enrouteTasks,Enroutetask)
+self:_AddEnrouteTask(Enroutetask)
 else
 self:T(self.lid..string.format("ERROR: Unknown mission task!"))
 return nil
@@ -99772,11 +99739,26 @@ table.insert(DCStasks,DCStask)
 end
 end
 self:T3({missiontask=DCStasks})
+local DCSmissiontask=nil
 if#DCStasks==1 then
-return DCStasks[1]
+DCSmissiontask=DCStasks[1]
 else
-return CONTROLLABLE.TaskCombo(nil,DCStasks)
+DCSmissiontask=CONTROLLABLE.TaskCombo(nil,DCStasks)
 end
+for key,value in pairs(self.DCStaskParams or{})do
+DCSmissiontask.params[key]=value
+end
+return DCSmissiontask
+end
+function AUFTRAG:_AddEnrouteTask(DCStask)
+for i,task in ipairs(self.enrouteTasks)do
+if task.id==DCStask.id then
+self.enrouteTasks[i]=DCStask
+return self
+end
+end
+table.insert(self.enrouteTasks,DCStask)
+return self
 end
 function AUFTRAG:_GetDCSAttackTask(Target,DCStasks)
 DCStasks=DCStasks or{}
@@ -114798,7 +114780,7 @@ end
 if Mission.type==AUFTRAG.Type.RELOCATECOHORT then
 cancel=true
 local request=currM:_GetRequest(self)
-if request then
+if request and request.cargogroupset then
 self:T2(self.lid.."Removing group from cargoset")
 request.cargogroupset:Remove(asset.spawngroupname,true)
 else
@@ -117626,7 +117608,7 @@ ASSIGNED="assigned to carrier",
 BOARDING="boarding",
 LOADED="loaded",
 }
-OPSGROUP.version="1.0.6"
+OPSGROUP.version="1.0.7"
 function OPSGROUP:New(group)
 local self=BASE:Inherit(self,FSM:New())
 if type(group)=="string"then
@@ -119631,8 +119613,8 @@ self:T("We are Special Auftrag HOVER, hovering now ...")
 local alt=Task.dcstask.params.hoverAltitude
 local time=Task.dcstask.params.hoverTime
 local mSpeed=Task.dcstask.params.missionSpeed or self.speedCruise or 150
-local Speed=UTILS.KmphToKnots(mSpeed)
-local CruiseAlt=UTILS.FeetToMeters(Task.dcstask.params.missionAltitude or 1000)
+local Speed=UTILS.KmphToMps(mSpeed)
+local CruiseAlt=Task.dcstask.params.missionAltitude or UTILS.FeetToMeters(1000)
 local helo=self:GetGroup()
 helo:SetSpeed(0.01,true)
 helo:SetAltitude(alt,true,"BARO")
@@ -119640,7 +119622,7 @@ self:HoverStart()
 local function FlyOn(Helo,Speed,CruiseAlt,Task)
 if Helo then
 Helo:SetSpeed(Speed,true)
-Helo:SetAltitude(CruiseAlt,true,"BARO")
+Helo:SetAltitude(CruiseAlt,true,"RADIO")
 self:T("We are Special Auftrag HOVER, end of hovering now ...")
 self:TaskDone(Task)
 self:HoverEnd()
