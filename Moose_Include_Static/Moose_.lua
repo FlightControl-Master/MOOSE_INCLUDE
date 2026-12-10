@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-09T21:05:04+01:00-5367aaa99448934ad0c7e41b8e079ed779f7d1fe ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T12:23:52+01:00-1ed018d02035f6eaa5120fdeea1fcef457d8b60c ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -43674,7 +43674,7 @@ RAT.markerid=0
 RAT.MenuF10=nil
 RAT.id="RAT | "
 RAT.version={
-version="3.0.0",
+version="3.1.0",
 print=true,
 }
 function RAT:New(groupname,alias)
@@ -44422,6 +44422,10 @@ self:F2(time)
 RAT.ATC.delay=time or 240
 return self
 end
+function RAT:SetRadioChatter(Chatter)
+self.chatter=Chatter
+return self
+end
 function RAT:SetMinDistance(dist)
 self:F2(dist)
 self.mindist=math.max(100,dist*1000)
@@ -44683,6 +44687,10 @@ ratcraft.livery=livery
 ratcraft.despawnme=false
 ratcraft.nrespawn=nrespawn
 self.ratcraft[self.SpawnIndex]=ratcraft
+local chatter=self.chatter
+if chatter then
+chatter:_AddFlight(self,ratcraft)
+end
 if self.f10menu then
 local name=self.aircraft.type.." ID "..tostring(self.SpawnIndex)
 self.Menu[self.SubMenuName].groups[self.SpawnIndex]=MENU_MISSION:New(name,self.Menu[self.SubMenuName].groups)
@@ -44698,6 +44706,11 @@ MENU_MISSION_COMMAND:New("Despawn group",self.Menu[self.SubMenuName].groups[self
 MENU_MISSION_COMMAND:New("Place markers",self.Menu[self.SubMenuName].groups[self.SpawnIndex],self._PlaceMarkers,self,waypoints,self.SpawnIndex)
 MENU_MISSION_COMMAND:New("Status report",self.Menu[self.SubMenuName].groups[self.SpawnIndex],self.Status,self,true,self.SpawnIndex)
 end
+function flightgroup.OnAfterSpawned(Flightgroup,From,Event,To)
+if chatter and self.radio~=true then
+group:SetOptionRadioSilence(true)
+end
+end
 function flightgroup.OnAfterPassingWaypoint(Flightgroup,From,Event,To,Waypoint)
 local waypoint=Waypoint
 local flightgroup=Flightgroup
@@ -44707,6 +44720,9 @@ local wpdescription=tostring(ratcraft.wpdesc[wpid])
 local wpstatus=ratcraft.wpstatus[wpid]
 self:T(self.lid..string.format("RAT passed waypoint %s [uid=%d]: %s [status=%s]",waypoint.name,wpid,wpdescription,wpstatus))
 self:_SetStatus(group,wpstatus)
+if chatter then
+chatter:_FlightEvent(groupname,wpstatus and RATCHATTER.WaypointEvent[wpstatus])
+end
 if waypoint.uid==3 then
 end
 end
@@ -44741,9 +44757,25 @@ MENU_MISSION_COMMAND:New("Clear for landing",self.Menu[self.SubMenuName].groups[
 end
 RAT._ATCRegisterFlight(groupname,timer.getTime())
 end
+if chatter then
+chatter:_FlightEvent(groupname,RATCHATTER.Event.Holding)
+end
+end
+function flightgroup.OnAfterAirborne(Flightgroup,From,Event,To)
+if chatter then
+chatter:_FlightEvent(groupname,RATCHATTER.Event.Airborne)
+end
+end
+function flightgroup.OnAfterLanding(Flightgroup,From,Event,To)
+if chatter then
+chatter:_FlightEvent(groupname,RATCHATTER.Event.Landing)
+end
 end
 function flightgroup.OnAfterLanded(Flightgroup,From,Event,To,Airport)
 self:T(self.lid..string.format("RAT group landed at airbase"))
+if chatter then
+chatter:_FlightLanded(groupname)
+end
 end
 function flightgroup.OnAfterArrived(Flightgroup,From,Event,To)
 self:T(self.lid..string.format("RAT group arrived"))
@@ -46538,7 +46570,7 @@ SpawnTemplate.route.points[i]=wp
 end
 SpawnTemplate.x=PointVec3.x
 SpawnTemplate.y=PointVec3.z
-if self.radio then
+if self.radio~=nil then
 SpawnTemplate.communication=self.radio
 end
 if self.frequency then
@@ -46594,6 +46626,17 @@ t[entry]=nil
 end
 end
 end
+function RAT._ATCRemoveFlight(name)
+local flight=RAT.ATC.flight[name]
+if flight then
+local airport=RAT.ATC.airport[flight.destination]
+if airport and airport.onfinal[name]then
+airport.onfinal[name]=nil
+airport.Nonfinal=airport.Nonfinal-1
+end
+RAT._ATCDelFlight(RAT.ATC.flight,name)
+end
+end
 function RAT._ATCRegisterFlight(name,time)
 BASE:T(RAT.id..string.format("Flight %s registered at ATC for landing clearance.",name))
 RAT.ATC.flight[name].Tarrive=time
@@ -46630,6 +46673,13 @@ end
 end
 end
 function RAT._ATCCheck()
+for name,_ in pairs(RAT.ATC.flight)do
+local DCSgroup=Group.getByName(name)
+if not(DCSgroup and DCSgroup:isExist())then
+BASE:T(RAT.id..string.format("Flight %s does not exist any more",name))
+RAT._ATCRemoveFlight(name)
+end
+end
 RAT._ATCQueue()
 local Tnow=timer.getTime()
 for airportname,_airport in pairs(RAT.ATC.airport)do
@@ -46689,9 +46739,7 @@ local Tfinal=Tnow-Tonfinal
 local Thold=Tonfinal-flight.Tarrive
 local airport=RAT.ATC.airport[dest]
 airport.busy=false
-airport.onfinal[name]=nil
-airport.Nonfinal=airport.Nonfinal-1
-RAT._ATCDelFlight(RAT.ATC.flight,name)
+RAT._ATCRemoveFlight(name)
 airport.traffic=airport.traffic+1
 local TrafficPerHour=airport.traffic/(timer.getTime()-RAT.ATC.T0)*3600
 BASE:T(RAT.id..string.format("ATC %s: Flight %s landed. Tholding = %i:%02d, Tfinal = %i:%02d.",dest,name,Thold/60,Thold%60,Tfinal/60,Tfinal%60))
@@ -46755,6 +46803,9 @@ function RATMANAGER:Add(ratobject,min)
 ratobject.norespawn=true
 ratobject.f10menu=false
 self.nrat=self.nrat+1
+if self.chatter then
+ratobject:SetRadioChatter(self.chatter)
+end
 self.rat[self.nrat]=ratobject
 self.alive[self.nrat]=0
 self.planned[self.nrat]=0
@@ -46762,6 +46813,13 @@ self.name[self.nrat]=ratobject.alias
 self.min[self.nrat]=min or 1
 self:T(RATMANAGER.id..string.format("Adding ratobject %s with min flights = %d",self.name[self.nrat],self.min[self.nrat]))
 ratobject:Spawn(0)
+return self
+end
+function RATMANAGER:SetRadioChatter(Chatter)
+self.chatter=Chatter
+for i=1,self.nrat do
+self.rat[i]:SetRadioChatter(Chatter)
+end
 return self
 end
 function RATMANAGER:Start(delay)
@@ -46915,6 +46973,650 @@ end
 text=text..string.format("Total # of groups to add = %d",sum(N,done))
 self:T(text)
 return N
+end
+RATCHATTER={
+ClassName="RATCHATTER",
+bands=nil,
+frequencies={},
+towernames={},
+bases={},
+flights={},
+queues={},
+dialogues={},
+pilotvoices={},
+towervoices={},
+pilotspeed=1.0,
+towerspeed=1.2,
+maxqueue=6,
+playerrange=18520,
+budgetUsed=0,
+budgetT0=0,
+priority=30,
+metric=false,
+}
+RATCHATTER.version="0.1.2"
+RATCHATTER.Event={
+Taxi="Taxi",
+Lineup="Lineup",
+Airborne="Airborne",
+Climb="Climb",
+Cruise="Cruise",
+Uturn="Uturn",
+Descent="Descent",
+DescentHolding="DescentHolding",
+Holding="Holding",
+Landing="Landing",
+Final="Final",
+Vacated="Vacated",
+}
+RATCHATTER.WaypointEvent={
+[RAT.status.Climb]=RATCHATTER.Event.Climb,
+[RAT.status.Cruise]=RATCHATTER.Event.Cruise,
+[RAT.status.Uturn]=RATCHATTER.Event.Uturn,
+[RAT.status.Descent]=RATCHATTER.Event.Descent,
+[RAT.status.DescentHolding]=RATCHATTER.Event.DescentHolding,
+}
+RATCHATTER.EventState={
+Airborne="enroute",
+Climb="enroute",
+Cruise="enroute",
+Uturn="enroute",
+Descent="arrival",
+DescentHolding="arrival",
+Holding="arrival",
+Landing="arrival",
+Final="arrival",
+}
+RATCHATTER.Digits={["0"]="zero",["1"]="one",["2"]="two",["3"]="three",["4"]="four",["5"]="five",["6"]="six",["7"]="seven",["8"]="eight",["9"]="niner"}
+RATCHATTER.Directions={"north","north east","east","south east","south","south west","west","north west"}
+function RATCHATTER:New(Msrs)
+local self=BASE:Inherit(self,BASE:New())
+self.lid="RATCHATTER | "
+self.msrs=Msrs or MSRS:New()
+local google=self.msrs:GetProvider()==MSRS.Provider.GOOGLE
+self.google=google
+local function voices(culture,names)
+local list={}
+for name,gender in pairs(names)do
+table.insert(list,{gender=gender,culture=culture,voice=google and string.format("%s-Standard-%s",culture,name)or nil})
+end
+return list
+end
+self:SetPilotVoices(voices("en-US",{B="male",C="female",D="male",E="female",F="female",H="female",I="male",J="male"}))
+self:SetTowerVoices(voices("en-GB",{A="female",B="male",C="female",D="male"}))
+local E=RATCHATTER.Event
+self:SetDialogue(E.Taxi,
+"P: $TOWER, $CALLSIGN, request taxi.",
+"T: $CALLSIGN, taxi to $RUNWAY, $WIND.",
+"P: $RUNWAY, $CALLSIGN.")
+self:SetDialogue(E.Lineup,
+"P: $CALLSIGN, ready, $RUNWAY.",
+"T: $CALLSIGN, cleared for takeoff.",
+"P: Cleared for takeoff, $CALLSIGN.")
+self:SetDialogue(E.Airborne,
+"P: $CALLSIGN, airborne.")
+self:SetDialogue(E.Climb,
+"P: $CALLSIGN, leaving frequency.",
+"T: $CALLSIGN, good day.")
+self:SetDialogue(E.Cruise,
+"P: $CALLSIGN, $ALT, enroute $DESTINATION.")
+self:SetDialogue(E.Uturn,
+"P: $CALLSIGN, $ALT, returning to $DEPARTURE.")
+self:SetDialogue(E.Descent,
+"P: $TOWER, $CALLSIGN, $DIST $DIR, inbound.",
+"T: $CALLSIGN, $RUNWAY, $ALTIMETER.")
+self:SetDialogue(E.Holding,
+"P: $CALLSIGN, holding.",
+"T: $CALLSIGN, number $NUMBER.")
+self:SetDialogue(E.Landing,
+"T: $CALLSIGN, $WIND, cleared to land.",
+"P: Cleared to land, $CALLSIGN.")
+self:SetDialogue(E.Final,
+"P: $CALLSIGN, final, $RUNWAY.")
+self:SetDialogue(E.Vacated,
+"P: $CALLSIGN, runway vacated.",
+"T: $CALLSIGN, taxi to parking.")
+return self
+end
+function RATCHATTER:SetMapFrequencies(Switch,Bands)
+self.radios=nil
+self.bands=Bands
+self.bases={}
+if Switch~=false then
+local ok,radios=pcall(RADIOS.NewFromMap,RADIOS)
+if ok and radios then
+self.radios=radios
+else
+self:E(self.lid..string.format("ERROR: Could not read frequencies of the map! %s",tostring(radios)))
+end
+end
+return self
+end
+function RATCHATTER:SetAirbaseFrequency(AirbaseName,Frequency,Modulation)
+self.frequencies[AirbaseName]=self:_NewFrequency(Frequency,Modulation)
+self.bases[AirbaseName]=nil
+return self
+end
+function RATCHATTER:SetDefaultFrequency(Frequency,Modulation)
+self.defaultfreq=self:_NewFrequency(Frequency,Modulation)
+self.bases={}
+return self
+end
+function RATCHATTER:SetEnrouteFrequency(Frequency,Modulation)
+self.enroutefreq=self:_NewFrequency(Frequency,Modulation)
+return self
+end
+function RATCHATTER:SetTowerName(AirbaseName,TowerName)
+self.towernames[AirbaseName]=TowerName
+self.bases[AirbaseName]=nil
+return self
+end
+function RATCHATTER:SetAirbases(AirbaseNames)
+self.airbasefilter=nil
+self.bases={}
+if AirbaseNames then
+self.airbasefilter={}
+for _,name in pairs(UTILS.EnsureTable(AirbaseNames))do
+self.airbasefilter[name]=true
+end
+end
+return self
+end
+function RATCHATTER:SetMaxFlights(Nmax)
+self.maxflights=Nmax
+return self
+end
+function RATCHATTER:SetPlayerRange(Range)
+Range=Range or 10
+self.playerrange=Range>0 and UTILS.NMToMeters(Range)or math.huge
+return self
+end
+function RATCHATTER:SetBudget(Nchars)
+self.budget=Nchars
+return self
+end
+function RATCHATTER:SetMaxQueue(Nmax)
+self.maxqueue=Nmax or 6
+return self
+end
+function RATCHATTER:SetPriority(Priority)
+self.priority=Priority or 30
+return self
+end
+function RATCHATTER:SetRadioQueue(Frequency,Queue)
+for _,freq in pairs(UTILS.EnsureTable(Frequency))do
+self.queues[string.format("%.3f",freq)]=Queue
+end
+return self
+end
+function RATCHATTER:SetMetric(Switch)
+self.metric=Switch~=false
+return self
+end
+function RATCHATTER:SetPilotVoices(Voices)
+self.pilotvoices=Voices
+return self
+end
+function RATCHATTER:SetTowerVoices(Voices)
+self.towervoices=Voices
+self.bases={}
+return self
+end
+function RATCHATTER:SetPilotSpeed(Speed)
+self.pilotspeed=Speed or 1.0
+return self
+end
+function RATCHATTER:SetTowerSpeed(Speed)
+self.towerspeed=Speed or 1.2
+return self
+end
+function RATCHATTER:SetDialogue(Event,...)
+self.dialogues[Event]={}
+return self:AddDialogue(Event,...)
+end
+function RATCHATTER:AddDialogue(Event,...)
+if not RATCHATTER.Event[Event]then
+self:E(self.lid..string.format("ERROR: Unknown event %s!",tostring(Event)))
+return self
+end
+local dialogue={}
+for _,line in ipairs({...})do
+local who,text=string.match(line,"^%s*([PT]):%s*(.+)$")
+if who then
+table.insert(dialogue,{tower=who=="T",text=text})
+else
+self:E(self.lid..string.format("ERROR: Line of dialogue %s must start with P: or T:! Line=%s",Event,tostring(line)))
+end
+end
+if#dialogue>0 then
+self.dialogues[Event]=self.dialogues[Event]or{}
+table.insert(self.dialogues[Event],dialogue)
+end
+return self
+end
+function RATCHATTER:_AddFlight(rat,ratcraft)
+local flight={}
+flight.name=ratcraft.group:GetName()
+flight.group=ratcraft.group
+flight.callsign=self:_GetCallsign(ratcraft.group)
+flight.heli=rat.category==RAT.cat.heli
+flight.departurename=ratcraft.departure:GetName()
+flight.destinationname=ratcraft.destination:GetName()
+flight.voice=self:_GetRandomVoice(self.pilotvoices)
+flight.talking=false
+flight.done={}
+if ratcraft.takeoff==RAT.wp.air or ratcraft.airborne then
+flight.state="enroute"
+flight.done[RATCHATTER.Event.Airborne]=true
+else
+flight.state="ground"
+flight.departure=self:_GetBase(rat,flight.departurename)
+end
+if ratcraft.landing==RAT.wp.landing then
+flight.destination=self:_GetBase(rat,rat.returnzone and flight.departurename or flight.destinationname)
+end
+self.flights[flight.name]=flight
+if not self.sid_Check then
+self.sid_Check=self:ScheduleRepeat(5,3,nil,nil,RATCHATTER._Check,self)
+end
+end
+function RATCHATTER:_GetCallsign(group)
+local template=group:GetTemplate()
+local callsign=template and template.units and template.units[1]and template.units[1].callsign
+if type(callsign)=="table"then
+callsign=callsign["name"]
+end
+if not callsign or callsign==""then
+callsign=group:GetCallsign()
+end
+return tostring(callsign or group:GetName())
+end
+function RATCHATTER:_GetBase(rat,name)
+if rat:_IsFlightControlAirbase(name)then
+return nil
+end
+if self.bases[name]==nil then
+self.bases[name]=false
+local airbase=AIRBASE:FindByName(name)
+if airbase and(self.airbasefilter==nil or self.airbasefilter[name])then
+local frequency=self.frequencies[name]
+if not frequency and self.radios then
+local freqs,mods=self.radios:GetFrequencies(self.radios:GetRadioByAirbase(name),self.bands)
+if#freqs>0 then
+frequency={freqs=freqs,mods=mods}
+end
+end
+frequency=frequency or self.defaultfreq
+if frequency then
+local base={}
+base.name=string.gsub(name,"[%-_]"," ")
+base.airbase=airbase
+base.frequency=frequency
+base.tower=self.towernames[name]or(airbase:IsShip()and base.name or base.name.." Tower")
+base.voice=self:_GetRandomVoice(self.towervoices)
+self.bases[name]=base
+self:T(self.lid..string.format("%s: %s MHz",base.tower,table.concat(frequency.freqs,", ")))
+else
+self:I(self.lid..string.format("No frequency for airbase %s known. Tower will be silent",name))
+end
+end
+end
+return self.bases[name]or nil
+end
+function RATCHATTER:_FlightEvent(groupname,Event)
+local flight=self.flights[groupname]
+if not flight or not Event or flight.done[Event]then
+return
+end
+flight.done[Event]=true
+local state=RATCHATTER.EventState[Event]
+if state and state~=flight.state then
+flight.state=state
+if state=="arrival"and Event~=RATCHATTER.Event.Final then
+flight.runway=nil
+end
+end
+self:_Talk(flight,Event)
+if Event==RATCHATTER.Event.Climb or Event==RATCHATTER.Event.Cruise or Event==RATCHATTER.Event.Uturn or Event==RATCHATTER.Event.Vacated then
+flight.talking=false
+end
+end
+function RATCHATTER:_FlightLanded(groupname)
+local flight=self.flights[groupname]
+if flight then
+flight.state="landed"
+end
+end
+function RATCHATTER:_Check()
+for groupname,_flight in pairs(self.flights)do
+local flight=_flight
+local unit=flight.group:IsAlive()and flight.group:GetUnit(1)
+if unit and unit:IsAlive()then
+local vec3=unit:GetVec3()
+local velo=unit:GetVelocityVec3()
+if vec3 and velo then
+local speed=UTILS.VecNorm(velo)
+if flight.state=="ground"and flight.departure and not flight.heli and speed>1 then
+local runway=self:_GetRunwayAt(flight.departure.airbase,vec3,50)
+if runway then
+flight.runway=runway
+flight.done[RATCHATTER.Event.Taxi]=true
+self:_FlightEvent(groupname,RATCHATTER.Event.Lineup)
+else
+self:_FlightEvent(groupname,RATCHATTER.Event.Taxi)
+end
+elseif flight.state=="arrival"and flight.destination and not flight.heli and not flight.done[RATCHATTER.Event.Final]then
+local runway=self:_GetRunwayFinal(flight.destination.airbase,vec3,velo)
+if runway then
+flight.runway=runway
+self:_FlightEvent(groupname,RATCHATTER.Event.Final)
+end
+elseif flight.state=="landed"and speed<15 and(flight.destination==nil or not self:_GetRunwayAt(flight.destination.airbase,vec3,5))then
+flight.state="done"
+self:_FlightEvent(groupname,RATCHATTER.Event.Vacated)
+end
+end
+else
+self.flights[groupname]=nil
+end
+end
+end
+function RATCHATTER:_GetRunwayAt(airbase,vec3,margin)
+local best=nil
+local bestscore=nil
+for _,_runway in pairs(airbase:GetRunways())do
+local runway=_runway
+local along,cross=self:_GetRunwayOffset(runway,vec3)
+if math.abs(along)<=runway.length/2+margin and cross<=runway.width/2+margin then
+local score=cross+(along>0 and 10000 or 0)
+if bestscore==nil or score<bestscore then
+best=runway
+bestscore=score
+end
+end
+end
+return best
+end
+function RATCHATTER:_GetRunwayFinal(airbase,vec3,velo)
+if vec3.y-airbase:GetVec3().y>700 or velo.y>2 then
+return nil
+end
+local best=nil
+local bestcross=nil
+for _,_runway in pairs(airbase:GetRunways())do
+local runway=_runway
+local along,cross=self:_GetRunwayOffset(runway,vec3)
+local dist=-along-runway.length/2
+if dist>0 and dist<UTILS.NMToMeters(4)and cross<600 and(bestcross==nil or cross<bestcross)then
+local h=math.rad(runway.heading)
+local vl=velo.x*math.cos(h)+velo.z*math.sin(h)
+local vt=-velo.x*math.sin(h)+velo.z*math.cos(h)
+if vl>1 and math.abs(vt)<0.4*vl then
+best=runway
+bestcross=cross
+end
+end
+end
+return best
+end
+function RATCHATTER:_GetRunwayOffset(runway,vec3)
+local c=runway.center:GetVec3()
+local h=math.rad(runway.heading)
+local dx=vec3.x-c.x
+local dz=vec3.z-c.z
+return dx*math.cos(h)+dz*math.sin(h),math.abs(-dx*math.sin(h)+dz*math.cos(h))
+end
+function RATCHATTER:_Talk(flight,Event)
+local dialogues=self.dialogues[Event]
+if not dialogues or#dialogues==0 then
+return
+end
+local base=nil
+local frequency=nil
+if Event==RATCHATTER.Event.Cruise or Event==RATCHATTER.Event.Uturn then
+frequency=self.enroutefreq
+else
+if Event==RATCHATTER.Event.Taxi or Event==RATCHATTER.Event.Lineup or Event==RATCHATTER.Event.Airborne or Event==RATCHATTER.Event.Climb then
+base=flight.departure
+else
+base=flight.destination
+end
+frequency=base and base.frequency
+end
+if not frequency then
+return
+end
+local unit=flight.group:GetUnit(1)
+if not unit or not unit:IsAlive()then
+return
+end
+if not self:_IsPlayerListening(base and base.airbase:GetVec3()or unit:GetVec3())then
+return
+end
+if self.maxflights and not flight.talking and self:_CountTalking()>=self.maxflights then
+self:T(self.lid..string.format("Max number of talking flights reached. Flight %s is silent",flight.name))
+return
+end
+local queue=self:_GetQueue(frequency)
+if#queue.queue>self.maxqueue then
+self:T(self.lid..string.format("Frequency too busy. No %s call of flight %s",Event,flight.name))
+return
+end
+local dialogue=dialogues[math.random(#dialogues)]
+local lines={}
+local nchars=0
+for _,line in ipairs(dialogue)do
+if base or not line.tower then
+local text=self:_GetText(line.text,flight,base,unit)
+nchars=nchars+#text
+table.insert(lines,{tower=line.tower,text=text})
+end
+end
+if self.budget then
+local Tnow=timer.getTime()
+if Tnow-self.budgetT0>=3600 then
+self.budgetT0=Tnow
+self.budgetUsed=0
+end
+if self.budgetUsed+nchars>self.budget then
+self:T(self.lid..string.format("Budget of %d characters per hour used up",self.budget))
+return
+end
+self.budgetUsed=self.budgetUsed+nchars
+end
+flight.talking=true
+for _,line in ipairs(lines)do
+local voice=line.tower and base.voice or flight.voice
+local coordinate=line.tower and base.airbase:GetCoordinate()or unit:GetCoordinate()
+local label=string.gsub(line.tower and base.tower or flight.callsign,"%s","_")
+self:T(self.lid..string.format("%s [%s]: %s",label,Event,line.text))
+local speed=voice.speed or(line.tower and self.towerspeed or self.pilotspeed)
+local duration=MSRS.getSpeechTime(line.text,speed,self.google,self.msrs:GetBackend())
+queue:NewTransmission(line.text,duration,self.msrs,nil,1,nil,nil,nil,frequency.freqs,frequency.mods,
+voice.gender,voice.culture,voice.voice,nil,label,coordinate,speed,nil,self.priority)
+end
+end
+function RATCHATTER:_GetText(text,flight,base,unit)
+text=string.gsub(text,"%$(%u+)",function(key)
+return self:_GetPlaceholder(key,flight,base,unit)or""
+end)
+text=string.gsub(text,"%s+"," ")
+text=string.gsub(text,"[Tt]axi to ,","taxi approved,")
+text=string.gsub(text,"%s+([,%.])","%1")
+text=string.gsub(text,",[,%s]*,",",")
+text=string.gsub(text,"expect,","continue,")
+text=string.gsub(text,",+%.",".")
+text=string.gsub(text,"^[,%s]+","")
+return text
+end
+function RATCHATTER:_GetPlaceholder(key,flight,base,unit)
+if key=="CALLSIGN"then
+return self:_Spell(flight.callsign)
+elseif key=="TYPE"then
+return self:_GetTypeText(unit)
+elseif key=="FLIGHT"then
+local n=flight.group:CountAliveUnits()
+return string.format("%s, %s",n>1 and"flight of "..self:_Spell(n)or"single ship",self:_GetTypeText(unit))
+elseif key=="DEPARTURE"then
+return self:_GetName(flight.departurename)
+elseif key=="DESTINATION"then
+return self:_GetName(flight.destinationname)
+elseif key=="ALT"then
+return self:_GetAltitudeText(unit:GetVec3().y)
+elseif base==nil then
+return nil
+elseif key=="TOWER"then
+return base.tower
+elseif key=="AIRBASE"then
+return base.name
+elseif key=="RUNWAY"then
+local runway=flight.runway
+if not runway and not flight.heli then
+runway=flight.state=="ground"and base.airbase:GetActiveRunwayTakeoff()or base.airbase:GetActiveRunwayLanding()
+end
+return runway and"runway "..self:_Spell(base.airbase:GetRunwayName(runway,true))or nil
+elseif key=="WIND"then
+return self:_GetWindText(base.airbase:GetCoordinate())
+elseif key=="ALTIMETER"then
+local pressure=base.airbase:GetCoordinate():GetPressure(0)
+if self.metric then
+return"QNH "..self:_Spell(string.format("%.0f",pressure))
+else
+return"altimeter "..self:_Spell(string.format("%.0f",pressure*2.953))
+end
+elseif key=="DIST"or key=="DIR"then
+local a=base.airbase:GetVec3()
+local u=unit:GetVec3()
+local dx=u.x-a.x
+local dz=u.z-a.z
+if key=="DIST"then
+local dist=math.max(1,UTILS.Round(UTILS.MetersToNM(math.sqrt(dx*dx+dz*dz))))
+return string.format("%s mile%s",self:_Spell(dist),dist>1 and"s"or"")
+else
+return RATCHATTER.Directions[math.floor(((math.deg(math.atan2(dz,dx))+22.5)%360)/45)+1]
+end
+elseif key=="NUMBER"then
+return self:_Spell(self:_GetLandingNumber(flight))
+end
+self:E(self.lid..string.format("ERROR: Unknown placeholder $%s!",key))
+return nil
+end
+function RATCHATTER:_GetLandingNumber(flight)
+local number=1
+local atcflight=RAT.ATC.flight[flight.name]
+if atcflight then
+for name,_other in pairs(RAT.ATC.flight)do
+local other=_other
+if name~=flight.name and other.destination==atcflight.destination and
+(other.holding==RAT.ATC.onfinal or(other.holding>=0 and other.Tarrive<atcflight.Tarrive))then
+number=number+1
+end
+end
+end
+return number
+end
+function RATCHATTER:_GetAltitudeText(alt)
+local feet=UTILS.MetersToFeet(alt)
+if feet>=9950 then
+return string.format("flight level %s",self:_Spell(string.format("%03d",UTILS.Round(feet/100))))
+end
+local hundreds=math.max(1,UTILS.Round(feet/100))
+local thousands=math.floor(hundreds/10)
+hundreds=hundreds%10
+local text=""
+if thousands>0 then
+text=self:_Spell(thousands).." thousand "
+end
+if hundreds>0 then
+text=text..self:_Spell(hundreds).." hundred "
+end
+return text.."feet"
+end
+function RATCHATTER:_GetWindText(coordinate)
+local direction,speed=coordinate:GetWind(coordinate:GetLandHeight()+10)
+speed=UTILS.Round(UTILS.MpsToKnots(speed))
+if speed<2 then
+return"wind calm"
+end
+direction=UTILS.Round((direction-UTILS.GetMagneticDeclination())/10)*10%360
+if direction==0 then
+direction=360
+end
+return string.format("wind %s at %s",self:_Spell(string.format("%03d",direction)),self:_Spell(speed))
+end
+function RATCHATTER:_GetTypeText(unit)
+local typename=string.gsub(unit:GetTypeName(),"_.*$","")
+return self:_Spell(typename)
+end
+function RATCHATTER:_GetName(name)
+name=string.gsub(name,"[%-_]"," ")
+return name
+end
+function RATCHATTER:_Spell(text)
+text=string.gsub(tostring(text),"[%-_]"," ")
+text=string.gsub(text,"%d",function(digit)return" "..RATCHATTER.Digits[digit].." "end)
+text=string.gsub(text,"%s+"," ")
+text=string.gsub(text,"^%s+","")
+text=string.gsub(text,"%s+$","")
+return text
+end
+function RATCHATTER:_IsPlayerListening(vec3)
+for _,side in pairs({coalition.side.NEUTRAL,coalition.side.RED,coalition.side.BLUE})do
+for _,player in pairs(coalition.getPlayers(side)or{})do
+if player:isExist()then
+local point=player:getPoint()
+local dx=point.x-vec3.x
+local dz=point.z-vec3.z
+if math.sqrt(dx*dx+dz*dz)<=self.playerrange then
+return true
+end
+end
+end
+end
+return false
+end
+function RATCHATTER:_CountTalking()
+local n=0
+for _,_flight in pairs(self.flights)do
+local flight=_flight
+if flight.talking then
+n=n+1
+end
+end
+return n
+end
+function RATCHATTER:_GetQueue(frequency)
+local queue=nil
+for _,freq in ipairs(frequency.freqs)do
+queue=queue or self.queues[string.format("%.3f",freq)]
+end
+queue=queue or MSRSQUEUE:New("RATCHATTER "..table.concat(frequency.freqs," "))
+for _,freq in ipairs(frequency.freqs)do
+local key=string.format("%.3f",freq)
+self.queues[key]=self.queues[key]or queue
+end
+return queue
+end
+function RATCHATTER:_NewFrequency(Frequency,Modulation)
+if not Frequency then
+return nil
+end
+local frequency={freqs={},mods={}}
+for i,freq in ipairs(UTILS.EnsureTable(Frequency))do
+table.insert(frequency.freqs,freq)
+local mod=Modulation
+if type(Modulation)=="table"then
+mod=Modulation[i]
+end
+table.insert(frequency.mods,mod or radio.modulation.AM)
+end
+return frequency
+end
+function RATCHATTER:_GetRandomVoice(Voices)
+if Voices and#Voices>0 then
+return Voices[math.random(#Voices)]
+end
+return{}
 end
 RANGE={
 ClassName="RANGE",
@@ -138162,7 +138864,11 @@ ClassName="RADIOS",
 verbose=0,
 radios={},
 }
-RADIOS.version="0.1.1"
+RADIOS.version="0.1.2"
+RADIOS.MapFolder={
+["SinaiMap"]="Sinai",
+["GermanyCW"]="GermanyColdWar",
+}
 function RADIOS:NewFromTable(RadioTable)
 self=BASE:Inherit(self,BASE:New())
 self.radios={}
@@ -138199,17 +138905,77 @@ if exists==false then
 BASE:E(string.format("ERROR: file with radios info does not exist! File=%s",tostring(FileName)))
 return nil
 end
-local radiobak=UTILS.DeepCopy(radio)
-dofile(FileName)
-self=self:NewFromTable(radio)
-radio=UTILS.DeepCopy(radiobak)
-return self
+local chunk,err=loadfile(FileName)
+if not chunk then
+BASE:E(string.format("ERROR: could not load file with radios info! Error=%s",tostring(err)))
+return nil
+end
+local environment=setmetatable({},{__index=_G})
+for band,value in pairs(ENUMS.FrequencyBand)do
+environment[band]=value
+end
+environment.MODULATIONTYPE_AM=0
+environment.MODULATIONTYPE_FM=1
+environment.require=function(name)
+return{translate=function(text)return text end}
+end
+environment.dofile=function(filename)
+local include=loadfile(filename)
+if include then
+setfenv(include,environment)
+return include()
+end
+end
+setfenv(chunk,environment)
+local ok,errmsg=pcall(chunk)
+local radiotable=rawget(environment,"radio")
+if not ok or type(radiotable)~="table"then
+BASE:E(string.format("ERROR: file with radios info is invalid! File=%s, Error=%s",tostring(FileName),tostring(errmsg)))
+return nil
+end
+return self:NewFromTable(radiotable)
+end
+function RADIOS:NewFromMap()
+if not(lfs and lfs.currentdir)then
+BASE:E("ERROR: cannot read radios of the map because lfs is not available (MissionScripting.lua not desanitized)!")
+return nil
+end
+local map=UTILS.GetDCSMap()
+local path=lfs.currentdir():gsub("[\\/]+$","").."\\Mods\\terrains\\"
+local filename=path..map.."\\Radio.lua"
+if RADIOS.MapFolder[map]and not UTILS.FileExists(filename)then
+filename=path..RADIOS.MapFolder[map].."\\Radio.lua"
+end
+return self:NewFromFile(filename)
 end
 function RADIOS:GetVec3(radio)
 return radio.vec3
 end
 function RADIOS:GetCoordinate(radio)
 return radio.coordinate
+end
+function RADIOS:GetRadioByAirbase(Airbase)
+local name=type(Airbase)=="table"and Airbase:GetName()or Airbase
+for _,_radio in pairs(self.radios)do
+local radio=_radio
+if radio.airbase and radio.name==name then
+return radio
+end
+end
+return nil
+end
+function RADIOS:GetFrequencies(Radio,Bands)
+Bands=Bands or{ENUMS.FrequencyBand.UHF,ENUMS.FrequencyBand.VHF_HI}
+local freqs={}
+local mods={}
+for _,band in ipairs(Bands)do
+local frequency=Radio and Radio.frequency and Radio.frequency[band]
+if frequency and frequency[2]then
+table.insert(freqs,frequency[2]/1e6)
+table.insert(mods,frequency[1]==radio.modulation.FM and radio.modulation.FM or radio.modulation.AM)
+end
+end
+return freqs,mods
 end
 function RADIOS:GetClosestRadio(Coordinate,DistMax,ExcludeList)
 local radio=nil
