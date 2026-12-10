@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T13:31:40+01:00-8938655ad7ce73a518346f26636c372ac54558d4 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T14:14:39+01:00-bdb39d3c9c33d1cda24163efe52cd9aab6e768f5 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -96778,7 +96778,7 @@ HELICOPTER="Helicopter",
 GROUND="Ground",
 NAVAL="Naval",
 }
-AUFTRAG.version="1.4.3"
+AUFTRAG.version="1.4.4"
 function AUFTRAG:New(Type)
 local self=BASE:Inherit(self,FSM:New())
 _AUFTRAGSNR=_AUFTRAGSNR+1
@@ -99277,7 +99277,7 @@ end
 local coord=group:GetCoordinate()
 if self.missionHoldingCoord then
 coord=self.missionHoldingCoord
-if self.missionHoldingCoorddAlt then
+if self.missionHoldingCoordAlt then
 coord:SetAltitude(self.missionHoldingCoordAlt,true)
 end
 end
@@ -99557,7 +99557,7 @@ param.radius=self.artyRadius
 param.heading=self.artyHeading
 param.angle=self.artyAngle
 param.shots=self.artyShots
-param.weaponTypoe=self.engageWeaponType
+param.weaponType=self.engageWeaponType
 DCStask.params=param
 table.insert(DCStasks,DCStask)
 elseif self.type==AUFTRAG.Type.PATROLZONE then
@@ -110292,7 +110292,7 @@ GRADUATE="Graduate",
 INSTRUCTOR="Instructor",
 }
 FLIGHTGROUP.Players={}
-FLIGHTGROUP.version="1.0.4"
+FLIGHTGROUP.version="1.0.5"
 function FLIGHTGROUP:New(group)
 local og=_DATABASE:GetOpsGroup(group)
 if og then
@@ -111802,25 +111802,34 @@ local DCStask=nil
 if Target:IsInstanceOf("UNIT")or Target:IsInstanceOf("STATIC")then
 DCStask=self:GetGroup():TaskAttackUnit(Target,true)
 elseif Target:IsInstanceOf("GROUP")then
-DCStask=self:GetGroup():TaskAttackGroup(Target,nil,nil,nil,nil,nil,nil,true)
+DCStask=self:GetGroup():TaskAttackGroup(Target,nil,nil,nil,nil,nil,true)
 elseif Target:IsInstanceOf("SET_UNIT")then
 local DCSTasks={}
 for _,_unit in pairs(Target:GetSet())do
 local unit=_unit
+if unit and unit:IsAlive()then
 local task=self:GetGroup():TaskAttackUnit(unit,true)
-table.insert(DCSTasks)
+table.insert(DCSTasks,task)
+end
 end
 DCStask=self:GetGroup():TaskCombo(DCSTasks)
 elseif Target:IsInstanceOf("SET_GROUP")then
 local DCSTasks={}
-for _,_unit in pairs(Target:GetSet())do
-local unit=_unit
-local task=self:GetGroup():TaskAttackGroup(Target,nil,nil,nil,nil,nil,nil,true)
-table.insert(DCSTasks)
+for _,_group in pairs(Target:GetSet())do
+local group=_group
+if group and group:IsAlive()then
+local task=self:GetGroup():TaskAttackGroup(group,nil,nil,nil,nil,nil,true)
+table.insert(DCSTasks,task)
+end
 end
 DCStask=self:GetGroup():TaskCombo(DCSTasks)
 else
 self:T("ERROR: unknown Target in EngageTarget! Needs to be a UNIT, STATIC, GROUP, SET_UNIT or SET_GROUP")
+return
+end
+if DCStask.id=="ComboTask"and#DCStask.params.tasks==0 then
+self:T(self.lid.."WARNING: No target alive in EngageTarget ==> Disengage")
+self:__Disengage(1)
 return
 end
 local Task=self:NewTaskScheduled(DCStask,1,"Engage_Target",0)
@@ -117608,7 +117617,7 @@ ASSIGNED="assigned to carrier",
 BOARDING="boarding",
 LOADED="loaded",
 }
-OPSGROUP.version="1.0.7"
+OPSGROUP.version="1.0.8"
 function OPSGROUP:New(group)
 local self=BASE:Inherit(self,FSM:New())
 if type(group)=="string"then
@@ -117624,6 +117633,9 @@ if not self:IsExist()then
 self:E(self.lid.."ERROR: GROUP does not exist! Returning nil")
 return nil
 end
+else
+self:E(self.lid.."ERROR: Could not find GROUP! Returning nil")
+return nil
 end
 if UTILS.IsInstanceOf(group,"OPSGROUP")then
 self:E(self.lid.."ERROR: GROUP is already an OPSGROUP: "..tostring(self.groupname).."!")
@@ -117676,8 +117688,8 @@ self.spot.Coordinate=COORDINATE:New(0,0,0)
 self:SetLaser(1688,true,false,0.5)
 self.cargoStatus=OPSGROUP.CargoStatus.NOTCARGO
 self.carrierStatus=OPSGROUP.CarrierStatus.NOTCARRIER
-self:SetCarrierLoaderAllAspect()
-self:SetCarrierUnloaderAllAspect()
+self:SetCarrierLoaderFront()
+self:SetCarrierUnloaderFront()
 self.taskcurrent=0
 self.taskcounter=0
 self:SetStartState("InUtero")
@@ -117892,11 +117904,17 @@ TargetObject=TargetObject:GetUnit(1)
 elseif TargetObject:IsInstanceOf("OPSGROUP")then
 TargetObject=TargetObject.group:GetUnit(1)
 end
-local object=TargetObject:GetDCSObject()
+local object=TargetObject and TargetObject:GetDCSObject()
+if not object then
+self:T(self.lid.."WARNING: Target does not exist. Cannot make it known!")
+return self
+end
+if KnowType==nil then KnowType=true end
+if KnowDist==nil then KnowDist=true end
 for _,_element in pairs(self.elements)do
 local element=_element
 if element.controller then
-element.controller:knowTarget(object,true,true)
+element.controller:knowTarget(object,KnowType,KnowDist)
 end
 end
 self:T(self.lid..string.format("We should now know target %s",TargetObject:GetName()))
@@ -117906,11 +117924,11 @@ end
 function OPSGROUP:IsTargetDetected(TargetObject)
 local objects={}
 if TargetObject:IsInstanceOf("GROUP")then
-for _,unit in pairs(TargetObject:GetUnits())do
+for _,unit in pairs(TargetObject:GetUnits()or{})do
 table.insert(objects,unit:GetDCSObject())
 end
 elseif TargetObject:IsInstanceOf("OPSGROUP")then
-for _,unit in pairs(TargetObject.group:GetUnits())do
+for _,unit in pairs(TargetObject.group:GetUnits()or{})do
 table.insert(objects,unit:GetDCSObject())
 end
 elseif TargetObject:IsInstanceOf("UNIT")or TargetObject:IsInstanceOf("STATIC")then
@@ -118066,18 +118084,18 @@ function OPSGROUP:GetThreat(ThreatLevelMin,ThreatLevelMax)
 ThreatLevelMin=ThreatLevelMin or 1
 ThreatLevelMax=ThreatLevelMax or 10
 local threat=nil
-local level=0
+local level=-1
 for _,_unit in pairs(self.detectedunits:GetSet())do
 local unit=_unit
 local threatlevel=unit:GetThreatLevel()
 if threatlevel>=ThreatLevelMin and threatlevel<=ThreatLevelMax then
-if threatlevel<level then
+if threatlevel>level then
 level=threatlevel
 threat=unit
 end
 end
 end
-return threat,level
+return threat,math.max(level,0)
 end
 function OPSGROUP:GetHighestThreat()
 local threat=nil
@@ -118350,6 +118368,10 @@ end
 return true
 end
 function OPSGROUP:DespawnUnit(UnitName,Delay,NoEventRemoveUnit)
+if Delay and Delay>0 then
+self:ScheduleOnce(Delay,OPSGROUP.DespawnUnit,self,UnitName,0,NoEventRemoveUnit)
+return self
+end
 self:T(self.lid.."Despawn element "..tostring(UnitName))
 local element=self:GetElementByName(UnitName)
 if element then
@@ -118362,6 +118384,7 @@ self:CreateEventRemoveUnit(timer.getTime(),DCSunit)
 end
 end
 end
+return self
 end
 function OPSGROUP:DespawnElement(Element,Delay,NoEventRemoveUnit)
 if Delay and Delay>0 then
@@ -118516,30 +118539,27 @@ return self
 end
 function OPSGROUP:RadioTransmission(Text,Delay,SayCallsign,Frequency)
 if Delay and Delay>0 then
-self:ScheduleOnce(Delay,OPSGROUP.RadioTransmission,self,Text,0,SayCallsign)
+self:ScheduleOnce(Delay,OPSGROUP.RadioTransmission,self,Text,0,SayCallsign,Frequency)
 else
 if self.useSRS and self.msrs then
 local freq,modu,radioon=self:GetRadio()
 local coord=self:GetCoordinate()
 self.msrs:SetCoordinate(coord)
-if Frequency then
-self.msrs:SetFrequencies(Frequency)
-else
+freq=Frequency or freq
 self.msrs:SetFrequencies(freq)
-end
 self.msrs:SetModulations(modu)
 if SayCallsign then
 local callsign=self:GetCallsignName()
 Text=string.format("%s, %s",callsign,Text)
 end
-self:T(self.lid..string.format("Radio transmission on %.3f MHz %s: %s",freq,UTILS.GetModulationName(modu),Text))
+self:T(self.lid..string.format("Radio transmission on %s MHz %s: %s",tostring(freq),tostring(UTILS.GetModulationName(modu)),Text))
 self.msrs:PlayText(Text)
 end
 end
 return self
 end
 function OPSGROUP:SetCarrierLoaderAllAspect(Length,Width)
-self.carrierLoader.type="front"
+self.carrierLoader.type="all"
 self.carrierLoader.length=Length or 50
 self.carrierLoader.width=Width or 20
 return self
@@ -118569,7 +118589,7 @@ self.carrierLoader.width=Width or 20
 return self
 end
 function OPSGROUP:SetCarrierUnloaderAllAspect(Length,Width)
-self.carrierUnloader.type="front"
+self.carrierUnloader.type="all"
 self.carrierUnloader.length=Length or 50
 self.carrierUnloader.width=Width or 20
 return self
@@ -118699,10 +118719,11 @@ function OPSGROUP:IsOutOfTorpedos()
 return self.outofTorpedos
 end
 function OPSGROUP:IsOutOfA2GAmmo()
-if(self.outofMissilesAG and self.outofBombs and self.outofGuns)or self.outofAmmo then
+if self.outofAmmo then
 return true
 end
-return false
+local ammo=self:GetAmmoTot()
+return ammo.Shells+ammo.Rockets+ammo.Bombs+ammo.MissilesAG+ammo.MissilesAS+ammo.MissilesCR<=0
 end
 function OPSGROUP:IsLasing()
 return self.spot.On
@@ -118883,7 +118904,7 @@ local text=string.format("Waypoint ID=%d of %s",waypoint.uid,self.groupname)
 text=text..string.format("\nSpeed=%.1f kts, Alt=%d ft (%s)",UTILS.MpsToKnots(waypoint.speed),UTILS.MetersToFeet(waypoint.alt or 0),"BARO")
 if waypoint.marker then
 if waypoint.marker.text~=text then
-waypoint.marker.text=text
+waypoint.marker:UpdateText(text)
 end
 else
 waypoint.marker=MARKER:New(waypoint.coordinate,text):ToCoalition(self:GetCoalition())
@@ -118902,6 +118923,7 @@ for i,_waypoint in pairs(self.waypoints or{})do
 local waypoint=_waypoint
 if waypoint.marker then
 waypoint.marker:Remove()
+waypoint.marker=nil
 end
 end
 end
@@ -118990,7 +119012,7 @@ return nil
 end
 function OPSGROUP:GetNextWaypointCoordinate(cyclic)
 local waypoint=self:GetWaypointNext(cyclic)
-return waypoint.coordinate
+return waypoint and waypoint.coordinate or nil
 end
 function OPSGROUP:GetWaypointCoordinate(index)
 local waypoint=self:GetWaypoint(index)
@@ -119018,7 +119040,7 @@ return nil
 end
 function OPSGROUP:GetSpeedToWaypoint(indx)
 local speed=self:GetWaypointSpeed(indx)
-if speed<=0.01 then
+if speed==nil or speed<=0.01 then
 speed=self:GetSpeedCruise()
 end
 return speed
@@ -119038,13 +119060,12 @@ end
 function OPSGROUP:GetTimeToWaypoint(indx)
 local s=self:GetDistanceToWaypoint(indx)
 local v=self:GetVelocity()
-local t=s/v
-if t==math.inf then
-return 365*24*60*60
-elseif t==math.nan then
+if s<=0 then
 return 0
+elseif v==nil or v<=0 then
+return 365*24*60*60
 else
-return t
+return s/v
 end
 end
 function OPSGROUP:GetExpectedSpeed()
@@ -119200,19 +119221,23 @@ end
 end
 end
 end
-function OPSGROUP:SetTask(DCSTask)
-if self:IsAlive()then
+function OPSGROUP:_InjectTaskEnroute(DCSTask)
 if self.taskenroute and#self.taskenroute>0 then
+local tasks=UTILS.DeepCopy(self.taskenroute)
 if tostring(DCSTask.id)=="ComboTask"then
-for _,task in pairs(self.taskenroute)do
-table.insert(DCSTask.params.tasks,1,task)
+for _,task in ipairs(DCSTask.params.tasks)do
+table.insert(tasks,task)
 end
 else
-local tasks=UTILS.DeepCopy(self.taskenroute)
 table.insert(tasks,DCSTask)
+end
 DCSTask=self.group.TaskCombo(self,tasks)
 end
+return DCSTask
 end
+function OPSGROUP:SetTask(DCSTask)
+if self:IsAlive()then
+DCSTask=self:_InjectTaskEnroute(DCSTask)
 self.controller:setTask(DCSTask)
 local text=string.format("SETTING Task %s",tostring(DCSTask.id))
 if tostring(DCSTask.id)=="ComboTask"then
@@ -119226,17 +119251,7 @@ return self
 end
 function OPSGROUP:PushTask(DCSTask)
 if self:IsAlive()then
-if self.taskenroute and#self.taskenroute>0 then
-if tostring(DCSTask.id)=="ComboTask"then
-for _,task in pairs(self.taskenroute)do
-table.insert(DCSTask.params.tasks,1,task)
-end
-else
-local tasks=UTILS.DeepCopy(self.taskenroute)
-table.insert(tasks,DCSTask)
-DCSTask=self.group.TaskCombo(self,tasks)
-end
-end
+DCSTask=self:_InjectTaskEnroute(DCSTask)
 self.controller:pushTask(DCSTask)
 local text=string.format("PUSHING Task %s",tostring(DCSTask.id))
 if tostring(DCSTask.id)=="ComboTask"then
@@ -119318,13 +119333,14 @@ return newtask
 end
 return nil
 end
-function OPSGROUP:AddTaskEnroute(task)
+function OPSGROUP:AddTaskEnroute(task,MissionUID)
 if not self.taskenroute then
 self.taskenroute={}
 end
+self.taskenrouteUID=self.taskenrouteUID or{}
 local gotit=false
 for _,Task in pairs(self.taskenroute)do
-if Task.id==task.id then
+if Task.id==task.id and self.taskenrouteUID[Task]==MissionUID then
 gotit=true
 break
 end
@@ -119332,6 +119348,19 @@ end
 if not gotit then
 self:T(self.lid..string.format("Adding enroute task"))
 table.insert(self.taskenroute,task)
+self.taskenrouteUID[task]=MissionUID
+end
+end
+function OPSGROUP:_RemoveTaskEnroute(MissionUID)
+if self.taskenroute and self.taskenrouteUID and MissionUID then
+for i=#self.taskenroute,1,-1 do
+local task=self.taskenroute[i]
+if self.taskenrouteUID[task]==MissionUID then
+self:T(self.lid..string.format("Removing enroute task %s",tostring(task.id)))
+table.remove(self.taskenroute,i)
+self.taskenrouteUID[task]=nil
+end
+end
 end
 end
 function OPSGROUP:GetTasksWaypoint(id)
@@ -119425,6 +119454,9 @@ end
 return nil
 end
 function OPSGROUP:onbeforeTaskExecute(From,Event,To,Task)
+if Task.ismission and Task.status==OPSGROUP.TaskStatus.DONE then
+return false
+end
 local Mission=self:GetMissionByTaskID(Task.id)
 if Mission and(Mission.Tpush or#Mission.conditionPush>0)then
 if Mission:IsReadyToPush()then
@@ -119442,6 +119474,9 @@ local alt=Mission.missionAltitude and UTILS.MetersToFeet(Mission.missionAltitude
 self:Wait(nil,alt)
 end
 local dt=Mission.Tpush and Mission.Tpush-timer.getAbsTime()or 20
+if dt<1 then
+dt=20
+end
 self:T(self.lid..string.format("Mission %s task execute suspended for %d seconds",Mission.name,dt))
 self:__TaskExecute(-dt,Task)
 return false
@@ -119544,7 +119579,13 @@ table.remove(self.reconindecies,n)
 end
 local object=target.targets[n]
 local zone=object.Object
-local Coordinate=zone:GetRandomCoordinate()
+local surfacetypes=nil
+if self:IsArmygroup()then
+surfacetypes={land.SurfaceType.LAND,land.SurfaceType.ROAD}
+elseif self:IsNavygroup()then
+surfacetypes={land.SurfaceType.WATER,land.SurfaceType.SHALLOW_WATER}
+end
+local Coordinate=zone:GetRandomCoordinate(nil,nil,surfacetypes)
 local Speed=Task.dcstask.params.speed and UTILS.MpsToKnots(Task.dcstask.params.speed)or UTILS.KmphToKnots(self.speedCruise)
 local Altitude=Task.dcstask.params.altitude and UTILS.MetersToFeet(Task.dcstask.params.altitude)or nil
 local currUID=self:GetWaypointCurrent().uid
@@ -119619,16 +119660,18 @@ local helo=self:GetGroup()
 helo:SetSpeed(0.01,true)
 helo:SetAltitude(alt,true,"BARO")
 self:HoverStart()
-local function FlyOn(Helo,Speed,CruiseAlt,Task)
-if Helo then
-Helo:SetSpeed(Speed,true)
-Helo:SetAltitude(CruiseAlt,true,"RADIO")
+local function FlyOn()
+if Task.hoverEnd then
+Task.hoverEnd=nil
+helo:SetSpeed(Speed,true)
+helo:SetAltitude(CruiseAlt,true,"RADIO")
 self:T("We are Special Auftrag HOVER, end of hovering now ...")
 self:TaskDone(Task)
 self:HoverEnd()
 end
 end
-local timer=TIMER:New(FlyOn,helo,Speed,CruiseAlt,Task)
+Task.hoverEnd=FlyOn
+local timer=TIMER:New(FlyOn)
 timer:Start(time)
 end
 elseif Task.dcstask.id==AUFTRAG.SpecialTask.RELOCATECOHORT then
@@ -119660,17 +119703,17 @@ if zoneCurr then
 self:T(self.lid..string.format("Current target zone=%s owner=%s",zoneCurr:GetName(),zoneCurr:GetOwnerName()))
 if zoneCurr:GetOwner()==self:GetCoalition()then
 self:T(self.lid..string.format("Zone %s captured ==> Task DONE!",zoneCurr:GetName()))
-if Task.StayInZoneTime then
-local stay=Task.StayInZoneTime
-self:__TaskDone(stay,Task)
-else
+local stay=Mission and Mission.StayInZoneTime or 0
+Task.Tcaptured=Task.Tcaptured or timer.getAbsTime()
+if timer.getAbsTime()-Task.Tcaptured>=stay then
 self:TaskDone(Task)
 end
 else
 self:T(self.lid..string.format("Zone %s NOT captured!",zoneCurr:GetName()))
+Task.Tcaptured=nil
 if Mission:GetGroupStatus(self)==AUFTRAG.GroupStatus.EXECUTING then
 self:T(self.lid..string.format("Zone %s NOT captured and EXECUTING ==> Find target",zoneCurr:GetName()))
-local targetgroup=zoneCurr:GetScannedGroupSet():GetClosestGroup(self.coordinate,Coalitions)
+local targetgroup=zoneCurr:GetScannedGroupSet():GetClosestGroup(self:GetCoordinate(),Coalitions)
 if targetgroup then
 self:T(self.lid..string.format("Zone %s NOT captured: engaging target %s",zoneCurr:GetName(),targetgroup:GetName()))
 self:EngageTarget(targetgroup)
@@ -119687,7 +119730,7 @@ self:T(self.lid..string.format("Zone %s NOT captured and NOT EXECUTING",zoneCurr
 end
 end
 else
-self:T(self.lid..string.format("NO Current target zone=%s"))
+self:T(self.lid.."NO Current target zone")
 end
 end
 else
@@ -119793,6 +119836,24 @@ elseif Task.dcstask.id==AUFTRAG.SpecialTask.GROUNDATTACK or Task.dcstask.id==AUF
 done=true
 elseif Task.dcstask.id==AUFTRAG.SpecialTask.NOTHING then
 done=true
+elseif Task.dcstask.id==AUFTRAG.SpecialTask.HOVER and Task.hoverEnd then
+Task.hoverEnd()
+elseif Task.dcstask.id==AUFTRAG.SpecialTask.HOVER or
+Task.dcstask.id==AUFTRAG.SpecialTask.AIRDEFENSE or
+Task.dcstask.id==AUFTRAG.SpecialTask.EWR or
+Task.dcstask.id==AUFTRAG.SpecialTask.PATROLRACETRACK or
+Task.dcstask.id==AUFTRAG.SpecialTask.RELOCATECOHORT then
+done=true
+elseif Task.dcstask.id==AUFTRAG.SpecialTask.CAPTUREZONE then
+local Mission=self:GetMissionByTaskID(Task.id)
+local stay=Mission and Mission.StayInZoneTime or 0
+local paused=Mission and Mission:GetGroupStatus(self)==AUFTRAG.GroupStatus.PAUSED
+local captured=Task.target and Task.target:GetOwner()==self:GetCoalition()
+done=true
+if captured and stay>0 and self:IsAlive()and not paused then
+Task.Tcaptured=Task.Tcaptured or timer.getAbsTime()
+done=timer.getAbsTime()-Task.Tcaptured>=stay
+end
 elseif stopflag==1 or(not self:IsAlive())or self:IsDead()or self:IsStopped()then
 done=true
 end
@@ -119829,7 +119890,7 @@ local Mission=self:GetMissionByTaskID(Task.id)
 if Mission and Mission:IsNotOver()then
 local status=Mission:GetGroupStatus(self)
 if status~=AUFTRAG.GroupStatus.PAUSED then
-if Mission.type==AUFTRAG.Type.CAPTUREZONE and Mission:CountMissionTargets()>0 then
+if Mission.type==AUFTRAG.Type.CAPTUREZONE and Mission:CountMissionTargets()>0 and not Task.missionCancelled then
 self:T(self.lid.."Remove mission waypoints")
 self:_RemoveMissionWaypoints(Mission,false)
 if self:IsFlightgroup()then
@@ -119878,7 +119939,6 @@ Mission:Scheduled()
 Mission.Nelements=Mission.Nelements+#self.elements
 Mission.Ngroups=Mission.Ngroups+1
 table.insert(self.missionqueue,Mission)
-self.adinfinitum=Mission.DCStask.params.adinfinitum and Mission.DCStask.params.adinfinitum or false
 local text=string.format("Added %s mission %s starting at %s, stopping at %s",
 tostring(Mission.type),tostring(Mission.name),UTILS.SecondsToClock(Mission.Tstart,true),Mission.Tstop and UTILS.SecondsToClock(Mission.Tstop,true)or"INF")
 self:T(self.lid..text)
@@ -119906,7 +119966,7 @@ return self
 end
 function OPSGROUP:CancelAllMissions()
 self:T(self.lid.."Cancelling ALL missions!")
-for _,_mission in pairs(self.missionqueue)do
+for _,_mission in ipairs({unpack(self.missionqueue)})do
 local mission=_mission
 local mystatus=mission:GetGroupStatus(self)
 if not(mystatus==AUFTRAG.GroupStatus.DONE or mystatus==AUFTRAG.GroupStatus.CANCELLED)then
@@ -119963,7 +120023,9 @@ table.sort(self.missionqueue,_sort)
 local vip=math.huge
 for _,_mission in pairs(self.missionqueue)do
 local mission=_mission
-if mission.importance and mission.importance<vip then
+local status=mission:GetGroupStatus(self)
+local isOver=mission:IsOver()or status==AUFTRAG.GroupStatus.DONE or status==AUFTRAG.GroupStatus.CANCELLED
+if mission.importance and mission.importance<vip and not isOver then
 vip=mission.importance
 end
 end
@@ -120119,6 +120181,7 @@ Mission:SetGroupStatus(self,AUFTRAG.GroupStatus.PAUSED)
 local Task=Mission:GetGroupWaypointTask(self)
 self:T(self.lid..string.format("Pausing current mission %s. Task=%s",tostring(Mission.name),tostring(Task and Task.description or"WTF")))
 self:TaskCancel(Task)
+self:_RemoveTaskEnroute(Mission.auftragsnummer)
 self:_RemoveMissionWaypoints(Mission)
 table.insert(self.pausedmissions,1,Mission.auftragsnummer)
 end
@@ -120145,6 +120208,7 @@ if self:IsOnMission(Mission.auftragsnummer)then
 local Task=Mission:GetGroupWaypointTask(self)
 if Task then
 self:T(self.lid..string.format("Cancel current mission %s. Task=%s",tostring(Mission.name),tostring(Task and Task.description or"WTF")))
+Task.missionCancelled=true
 self:TaskCancel(Task)
 else
 self:MissionDone(Mission)
@@ -120174,6 +120238,7 @@ Mission:SetGroupStatus(self,AUFTRAG.GroupStatus.DONE)
 if self:IsOnMission(Mission.auftragsnummer)then
 self.currentmission=nil
 end
+self:_RemoveTaskEnroute(Mission.auftragsnummer)
 self:_RemoveMissionWaypoints(Mission)
 if Mission.patroldata then
 Mission.patroldata.noccupied=Mission.patroldata.noccupied-1
@@ -120191,16 +120256,16 @@ end
 if Mission.optionAlarm then
 self:SwitchAlarmstate()
 end
-if Mission.optionEPLRS then
+if Mission.optionEPLRS~=nil then
 self:SwitchEPLRS()
 end
-if Mission.optionEmission then
+if Mission.optionEmission~=nil then
 self:SwitchEmission()
 end
-if Mission.optionInvisible then
+if Mission.optionInvisible~=nil then
 self:SwitchInvisible()
 end
-if Mission.optionImmortal then
+if Mission.optionImmortal~=nil then
 self:SwitchImmortal()
 end
 if Mission.optionFormation and self:IsFlightgroup()then
@@ -120237,7 +120302,7 @@ if asset then
 asset.wid=legion.uid
 end
 self.legion=legion
-if self.isArmygroup then
+if self.isArmygroup or self.isNavygroup then
 self:T2(self.lid.."Adding asset via ReturnToLegion()")
 self:ReturnToLegion()
 elseif self.isFlightgroup then
@@ -120358,7 +120423,7 @@ else
 waypointcoord=mission:GetMissionWaypointCoord(self.group,randomradius,surfacetypes)
 end
 for _,task in pairs(mission.enrouteTasks)do
-self:AddTaskEnroute(task)
+self:AddTaskEnroute(task,mission.auftragsnummer)
 end
 local SpeedToMission=mission.missionSpeed and UTILS.KmphToKnots(mission.missionSpeed)or self:GetSpeedCruise()
 if mission.type==AUFTRAG.Type.TROOPTRANSPORT then
@@ -120481,11 +120546,13 @@ mission:SetGroupEgressWaypointUID(self,Ewaypoint.uid)
 end
 if targetzone and self:IsInZone(targetzone)then
 self:T(self.lid.."Already in mission zone ==> TaskExecute()")
+self:_SetMissionOptions(mission)
 self:TaskExecute(waypointtask)
 self:PassingWaypoint(waypoint)
 return
 elseif d<25 then
 self:T(self.lid.."Already within 25 meters of mission waypoint ==> TaskExecute()")
+self:_SetMissionOptions(mission)
 self:TaskExecute(waypointtask)
 self:PassingWaypoint(waypoint)
 return
@@ -120515,16 +120582,16 @@ end
 if mission.optionAlarm then
 self:SwitchAlarmstate(mission.optionAlarm)
 end
-if mission.optionEPLRS then
+if mission.optionEPLRS~=nil then
 self:SwitchEPLRS(mission.optionEPLRS)
 end
-if mission.optionEmission then
+if mission.optionEmission~=nil then
 self:SwitchEmission(mission.optionEmission)
 end
-if mission.optionInvisible then
+if mission.optionInvisible~=nil then
 self:SwitchInvisible(mission.optionInvisible)
 end
-if mission.optionImmortal then
+if mission.optionImmortal~=nil then
 self:SwitchImmortal(mission.optionImmortal)
 end
 if mission.optionFormation and self:IsFlightgroup()then
@@ -120534,7 +120601,7 @@ if mission.radio then
 self:SwitchRadio(mission.radio.Freq,mission.radio.Modu)
 end
 if mission.tacan then
-self:SwitchTACAN(mission.tacan.Channel,mission.tacan.Morse,mission.tacan.BeaconName,mission.tacan.Band)
+self:SwitchTACAN(mission.tacan.Channel,mission.tacan.Morse,mission.tacan.UnitName or mission.tacan.BeaconName,mission.tacan.Band)
 end
 if mission.icls then
 self:SwitchICLS(mission.icls.Channel,mission.icls.Morse,mission.icls.UnitName)
@@ -120635,7 +120702,8 @@ end
 wp.missionUID=mission and mission.auftragsnummer or nil
 elseif task and task.dcstask.id==AUFTRAG.SpecialTask.RECON then
 local target=task.dcstask.params.target
-if self.adinfinitum and#self.reconindecies==0 then
+local adinfinitum=task.dcstask.params.adinfinitum
+if adinfinitum and#self.reconindecies==0 then
 self.reconindecies={}
 for i=1,#target.targets do
 table.insert(self.reconindecies,i)
@@ -120651,7 +120719,13 @@ table.remove(self.reconindecies,1)
 end
 local object=target.targets[n]
 local zone=object.Object
-local Coordinate=zone:GetRandomCoordinate()
+local surfacetypes=nil
+if self:IsArmygroup()then
+surfacetypes={land.SurfaceType.LAND,land.SurfaceType.ROAD}
+elseif self:IsNavygroup()then
+surfacetypes={land.SurfaceType.WATER,land.SurfaceType.SHALLOW_WATER}
+end
+local Coordinate=zone:GetRandomCoordinate(nil,nil,surfacetypes)
 local Speed=task.dcstask.params.speed and UTILS.MpsToKnots(task.dcstask.params.speed)or UTILS.KmphToKnots(self.speedCruise)
 local Altitude=task.dcstask.params.altitude and UTILS.MetersToFeet(task.dcstask.params.altitude)or nil
 local currUID=self:GetWaypointCurrent().uid
@@ -120667,7 +120741,7 @@ wp.missionUID=mission and mission.auftragsnummer or nil
 else
 local wpindex=self:GetWaypointIndex(Waypoint.uid)
 if wpindex==nil or wpindex==#self.waypoints then
-if not self.adinfinitum or#self.waypoints<=1 then
+if not adinfinitum or#self.waypoints<=1 then
 self:_PassedFinalWaypoint(true,"Passing waypoint and NOT adinfinitum and #self.waypoints<=1")
 end
 end
@@ -120823,7 +120897,9 @@ if self.spot.On then
 return false
 end
 if Target then
-self:SetLaserTarget(Target)
+if not self:SetLaserTarget(Target)then
+return false
+end
 else
 self:T(self.lid.."ERROR: No target provided for LASER!")
 return false
@@ -120872,7 +120948,9 @@ function OPSGROUP:onafterLaserOff(From,Event,To)
 self:T(self.lid.."Switching LASER off")
 if self.spot.On then
 self.spot.Laser:destroy()
+if self.spot.IR then
 self.spot.IR:destroy()
+end
 self.spot.Laser=nil
 self.spot.IR=nil
 end
@@ -120884,7 +120962,9 @@ end
 function OPSGROUP:onafterLaserPause(From,Event,To)
 self:T(self.lid.."Switching LASER off temporarily")
 self.spot.Laser:destroy()
+if self.spot.IR then
 self.spot.IR:destroy()
+end
 self.spot.Laser=nil
 self.spot.IR=nil
 self.spot.On=false
@@ -120935,6 +121015,8 @@ end
 end
 function OPSGROUP:SetLaserTarget(Target)
 if Target then
+self.spot.TargetUnit=nil
+self.spot.TargetGroup=nil
 if Target:IsInstanceOf("SCENERY")then
 self.spot.TargetType=0
 self.spot.offsetTarget={x=0,y=3,z=0}
@@ -120953,26 +121035,32 @@ elseif target:IsInstanceOf("UNIT")then
 self.spot.TargetType=2
 end
 end
+if not self.spot.TargetUnit then
+self:T(self.lid.."WARNING: Could not get unit of LASER target!")
+return false
+end
 local size,x,y,z=self.spot.TargetUnit:GetObjectSize()
 if y then
 self.spot.offsetTarget={x=0,y=y*0.75,z=0}
 else
-self.spot.offsetTarget={x=0,2,z=0}
+self.spot.offsetTarget={x=0,y=2,z=0}
 end
 else
 self:T("WARNING: LASER target is not alive!")
-return
+return false
 end
 elseif Target:IsInstanceOf("COORDINATE")then
 self.spot.TargetType=0
 self.spot.offsetTarget={x=0,y=0,z=0}
 else
 self:T(self.lid.."ERROR: LASER target should be a POSITIONABLE (GROUP, UNIT or STATIC) or a COORDINATE object!")
-return
+return false
 end
 self.spot.vec3=UTILS.VecAdd(Target:GetVec3(),self.spot.offsetTarget)
 self.spot.Coordinate:UpdateFromVec3(self.spot.vec3)
+return true
 end
+return false
 end
 function OPSGROUP:_UpdateLaser()
 if self.spot.TargetUnit then
@@ -121070,14 +121158,15 @@ function OPSGROUP:onafterElementDead(From,Event,To,Element)
 self:T(self.lid..string.format("Element dead %s at t=%.3f",Element.name,timer.getTime()))
 self:_UpdateStatus(Element,OPSGROUP.ElementStatus.DEAD)
 if self.spot.On and self.spot.element.name==Element.name then
+local targetunit=self.spot.TargetUnit
 self:LaserOff()
 if self:GetNelements()>0 then
 local target=nil
 if self.spot.TargetType==0 then
 target=self.spot.Coordinate
 elseif self.spot.TargetType==1 or self.spot.TargetType==2 then
-if self.spot.TargetUnit and self.spot.TargetUnit:IsAlive()then
-target=self.spot.TargetUnit
+if targetunit and targetunit:IsAlive()then
+target=targetunit
 end
 elseif self.spot.TargetType==3 then
 if self.spot.TargetGroup and self.spot.TargetGroup:IsAlive()then
@@ -121110,6 +121199,8 @@ for _,_cargo in pairs(self.cargoTZC.Cargos)do
 local cargo=_cargo
 if cargo.uid==mycargo.cargoUID then
 cargo.storage.cargoLost=cargo.storage.cargoLost+mycargo.storageAmount
+cargo.storage.cargoLoaded=cargo.storage.cargoLoaded-mycargo.storageAmount
+self:_CheckStorageDelivered(cargo)
 end
 end
 end
@@ -121255,7 +121346,7 @@ end
 function OPSGROUP:onafterDead(From,Event,To)
 self:T(self.lid..string.format("Group dead at t=%.3f",timer.getTime()))
 self.isDead=true
-for _,_mission in pairs(self.missionqueue)do
+for _,_mission in ipairs({unpack(self.missionqueue)})do
 local mission=_mission
 self:T(self.lid.."Cancelling mission because group is dead! Mission name "..tostring(mission:GetName()))
 self:MissionCancel(mission)
@@ -121319,7 +121410,7 @@ self.currbase=nil
 elseif self.isArmygroup then
 self:UnHandleEvent(EVENTS.Hit)
 end
-for _,_mission in pairs(self.missionqueue)do
+for _,_mission in ipairs({unpack(self.missionqueue)})do
 local mission=_mission
 self:MissionCancel(mission)
 end
@@ -121523,7 +121614,7 @@ for _,_element in pairs(self.elements)do
 local element=_element
 for _,_cargo in pairs(element.cargoBay)do
 local cargo=_cargo
-if cargo.group.groupname==OpsGroup.groupname then
+if cargo.group and cargo.group.groupname==OpsGroup.groupname then
 return true
 end
 end
@@ -121709,6 +121800,7 @@ if self:CanCargo(cargo)then
 if cargo.delivered then
 elseif cargo.type==OPSTRANSPORT.CargoType.OPSGROUP and(cargo.opsgroup==nil or cargo.opsgroup:IsDead()or cargo.opsgroup:IsStopped())then
 elseif cargo.type==OPSTRANSPORT.CargoType.OPSGROUP and(cargo.opsgroup:IsLoaded(CargoTransport:_GetCarrierNames()))then
+elseif cargo.type==OPSTRANSPORT.CargoType.STORAGE and self:_GetWeightStorage(cargo.storage,false,false,true)<=0 then
 else
 done=false
 end
@@ -121756,7 +121848,11 @@ for _,_cargo in pairs(element.cargoBay)do
 local cargo=_cargo
 local wcargo=0
 if(not cargo.reserved)or(cargo.reserved==true and(IncludeReserved==true or IncludeReserved==nil))then
-wcargo=cargo.group:GetWeightTotal(element.name)
+if cargo.group then
+wcargo=cargo.group:GetWeightTotal()
+else
+wcargo=cargo.storageAmount*cargo.storageWeight
+end
 end
 weight=weight+wcargo
 end
@@ -121876,6 +121972,20 @@ weight=weight*Storage.cargoWeight
 end
 return weight
 end
+function OPSGROUP:_CheckStorageDelivered(Cargo)
+if not Cargo.delivered then
+local amountLeft=self:_GetWeightStorage(Cargo.storage,false,false,true)
+self:T(self.lid..string.format("Storage amount left=%d, loaded=%d, delivered=%d, lost=%d, total=%d",
+amountLeft,Cargo.storage.cargoLoaded,Cargo.storage.cargoDelivered,Cargo.storage.cargoLost,Cargo.storage.cargoAmount))
+if amountLeft+Cargo.storage.cargoLoaded<=0 then
+Cargo.delivered=true
+if self.cargoTransport then
+self.cargoTransport.Ndelivered=self.cargoTransport.Ndelivered+1
+end
+end
+end
+return Cargo.delivered
+end
 function OPSGROUP:CanCargo(Cargo)
 if Cargo then
 local weight=math.huge
@@ -121964,7 +122074,7 @@ if self:IsArmygroup()or self:IsNavygroup()then
 ready4loading=inzone
 else
 ready4loading=self.currbase and airbasePickup and self.currbase:GetName()==airbasePickup:GetName()and self:IsParking()
-if ready4loading==false and self.isHelo and self:IsLandedAt()and inzone then
+if not ready4loading and self.isHelo and self:IsLandedAt()and inzone then
 ready4loading=true
 end
 end
@@ -122076,8 +122186,13 @@ local cargo=_cargo
 local canCargo=self:CanCargo(cargo)
 local isCarrier=false
 local isNotCargo=true
-local isHolding=cargo.type==OPSTRANSPORT.CargoType.OPSGROUP and(cargo.opsgroup:IsHolding()or cargo.opsgroup:IsLoaded())or true
-local inZone=cargo.type==OPSTRANSPORT.CargoType.OPSGROUP and(cargo.opsgroup:IsInZone(self.cargoTZC.EmbarkZone)or cargo.opsgroup:IsInUtero())or true
+local isHolding=true
+local inZone=true
+if cargo.type==OPSTRANSPORT.CargoType.OPSGROUP then
+local opsgroup=cargo.opsgroup
+isHolding=opsgroup:IsHolding()or opsgroup:IsLoaded()or opsgroup:IsInUtero()or(opsgroup:GetVelocity()or 0)<=1
+inZone=opsgroup:IsInZone(self.cargoTZC.EmbarkZone)or opsgroup:IsInUtero()
+end
 local isOnMission=cargo.type==OPSTRANSPORT.CargoType.OPSGROUP and cargo.opsgroup:IsOnMission()or false
 if isOnMission then
 local mission=cargo.opsgroup:GetMissionCurrent()
@@ -122098,8 +122213,8 @@ isCarrier=cargo.opsgroup:IsPickingup()or cargo.opsgroup:IsLoading()or cargo.opsg
 isNotCargo=cargo.opsgroup:IsNotCargo(true)
 end
 local isDead=cargo.type==OPSTRANSPORT.CargoType.OPSGROUP and cargo.opsgroup:IsDead()or false
-self:T(self.lid..string.format("Loading: canCargo=%s, isCarrier=%s, isNotCargo=%s, isHolding=%s, isOnMission=%s",
-tostring(canCargo),tostring(isCarrier),tostring(isNotCargo),tostring(isHolding),tostring(isOnMission)))
+self:T(self.lid..string.format("Loading: canCargo=%s, isCarrier=%s, isNotCargo=%s, isHolding=%s, inZone=%s, isOnMission=%s",
+tostring(canCargo),tostring(isCarrier),tostring(isNotCargo),tostring(isHolding),tostring(inZone),tostring(isOnMission)))
 if canCargo and inZone and isNotCargo and isHolding and isAvail and(not(cargo.delivered or isDead or isCarrier or isOnMission))then
 table.insert(cargos,cargo)
 end
@@ -122205,7 +122320,7 @@ if self:IsArmygroup()or self:IsNavygroup()then
 ready2deploy=inzone
 else
 ready2deploy=self.currbase and airbaseDeploy and self.currbase:GetName()==airbaseDeploy:GetName()and self:IsParking()
-if ready2deploy==false and(self.isHelo or self.isVTOL)and self:IsLandedAt()and inzone then
+if not ready2deploy and(self.isHelo or self.isVTOL)and self:IsLandedAt()and inzone then
 ready2deploy=true
 end
 end
@@ -122291,9 +122406,9 @@ end
 function OPSGROUP:onafterUnloading(From,Event,To)
 self:_NewCarrierStatus(OPSGROUP.CarrierStatus.UNLOADING)
 self:T(self.lid.."Unloading..")
-local zone=self.cargoTZC.DisembarkZone or self.cargoTZC.DeployZone
 for _,_cargo in pairs(self.cargoTZC.Cargos)do
 local cargo=_cargo
+local zone=self.cargoTZC.DisembarkZone or self.cargoTZC.DeployZone
 if cargo.type==OPSTRANSPORT.CargoType.OPSGROUP then
 if cargo.opsgroup:IsLoaded(self.groupname)and not cargo.opsgroup:IsDead()then
 local carrier=nil
@@ -122306,9 +122421,9 @@ self:T(self.lid..string.format("Unloading cargo %s to zone %s",cargo.opsgroup:Ge
 if zone and zone:IsInstanceOf("ZONE_AIRBASE")and zone:GetAirbase():IsShip()then
 local shipname=zone:GetAirbase():GetName()
 local ship=UNIT:FindByName(shipname)
-local group=ship:GetGroup()
-carrierGroup=_DATABASE:GetOpsGroup(group:GetName())
-carrier=carrierGroup:GetElementByName(shipname)
+local group=ship and ship:GetGroup()
+carrierGroup=group and _DATABASE:GetOpsGroup(group:GetName())
+carrier=carrierGroup and carrierGroup:GetElementByName(shipname)
 end
 if disembarkToCarriers then
 self:T(self.lid..string.format("Trying to find disembark carriers in zone %s",zone:GetName()))
@@ -122367,16 +122482,7 @@ self:_DelCargobayElement(element,mycargo)
 self:T2(self.lid..string.format("Cargo loaded=%d, delivered=%d, lost=%d",cargo.storage.cargoLoaded,cargo.storage.cargoDelivered,cargo.storage.cargoLost))
 end
 end
-local amountToDeliver=self:_GetWeightStorage(cargo.storage,false,false,true)
-local amountTotal=self:_GetWeightStorage(cargo.storage,true,false,true)
-local text=string.format("Amount delivered=%d, total=%d",amountToDeliver,amountTotal)
-self:T(self.lid..text)
-if amountToDeliver<=0 then
-cargo.delivered=true
-self.cargoTransport.Ndelivered=self.cargoTransport.Ndelivered+1
-local text=string.format("Ndelivered=%d delivered=%s",self.cargoTransport.Ndelivered,tostring(cargo.delivered))
-self:T(self.lid..text)
-end
+self:_CheckStorageDelivered(cargo)
 end
 end
 end
@@ -122394,9 +122500,14 @@ Template.lateActivation=true
 else
 Template.lateActivation=false
 end
-for _,Unit in pairs(Template.units)do
+local Ndead=0
+for i=#Template.units,1,-1 do
+local Unit=Template.units[i]
 local element=OpsGroup:GetElementByName(Unit.name)
-if element then
+if element and element.status==OPSGROUP.ElementStatus.DEAD then
+table.remove(Template.units,i)
+Ndead=Ndead+1
+elseif element then
 local vec3=element.vec3
 local rvec2={x=Unit.x-Template.x,y=Unit.y-Template.y}
 local cvec2={x=Coordinate.x,y=Coordinate.z}
@@ -122408,6 +122519,7 @@ Unit.psi=-Unit.heading
 end
 end
 OpsGroup:_Respawn(0,Template)
+OpsGroup.Ndestroyed=Ndead
 if OpsGroup:IsNavygroup()then
 OpsGroup:ClearWaypoints()
 OpsGroup.currentwp=1
@@ -122507,7 +122619,7 @@ local cargos=Transport:GetCargoOpsGroups(false)
 for _,_opsgroup in pairs(cargos)do
 local opsgroup=_opsgroup
 if opsgroup:IsBoarding(self.groupname)then
-opsgroup:RemoveWaypoint(self.currentwp+1)
+opsgroup:RemoveWaypoint(opsgroup.currentwp+1)
 self:_DelCargobay(opsgroup)
 opsgroup:_RemoveMyCarrier()
 opsgroup:_NewCargoStatus(OPSGROUP.CargoStatus.NOTCARGO)
@@ -122523,6 +122635,7 @@ calldelivered=true
 elseif self:IsTransporting()then
 elseif self:IsUnloading()then
 else
+calldelivered=true
 end
 if calldelivered then
 self:__Delivered(-2,Transport)
@@ -123021,11 +123134,11 @@ end
 local Speed=UTILS.MpsToKnots(wp.speed)
 local Waypoint=nil
 if self:IsFlightgroup()then
-Waypoint=FLIGHTGROUP.AddWaypoint(self,Coordinate,Speed,nil,Altitude,false)
+Waypoint=FLIGHTGROUP.AddWaypoint(self,Coordinate,Speed,nil,nil,false)
 elseif self:IsArmygroup()then
 Waypoint=ARMYGROUP.AddWaypoint(self,Coordinate,Speed,nil,wp.action,false)
 elseif self:IsNavygroup()then
-Waypoint=NAVYGROUP.AddWaypoint(self,Coordinate,Speed,nil,Depth,false)
+Waypoint=NAVYGROUP.AddWaypoint(self,Coordinate,Speed,nil,nil,false)
 end
 local DCStasks=wp.task and wp.task.params.tasks or nil
 if DCStasks and self.useMEtasks then
@@ -123332,7 +123445,10 @@ end
 return self
 end
 function OPSGROUP:GetEPLRS()
-return self.option.EPLRS or self.optionDefault.EPLRS
+if self.option.EPLRS~=nil then
+return self.option.EPLRS
+end
+return self.optionDefault.EPLRS
 end
 function OPSGROUP:SetDefaultEmission(OnOffSwitch)
 if OnOffSwitch==nil then
@@ -123361,7 +123477,10 @@ end
 return self
 end
 function OPSGROUP:GetEmission()
-return self.option.Emission or self.optionDefault.Emission
+if self.option.Emission~=nil then
+return self.option.Emission
+end
+return self.optionDefault.Emission
 end
 function OPSGROUP:SetDefaultInvisible(OnOffSwitch)
 if OnOffSwitch==nil then
@@ -123470,7 +123589,7 @@ local UnitID=unit:GetID()
 local Type=BEACON.Type.TACAN
 local System=BEACON.System.TACAN
 if self:IsFlightgroup()then
-System=BEACON.System.TACAN_TANKER_Y
+System=Band=="X"and BEACON.System.TACAN_TANKER_X or BEACON.System.TACAN_TANKER_Y
 end
 local Frequency=UTILS.TACANToFrequency(Channel,Band)
 unit:CommandActivateBeacon(Type,System,Frequency,UnitID,Channel,Band,true,Morse,true)
@@ -123532,6 +123651,7 @@ self:T2(self.lid..string.format("Switching ICLS to Channel %d Morse %s on unit %
 elseif self:IsAlive()then
 Channel=Channel or self.iclsDefault.Channel
 Morse=Morse or self.iclsDefault.Morse
+UnitName=UnitName or self.iclsDefault.BeaconName
 local unit=self:GetUnit(1)
 if UnitName then
 if type(UnitName)=="number"then
@@ -123637,7 +123757,7 @@ self:T(self.lid..string.format("Setting Default callsign %s-%s",tostring(Callsig
 self.callsignDefault={}
 self.callsignDefault.NumberSquad=CallsignName
 self.callsignDefault.NumberGroup=CallsignNumber or 1
-self.callsignDefault.NameSquad=UTILS.GetCallsignName(self.callsign.NumberSquad)
+self.callsignDefault.NameSquad=UTILS.GetCallsignName(self.callsignDefault.NumberSquad)
 return self
 end
 function OPSGROUP:SwitchCallsign(CallsignName,CallsignNumber)
@@ -123922,35 +124042,30 @@ local w=Element.width
 local X=self:GetOrientationX(Element.name)
 local heading=math.deg(math.atan2(X.z,X.x))
 local b={}
-if Loader.type:lower()=="front"then
+local loadertype=Loader.type:lower()
+if loadertype=="all"then
+loadertype=UTILS.GetRandomTableElement({"front","back","left","right"},true)
+end
+if loadertype=="front"then
 table.insert(b,{x=l/2,y=-Loader.width/2})
 table.insert(b,{x=l/2+Loader.length,y=-Loader.width/2})
 table.insert(b,{x=l/2+Loader.length,y=Loader.width/2})
 table.insert(b,{x=l/2,y=Loader.width/2})
-elseif Loader.type:lower()=="back"then
+elseif loadertype=="back"then
 table.insert(b,{x=-l/2,y=-Loader.width/2})
 table.insert(b,{x=-l/2-Loader.length,y=-Loader.width/2})
 table.insert(b,{x=-l/2-Loader.length,y=Loader.width/2})
 table.insert(b,{x=-l/2,y=Loader.width/2})
-elseif Loader.type:lower()=="left"then
+elseif loadertype=="left"then
 table.insert(b,{x=Loader.length/2,y=-w/2})
 table.insert(b,{x=Loader.length/2,y=-w/2-Loader.width})
 table.insert(b,{x=-Loader.length/2,y=-w/2-Loader.width})
 table.insert(b,{x=-Loader.length/2,y=-w/2})
-elseif Loader.type:lower()=="right"then
+else
 table.insert(b,{x=Loader.length/2,y=w/2})
 table.insert(b,{x=Loader.length/2,y=w/2+Loader.width})
 table.insert(b,{x=-Loader.length/2,y=w/2+Loader.width})
 table.insert(b,{x=-Loader.length/2,y=w/2})
-else
-b[1]={x=l/2,y=-w/2}
-b[2]={x=l/2,y=w/2}
-b[3]={x=-l/2,y=w/2}
-b[4]={x=-l/2,y=-w/2}
-table.insert(b,{x=b[1].x+Loader.length,y=b[1].y-Loader.width})
-table.insert(b,{x=b[2].x+Loader.length,y=b[2].y+Loader.width})
-table.insert(b,{x=b[3].x-Loader.length,y=b[3].y+Loader.width})
-table.insert(b,{x=b[4].x-Loader.length,y=b[4].y-Loader.width})
 end
 for i,p in pairs(b)do
 b[i]=UTILS.Vec2Rotate2D(p,heading)
@@ -124009,6 +124124,7 @@ Ammo.MissilesAA=0
 Ammo.MissilesAG=0
 Ammo.MissilesAS=0
 Ammo.MissilesCR=0
+Ammo.MissilesBM=0
 Ammo.MissilesSA=0
 for _,_unit in pairs(units or{})do
 local unit=_unit
@@ -124026,6 +124142,7 @@ Ammo.MissilesAA=Ammo.MissilesAA+ammo.MissilesAA
 Ammo.MissilesAG=Ammo.MissilesAG+ammo.MissilesAG
 Ammo.MissilesAS=Ammo.MissilesAS+ammo.MissilesAS
 Ammo.MissilesCR=Ammo.MissilesCR+ammo.MissilesCR
+Ammo.MissilesBM=Ammo.MissilesBM+ammo.MissilesBM
 Ammo.MissilesSA=Ammo.MissilesSA+ammo.MissilesSA
 end
 end
@@ -124404,7 +124521,7 @@ OPSGROUP="OPSGROUP",
 STORAGE="STORAGE",
 }
 _OPSTRANSPORTID=0
-OPSTRANSPORT.version="0.9.0"
+OPSTRANSPORT.version="0.9.1"
 function OPSTRANSPORT:New(CargoGroups,PickupZone,DeployZone)
 local self=BASE:Inherit(self,FSM:New())
 _OPSTRANSPORTID=_OPSTRANSPORTID+1
@@ -124897,7 +125014,7 @@ for _,_tzc in pairs(self.tzCombos)do
 local tzc=_tzc
 for _,_cargo in pairs(tzc.Cargos)do
 local cargo=_cargo
-if cargo.opsgroup:GetName()==GroupName then
+if cargo.opsgroup and cargo.opsgroup:GetName()==GroupName then
 return tzc
 end
 end
@@ -125056,7 +125173,7 @@ end
 function OPSTRANSPORT:IsCargoDelivered(GroupName)
 for _,_cargo in pairs(self:GetCargos())do
 local cargo=_cargo
-if cargo.opsgroup:GetName()==GroupName then
+if cargo.opsgroup and cargo.opsgroup:GetName()==GroupName then
 return cargo.delivered
 end
 end
@@ -125307,8 +125424,8 @@ end
 if mycarrier.cargoTZC and mycarrier.cargoTZC.Cargos then
 for _,_cargodata in pairs(mycarrier.cargoTZC.Cargos)do
 local cargodata=_cargodata
-if cargo:GetName()==cargodata.opsgroup:GetName()then
-for _,_carrier in pairs(cargodata.disembarkCarriers)do
+if cargodata.opsgroup and cargo:GetName()==cargodata.opsgroup:GetName()then
+for _,_carrier in pairs(cargodata.disembarkCarriers or{})do
 local carrier=_carrier
 if Carrier:GetName()==carrier:GetName()then
 return true
