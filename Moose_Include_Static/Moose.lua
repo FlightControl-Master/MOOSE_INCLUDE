@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T15:00:07+01:00-c0a2cf750c858a3b2f951969811a663b01afd310 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T15:38:50+01:00-7ede4c51b028823187705739fb169364c4ac2ead ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -21131,6 +21131,10 @@ function ZONE_GROUP:GetVec2()
 
   if self._.ZoneGROUP:IsAlive() then
     ZoneVec2 = self._.ZoneGROUP:GetVec2()
+  end
+
+  -- Fix: the group can still be alive while its first unit has no position any more (just died). Returned nil and lost the last known position, so e.g. Scan() crashed.
+  if ZoneVec2 then
     self._.ZoneVec2Cache = ZoneVec2
   else
     ZoneVec2 = self._.ZoneVec2Cache
@@ -21148,11 +21152,13 @@ end
 function ZONE_GROUP:UpdateFromGroup(Group)
   if Group and Group:IsAlive() then
     local vec2 = Group:GetVec2()
-    self.Vec2 = vec2
+    -- Fix: keep the last known position if the group has none.
+    self.Vec2 = vec2 or self.Vec2
   elseif self._.ZoneGROUP and self._.ZoneGROUP:IsAlive() then
     local ZoneVec2 = self._.ZoneGROUP:GetVec2()
-    self.Vec2 = ZoneVec2
-    self._.ZoneVec2Cache = ZoneVec2
+    -- Fix: keep the last known position if the group has none.
+    self.Vec2 = ZoneVec2 or self.Vec2
+    self._.ZoneVec2Cache = ZoneVec2 or self._.ZoneVec2Cache
   end
   return self
 end
@@ -131442,7 +131448,7 @@ end
 TIRESIAS = {
   ClassName         = "TIRESIAS",
   debug             = false,
-  version           = "0.0.11",
+  version           = "0.0.12",
   Interval          = 20,
   GroundSet         = nil,
   VehicleSet        = nil,
@@ -131824,6 +131830,11 @@ end
 function TIRESIAS:_SwitchOnGroups(group, radius)
   self:T(self.lid .. "_SwitchOnGroups " .. group:GetName() .. " Radius " .. radius .. " NM")
 
+  -- Fix: a group can be alive without a position, if its first unit just died. The error stopped TIRESIAS for good, as the next status call is scheduled last.
+  if not group:GetVec2() then
+    return self
+  end
+
   -- Cached zone per flight group and radius; ZONE_GROUP follows the group position by itself.
   local group_name = group:GetName()
   local cache_key = group_name .. "_" .. radius
@@ -131837,7 +131848,8 @@ function TIRESIAS:_SwitchOnGroups(group, radius)
   end
   local zone = entry.zone -- Core.Zone#ZONE_GROUP
 
-  zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
+  -- Fix: take the zone center only once. The position of the flight group was read again for every unit found.
+  zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT},true)
   local ground = zone:GetScannedSetGroup()
 
   local count = ground:CountAlive()

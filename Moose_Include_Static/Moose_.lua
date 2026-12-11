@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T15:00:07+01:00-c0a2cf750c858a3b2f951969811a663b01afd310 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T15:38:50+01:00-7ede4c51b028823187705739fb169364c4ac2ead ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -11617,6 +11617,8 @@ function ZONE_GROUP:GetVec2()
 local ZoneVec2=nil
 if self._.ZoneGROUP:IsAlive()then
 ZoneVec2=self._.ZoneGROUP:GetVec2()
+end
+if ZoneVec2 then
 self._.ZoneVec2Cache=ZoneVec2
 else
 ZoneVec2=self._.ZoneVec2Cache
@@ -11626,11 +11628,11 @@ end
 function ZONE_GROUP:UpdateFromGroup(Group)
 if Group and Group:IsAlive()then
 local vec2=Group:GetVec2()
-self.Vec2=vec2
+self.Vec2=vec2 or self.Vec2
 elseif self._.ZoneGROUP and self._.ZoneGROUP:IsAlive()then
 local ZoneVec2=self._.ZoneGROUP:GetVec2()
-self.Vec2=ZoneVec2
-self._.ZoneVec2Cache=ZoneVec2
+self.Vec2=ZoneVec2 or self.Vec2
+self._.ZoneVec2Cache=ZoneVec2 or self._.ZoneVec2Cache
 end
 return self
 end
@@ -64834,7 +64836,7 @@ end
 TIRESIAS={
 ClassName="TIRESIAS",
 debug=false,
-version="0.0.11",
+version="0.0.12",
 Interval=20,
 GroundSet=nil,
 VehicleSet=nil,
@@ -65063,6 +65065,9 @@ return self
 end
 function TIRESIAS:_SwitchOnGroups(group,radius)
 self:T(self.lid.."_SwitchOnGroups "..group:GetName().." Radius "..radius.." NM")
+if not group:GetVec2()then
+return self
+end
 local group_name=group:GetName()
 local cache_key=group_name.."_"..radius
 local entry=self._cached_zones[cache_key]
@@ -65073,7 +65078,7 @@ else
 entry.zone:UpdateFromGroup(group)
 end
 local zone=entry.zone
-zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
+zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT},true)
 local ground=zone:GetScannedSetGroup()
 local count=ground:CountAlive()
 if self.debug then
