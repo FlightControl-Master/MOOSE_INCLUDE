@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T13:27:37+01:00-a71ccf3b63442d26496033e2ca5679afef2b0955 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T14:02:20+01:00-374c327afa61288852e90e706b6de03f2bc6f3fe ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -94915,7 +94915,7 @@ capFormation=nil,
 capOptionVaryStartTime=nil,
 capOptionVaryEndTime=nil,
 }
-AIRWING.version="0.9.8"
+AIRWING.version="0.9.9"
 function AIRWING:New(warehousename,airwingname)
 local self=BASE:Inherit(self,LEGION:New(warehousename,airwingname))
 if not self then
@@ -95496,7 +95496,7 @@ end
 end
 end
 for i=1,self.nflightsTANKERboom-Nboom do
-local patrol=self:_GetPatrolData(self.pointsTANKER)
+local patrol=self:_GetPatrolData(self.pointsTANKER,Unit.RefuelingSystem.BOOM_AND_RECEPTACLE)
 local altitude=patrol.altitude+1000*patrol.noccupied
 local mission=AUFTRAG:NewTANKER(patrol.coord,altitude,patrol.speed,patrol.heading,patrol.leg,Unit.RefuelingSystem.BOOM_AND_RECEPTACLE)
 mission.patroldata=patrol
@@ -95505,7 +95505,7 @@ if self.markpoints then self:UpdatePatrolPointMarker(patrol)end
 self:AddMission(mission)
 end
 for i=1,self.nflightsTANKERprobe-Nprob do
-local patrol=self:_GetPatrolData(self.pointsTANKER)
+local patrol=self:_GetPatrolData(self.pointsTANKER,Unit.RefuelingSystem.PROBE_AND_DROGUE)
 local altitude=patrol.altitude+1000*patrol.noccupied
 local mission=AUFTRAG:NewTANKER(patrol.coord,altitude,patrol.speed,patrol.heading,patrol.leg,Unit.RefuelingSystem.PROBE_AND_DROGUE)
 mission.patroldata=patrol
@@ -99936,7 +99936,7 @@ end
 do
 AWACS={
 ClassName="AWACS",
-version="0.2.76",
+version="0.2.77",
 lid="",
 coalition=coalition.side.BLUE,
 coalitiontxt="blue",
@@ -103526,7 +103526,7 @@ elseif ROT==AWACS.ROT.EVADE then
 FlightGroup:SetDefaultROT(ENUMS.ROT.EvadeFire)
 end
 FlightGroup:SetFuelLowRTB(true)
-FlightGroup:SetFuelLowThreshold(0.2)
+FlightGroup:SetFuelLowThreshold(20)
 FlightGroup:SetEngageDetectedOff()
 FlightGroup:SetOutOfAAMRTB(true)
 return self
@@ -132590,7 +132590,7 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Air"},
 }
-EASYGCICAP.version="0.1.40"
+EASYGCICAP.version="0.1.41"
 function EASYGCICAP:New(Alias,AirbaseName,Coalition,EWRName,NoStart)
 local self=BASE:Inherit(self,FSM:New())
 self.alias=Alias or tostring(AirbaseName).." CAP Wing"
@@ -132846,7 +132846,7 @@ CAP_Wing:SetVerbosityLevel(0)
 CAP_Wing:SetReportOff()
 CAP_Wing:SetMarker(false)
 CAP_Wing:SetAirbase(AIRBASE:FindByName(Airbasename))
-CAP_Wing:SetRespawnAfterDestroyed()
+CAP_Wing:SetRespawnAfterDestroyed(self.resurrection)
 local nCapPoints=countpoints(self.ManagedCP)
 if nCapPoints>0 and self.ClassName=="EASYGCICAP"then
 CAP_Wing:SetNumberCAP(nCapPoints,self.capgrouping)
@@ -133160,7 +133160,7 @@ function EASYGCICAP:_AddSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Sk
 self:T(self.lid.."_AddSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.CAP,AUFTRAG.Type.GCICAP,AUFTRAG.Type.INTERCEPT,AUFTRAG.Type.PATROLRACETRACK,AUFTRAG.Type.ALERT5})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -133175,7 +133175,7 @@ function EASYGCICAP:_AddReconSquadron(TemplateName,SquadName,AirbaseName,AirFram
 self:T(self.lid.."_AddReconSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.RECON})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -133190,7 +133190,7 @@ function EASYGCICAP:_AddTankerSquadron(TemplateName,SquadName,AirbaseName,AirFra
 self:T(self.lid.."_AddTankerSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.TANKER})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -133221,7 +133221,7 @@ function EASYGCICAP:_AddAWACSSquadron(TemplateName,SquadName,AirbaseName,AirFram
 self:T(self.lid.."_AddAWACSSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.AWACS})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -133652,7 +133652,7 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Ground"},
 }
-EASYA2G.version="0.1.5"
+EASYA2G.version="0.1.6"
 function EASYA2G:New(Alias,AirbaseName,Coalition,ScoutName)
 local self=BASE:Inherit(self,EASYGCICAP:New(Alias,AirbaseName,Coalition,ScoutName,true))
 self.alias=Alias or tostring(AirbaseName).." A2G Wing"
@@ -133770,7 +133770,7 @@ function EASYA2G:_AddSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Skill
 self:T(self.lid.."_AddSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.CAS,AUFTRAG.Type.CASENHANCED,AUFTRAG.Type.BAI,AUFTRAG.Type.ALERT5,AUFTRAG.Type.BOMBING,AUFTRAG.Type.STRIKE})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -137404,7 +137404,7 @@ ConfigLoaded=false,
 poptions={},
 UsePowerShell=false,
 }
-MSRS.version="0.3.8"
+MSRS.version="0.3.9"
 MSRS.Voices={
 Amazon={
 Generative={
@@ -137837,7 +137837,7 @@ self:SetGender()
 self:SetCoalition()
 self:SetLabel()
 self:SetVolume()
-self:SetBackend(Backend)
+self:SetBackend(Backend or MSRS.backend)
 else
 if Path then
 self:SetPath(Path)
