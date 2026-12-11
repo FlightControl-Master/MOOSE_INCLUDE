@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T14:11:46+01:00-f120e0ff5da2af86db45fedbd30b23bd80122b82 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T15:00:07+01:00-c0a2cf750c858a3b2f951969811a663b01afd310 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -131371,7 +131371,6 @@ end
 -- @field Core.Set#SET_GROUP AAASet
 -- @field Core.Set#SET_GROUP SAMSet
 -- @field Core.Set#SET_GROUP ExceptionSet Groups TIRESIAS does not touch.
--- @field Core.Set#SET_OPSGROUP OpsGroupSet OpsGroups, added to the exceptions automatically.
 -- @field Core.Set#SET_GROUP FlightSet All planes and helicopters (AI and players) around which ground groups are switched on.
 -- @field #number AAARange
 -- @field #number HeloSwitchRange
@@ -131414,6 +131413,7 @@ end
 --     `HeloSwitchRange` (10 NM) of a helicopter or `PlaneSwitchRange` (25 NM) of an airplane are made visible and their AI is switched on.
 --   * Groups that are no longer near any flight are switched off again in the next cycle. Groups that stay near a flight stay on
 --     (they are not toggled every cycle, so they keep their tasks).
+--   * Groups spawned later are set up 2 seconds after they were spawned, so there is time to create an OpsGroup for them.
 --   * Groups spawned near a flight start switched off and come on with the next status cycle (up to `Interval` seconds).
 --   * Mixed groups with SAM and AAA units (e.g. SA-6 with Shilka escort) are handled as SAM (invisible only, AI stays on).
 --   * Stopping TIRESIAS restores all managed groups (visible, AI on, full AAA engagement range).
@@ -131442,7 +131442,7 @@ end
 TIRESIAS = {
   ClassName         = "TIRESIAS",
   debug             = false,
-  version           = "0.0.10",
+  version           = "0.0.11",
   Interval          = 20,
   GroundSet         = nil,
   VehicleSet        = nil,
@@ -131676,6 +131676,68 @@ function TIRESIAS:_SwitchOffGroup(grp)
   return self
 end
 
+--- [INTERNAL] Add the group to the exceptions, if there is an OpsGroup for it.
+-- @param #TIRESIAS self
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean If `true`, the group is an OpsGroup.
+function TIRESIAS:_CheckOpsGroup(Group)
+  -- Fix: new. Only looks up OpsGroups which already exist.
+  if _DATABASE:FindOpsGroup(Group) == nil then
+    return false
+  end
+  if not TIRESIAS._IsException(Group) then
+    self.ExceptionSet:AddGroup(Group, true)
+  end
+  return true
+end
+
+--- [INTERNAL] Add all ground OpsGroups to the exceptions.
+-- @param #TIRESIAS self
+-- @return #TIRESIAS self
+function TIRESIAS:_CheckOpsGroups()
+  -- Fix: new. Replaces the SET_OPSGROUP, which created an OpsGroup for every single group of the mission. So all groups were exceptions and TIRESIAS did nothing except slowing down the mission.
+  for _, _opsgroup in pairs(_DATABASE.FLIGHTGROUPS) do
+    local opsgroup = _opsgroup -- Ops.OpsGroup#OPSGROUP
+    local grp = opsgroup:GetGroup()
+    if grp and grp:IsAlive() and grp:IsGround() then
+      self:_CheckOpsGroup(grp)
+    end
+  end
+  return self
+end
+
+--- [INTERNAL] Initialize a group that was spawned after the start.
+-- @param #TIRESIAS self
+-- @param Wrapper.Group#GROUP Group
+-- @param #string Type "Vehicle", "AAA" or "SAM".
+-- @return #TIRESIAS self
+function TIRESIAS:_InitNewGroup(Group, Type)
+  -- Fix: new. Code was in the OnAfterAdded functions of the sets, but is delayed now. OpsGroups are created after their group was spawned, so they were not known yet.
+  if self:GetState() == "Stopped" or not Group:IsAlive() or TIRESIAS._IsException(Group) or self:_CheckOpsGroup(Group) then
+    return self
+  end
+
+  self:T(self.lid .. Type .. " Object Added: " .. Group:GetName())
+
+  Group:SetCommandInvisible(true)
+
+  if Type == "Vehicle" then
+    Group:SetAIOff()
+    Group.Tiresias = TIRESIAS._NewData("Vehicle", true)
+  elseif Type == "AAA" then
+    Group:OptionEngageRange(self.AAARange)
+    if self.SwitchAAA then
+      Group:SetAIOff()
+      Group:EnableEmission(false)
+    end
+    Group.Tiresias = TIRESIAS._NewData("AAA", self.SwitchAAA, self.AAARange)
+  else
+    Group.Tiresias = TIRESIAS._NewData("SAM", false)
+  end
+
+  return self
+end
+
 --- [INTERNAL] Init Groups: initialize new ground groups (switched off) and switch off managed groups that are no longer near any flight,
 -- i.e. were not switched on in the current status cycle.
 -- @param #TIRESIAS self
@@ -131840,11 +131902,8 @@ function TIRESIAS:onafterStart(From, Event, To)
   local VehicleSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterNotAAA):FilterFunction(TIRESIAS._FilterNotSAM):FilterStart()
   local AAASet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterAAA):FilterStart()
   local SAMSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterSAM):FilterStart()
-  local OpsGroupSet = SET_OPSGROUP:New():FilterActive(true):FilterStart()
   self.FlightSet = SET_GROUP:New():FilterCategories({"plane","helicopter"}):FilterStart()
 
-  local EngageRange = self.AAARange
-  local SwitchAAA = self.SwitchAAA
   local ExceptionSet = self.ExceptionSet
 
   function ExceptionSet:OnAfterAdded(From, Event, To, ObjectName, Object)
@@ -131856,58 +131915,26 @@ function TIRESIAS:onafterStart(From, Event, To)
   end
 
   -- OpsGroups are exceptions
-  local OGS = OpsGroupSet:GetAliveSet()
-  for _, _OG in pairs(OGS or {}) do
-    local OG = _OG -- Ops.OpsGroup#OPSGROUP
-    local grp = OG:GetGroup()
-    if grp then
-      ExceptionSet:AddGroup(grp, true)
-    end
-  end
+  self:_CheckOpsGroups()
 
-  function OpsGroupSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    local grp = Object:GetGroup()
-    if grp then
-      ExceptionSet:AddGroup(grp, true)
-    end
-  end
-
-  -- New groups. Exceptions are skipped (an OpsGroup may be added to the exceptions before the type set sees it).
-  function VehicleSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    BASE:T("TIRESIAS: VEHICLE Object Added: " .. Object:GetName())
-    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
-      Object:SetAIOff()
-      Object:SetCommandInvisible(true)
-      Object.Tiresias = TIRESIAS._NewData("Vehicle", true)
-    end
-  end
-
-  function AAASet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
-      BASE:T("TIRESIAS: AAA Object Added: " .. Object:GetName())
-      Object:OptionEngageRange(EngageRange)
-      Object:SetCommandInvisible(true)
-      if SwitchAAA then
-        Object:SetAIOff()
-        Object:EnableEmission(false)
+  -- New groups.
+  -- Fix: Init is delayed, so that OpsGroups and exceptions are known. See _InitNewGroup().
+  local function newgroups(Set, Type)
+    Set.OnAfterAdded = function(_, From, Event, To, ObjectName, Object)
+      if Object then
+        self:ScheduleOnce(2, TIRESIAS._InitNewGroup, self, Object, Type)
       end
-      Object.Tiresias = TIRESIAS._NewData("AAA", SwitchAAA, EngageRange)
     end
   end
 
-  function SAMSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
-      BASE:T("TIRESIAS: SAM Object Added: " .. Object:GetName())
-      Object:SetCommandInvisible(true)
-      Object.Tiresias = TIRESIAS._NewData("SAM", false)
-    end
-  end
+  newgroups(VehicleSet, "Vehicle")
+  newgroups(AAASet, "AAA")
+  newgroups(SAMSet, "SAM")
 
   -- Store references
   self.VehicleSet = VehicleSet
   self.AAASet = AAASet
   self.SAMSet = SAMSet
-  self.OpsGroupSet = OpsGroupSet
 
   -- Registered here (not in New) so a Start after Stop (which unhandles it) works again.
   self:HandleEvent(EVENTS.PlayerEnterAircraft, self._EventHandler)
@@ -131950,6 +131977,9 @@ function TIRESIAS:onafterStatus(From, Event, To)
   -- Before, all groups were switched off first and the ones near flights on again right after, i.e. units in
   -- combat had their AI toggled off/on every cycle and lost their tasks.
   self._cycle = self._cycle + 1
+
+  -- Fix: OpsGroups that were created since the last cycle.
+  self:_CheckOpsGroups()
 
   local flight_count = self.FlightSet:CountAlive()
   if flight_count > 0 then
@@ -132003,7 +132033,7 @@ function TIRESIAS:onafterStop(From, Event, To)
   end
 
   -- Stop the sets, otherwise their OnAfterAdded handlers keep switching new groups off.
-  for _, set in pairs({self.VehicleSet, self.AAASet, self.SAMSet, self.OpsGroupSet, self.FlightSet}) do
+  for _, set in pairs({self.VehicleSet, self.AAASet, self.SAMSet, self.FlightSet}) do
     if set then set:FilterStop() end
   end
 
@@ -191051,7 +191081,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.4"
+AUFTRAG.version="1.4.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -196623,8 +196653,14 @@ function AUFTRAG:GetMissionWaypointCoord(group, randomradius, surfacetypes)
   -- Create waypoint coordinate half way between us and the target.
   local waypointcoord=COORDINATE:New(0,0,0)
   
-  if coord then
-    waypointcoord=coord:GetIntermediateCoordinate(self:GetTargetCoordinate(), self.missionFraction)
+  -- Fix: Target can have no coordinate, e.g. because it is dead. This caused an error. Now we stay where we are.
+  local targetcoord=self:GetTargetCoordinate()
+
+  if coord and targetcoord then
+    waypointcoord=coord:GetIntermediateCoordinate(targetcoord, self.missionFraction)
+  elseif coord then
+    waypointcoord=COORDINATE:New(coord.x, coord.y, coord.z)
+    self:E(self.lid..string.format("ERROR: Cannot get coordinate of target! Using coordinate of group %s", tostring(group:GetName())))
   else
     self:E(self.lid..string.format("ERROR: Cannot get coordinate of group %s (alive=%s)!", tostring(group:GetName()), tostring(group:IsAlive())))
   end
@@ -235757,7 +235793,7 @@ OPSGROUP.CargoStatus={
 
 --- OpsGroup version.
 -- @field #string version
-OPSGROUP.version="1.0.10"
+OPSGROUP.version="1.0.11"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -241338,6 +241374,12 @@ function OPSGROUP:RouteToMission(mission, delay)
     -- Catch dead or stopped groups.
     if self:IsDead() or self:IsStopped() then
       self:T(self.lid..string.format("Route To Mission: I am DEAD or STOPPED! Ooops..."))
+      return
+    end
+
+    -- Fix: This is called a few seconds after the mission was started. The mission can be over by now, e.g. because the target is dead, which caused an error as it has no coordinate any more.
+    if mission:IsOver() then
+      self:T(self.lid..string.format("Route To Mission: Mission %s is already over", tostring(mission:GetName())))
       return
     end
     

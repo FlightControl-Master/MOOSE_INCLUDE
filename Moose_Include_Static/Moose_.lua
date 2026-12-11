@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T14:11:46+01:00-f120e0ff5da2af86db45fedbd30b23bd80122b82 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T15:00:07+01:00-c0a2cf750c858a3b2f951969811a663b01afd310 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -64834,7 +64834,7 @@ end
 TIRESIAS={
 ClassName="TIRESIAS",
 debug=false,
-version="0.0.10",
+version="0.0.11",
 Interval=20,
 GroundSet=nil,
 VehicleSet=nil,
@@ -64963,6 +64963,46 @@ data.AIOff=true
 end
 return self
 end
+function TIRESIAS:_CheckOpsGroup(Group)
+if _DATABASE:FindOpsGroup(Group)==nil then
+return false
+end
+if not TIRESIAS._IsException(Group)then
+self.ExceptionSet:AddGroup(Group,true)
+end
+return true
+end
+function TIRESIAS:_CheckOpsGroups()
+for _,_opsgroup in pairs(_DATABASE.FLIGHTGROUPS)do
+local opsgroup=_opsgroup
+local grp=opsgroup:GetGroup()
+if grp and grp:IsAlive()and grp:IsGround()then
+self:_CheckOpsGroup(grp)
+end
+end
+return self
+end
+function TIRESIAS:_InitNewGroup(Group,Type)
+if self:GetState()=="Stopped"or not Group:IsAlive()or TIRESIAS._IsException(Group)or self:_CheckOpsGroup(Group)then
+return self
+end
+self:T(self.lid..Type.." Object Added: "..Group:GetName())
+Group:SetCommandInvisible(true)
+if Type=="Vehicle"then
+Group:SetAIOff()
+Group.Tiresias=TIRESIAS._NewData("Vehicle",true)
+elseif Type=="AAA"then
+Group:OptionEngageRange(self.AAARange)
+if self.SwitchAAA then
+Group:SetAIOff()
+Group:EnableEmission(false)
+end
+Group.Tiresias=TIRESIAS._NewData("AAA",self.SwitchAAA,self.AAARange)
+else
+Group.Tiresias=TIRESIAS._NewData("SAM",false)
+end
+return self
+end
 function TIRESIAS:_InitGroups()
 self:T(self.lid.."_InitGroups")
 local EngageRange=self.AAARange
@@ -65076,10 +65116,7 @@ self:T({From,Event,To})
 local VehicleSet=SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterNotAAA):FilterFunction(TIRESIAS._FilterNotSAM):FilterStart()
 local AAASet=SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterAAA):FilterStart()
 local SAMSet=SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterSAM):FilterStart()
-local OpsGroupSet=SET_OPSGROUP:New():FilterActive(true):FilterStart()
 self.FlightSet=SET_GROUP:New():FilterCategories({"plane","helicopter"}):FilterStart()
-local EngageRange=self.AAARange
-local SwitchAAA=self.SwitchAAA
 local ExceptionSet=self.ExceptionSet
 function ExceptionSet:OnAfterAdded(From,Event,To,ObjectName,Object)
 BASE:I("TIRESIAS: EXCEPTION Object Added: "..Object:GetName())
@@ -65088,51 +65125,20 @@ TIRESIAS._RestoreGroup(Object)
 Object.Tiresias=TIRESIAS._NewData("Exception",false)
 end
 end
-local OGS=OpsGroupSet:GetAliveSet()
-for _,_OG in pairs(OGS or{})do
-local OG=_OG
-local grp=OG:GetGroup()
-if grp then
-ExceptionSet:AddGroup(grp,true)
+self:_CheckOpsGroups()
+local function newgroups(Set,Type)
+Set.OnAfterAdded=function(_,From,Event,To,ObjectName,Object)
+if Object then
+self:ScheduleOnce(2,TIRESIAS._InitNewGroup,self,Object,Type)
 end
 end
-function OpsGroupSet:OnAfterAdded(From,Event,To,ObjectName,Object)
-local grp=Object:GetGroup()
-if grp then
-ExceptionSet:AddGroup(grp,true)
 end
-end
-function VehicleSet:OnAfterAdded(From,Event,To,ObjectName,Object)
-BASE:T("TIRESIAS: VEHICLE Object Added: "..Object:GetName())
-if Object and Object:IsAlive()and not TIRESIAS._IsException(Object)then
-Object:SetAIOff()
-Object:SetCommandInvisible(true)
-Object.Tiresias=TIRESIAS._NewData("Vehicle",true)
-end
-end
-function AAASet:OnAfterAdded(From,Event,To,ObjectName,Object)
-if Object and Object:IsAlive()and not TIRESIAS._IsException(Object)then
-BASE:T("TIRESIAS: AAA Object Added: "..Object:GetName())
-Object:OptionEngageRange(EngageRange)
-Object:SetCommandInvisible(true)
-if SwitchAAA then
-Object:SetAIOff()
-Object:EnableEmission(false)
-end
-Object.Tiresias=TIRESIAS._NewData("AAA",SwitchAAA,EngageRange)
-end
-end
-function SAMSet:OnAfterAdded(From,Event,To,ObjectName,Object)
-if Object and Object:IsAlive()and not TIRESIAS._IsException(Object)then
-BASE:T("TIRESIAS: SAM Object Added: "..Object:GetName())
-Object:SetCommandInvisible(true)
-Object.Tiresias=TIRESIAS._NewData("SAM",false)
-end
-end
+newgroups(VehicleSet,"Vehicle")
+newgroups(AAASet,"AAA")
+newgroups(SAMSet,"SAM")
 self.VehicleSet=VehicleSet
 self.AAASet=AAASet
 self.SAMSet=SAMSet
-self.OpsGroupSet=OpsGroupSet
 self:HandleEvent(EVENTS.PlayerEnterAircraft,self._EventHandler)
 self:_InitGroups()
 self:__Status(1)
@@ -65151,6 +65157,7 @@ local SAMcount=self.SAMSet:CountAlive()
 self:I(string.format("Overall: %d | Vehicles: %d | AAA: %d | SAM: %d",count+AAAcount+SAMcount,count,AAAcount,SAMcount))
 end
 self._cycle=self._cycle+1
+self:_CheckOpsGroups()
 local flight_count=self.FlightSet:CountAlive()
 if flight_count>0 then
 local Set=self.FlightSet:GetAliveSet()
@@ -65186,7 +65193,7 @@ end
 for _,set in pairs({self.VehicleSet,self.AAASet,self.SAMSet})do
 set:ForEachGroupAlive(restore)
 end
-for _,set in pairs({self.VehicleSet,self.AAASet,self.SAMSet,self.OpsGroupSet,self.FlightSet})do
+for _,set in pairs({self.VehicleSet,self.AAASet,self.SAMSet,self.FlightSet})do
 if set then set:FilterStop()end
 end
 self._cached_zones={}
@@ -96835,7 +96842,7 @@ HELICOPTER="Helicopter",
 GROUND="Ground",
 NAVAL="Naval",
 }
-AUFTRAG.version="1.4.4"
+AUFTRAG.version="1.4.5"
 function AUFTRAG:New(Type)
 local self=BASE:Inherit(self,FSM:New())
 _AUFTRAGSNR=_AUFTRAGSNR+1
@@ -99345,8 +99352,12 @@ coord:SetAltitude(self.missionIngressCoordAlt,true)
 end
 end
 local waypointcoord=COORDINATE:New(0,0,0)
-if coord then
-waypointcoord=coord:GetIntermediateCoordinate(self:GetTargetCoordinate(),self.missionFraction)
+local targetcoord=self:GetTargetCoordinate()
+if coord and targetcoord then
+waypointcoord=coord:GetIntermediateCoordinate(targetcoord,self.missionFraction)
+elseif coord then
+waypointcoord=COORDINATE:New(coord.x,coord.y,coord.z)
+self:E(self.lid..string.format("ERROR: Cannot get coordinate of target! Using coordinate of group %s",tostring(group:GetName())))
 else
 self:E(self.lid..string.format("ERROR: Cannot get coordinate of group %s (alive=%s)!",tostring(group:GetName()),tostring(group:IsAlive())))
 end
@@ -117784,7 +117795,7 @@ ASSIGNED="assigned to carrier",
 BOARDING="boarding",
 LOADED="loaded",
 }
-OPSGROUP.version="1.0.10"
+OPSGROUP.version="1.0.11"
 function OPSGROUP:New(group)
 local self=BASE:Inherit(self,FSM:New())
 if type(group)=="string"then
@@ -120514,6 +120525,10 @@ self:T(self.lid..string.format("Route To Mission"))
 local delayGo=-1
 if self:IsDead()or self:IsStopped()then
 self:T(self.lid..string.format("Route To Mission: I am DEAD or STOPPED! Ooops..."))
+return
+end
+if mission:IsOver()then
+self:T(self.lid..string.format("Route To Mission: Mission %s is already over",tostring(mission:GetName())))
 return
 end
 if self:IsCargo()then
