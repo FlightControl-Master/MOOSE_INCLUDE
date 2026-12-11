@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T15:38:50+01:00-7ede4c51b028823187705739fb169364c4ac2ead ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T16:20:44+01:00-5e8b5b16de3e059766646c414f978945a1c3e165 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -34679,6 +34679,25 @@ return self
 end
 function AIRBASE:_GetParkingSpotByID(TerminalID)
 return self.parkingByID[TerminalID]
+end
+function AIRBASE:GetParkingIDsInZone(Zone,termtype)
+local ids={}
+local zone=Zone
+if type(Zone)=="string"then
+zone=ZONE:FindByName(Zone)
+end
+if not zone then
+self:E(string.format("ERROR: Zone %s not found! Cannot get parking IDs of airbase %s",tostring(Zone),tostring(self.AirbaseName)))
+return ids
+end
+for _,_spot in pairs(self.parking or{})do
+local spot=_spot
+if AIRBASE._CheckTerminalType(spot.TerminalType,termtype)and zone:IsCoordinateInZone(spot.Coordinate)then
+table.insert(ids,spot.TerminalID)
+end
+end
+table.sort(ids)
+return ids
 end
 function AIRBASE:GetParkingSpotsTable(termtype)
 local parkingdata=self:GetParkingData(false)or{}
