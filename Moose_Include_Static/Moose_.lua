@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T18:18:23+01:00-64d75288ad302a5f1560bc994a835bb86465a5cf ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T13:42:11+01:00-92d4c79f99d16588b0ce3c6a070bbd69fea745fc ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -49836,18 +49836,27 @@ ZONE_GOAL={
 ClassName="ZONE_GOAL",
 Goal=nil,
 SmokeTime=nil,
+SmokeName=nil,
 SmokeScheduler=nil,
 SmokeColor=nil,
-SmokeZone=nil,
+SmokeOn=nil,
+DestroyedTimes=nil,
 }
 function ZONE_GOAL:New(Zone)
-BASE:I({Zone=Zone})
-local self=BASE:Inherit(self,BASE:New())
+if not Zone then
+BASE:E("ERROR: No Zone specified in ZONE_GOAL!")
+return nil
+end
 if type(Zone)=="string"then
+if not GROUP:FindByName(Zone)then
+BASE:E(string.format("ERROR: No group with name %s found for the polygon in ZONE_GOAL!",Zone))
+return nil
+end
 self=BASE:Inherit(self,ZONE_POLYGON:NewFromGroupName(Zone))
+elseif Zone:IsInstanceOf("ZONE_POLYGON_BASE")then
+self=BASE:Inherit(self,ZONE_POLYGON:NewFromPointsArray(Zone:GetName(),Zone:GetVerticiesVec2()))
 else
 self=BASE:Inherit(self,ZONE_RADIUS:New(Zone:GetName(),Zone:GetVec2(),Zone:GetRadius()))
-self:F({Zone=Zone})
 end
 self.Goal=GOAL:New()
 self.SmokeTime=nil
@@ -49862,11 +49871,23 @@ function ZONE_GOAL:GetZoneName()
 return self:GetName()
 end
 function ZONE_GOAL:SetSmokeZone(switch)
-self.SmokeZone=switch
+self.SmokeOn=switch~=false
+if not self.SmokeOn then
+self:_StopSmoke()
+end
 return self
+end
+function ZONE_GOAL:_StopSmoke()
+if self.SmokeTime and self.SmokeName and timer.getTime()<self.SmokeTime+300 then
+self:GetCoordinate():StopSmoke(self.SmokeName)
+end
+self.SmokeTime=nil
 end
 function ZONE_GOAL:Smoke(SmokeColor)
 self:F({SmokeColor=SmokeColor})
+if SmokeColor~=self.SmokeColor then
+self:_StopSmoke()
+end
 self.SmokeColor=SmokeColor
 end
 function ZONE_GOAL:Flare(FlareColor)
@@ -49874,17 +49895,18 @@ self:FlareZone(FlareColor,30)
 end
 function ZONE_GOAL:onafterGuard()
 self:F("Guard")
-if self.SmokeZone and not self.SmokeScheduler then
+if self.SmokeOn and not self.SmokeScheduler then
 self.SmokeScheduler=self:ScheduleRepeat(1,1,0.1,nil,self.StatusSmoke,self)
 end
 end
 function ZONE_GOAL:StatusSmoke()
 self:F({self.SmokeTime,self.SmokeColor})
-if self.SmokeZone then
+if self.SmokeOn then
 local CurrentTime=timer.getTime()
 if self.SmokeTime==nil or self.SmokeTime+300<=CurrentTime then
 if self.SmokeColor then
-self:GetCoordinate():Smoke(self.SmokeColor)
+self.SmokeName=string.format("ZoneGoal-%s-%d",self:GetZoneName(),math.floor(CurrentTime*10))
+self:GetCoordinate():Smoke(self.SmokeColor,nil,nil,self.SmokeName)
 self.SmokeTime=CurrentTime
 end
 end
@@ -49892,13 +49914,18 @@ end
 end
 function ZONE_GOAL:__Destroyed(EventData)
 self:F({"EventDead",EventData})
-self:F({EventData.IniUnit})
-if EventData.IniDCSUnit then
-local Vec3=EventData.IniDCSUnit:getPosition().p
+if EventData.IniDCSUnit and EventData.IniUnitName then
+local Success,Position=pcall(EventData.IniDCSUnit.getPosition,EventData.IniDCSUnit)
+local Vec3=Success and Position and Position.p or nil
 self:F({Vec3=Vec3})
 if Vec3 and self:IsVec3InZone(Vec3)then
 local PlayerHits=_DATABASE.HITS[EventData.IniUnitName]
-if PlayerHits then
+self.DestroyedTimes=self.DestroyedTimes or{}
+local Tnow=timer.getTime()
+local Tlast=self.DestroyedTimes[EventData.IniUnitName]
+local Counted=Tlast~=nil and Tnow<Tlast+60
+if PlayerHits and not Counted then
+self.DestroyedTimes[EventData.IniUnitName]=Tnow
 for PlayerName,PlayerHit in pairs(PlayerHits.Players or{})do
 self.Goal:AddPlayerContribution(PlayerName)
 self:DestroyedUnit(EventData.IniUnitName,PlayerName)
@@ -49926,8 +49953,13 @@ if not Zone then
 BASE:E("ERROR: No Zone specified in ZONE_GOAL_COALITION!")
 return nil
 end
-local self=BASE:Inherit(self,ZONE_GOAL:New(Zone))
+local ZoneGoal=ZONE_GOAL:New(Zone)
+if not ZoneGoal then
+return nil
+end
+local self=BASE:Inherit(self,ZoneGoal)
 self:F({Zone=Zone,Coalition=Coalition})
+self.ScanData={Coalitions={},Scenery={},SceneryTable={},Units={}}
 self:SetCoalition(Coalition or coalition.side.NEUTRAL)
 self:SetUnitCategories(UnitCategories)
 self:SetObjectCategories()
@@ -49982,7 +50014,11 @@ HitTimeAttackOver=nil,
 MarkOn=nil,
 }
 function ZONE_CAPTURE_COALITION:New(Zone,Coalition,UnitCategories,ObjectCategories)
-local self=BASE:Inherit(self,ZONE_GOAL_COALITION:New(Zone,Coalition,UnitCategories))
+local ZoneGoalCoalition=ZONE_GOAL_COALITION:New(Zone,Coalition,UnitCategories)
+if not ZoneGoalCoalition then
+return nil
+end
+local self=BASE:Inherit(self,ZoneGoalCoalition)
 self:F({Zone=Zone,Coalition=Coalition,UnitCategories=UnitCategories,ObjectCategories=ObjectCategories})
 self:SetObjectCategories(ObjectCategories)
 self:SetSmokeZone(false)
@@ -49998,8 +50034,8 @@ do
 end
 self:AddTransition("*","Guard","Guarded")
 self:AddTransition("*","Empty","Empty")
-self:AddTransition({"Guarded","Empty"},"Attack","Attacked")
-self:AddTransition({"Guarded","Attacked","Empty"},"Capture","Captured")
+self:AddTransition({"Guarded","Empty","Captured"},"Attack","Attacked")
+self:AddTransition({"Guarded","Attacked","Empty","Captured"},"Capture","Captured")
 _EVENTDISPATCHER:CreateEventNewZoneGoal(self)
 return self
 end
@@ -50012,7 +50048,7 @@ end
 self.ScheduleStatusZone=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusZone,self)
 if self.SmokeRestart then
 self.SmokeRestart=nil
-if self.SmokeZone and not self.SmokeScheduler then
+if self.SmokeOn and not self.SmokeScheduler then
 self.SmokeScheduler=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusSmoke,self)
 end
 end
@@ -50028,6 +50064,7 @@ end
 if self.SmokeScheduler then
 self:ScheduleStop(self.SmokeScheduler,true)
 self.SmokeScheduler=nil
+self:_StopSmoke()
 self.SmokeRestart=true
 end
 self:UnHandleEvent(EVENTS.Hit)
@@ -50042,6 +50079,7 @@ if Switch==nil or Switch==true then
 self.MarkOn=true
 else
 self.MarkOn=false
+self:_RemoveMarks()
 end
 return self
 end
@@ -50061,8 +50099,8 @@ end
 end
 function ZONE_CAPTURE_COALITION:onafterGuard()
 self:F2("After Guard")
-if self.SmokeZone and not self.SmokeScheduler then
-self.SmokeScheduler=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusSmoke,self)
+if self.SmokeOn and not self.SmokeScheduler then
+self.SmokeScheduler=self:ScheduleRepeat(self.StartInterval or 1,self.RepeatInterval or 15,0.1,nil,self.StatusSmoke,self)
 end
 end
 function ZONE_CAPTURE_COALITION:onenterGuarded()
@@ -50073,7 +50111,10 @@ function ZONE_CAPTURE_COALITION:onenterCaptured()
 self:F2("Enter Captured")
 local NewCoalition=self:GetScannedCoalition()
 self:F({NewCoalition=NewCoalition})
+if NewCoalition then
 self:SetCoalition(NewCoalition)
+end
+self.HitTimeLast=nil
 self:Mark()
 self.Goal:Achieved()
 end
@@ -50110,7 +50151,7 @@ local State=self:GetState()
 self:GetParent(self,ZONE_CAPTURE_COALITION).StatusZone(self)
 local Tnow=timer.getTime()
 if State~="Guarded"and self:IsGuarded()then
-if self.HitTimeLast==nil or Tnow>=self.HitTimeLast+self.HitTimeAttackOver then
+if State~="Attacked"or self.HitTimeLast==nil or Tnow>=self.HitTimeLast+self.HitTimeAttackOver then
 self:Guard()
 self.HitTimeLast=nil
 end
@@ -50121,29 +50162,19 @@ end
 if State~="Attacked"and self:IsAttacked()then
 self:Attack()
 end
-if State~="Captured"and self:IsCaptured()then
+if self:IsCaptured()then
 self:Capture()
 end
-local unitset=self:GetScannedSetUnit()
-local nRed=0
-local nBlue=0
-for _,object in pairs(unitset:GetSet())do
-local coal=object:GetCoalition()
-if object:IsAlive()then
-if coal==coalition.side.RED then
-nRed=nRed+1
-elseif coal==coalition.side.BLUE then
-nBlue=nBlue+1
 end
+function ZONE_CAPTURE_COALITION:_RemoveMarks()
+local Coord=self:GetCoordinate()
+if self.MarkRed then
+Coord:RemoveMark(self.MarkRed)
+self.MarkRed=nil
 end
-end
-if false then
-local text=string.format("CAPTURE ZONE %s: Owner=%s (Previous=%s): #blue=%d, #red=%d, Status %s",self:GetZoneName(),self:GetCoalitionName(),UTILS.GetCoalitionName(self:GetPreviousCoalition()),nBlue,nRed,State)
-local NewState=self:GetState()
-if NewState~=State then
-text=text..string.format(" --> %s",NewState)
-end
-self:I(text)
+if self.MarkBlue then
+Coord:RemoveMark(self.MarkBlue)
+self.MarkBlue=nil
 end
 end
 function ZONE_CAPTURE_COALITION:Mark()
@@ -50151,12 +50182,7 @@ if self.MarkOn then
 local Coord=self:GetCoordinate()
 local ZoneName=self:GetZoneName()
 local State=self:GetState()
-if self.MarkRed then
-Coord:RemoveMark(self.MarkRed)
-end
-if self.MarkBlue then
-Coord:RemoveMark(self.MarkBlue)
-end
+self:_RemoveMarks()
 if self.Coalition==coalition.side.BLUE then
 self.MarkBlue=Coord:MarkToCoalitionBlue("Coalition: Blue\nGuard Zone: "..ZoneName.."\nStatus: "..State)
 self.MarkRed=Coord:MarkToCoalitionRed("Coalition: Blue\nCapture Zone: "..ZoneName.."\nStatus: "..State)

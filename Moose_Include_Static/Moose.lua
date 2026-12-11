@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-10T18:18:23+01:00-64d75288ad302a5f1560bc994a835bb86465a5cf ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T13:42:11+01:00-92d4c79f99d16588b0ce3c6a070bbd69fea745fc ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -100068,9 +100068,11 @@ do -- Zone
   -- @field #string ClassName Name of the class.
   -- @field Core.Goal#GOAL Goal The goal object.
   -- @field #number SmokeTime Time stamp in seconds when the last smoke of the zone was triggered.
+  -- @field #string SmokeName Name of the last smoke of the zone.
   -- @field Core.Scheduler#SCHEDULER SmokeScheduler Scheduler responsible for smoking the zone.
   -- @field #number SmokeColor Color of the smoke.
-  -- @field #boolean SmokeZone If true, smoke zone.
+  -- @field #boolean SmokeOn If true, smoke zone.
+  -- @field #table DestroyedTimes Time stamps in seconds of the last counted destruction, indexed by the unit name.
   -- @extends Core.Zone#ZONE_RADIUS
 
   --- Models processes that have a Goal with a defined achievement involving a Zone. 
@@ -100088,32 +100090,47 @@ do -- Zone
   -- 
   -- ### 2.2 ZONE_GOAL Events
   -- 
-  --   * DestroyedUnit: A @{Wrapper.Unit} is destroyed in the Zone. The event will only get triggered if the method @{#ZONE_GOAL.MonitorDestroyedUnits}() is used.
+  --   * DestroyedUnit: A @{Wrapper.Unit} that was hit by a player is destroyed in the Zone. The event is triggered for each of these players.
+  --     It will only get triggered if the method @{#ZONE_GOAL.MonitorDestroyedUnits}() is used.
   -- 
   -- @field #ZONE_GOAL
   ZONE_GOAL = {
     ClassName      = "ZONE_GOAL",
     Goal           = nil,
     SmokeTime      = nil,
+    SmokeName      = nil,
     SmokeScheduler = nil,
     SmokeColor     = nil,
-    SmokeZone      = nil,
+    SmokeOn        = nil, -- Fix: was SmokeZone, which hid the inherited method SmokeZone().
+    DestroyedTimes = nil,
   }
 
   --- ZONE_GOAL Constructor.
   -- @param #ZONE_GOAL self
-  -- @param Core.Zone#ZONE_RADIUS Zone A @{Core.Zone} object with the goal to be achieved. Alternatively, can be handed as the name of late activated group describing a ZONE_POLYGON with its waypoints.
-  -- @return #ZONE_GOAL
+  -- @param Core.Zone#ZONE_RADIUS Zone A @{Core.Zone} object with the goal to be achieved. Can be circular or a polygon, e.g. a quad zone. Alternatively, can be handed as the name of late activated group describing a ZONE_POLYGON with its waypoints.
+  -- @return #ZONE_GOAL self or `nil` if there is no such zone or group.
   function ZONE_GOAL:New( Zone )
 
-    BASE:I({Zone=Zone})
-    local self = BASE:Inherit( self, BASE:New())
-    if type(Zone) == "string" then
-       self = BASE:Inherit( self, ZONE_POLYGON:NewFromGroupName(Zone) )
-    else
-        self = BASE:Inherit( self, ZONE_RADIUS:New( Zone:GetName(), Zone:GetVec2(), Zone:GetRadius() ) ) -- #ZONE_GOAL
-        self:F( { Zone = Zone } )
+    -- Fix: a missing zone caused a script error. The whole zone table was also written to the log for each new zone.
+    if not Zone then
+      BASE:E( "ERROR: No Zone specified in ZONE_GOAL!" )
+      return nil
     end
+
+    if type(Zone) == "string" then
+      -- Fix: an unknown group name caused a script error.
+      if not GROUP:FindByName(Zone) then
+        BASE:E( string.format( "ERROR: No group with name %s found for the polygon in ZONE_GOAL!", Zone ) )
+        return nil
+      end
+      self = BASE:Inherit( self, ZONE_POLYGON:NewFromGroupName(Zone) ) -- #ZONE_GOAL
+    elseif Zone:IsInstanceOf("ZONE_POLYGON_BASE") then
+      -- Fix: polygon zones, e.g. quad zones of the mission editor, were replaced by the circle around them.
+      self = BASE:Inherit( self, ZONE_POLYGON:NewFromPointsArray( Zone:GetName(), Zone:GetVerticiesVec2() ) ) -- #ZONE_GOAL
+    else
+      self = BASE:Inherit( self, ZONE_RADIUS:New( Zone:GetName(), Zone:GetVec2(), Zone:GetRadius() ) ) -- #ZONE_GOAL
+    end
+
     -- Goal object.
     self.Goal = GOAL:New()
 
@@ -100139,8 +100156,8 @@ do -- Zone
     -- @param #string From
     -- @param #string Event
     -- @param #string To
-    -- @param Wrapper.Unit#UNIT DestroyedUnit The destroyed unit.
-    -- @param #string PlayerName The name of the player.
+    -- @param #string UnitName The name of the destroyed unit.
+    -- @param #string PlayerName The name of a player who hit the unit.
 
     return self
   end
@@ -100160,34 +100177,49 @@ do -- Zone
     return self:GetName()
   end
 
-  --- Activate smoking of zone with the color or the current owner.
+  --- Switch smoke at the center of the zone on or off. The smoke starts with the next Guard event and once a color is set with @{#ZONE_GOAL.Smoke}().
   -- @param #ZONE_GOAL self
-  -- @param #boolean switch If *true* or *nil* activate smoke. If *false* or *nil*, no smoke.
-  -- @return #ZONE_GOAL
+  -- @param #boolean switch If *true* or *nil*, smoke is on. If *false*, smoke is off and existing smoke is stopped.
+  -- @return #ZONE_GOAL self
   function ZONE_GOAL:SetSmokeZone(switch)
-    self.SmokeZone=switch
-    --[[
-    if switch==nil or switch==true then
-      self.SmokeZone=true
-    else
-      self.SmokeZone=false
+    -- Fix: the switch was stored as self.SmokeZone and hid the inherited method, so zone:SmokeZone(color) caused a script error.
+    self.SmokeOn=switch~=false
+    -- Fix: switching off also stops the existing smoke. It kept burning for up to 5 min.
+    if not self.SmokeOn then
+      self:_StopSmoke()
     end
-    ]]
     return self
   end
 
-  --- Set the smoke color.
+  --- (Internal) Stop the existing smoke of the zone. DCS stops it automatically after 5 min.
   -- @param #ZONE_GOAL self
-  -- @param DCS#SMOKECOLOR.Color SmokeColor
+  function ZONE_GOAL:_StopSmoke()
+
+    -- Fix: new. Used when the color changes or the smoke is switched off.
+    if self.SmokeTime and self.SmokeName and timer.getTime() < self.SmokeTime + 300 then
+      self:GetCoordinate():StopSmoke( self.SmokeName )
+    end
+
+    self.SmokeTime = nil
+  end
+
+  --- Set the smoke color. The smoke is only created if it is switched on with @{#ZONE_GOAL.SetSmokeZone}().
+  -- @param #ZONE_GOAL self
+  -- @param Utilities.Utils#SMOKECOLOR SmokeColor
   function ZONE_GOAL:Smoke( SmokeColor ) 
     self:F( { SmokeColor = SmokeColor} )
+
+    -- Fix: a new color was only visible after the old smoke ended, up to 5 min later. Now the old smoke is stopped and the next update starts the new one.
+    if SmokeColor ~= self.SmokeColor then
+      self:_StopSmoke()
+    end
 
     self.SmokeColor = SmokeColor
   end
 
   --- Flare the zone boundary.
   -- @param #ZONE_GOAL self
-  -- @param DCS#SMOKECOLOR.Color FlareColor
+  -- @param Utilities.Utils#FLARECOLOR FlareColor
   function ZONE_GOAL:Flare( FlareColor )
     self:FlareZone( FlareColor, 30)
   end
@@ -100198,7 +100230,7 @@ do -- Zone
     self:F("Guard")
 
     -- Start smoke
-    if self.SmokeZone and not self.SmokeScheduler then
+    if self.SmokeOn and not self.SmokeScheduler then
       self.SmokeScheduler = self:ScheduleRepeat(1, 1, 0.1, nil, self.StatusSmoke, self)
     end
   end
@@ -100208,7 +100240,7 @@ do -- Zone
   function ZONE_GOAL:StatusSmoke()
     self:F({self.SmokeTime, self.SmokeColor})
 
-    if self.SmokeZone then
+    if self.SmokeOn then
 
       -- Current time.
       local CurrentTime = timer.getTime()
@@ -100216,7 +100248,9 @@ do -- Zone
       -- Restart smoke every 5 min.
       if self.SmokeTime == nil or self.SmokeTime + 300 <= CurrentTime then
         if self.SmokeColor then
-          self:GetCoordinate():Smoke( self.SmokeColor )
+          -- Fix: the smoke has a name, so Smoke() can stop it when the color changes.
+          self.SmokeName = string.format( "ZoneGoal-%s-%d", self:GetZoneName(), math.floor( CurrentTime * 10 ) )
+          self:GetCoordinate():Smoke( self.SmokeColor, nil, nil, self.SmokeName )
           self.SmokeTime = CurrentTime
         end
       end
@@ -100230,18 +100264,26 @@ do -- Zone
   function ZONE_GOAL:__Destroyed( EventData )
     self:F( { "EventDead", EventData } )
 
-    self:F( { EventData.IniUnit } )
+    if EventData.IniDCSUnit and EventData.IniUnitName then
 
-    if EventData.IniDCSUnit then
-
-      local Vec3 = EventData.IniDCSUnit:getPosition().p
+      -- Fix: getPosition() can fail if the dead object is already gone.
+      local Success, Position = pcall( EventData.IniDCSUnit.getPosition, EventData.IniDCSUnit )
+      local Vec3 = Success and Position and Position.p or nil
       self:F( { Vec3 = Vec3 } )    
 
       if Vec3 and self:IsVec3InZone(Vec3)  then
 
         local PlayerHits = _DATABASE.HITS[EventData.IniUnitName]
 
-        if PlayerHits then
+        -- Fix: aircraft can fire both a Crash and a Dead event and were counted twice.
+        self.DestroyedTimes = self.DestroyedTimes or {}
+        local Tnow = timer.getTime()
+        local Tlast = self.DestroyedTimes[EventData.IniUnitName]
+        local Counted = Tlast ~= nil and Tnow < Tlast + 60
+
+        if PlayerHits and not Counted then
+
+          self.DestroyedTimes[EventData.IniUnitName] = Tnow
 
           for PlayerName, PlayerHit in pairs( PlayerHits.Players or {} ) do
             self.Goal:AddPlayerContribution( PlayerName )
@@ -100255,7 +100297,7 @@ do -- Zone
 
   end
 
-  --- Activate the event UnitDestroyed to be fired when a unit is destroyed in the zone.
+  --- Activate the event DestroyedUnit to be fired when a unit that was hit by a player is destroyed in the zone.
   -- @param #ZONE_GOAL self
   function ZONE_GOAL:MonitorDestroyedUnits()
 
@@ -100323,7 +100365,7 @@ do -- ZoneGoal
   -- @param Core.Zone#ZONE Zone A @{Core.Zone} object with the goal to be achieved.
   -- @param #number Coalition (Optional) The initial coalition owning the zone. Default coalition.side.NEUTRAL.
   -- @param #table UnitCategories (Optional) Table of unit categories. See [DCS Class Unit](https://wiki.hoggitworld.com/view/DCS_Class_Unit). Default {Unit.Category.GROUND_UNIT}.
-  -- @return #ZONE_GOAL_COALITION
+  -- @return #ZONE_GOAL_COALITION self or `nil` if there is no zone.
   function ZONE_GOAL_COALITION:New( Zone, Coalition, UnitCategories )
 
     if not Zone then
@@ -100332,8 +100374,17 @@ do -- ZoneGoal
     end
 
     -- Inherit ZONE_GOAL.
-    local self = BASE:Inherit( self, ZONE_GOAL:New( Zone ) ) -- #ZONE_GOAL_COALITION
+    -- Fix: ZONE_GOAL returns nil if the group of a polygon does not exist.
+    local ZoneGoal = ZONE_GOAL:New( Zone )
+    if not ZoneGoal then
+      return nil
+    end
+
+    local self = BASE:Inherit( self, ZoneGoal ) -- #ZONE_GOAL_COALITION
     self:F( { Zone = Zone, Coalition = Coalition } )
+
+    -- Fix: before the first scan, the check functions such as IsGuarded() caused a script error. Now the zone counts as empty.
+    self.ScanData = { Coalitions = {}, Scenery = {}, SceneryTable = {}, Units = {} }
 
     -- Set initial owner.
     self:SetCoalition( Coalition or coalition.side.NEUTRAL )
@@ -100355,7 +100406,7 @@ do -- ZoneGoal
     return self
   end
 
-  --- Set the owning coalition of the zone.
+  --- Set the unit categories that are able to capture and hold the zone.
   -- @param #ZONE_GOAL_COALITION self
   -- @param #table UnitCategories (Optional) Table of unit categories. See [DCS Class Unit](https://wiki.hoggitworld.com/view/DCS_Class_Unit). Default {Unit.Category.GROUND_UNIT}.
   -- @return #ZONE_GOAL_COALITION
@@ -100370,9 +100421,9 @@ do -- ZoneGoal
     return self
   end
 
-  --- Set the owning coalition of the zone.
+  --- Set the object categories that are able to capture and hold the zone.
   -- @param #ZONE_GOAL_COALITION self
-  -- @param #table ObjectCategories (Optional) Table of unit categories. See [DCS Class Object](https://wiki.hoggitworld.com/view/DCS_Class_Object). Default {Object.Category.UNIT, Object.Category.STATIC}, i.e. all UNITS and STATICS.
+  -- @param #table ObjectCategories (Optional) Table of object categories. See [DCS Class Object](https://wiki.hoggitworld.com/view/DCS_Class_Object). Default {Object.Category.UNIT, Object.Category.STATIC}, i.e. all UNITS and STATICS.
   -- @return #ZONE_GOAL_COALITION
   function ZONE_GOAL_COALITION:SetObjectCategories( ObjectCategories )
 
@@ -100497,8 +100548,8 @@ do -- ZONE_CAPTURE_COALITION
   -- In order to use ZONE_CAPTURE_COALITION, you need to:
   -- 
   --   * Create a @{Core.Zone} object from one of the ZONE_ classes.    
-  --     The functional ZONE_ classses are those derived from a ZONE_RADIUS.
-  --     In order to use a ZONE_POLYGON, hand over the **GROUP name** of a late activated group forming a polygon with it's waypoints.
+  --     Circular zones and polygon zones, e.g. quad zones of the mission editor, can be used. The capture zone is a copy and does not move with the given zone.
+  --     Alternatively, hand over the **GROUP name** of a late activated group forming a polygon with its waypoints.
   --   * Set the state of the zone. Most of the time, Guarded would be the initial state.
   --   * Start the zone capturing **monitoring process**.  
   --     This will check the presence of friendly and/or enemy units within the zone and will transition the state of the zone when the tactical situation changed.
@@ -100552,7 +100603,8 @@ do -- ZONE_CAPTURE_COALITION
   --   
   -- ## 2.2 ZONE_CAPTURE_COALITION Events
   -- 
-  --   * **Capture**: The Zone has been captured by an other coalition.
+  --   * **Capture**: The Zone has been captured by an other coalition. Note that @{#ZONE_CAPTURE_COALITION.OnAfterCapture}() is called before the owner changes.
+  --     Use @{#ZONE_CAPTURE_COALITION.OnEnterCaptured}() if you need the new owner.
   --   * **Attack**: The Zone is currently intruded by an other coalition. There are units of the owning coalition and an other coalition in the Zone.
   --   * **Guard**: The Zone is guarded by the owning coalition. There is no other unit of an other coalition in the Zone.
   --   * **Empty**: The Zone is empty. There is not valid unit in the Zone.
@@ -100661,6 +100713,10 @@ do -- ZONE_CAPTURE_COALITION
   -- Do accomodate this, it is very simple, as explained above.
   -- We use **Event Handlers** to tailor the logic.
   -- 
+  -- The smoke of the zone is off by default. We switch it on, so the colors set below are shown.
+  -- 
+  --      ZoneCaptureCoalition:SetSmokeZone( true )
+  -- 
   -- Here we place an Event Handler at the Guarded event. So when the **Guarded** event is triggered, then this method is called!
   -- With the variables **From**, **Event**, **To**. Each of these variables containing a string.
   -- 
@@ -100692,7 +100748,7 @@ do -- ZONE_CAPTURE_COALITION
   -- Next is the Event Handler when the **Empty** state transition is triggered.
   -- Now we smoke the ZoneCaptureCoalition with a green color, using `self:Smoke( SMOKECOLOR.Green )`.
   --      
-  --      -- @param Functional.Protect#ZONE_CAPTURE_COALITION self
+  --      -- @param Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION self
   --      function ZoneCaptureCoalition:OnEnterEmpty()
   --        self:Smoke( SMOKECOLOR.Green )
   --        MESSAGE:New(string.format( "%s is unprotected, and can be captured!", ZoneCaptureCoalition:GetZoneName() ),15,MESSAGE.Type.Information):ToCoalition(coalition.side.BLUE)
@@ -100702,7 +100758,7 @@ do -- ZONE_CAPTURE_COALITION
   -- The next Event Handlers speak for itself.
   -- When the zone is Attacked, we smoke the zone white and send some messages to each coalition.     
   --      
-  --      -- @param Functional.Protect#ZONE_CAPTURE_COALITION self
+  --      -- @param Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION self
   --      function ZoneCaptureCoalition:OnEnterAttacked()
   --        ZoneCaptureCoalition:Smoke( SMOKECOLOR.White )
   --        local Coalition = self:GetCoalition()
@@ -100719,7 +100775,7 @@ do -- ZONE_CAPTURE_COALITION
   -- When the zone is Captured, we send some victory or loss messages to the correct coalition.
   -- And we add some score.
   -- 
-  --      -- @param Functional.Protect#ZONE_CAPTURE_COALITION self
+  --      -- @param Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION self
   --      function ZoneCaptureCoalition:OnEnterCaptured()
   --        local Coalition = self:GetCoalition()
   --        self:E({Coalition = Coalition})
@@ -100765,17 +100821,24 @@ do -- ZONE_CAPTURE_COALITION
   -- @param #number Coalition The initial coalition owning the zone.
   -- @param #table UnitCategories (Optional) Table of unit categories. See [DCS Class Unit](https://wiki.hoggitworld.com/view/DCS_Class_Unit). Default {Unit.Category.GROUND_UNIT}.
   -- @param #table ObjectCategories (Optional) Table of unit categories. See [DCS Class Object](https://wiki.hoggitworld.com/view/DCS_Class_Object). Default {Object.Category.UNIT, Object.Category.STATIC}, i.e. all UNITS and STATICS.
-  -- @return #ZONE_CAPTURE_COALITION
+  -- @return #ZONE_CAPTURE_COALITION self or `nil` if there is no zone.
   -- @usage
   -- 
   --  AttackZone = ZONE:New( "AttackZone" )
   --
-  --  ZoneCaptureCoalition = ZONE_CAPTURE_COALITION:New( AttackZone, coalition.side.RED, {UNITS ) -- Create a new ZONE_CAPTURE_COALITION object of zone AttackZone with ownership RED coalition.
+  --  ZoneCaptureCoalition = ZONE_CAPTURE_COALITION:New( AttackZone, coalition.side.RED, {Unit.Category.GROUND_UNIT} ) -- Create a new ZONE_CAPTURE_COALITION object of zone AttackZone with ownership RED coalition.
   --  ZoneCaptureCoalition:__Guard( 1 ) -- Start the Guarding of the AttackZone.
+  --  ZoneCaptureCoalition:Start( 5, 30 ) -- Start the monitoring.
   --  
   function ZONE_CAPTURE_COALITION:New( Zone, Coalition, UnitCategories, ObjectCategories )
   
-    local self = BASE:Inherit( self, ZONE_GOAL_COALITION:New( Zone, Coalition, UnitCategories ) ) -- #ZONE_CAPTURE_COALITION
+    -- Fix: a missing zone, e.g. a wrong zone name, caused a script error.
+    local ZoneGoalCoalition = ZONE_GOAL_COALITION:New( Zone, Coalition, UnitCategories )
+    if not ZoneGoalCoalition then
+      return nil
+    end
+
+    local self = BASE:Inherit( self, ZoneGoalCoalition ) -- #ZONE_CAPTURE_COALITION
     self:F( { Zone = Zone, Coalition  = Coalition, UnitCategories = UnitCategories, ObjectCategories = ObjectCategories } )
     
     self:SetObjectCategories(ObjectCategories)
@@ -100918,7 +100981,8 @@ do -- ZONE_CAPTURE_COALITION
     -- @param #number Delay
     
     
-    self:AddTransition( {  "Guarded", "Empty" }, "Attack", "Attacked" )
+    -- Fix: an attack on a zone that was just captured was rejected until the zone was guarded.
+    self:AddTransition( {  "Guarded", "Empty", "Captured" }, "Attack", "Attacked" )
   
     --- Attack Handler OnBefore for ZONE_CAPTURE_COALITION
     -- @function [parent=#ZONE_CAPTURE_COALITION] OnBeforeAttack
@@ -100944,7 +101008,8 @@ do -- ZONE_CAPTURE_COALITION
     -- @param #ZONE_CAPTURE_COALITION self
     -- @param #number Delay
     
-    self:AddTransition( { "Guarded", "Attacked", "Empty" }, "Capture", "Captured" )
+    -- Fix: a zone that was just captured could not be recaptured. It stayed "Captured" with the wrong owner until it was empty.
+    self:AddTransition( { "Guarded", "Attacked", "Empty", "Captured" }, "Capture", "Captured" )
    
     --- Capture Handler OnBefore for ZONE_CAPTURE_COALITION
     -- @function [parent=#ZONE_CAPTURE_COALITION] OnBeforeCapture
@@ -100984,8 +101049,8 @@ do -- ZONE_CAPTURE_COALITION
   -- When the zone is of no relevance, it is advised NOT to start the monitoring process, or to stop the monitoring process to save CPU resources.
   -- Therefore, the mission designer will need to use the `:Start()` method within his script to start the monitoring process specifically.  
   -- @param #ZONE_CAPTURE_COALITION self
-  -- @param #number StartInterval (optional) Specifies the start time interval in seconds when the zone state will be checked for the first time.
-  -- @param #number RepeatInterval (optional) Specifies the repeat time interval in seconds when the zone state will be checked repeatedly.
+  -- @param #number StartInterval (optional) Specifies the start time interval in seconds when the zone state will be checked for the first time. Default 1 sec.
+  -- @param #number RepeatInterval (optional) Specifies the repeat time interval in seconds when the zone state will be checked repeatedly. Default 15 sec.
   -- @return #ZONE_CAPTURE_COALITION self
   -- @usage
   -- 
@@ -100993,7 +101058,7 @@ do -- ZONE_CAPTURE_COALITION
   -- CaptureZone = ZONE:New( "CaptureZone" )
   -- ZoneCaptureCoalition = ZONE_CAPTURE_COALITION:New( CaptureZone, coalition.side.RED )
   --
-  -- -- This starts the monitoring process within 15 seconds, repeating every 15 seconds.
+  -- -- This starts the monitoring process within 1 second, repeating every 15 seconds.
   -- ZoneCaptureCoalition:Start() 
   --      
   -- -- This starts the monitoring process immediately, but repeats every 30 seconds.
@@ -101014,7 +101079,7 @@ do -- ZONE_CAPTURE_COALITION
     -- Restart the smoke updates that were running before Stop(). Otherwise they start with the next Guard event.
     if self.SmokeRestart then
       self.SmokeRestart = nil
-      if self.SmokeZone and not self.SmokeScheduler then
+      if self.SmokeOn and not self.SmokeScheduler then
         self.SmokeScheduler = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusSmoke, self )
       end
     end
@@ -101039,7 +101104,7 @@ do -- ZONE_CAPTURE_COALITION
   -- CaptureZone = ZONE:New( "CaptureZone" )
   -- ZoneCaptureCoalition = ZONE_CAPTURE_COALITION:New( CaptureZone, coalition.side.RED )
   --
-  -- -- This starts the monitoring process within 15 seconds, repeating every 15 seconds.
+  -- -- This starts the monitoring process within 1 second, repeating every 15 seconds.
   -- ZoneCaptureCoalition:Start() 
   -- 
   -- -- When the zone capturing is of no relevance anymore, stop the monitoring!
@@ -101047,7 +101112,7 @@ do -- ZONE_CAPTURE_COALITION
   -- 
   -- @usage
   -- -- For example, one could stop the monitoring when the zone was captured!
-  -- -- @param Functional.Protect#ZONE_CAPTURE_COALITION self
+  -- -- @param Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION self
   -- function ZoneCaptureCoalition:OnEnterCaptured()
   --   local Coalition = self:GetCoalition()
   --   self:E({Coalition = Coalition})
@@ -101074,6 +101139,8 @@ do -- ZONE_CAPTURE_COALITION
     if self.SmokeScheduler then
       self:ScheduleStop(self.SmokeScheduler, true)
       self.SmokeScheduler = nil
+      -- Fix: the existing smoke is stopped, too. It kept burning for up to 5 min.
+      self:_StopSmoke()
       -- Start() restarts the smoke updates.
       self.SmokeRestart = true
     end
@@ -101107,6 +101174,8 @@ do -- ZONE_CAPTURE_COALITION
       self.MarkOn=true
     else
       self.MarkOn=false
+      -- Fix: marks that were already shown stayed on the map with an outdated status.
+      self:_RemoveMarks()
     end
     return self
   end
@@ -101153,8 +101222,9 @@ do -- ZONE_CAPTURE_COALITION
   function ZONE_CAPTURE_COALITION:onafterGuard()
     self:F2("After Guard")
 
-    if self.SmokeZone and not self.SmokeScheduler then
-      self.SmokeScheduler = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusSmoke, self )
+    if self.SmokeOn and not self.SmokeScheduler then
+      -- Fix: without a call of Start() before, the intervals were nil and the smoke was only created once.
+      self.SmokeScheduler = self:ScheduleRepeat( self.StartInterval or 1, self.RepeatInterval or 15, 0.1, nil, self.StatusSmoke, self )
     end
     
   end
@@ -101176,7 +101246,13 @@ do -- ZONE_CAPTURE_COALITION
     self:F( { NewCoalition = NewCoalition } )
     
     -- Set new owner of zone.
-    self:SetCoalition(NewCoalition)
+    -- Fix: if Capture() was triggered by a script while none or several coalitions are in the zone, the owner became nil, i.e. the initial owner.
+    if NewCoalition then
+      self:SetCoalition(NewCoalition)
+    end
+
+    -- Fix: hits on units of the previous owner kept the zone "Captured" for up to 5 min.
+    self.HitTimeLast=nil
   
     -- Update mark.
     self:Mark()
@@ -101264,7 +101340,8 @@ do -- ZONE_CAPTURE_COALITION
     if State ~= "Guarded" and self:IsGuarded() then
       
       -- Check that there was a sufficient amount of time after the last hit before going back to "Guarded".
-      if self.HitTimeLast==nil or Tnow>=self.HitTimeLast+self.HitTimeAttackOver then
+      -- Fix: the time after the last hit only counts for the state "Attacked". It also kept an empty zone "Empty" after defenders returned.
+      if State~="Attacked" or self.HitTimeLast==nil or Tnow>=self.HitTimeLast+self.HitTimeAttackOver then
         self:Guard()
         self.HitTimeLast=nil
       end
@@ -101281,40 +101358,37 @@ do -- ZONE_CAPTURE_COALITION
     end
     
     -- Check if zone is captured.
-    if State ~= "Captured" and self:IsCaptured() then  
+    -- Fix: also checked in state "Captured", because another coalition can take the zone before it is guarded.
+    if self:IsCaptured() then  
       self:Capture()
     end
     
-    -- Count stuff in zone.
-    local unitset=self:GetScannedSetUnit()    
-    local nRed=0
-    local nBlue=0
-    for _,object in pairs(unitset:GetSet()) do
-      local coal=object:GetCoalition()
-      if object:IsAlive() then          
-        if coal==coalition.side.RED then
-          nRed=nRed+1
-        elseif coal==coalition.side.BLUE then
-          nBlue=nBlue+1
-        end
-      end
-    end
-    
-    -- Status text.
-    if false then
-      local text=string.format("CAPTURE ZONE %s: Owner=%s (Previous=%s): #blue=%d, #red=%d, Status %s", self:GetZoneName(), self:GetCoalitionName(), UTILS.GetCoalitionName(self:GetPreviousCoalition()), nBlue, nRed, State)
-      local NewState = self:GetState()
-      if NewState~=State then
-        text=text..string.format(" --> %s", NewState)
-      end
-      self:I(text)
-    end
+    -- Fix: removed a set of all scanned units, which was built in each check only for a disabled debug text.
 
   end
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Misc Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+  --- (Internal) Remove the marks of the zone from the F10 map.
+  -- @param #ZONE_CAPTURE_COALITION self
+  function ZONE_CAPTURE_COALITION:_RemoveMarks()
+
+    -- Fix: new. Used by Mark() and SetMarkZone().
+    local Coord = self:GetCoordinate()
+
+    if self.MarkRed then
+      Coord:RemoveMark(self.MarkRed)
+      self.MarkRed = nil
+    end
+
+    if self.MarkBlue then
+      Coord:RemoveMark(self.MarkBlue)
+      self.MarkBlue = nil
+    end
+
+  end
 
   --- Update Mark on F10 map.
   -- @param #ZONE_CAPTURE_COALITION self
@@ -101327,12 +101401,7 @@ do -- ZONE_CAPTURE_COALITION
       local State    = self:GetState()
 
       -- Remove marks.
-      if self.MarkRed then
-        Coord:RemoveMark(self.MarkRed)
-      end
-      if self.MarkBlue then
-        Coord:RemoveMark(self.MarkBlue)
-      end
+      self:_RemoveMarks()
 
       -- Create new marks for each coalition.
       if self.Coalition == coalition.side.BLUE then
