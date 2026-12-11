@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T13:43:08+01:00-c2fe70d2c7407c5e22bee896df82475f3e400abc ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T14:13:05+01:00-8191107ed4346368130b6eb55161e50c3025bbf5 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -191666,7 +191666,7 @@ AIRWING = {
 
 --- AIRWING class version.
 -- @field #string version
-AIRWING.version="0.9.8"
+AIRWING.version="0.9.9"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -192859,7 +192859,8 @@ function AIRWING:CheckTANKER()
   -- Check missing boom tankers.
   for i=1,self.nflightsTANKERboom-Nboom do
 
-    local patrol=self:_GetPatrolData(self.pointsTANKER)
+    -- Fix: only get points for this refueling system, RefuelSystem of AddPatrolPointTANKER() was ignored.
+    local patrol=self:_GetPatrolData(self.pointsTANKER, Unit.RefuelingSystem.BOOM_AND_RECEPTACLE)
 
     local altitude=patrol.altitude+1000*patrol.noccupied
 
@@ -192878,7 +192879,8 @@ function AIRWING:CheckTANKER()
   -- Check missing probe tankers.
   for i=1,self.nflightsTANKERprobe-Nprob do
 
-    local patrol=self:_GetPatrolData(self.pointsTANKER)
+    -- Fix: only get points for this refueling system, RefuelSystem of AddPatrolPointTANKER() was ignored.
+    local patrol=self:_GetPatrolData(self.pointsTANKER, Unit.RefuelingSystem.PROBE_AND_DROGUE)
 
     local altitude=patrol.altitude+1000*patrol.noccupied
 
@@ -203606,7 +203608,7 @@ do
 --            local Squad_One = SQUADRON:New("Awacs One",2,"Awacs North")
 --            Squad_One:AddMissionCapability({AUFTRAG.Type.ORBIT},100)
 --            Squad_One:SetFuelLowRefuel(true)
---            Squad_One:SetFuelLowThreshold(0.2)
+--            Squad_One:SetFuelLowThreshold(20)
 --            Squad_One:SetTurnoverTime(10,20)
 --            AwacsAW:AddSquadron(Squad_One)
 --            AwacsAW:NewPayload("Awacs One One",-1,{AUFTRAG.Type.ORBIT},100)
@@ -203616,7 +203618,7 @@ do
 --            local Squad_Two = SQUADRON:New("Escorts",4,"Escorts North") -- taking a template with 2 planes here, will result in a group of 2 escorts which can fly in formation escorting the AWACS.
 --            Squad_Two:AddMissionCapability({AUFTRAG.Type.ESCORT})
 --            Squad_Two:SetFuelLowRefuel(true)
---            Squad_Two:SetFuelLowThreshold(0.3)
+--            Squad_Two:SetFuelLowThreshold(30)
 --            Squad_Two:SetTurnoverTime(10,20)
 --            Squad_Two:SetTakeoffAir()
 --            Squad_Two:SetRadio(255,radio.modulation.AM)
@@ -203628,7 +203630,7 @@ do
 --            local Squad_Three = SQUADRON:New("CAP",10,"CAP North")
 --            Squad_Three:AddMissionCapability({AUFTRAG.Type.ALERT5, AUFTRAG.Type.CAP, AUFTRAG.Type.GCICAP, AUFTRAG.Type.INTERCEPT},80)
 --            Squad_Three:SetFuelLowRefuel(true)
---            Squad_Three:SetFuelLowThreshold(0.3)
+--            Squad_Three:SetFuelLowThreshold(30)
 --            Squad_Three:SetTurnoverTime(10,20)
 --            Squad_Three:SetTakeoffAir()
 --            Squad_Three:SetRadio(255,radio.modulation.AM)
@@ -203940,7 +203942,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.76", -- #string
+  version = "0.2.77", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -209225,7 +209227,8 @@ function AWACS:_SetAIROE(FlightGroup,Group)
     FlightGroup:SetDefaultROT(ENUMS.ROT.EvadeFire)
   end
   FlightGroup:SetFuelLowRTB(true)
-  FlightGroup:SetFuelLowThreshold(0.2)
+  -- Fix: threshold is in percent, 0.2 meant 0.2%.
+  FlightGroup:SetFuelLowThreshold(20)
   FlightGroup:SetEngageDetectedOff()
   FlightGroup:SetOutOfAAMRTB(true)
   return self
@@ -233355,6 +233358,7 @@ end
 -- @field #string lid Class id string for output to DCS log file.
 -- @field #table missionqueue Mission queue table.
 -- @field #table transportqueue Transport queue.
+-- @field #table pausedCohorts Cohorts that are paused until the destroyed warehouse is respawned.
 -- @field #table cohorts Cohorts of this legion.
 -- @field Ops.Commander#COMMANDER commander Commander of this legion.
 -- @field Ops.Chief#CHIEF chief Chief of this legion.
@@ -233390,7 +233394,7 @@ LEGION.RandomAssetScore=1
 
 --- LEGION class version.
 -- @field #string version
-LEGION.version="0.5.1"
+LEGION.version="0.5.2"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -235013,7 +235017,8 @@ function LEGION:onafterAssetDead(From, Event, To, asset, request)
   -- Remove asset from squadron same
 end
 
---- On after "Destroyed" event. Remove assets from cohorts. Stop cohorts.
+--- On after "Destroyed" event. Cancels all missions. Removes all assets from the cohorts and stops them.
+-- If the warehouse is respawned (see @{Functional.Warehouse#WAREHOUSE.SetRespawnAfterDestroyed}), the cohorts keep their assets and are only paused until the respawn.
 -- @param #LEGION self
 -- @param #string From From state.
 -- @param #string Event Event.
@@ -235032,12 +235037,43 @@ function LEGION:onafterDestroyed(From, Event, To)
   -- Remove all cohort assets.
   for _,_cohort in pairs(self.cohorts) do
     local cohort=_cohort --Ops.Cohort#COHORT
-    -- Stop Cohort. This also removes all assets.
-    cohort:Stop()
+    if self.respawnafterdestroyed then
+      -- Fix: warehouse will be respawned and keeps its assets. Cohorts were stopped and lost all assets for good, so the
+      -- respawned legion could not do any mission. Now they are paused until the respawn.
+      if cohort:IsOnDuty() then
+        cohort:Pause()
+        self.pausedCohorts=self.pausedCohorts or {}
+        table.insert(self.pausedCohorts, cohort)
+      end
+    else
+      -- Stop Cohort. This also removes all assets.
+      cohort:Stop()
+    end
   end
 
   -- Call parent warehouse function first.
   self:GetParent(self, LEGION).onafterDestroyed(self, From, Event, To)
+
+end
+
+--- On after "Respawn" event. Warehouse is back after it was destroyed. Cohorts are on duty again.
+-- @param #LEGION self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+function LEGION:onafterRespawn(From, Event, To)
+
+  -- Call parent warehouse function first.
+  self:GetParent(self, LEGION).onafterRespawn(self, From, Event, To)
+
+  -- Fix: new. Cohorts which were paused when the warehouse was destroyed are on duty again.
+  for _,_cohort in pairs(self.pausedCohorts or {}) do
+    local cohort=_cohort --Ops.Cohort#COHORT
+    if cohort:IsPaused() then
+      cohort:Unpause()
+    end
+  end
+  self.pausedCohorts=nil
 
 end
 
@@ -270551,7 +270587,7 @@ EASYGCICAP = {
 
 --- EASYGCICAP class version.
 -- @field #string version
-EASYGCICAP.version="0.1.40"
+EASYGCICAP.version="0.1.42"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 
@@ -270735,7 +270771,7 @@ function EASYGCICAP:GetAirwingTable()
   return Wingtable
 end
 
---- Set "fuel low" threshold for CAP and INTERCEPT flights.
+--- Set "fuel low" threshold for all flights.
 -- @param #EASYGCICAP self
 -- @param #number Percent (Optional) RTB if fuel at this percent. Values: 1..100, defaults to 25.
 -- @return #EASYGCICAP self
@@ -271063,7 +271099,8 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   CAP_Wing:SetReportOff()
   CAP_Wing:SetMarker(false)
   CAP_Wing:SetAirbase(AIRBASE:FindByName(Airbasename))
-  CAP_Wing:SetRespawnAfterDestroyed()
+  -- Fix: hand over the delay of SetDefaultResurrection(), it was never used and the warehouse respawned at once.
+  CAP_Wing:SetRespawnAfterDestroyed(self.resurrection)
   
   --- #DONE avoid wings with no CAP points starting CAP anyhow; AirWing uses this to start CAP and creates points when there are none.
   -- Note: EASYA2G uses ManagedCP for its A2G holding points - these are no CAP points.
@@ -271148,24 +271185,38 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
     end
   end
   
-  if self.noalert5 > 0 then
-    for i=1,self.noalert5 do
-      local alert
-      if self.ClassName == "EASYGCICAP" then  
-        alert = AUFTRAG:NewALERT5(AUFTRAG.Type.INTERCEPT) 
-      elseif self.ClassName == "EASYA2G" then
-        alert = AUFTRAG:NewALERT5(AUFTRAG.Type.BAI) 
-      end
-      alert:SetRequiredAssets(self.capgrouping)
-      alert:SetRepeat(99) 
-      CAP_Wing:AddMission(alert)
-      table.insert(self.ListOfAuftrag,alert)
-    end
+  self:_AddAlert5(CAP_Wing)
+
+  -- Fix: new. All missions are cancelled when the wing is destroyed, so there was no Alert5 any more after the respawn.
+  local easy = self
+  function CAP_Wing:onbeforeRespawn(From, Event, To)
+    easy:_AddAlert5(self)
   end
     
   self.wings[Airbasename] = { CAP_Wing, AIRBASE:FindByName(Airbasename):GetZone(), Airbasename }
   
   return self 
+end
+
+--- (internal) Add the Alert5 missions to a wing
+-- @param #EASYGCICAP self
+-- @param Ops.AirWing#AIRWING Wing
+-- @return #EASYGCICAP self
+function EASYGCICAP:_AddAlert5(Wing)
+  -- Fix: new. Code was in _AddAirwing(), but is also needed when the wing is respawned.
+  for i=1,self.noalert5 do
+    local alert
+    if self.ClassName == "EASYGCICAP" then
+      alert = AUFTRAG:NewALERT5(AUFTRAG.Type.INTERCEPT)
+    elseif self.ClassName == "EASYA2G" then
+      alert = AUFTRAG:NewALERT5(AUFTRAG.Type.BAI)
+    end
+    alert:SetRequiredAssets(self.capgrouping)
+    alert:SetRepeat(99)
+    Wing:AddMission(alert)
+    table.insert(self.ListOfAuftrag,alert)
+  end
+  return self
 end
 
 --- Add a CAP patrol point to a Wing
@@ -271552,7 +271603,8 @@ function EASYGCICAP:_AddSquadron(TemplateName, SquadName, AirbaseName, AirFrames
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.CAP, AUFTRAG.Type.GCICAP, AUFTRAG.Type.INTERCEPT, AUFTRAG.Type.PATROLRACETRACK, AUFTRAG.Type.ALERT5})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -271584,7 +271636,8 @@ function EASYGCICAP:_AddReconSquadron(TemplateName, SquadName, AirbaseName, AirF
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.RECON})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -271618,7 +271671,8 @@ function EASYGCICAP:_AddTankerSquadron(TemplateName, SquadName, AirbaseName, Air
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.TANKER})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -271670,7 +271724,8 @@ function EASYGCICAP:_AddAWACSSquadron(TemplateName, SquadName, AirbaseName, AirF
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.AWACS})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -271871,7 +271926,8 @@ function EASYGCICAP:_AssignIntercept(Cluster)
       local distance = position:DistanceFromPointVec2(zonecoord)
       local airframes = airwing:CountAssets(true)
       local samecoalitionab = coa == self.coalition and true or false
-      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+      -- Fix: not a destroyed wing, it is out of business until it is respawned.
+      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
         bestdistance = distance
         targetairwing = airwing
         targetawname = name
@@ -271897,7 +271953,8 @@ function EASYGCICAP:_AssignIntercept(Cluster)
         local samecoalitionab = coa == self.coalition and true or false
         local distance = position:DistanceFromPointVec2(zonecoord)
         local airframes = airwing:CountAssets(true)
-        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+        -- Fix: not a destroyed wing, it is out of business until it is respawned.
+        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
           bestdistance = distance
           targetairwing = airwing -- Ops.Airwing#AIRWING
           targetawname = name
@@ -272509,7 +272566,7 @@ EASYA2G = {
 
 --- EASYA2G class version.
 -- @field #string version
-EASYA2G.version="0.1.5"
+EASYA2G.version="0.1.7"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -272767,7 +272824,8 @@ function EASYA2G:_AddSquadron(TemplateName, SquadName, AirbaseName, AirFrames, S
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.CAS, AUFTRAG.Type.CASENHANCED, AUFTRAG.Type.BAI, AUFTRAG.Type.ALERT5, AUFTRAG.Type.BOMBING, AUFTRAG.Type.STRIKE})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -272912,7 +272970,8 @@ function EASYA2G:_AssignMission(Cluster)
       local distance = position:DistanceFromPointVec2(zonecoord)
       local airframes = airwing:CountAssets(true)
       local samecoalitionab = coa == self.coalition and true or false
-      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+      -- Fix: not a destroyed wing, it is out of business until it is respawned.
+      if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
         bestdistance = distance
         targetairwing = airwing
         targetawname = name
@@ -272938,7 +272997,8 @@ function EASYA2G:_AssignMission(Cluster)
         local samecoalitionab = coa == self.coalition and true or false
         local distance = position:DistanceFromPointVec2(zonecoord)
         local airframes = airwing:CountAssets(true)
-        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true then
+        -- Fix: not a destroyed wing, it is out of business until it is respawned.
+        if distance < bestdistance and airframes >= wingsize and samecoalitionab == true and not airwing:IsDestroyed() then
           bestdistance = distance
           targetairwing = airwing -- Ops.Airwing#AIRWING
           targetawname = name
@@ -279743,7 +279803,7 @@ MSRS = {
 
 --- MSRS class version.
 -- @field #string version
-MSRS.version="0.3.8"
+MSRS.version="0.3.9"
 
 --- Voices
 -- @type MSRS.Voices
@@ -280263,7 +280323,7 @@ end
 -- @param #string Path (Optional) Path to SRS directory. Default `C:\\Program Files\\DCS-SimpleRadio-Standalone\\ExternalAudio`.
 -- @param #number Frequency (Optional) Radio frequency in MHz. Default 143.00 MHz. Can also be given as a #table of multiple frequencies.
 -- @param #number Modulation (Optional) Radio modulation: 0=AM (default), 1=FM. See `radio.modulation.AM` and `radio.modulation.FM` enumerators. Can also be given as a #table of multiple modulations.
--- @param #string Backend (Optional) Backend used: `MSRS.Backend.SRSEXE` (default) or `MSRS.Backend.GRPC`.
+-- @param #string Backend (Optional) Backend used: `MSRS.Backend.SRSEXE`, `MSRS.Backend.HOUND` or `MSRS.Backend.GRPC`. Default is the default backend, see @{#MSRS.SetDefaultBackend}.
 -- @return #MSRS self
 function MSRS:New(Path, Frequency, Modulation, Backend)
 
@@ -280289,7 +280349,8 @@ function MSRS:New(Path, Frequency, Modulation, Backend)
     self:SetCoalition()
     self:SetLabel()
     self:SetVolume()
-    self:SetBackend(Backend)
+    -- Fix: use the default backend. Without config file this was always SRSEXE, MSRS.SetDefaultBackendHound() etc. had no effect.
+    self:SetBackend(Backend or MSRS.backend)
 
   else
 

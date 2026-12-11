@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T13:43:08+01:00-c2fe70d2c7407c5e22bee896df82475f3e400abc ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T14:13:05+01:00-8191107ed4346368130b6eb55161e50c3025bbf5 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -98015,7 +98015,7 @@ capFormation=nil,
 capOptionVaryStartTime=nil,
 capOptionVaryEndTime=nil,
 }
-AIRWING.version="0.9.8"
+AIRWING.version="0.9.9"
 function AIRWING:New(warehousename,airwingname)
 local self=BASE:Inherit(self,LEGION:New(warehousename,airwingname))
 if not self then
@@ -98596,7 +98596,7 @@ end
 end
 end
 for i=1,self.nflightsTANKERboom-Nboom do
-local patrol=self:_GetPatrolData(self.pointsTANKER)
+local patrol=self:_GetPatrolData(self.pointsTANKER,Unit.RefuelingSystem.BOOM_AND_RECEPTACLE)
 local altitude=patrol.altitude+1000*patrol.noccupied
 local mission=AUFTRAG:NewTANKER(patrol.coord,altitude,patrol.speed,patrol.heading,patrol.leg,Unit.RefuelingSystem.BOOM_AND_RECEPTACLE)
 mission.patroldata=patrol
@@ -98605,7 +98605,7 @@ if self.markpoints then self:UpdatePatrolPointMarker(patrol)end
 self:AddMission(mission)
 end
 for i=1,self.nflightsTANKERprobe-Nprob do
-local patrol=self:_GetPatrolData(self.pointsTANKER)
+local patrol=self:_GetPatrolData(self.pointsTANKER,Unit.RefuelingSystem.PROBE_AND_DROGUE)
 local altitude=patrol.altitude+1000*patrol.noccupied
 local mission=AUFTRAG:NewTANKER(patrol.coord,altitude,patrol.speed,patrol.heading,patrol.leg,Unit.RefuelingSystem.PROBE_AND_DROGUE)
 mission.patroldata=patrol
@@ -103036,7 +103036,7 @@ end
 do
 AWACS={
 ClassName="AWACS",
-version="0.2.76",
+version="0.2.77",
 lid="",
 coalition=coalition.side.BLUE,
 coalitiontxt="blue",
@@ -106626,7 +106626,7 @@ elseif ROT==AWACS.ROT.EVADE then
 FlightGroup:SetDefaultROT(ENUMS.ROT.EvadeFire)
 end
 FlightGroup:SetFuelLowRTB(true)
-FlightGroup:SetFuelLowThreshold(0.2)
+FlightGroup:SetFuelLowThreshold(20)
 FlightGroup:SetEngageDetectedOff()
 FlightGroup:SetOutOfAAMRTB(true)
 return self
@@ -117632,7 +117632,7 @@ transportqueue={},
 cohorts={},
 }
 LEGION.RandomAssetScore=1
-LEGION.version="0.5.1"
+LEGION.version="0.5.2"
 function LEGION:New(WarehouseName,LegionName)
 local self=BASE:Inherit(self,WAREHOUSE:New(WarehouseName,LegionName))
 if not self then
@@ -118283,9 +118283,27 @@ mission:Cancel()
 end
 for _,_cohort in pairs(self.cohorts)do
 local cohort=_cohort
+if self.respawnafterdestroyed then
+if cohort:IsOnDuty()then
+cohort:Pause()
+self.pausedCohorts=self.pausedCohorts or{}
+table.insert(self.pausedCohorts,cohort)
+end
+else
 cohort:Stop()
 end
+end
 self:GetParent(self,LEGION).onafterDestroyed(self,From,Event,To)
+end
+function LEGION:onafterRespawn(From,Event,To)
+self:GetParent(self,LEGION).onafterRespawn(self,From,Event,To)
+for _,_cohort in pairs(self.pausedCohorts or{})do
+local cohort=_cohort
+if cohort:IsPaused()then
+cohort:Unpause()
+end
+end
+self.pausedCohorts=nil
 end
 function LEGION:onafterRequest(From,Event,To,Request)
 if Request.toself then
@@ -135690,7 +135708,7 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Air"},
 }
-EASYGCICAP.version="0.1.40"
+EASYGCICAP.version="0.1.42"
 function EASYGCICAP:New(Alias,AirbaseName,Coalition,EWRName,NoStart)
 local self=BASE:Inherit(self,FSM:New())
 self.alias=Alias or tostring(AirbaseName).." CAP Wing"
@@ -135946,7 +135964,7 @@ CAP_Wing:SetVerbosityLevel(0)
 CAP_Wing:SetReportOff()
 CAP_Wing:SetMarker(false)
 CAP_Wing:SetAirbase(AIRBASE:FindByName(Airbasename))
-CAP_Wing:SetRespawnAfterDestroyed()
+CAP_Wing:SetRespawnAfterDestroyed(self.resurrection)
 local nCapPoints=countpoints(self.ManagedCP)
 if nCapPoints>0 and self.ClassName=="EASYGCICAP"then
 CAP_Wing:SetNumberCAP(nCapPoints,self.capgrouping)
@@ -136019,7 +136037,15 @@ self:Despawn(1,true)
 end
 end
 end
-if self.noalert5>0 then
+self:_AddAlert5(CAP_Wing)
+local easy=self
+function CAP_Wing:onbeforeRespawn(From,Event,To)
+easy:_AddAlert5(self)
+end
+self.wings[Airbasename]={CAP_Wing,AIRBASE:FindByName(Airbasename):GetZone(),Airbasename}
+return self
+end
+function EASYGCICAP:_AddAlert5(Wing)
 for i=1,self.noalert5 do
 local alert
 if self.ClassName=="EASYGCICAP"then
@@ -136029,11 +136055,9 @@ alert=AUFTRAG:NewALERT5(AUFTRAG.Type.BAI)
 end
 alert:SetRequiredAssets(self.capgrouping)
 alert:SetRepeat(99)
-CAP_Wing:AddMission(alert)
+Wing:AddMission(alert)
 table.insert(self.ListOfAuftrag,alert)
 end
-end
-self.wings[Airbasename]={CAP_Wing,AIRBASE:FindByName(Airbasename):GetZone(),Airbasename}
 return self
 end
 function EASYGCICAP:AddPatrolPointCAP(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
@@ -136260,7 +136284,7 @@ function EASYGCICAP:_AddSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Sk
 self:T(self.lid.."_AddSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.CAP,AUFTRAG.Type.GCICAP,AUFTRAG.Type.INTERCEPT,AUFTRAG.Type.PATROLRACETRACK,AUFTRAG.Type.ALERT5})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -136275,7 +136299,7 @@ function EASYGCICAP:_AddReconSquadron(TemplateName,SquadName,AirbaseName,AirFram
 self:T(self.lid.."_AddReconSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.RECON})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -136290,7 +136314,7 @@ function EASYGCICAP:_AddTankerSquadron(TemplateName,SquadName,AirbaseName,AirFra
 self:T(self.lid.."_AddTankerSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.TANKER})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -136321,7 +136345,7 @@ function EASYGCICAP:_AddAWACSSquadron(TemplateName,SquadName,AirbaseName,AirFram
 self:T(self.lid.."_AddAWACSSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.AWACS})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -136454,7 +136478,7 @@ local coa=AIRBASE:FindByName(name):GetCoalition()
 local distance=position:DistanceFromPointVec2(zonecoord)
 local airframes=airwing:CountAssets(true)
 local samecoalitionab=coa==self.coalition and true or false
-if distance<bestdistance and airframes>=wingsize and samecoalitionab==true then
+if distance<bestdistance and airframes>=wingsize and samecoalitionab==true and not airwing:IsDestroyed()then
 bestdistance=distance
 targetairwing=airwing
 targetawname=name
@@ -136473,7 +136497,7 @@ local coa=AIRBASE:FindByName(name):GetCoalition()
 local samecoalitionab=coa==self.coalition and true or false
 local distance=position:DistanceFromPointVec2(zonecoord)
 local airframes=airwing:CountAssets(true)
-if distance<bestdistance and airframes>=wingsize and samecoalitionab==true then
+if distance<bestdistance and airframes>=wingsize and samecoalitionab==true and not airwing:IsDestroyed()then
 bestdistance=distance
 targetairwing=airwing
 targetawname=name
@@ -136752,7 +136776,7 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Ground"},
 }
-EASYA2G.version="0.1.5"
+EASYA2G.version="0.1.7"
 function EASYA2G:New(Alias,AirbaseName,Coalition,ScoutName)
 local self=BASE:Inherit(self,EASYGCICAP:New(Alias,AirbaseName,Coalition,ScoutName,true))
 self.alias=Alias or tostring(AirbaseName).." A2G Wing"
@@ -136870,7 +136894,7 @@ function EASYA2G:_AddSquadron(TemplateName,SquadName,AirbaseName,AirFrames,Skill
 self:T(self.lid.."_AddSquadron "..SquadName)
 local Squadron_One=SQUADRON:New(TemplateName,AirFrames,SquadName)
 Squadron_One:AddMissionCapability({AUFTRAG.Type.CAS,AUFTRAG.Type.CASENHANCED,AUFTRAG.Type.BAI,AUFTRAG.Type.ALERT5,AUFTRAG.Type.BOMBING,AUFTRAG.Type.STRIKE})
-Squadron_One:SetFuelLowThreshold(0.3)
+Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
 Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
 Squadron_One:SetModex(Modex)
 Squadron_One:SetLivery(Livery)
@@ -136977,7 +137001,7 @@ local coa=AIRBASE:FindByName(name):GetCoalition()
 local distance=position:DistanceFromPointVec2(zonecoord)
 local airframes=airwing:CountAssets(true)
 local samecoalitionab=coa==self.coalition and true or false
-if distance<bestdistance and airframes>=wingsize and samecoalitionab==true then
+if distance<bestdistance and airframes>=wingsize and samecoalitionab==true and not airwing:IsDestroyed()then
 bestdistance=distance
 targetairwing=airwing
 targetawname=name
@@ -136996,7 +137020,7 @@ local coa=AIRBASE:FindByName(name):GetCoalition()
 local samecoalitionab=coa==self.coalition and true or false
 local distance=position:DistanceFromPointVec2(zonecoord)
 local airframes=airwing:CountAssets(true)
-if distance<bestdistance and airframes>=wingsize and samecoalitionab==true then
+if distance<bestdistance and airframes>=wingsize and samecoalitionab==true and not airwing:IsDestroyed()then
 bestdistance=distance
 targetairwing=airwing
 targetawname=name
@@ -140504,7 +140528,7 @@ ConfigLoaded=false,
 poptions={},
 UsePowerShell=false,
 }
-MSRS.version="0.3.8"
+MSRS.version="0.3.9"
 MSRS.Voices={
 Amazon={
 Generative={
@@ -140937,7 +140961,7 @@ self:SetGender()
 self:SetCoalition()
 self:SetLabel()
 self:SetVolume()
-self:SetBackend(Backend)
+self:SetBackend(Backend or MSRS.backend)
 else
 if Path then
 self:SetPath(Path)
