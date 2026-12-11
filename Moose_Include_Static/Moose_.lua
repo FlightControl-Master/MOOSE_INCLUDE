@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T14:02:54+01:00-d5c5a2c055b2053c2fe7e097744da7c3cc94961f ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T14:12:26+01:00-947dd72437687e59a61fd30b5c45db59852ac528 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -114532,7 +114532,7 @@ transportqueue={},
 cohorts={},
 }
 LEGION.RandomAssetScore=1
-LEGION.version="0.5.1"
+LEGION.version="0.5.2"
 function LEGION:New(WarehouseName,LegionName)
 local self=BASE:Inherit(self,WAREHOUSE:New(WarehouseName,LegionName))
 if not self then
@@ -115183,9 +115183,27 @@ mission:Cancel()
 end
 for _,_cohort in pairs(self.cohorts)do
 local cohort=_cohort
+if self.respawnafterdestroyed then
+if cohort:IsOnDuty()then
+cohort:Pause()
+self.pausedCohorts=self.pausedCohorts or{}
+table.insert(self.pausedCohorts,cohort)
+end
+else
 cohort:Stop()
 end
+end
 self:GetParent(self,LEGION).onafterDestroyed(self,From,Event,To)
+end
+function LEGION:onafterRespawn(From,Event,To)
+self:GetParent(self,LEGION).onafterRespawn(self,From,Event,To)
+for _,_cohort in pairs(self.pausedCohorts or{})do
+local cohort=_cohort
+if cohort:IsPaused()then
+cohort:Unpause()
+end
+end
+self.pausedCohorts=nil
 end
 function LEGION:onafterRequest(From,Event,To,Request)
 if Request.toself then
@@ -132590,7 +132608,7 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Air"},
 }
-EASYGCICAP.version="0.1.41"
+EASYGCICAP.version="0.1.42"
 function EASYGCICAP:New(Alias,AirbaseName,Coalition,EWRName,NoStart)
 local self=BASE:Inherit(self,FSM:New())
 self.alias=Alias or tostring(AirbaseName).." CAP Wing"
@@ -132919,7 +132937,15 @@ self:Despawn(1,true)
 end
 end
 end
-if self.noalert5>0 then
+self:_AddAlert5(CAP_Wing)
+local easy=self
+function CAP_Wing:onbeforeRespawn(From,Event,To)
+easy:_AddAlert5(self)
+end
+self.wings[Airbasename]={CAP_Wing,AIRBASE:FindByName(Airbasename):GetZone(),Airbasename}
+return self
+end
+function EASYGCICAP:_AddAlert5(Wing)
 for i=1,self.noalert5 do
 local alert
 if self.ClassName=="EASYGCICAP"then
@@ -132929,11 +132955,9 @@ alert=AUFTRAG:NewALERT5(AUFTRAG.Type.BAI)
 end
 alert:SetRequiredAssets(self.capgrouping)
 alert:SetRepeat(99)
-CAP_Wing:AddMission(alert)
+Wing:AddMission(alert)
 table.insert(self.ListOfAuftrag,alert)
 end
-end
-self.wings[Airbasename]={CAP_Wing,AIRBASE:FindByName(Airbasename):GetZone(),Airbasename}
 return self
 end
 function EASYGCICAP:AddPatrolPointCAP(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
@@ -133354,7 +133378,7 @@ local coa=AIRBASE:FindByName(name):GetCoalition()
 local distance=position:DistanceFromPointVec2(zonecoord)
 local airframes=airwing:CountAssets(true)
 local samecoalitionab=coa==self.coalition and true or false
-if distance<bestdistance and airframes>=wingsize and samecoalitionab==true then
+if distance<bestdistance and airframes>=wingsize and samecoalitionab==true and not airwing:IsDestroyed()then
 bestdistance=distance
 targetairwing=airwing
 targetawname=name
@@ -133373,7 +133397,7 @@ local coa=AIRBASE:FindByName(name):GetCoalition()
 local samecoalitionab=coa==self.coalition and true or false
 local distance=position:DistanceFromPointVec2(zonecoord)
 local airframes=airwing:CountAssets(true)
-if distance<bestdistance and airframes>=wingsize and samecoalitionab==true then
+if distance<bestdistance and airframes>=wingsize and samecoalitionab==true and not airwing:IsDestroyed()then
 bestdistance=distance
 targetairwing=airwing
 targetawname=name
@@ -133652,7 +133676,7 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Ground"},
 }
-EASYA2G.version="0.1.6"
+EASYA2G.version="0.1.7"
 function EASYA2G:New(Alias,AirbaseName,Coalition,ScoutName)
 local self=BASE:Inherit(self,EASYGCICAP:New(Alias,AirbaseName,Coalition,ScoutName,true))
 self.alias=Alias or tostring(AirbaseName).." A2G Wing"
@@ -133877,7 +133901,7 @@ local coa=AIRBASE:FindByName(name):GetCoalition()
 local distance=position:DistanceFromPointVec2(zonecoord)
 local airframes=airwing:CountAssets(true)
 local samecoalitionab=coa==self.coalition and true or false
-if distance<bestdistance and airframes>=wingsize and samecoalitionab==true then
+if distance<bestdistance and airframes>=wingsize and samecoalitionab==true and not airwing:IsDestroyed()then
 bestdistance=distance
 targetairwing=airwing
 targetawname=name
@@ -133896,7 +133920,7 @@ local coa=AIRBASE:FindByName(name):GetCoalition()
 local samecoalitionab=coa==self.coalition and true or false
 local distance=position:DistanceFromPointVec2(zonecoord)
 local airframes=airwing:CountAssets(true)
-if distance<bestdistance and airframes>=wingsize and samecoalitionab==true then
+if distance<bestdistance and airframes>=wingsize and samecoalitionab==true and not airwing:IsDestroyed()then
 bestdistance=distance
 targetairwing=airwing
 targetawname=name
