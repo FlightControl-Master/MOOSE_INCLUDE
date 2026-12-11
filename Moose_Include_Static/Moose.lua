@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-10T15:48:39+01:00-d760448ffeab71bc27a2e0569a5154c9ec0c82d9 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T13:43:08+01:00-c2fe70d2c7407c5e22bee896df82475f3e400abc ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -100068,9 +100068,11 @@ do -- Zone
   -- @field #string ClassName Name of the class.
   -- @field Core.Goal#GOAL Goal The goal object.
   -- @field #number SmokeTime Time stamp in seconds when the last smoke of the zone was triggered.
+  -- @field #string SmokeName Name of the last smoke of the zone.
   -- @field Core.Scheduler#SCHEDULER SmokeScheduler Scheduler responsible for smoking the zone.
   -- @field #number SmokeColor Color of the smoke.
-  -- @field #boolean SmokeZone If true, smoke zone.
+  -- @field #boolean SmokeOn If true, smoke zone.
+  -- @field #table DestroyedTimes Time stamps in seconds of the last counted destruction, indexed by the unit name.
   -- @extends Core.Zone#ZONE_RADIUS
 
   --- Models processes that have a Goal with a defined achievement involving a Zone. 
@@ -100088,32 +100090,47 @@ do -- Zone
   -- 
   -- ### 2.2 ZONE_GOAL Events
   -- 
-  --   * DestroyedUnit: A @{Wrapper.Unit} is destroyed in the Zone. The event will only get triggered if the method @{#ZONE_GOAL.MonitorDestroyedUnits}() is used.
+  --   * DestroyedUnit: A @{Wrapper.Unit} that was hit by a player is destroyed in the Zone. The event is triggered for each of these players.
+  --     It will only get triggered if the method @{#ZONE_GOAL.MonitorDestroyedUnits}() is used.
   -- 
   -- @field #ZONE_GOAL
   ZONE_GOAL = {
     ClassName      = "ZONE_GOAL",
     Goal           = nil,
     SmokeTime      = nil,
+    SmokeName      = nil,
     SmokeScheduler = nil,
     SmokeColor     = nil,
-    SmokeZone      = nil,
+    SmokeOn        = nil, -- Fix: was SmokeZone, which hid the inherited method SmokeZone().
+    DestroyedTimes = nil,
   }
 
   --- ZONE_GOAL Constructor.
   -- @param #ZONE_GOAL self
-  -- @param Core.Zone#ZONE_RADIUS Zone A @{Core.Zone} object with the goal to be achieved. Alternatively, can be handed as the name of late activated group describing a ZONE_POLYGON with its waypoints.
-  -- @return #ZONE_GOAL
+  -- @param Core.Zone#ZONE_RADIUS Zone A @{Core.Zone} object with the goal to be achieved. Can be circular or a polygon, e.g. a quad zone. Alternatively, can be handed as the name of late activated group describing a ZONE_POLYGON with its waypoints.
+  -- @return #ZONE_GOAL self or `nil` if there is no such zone or group.
   function ZONE_GOAL:New( Zone )
 
-    BASE:I({Zone=Zone})
-    local self = BASE:Inherit( self, BASE:New())
-    if type(Zone) == "string" then
-       self = BASE:Inherit( self, ZONE_POLYGON:NewFromGroupName(Zone) )
-    else
-        self = BASE:Inherit( self, ZONE_RADIUS:New( Zone:GetName(), Zone:GetVec2(), Zone:GetRadius() ) ) -- #ZONE_GOAL
-        self:F( { Zone = Zone } )
+    -- Fix: a missing zone caused a script error. The whole zone table was also written to the log for each new zone.
+    if not Zone then
+      BASE:E( "ERROR: No Zone specified in ZONE_GOAL!" )
+      return nil
     end
+
+    if type(Zone) == "string" then
+      -- Fix: an unknown group name caused a script error.
+      if not GROUP:FindByName(Zone) then
+        BASE:E( string.format( "ERROR: No group with name %s found for the polygon in ZONE_GOAL!", Zone ) )
+        return nil
+      end
+      self = BASE:Inherit( self, ZONE_POLYGON:NewFromGroupName(Zone) ) -- #ZONE_GOAL
+    elseif Zone:IsInstanceOf("ZONE_POLYGON_BASE") then
+      -- Fix: polygon zones, e.g. quad zones of the mission editor, were replaced by the circle around them.
+      self = BASE:Inherit( self, ZONE_POLYGON:NewFromPointsArray( Zone:GetName(), Zone:GetVerticiesVec2() ) ) -- #ZONE_GOAL
+    else
+      self = BASE:Inherit( self, ZONE_RADIUS:New( Zone:GetName(), Zone:GetVec2(), Zone:GetRadius() ) ) -- #ZONE_GOAL
+    end
+
     -- Goal object.
     self.Goal = GOAL:New()
 
@@ -100139,8 +100156,8 @@ do -- Zone
     -- @param #string From
     -- @param #string Event
     -- @param #string To
-    -- @param Wrapper.Unit#UNIT DestroyedUnit The destroyed unit.
-    -- @param #string PlayerName The name of the player.
+    -- @param #string UnitName The name of the destroyed unit.
+    -- @param #string PlayerName The name of a player who hit the unit.
 
     return self
   end
@@ -100160,34 +100177,49 @@ do -- Zone
     return self:GetName()
   end
 
-  --- Activate smoking of zone with the color or the current owner.
+  --- Switch smoke at the center of the zone on or off. The smoke starts with the next Guard event and once a color is set with @{#ZONE_GOAL.Smoke}().
   -- @param #ZONE_GOAL self
-  -- @param #boolean switch If *true* or *nil* activate smoke. If *false* or *nil*, no smoke.
-  -- @return #ZONE_GOAL
+  -- @param #boolean switch If *true* or *nil*, smoke is on. If *false*, smoke is off and existing smoke is stopped.
+  -- @return #ZONE_GOAL self
   function ZONE_GOAL:SetSmokeZone(switch)
-    self.SmokeZone=switch
-    --[[
-    if switch==nil or switch==true then
-      self.SmokeZone=true
-    else
-      self.SmokeZone=false
+    -- Fix: the switch was stored as self.SmokeZone and hid the inherited method, so zone:SmokeZone(color) caused a script error.
+    self.SmokeOn=switch~=false
+    -- Fix: switching off also stops the existing smoke. It kept burning for up to 5 min.
+    if not self.SmokeOn then
+      self:_StopSmoke()
     end
-    ]]
     return self
   end
 
-  --- Set the smoke color.
+  --- (Internal) Stop the existing smoke of the zone. DCS stops it automatically after 5 min.
   -- @param #ZONE_GOAL self
-  -- @param DCS#SMOKECOLOR.Color SmokeColor
+  function ZONE_GOAL:_StopSmoke()
+
+    -- Fix: new. Used when the color changes or the smoke is switched off.
+    if self.SmokeTime and self.SmokeName and timer.getTime() < self.SmokeTime + 300 then
+      self:GetCoordinate():StopSmoke( self.SmokeName )
+    end
+
+    self.SmokeTime = nil
+  end
+
+  --- Set the smoke color. The smoke is only created if it is switched on with @{#ZONE_GOAL.SetSmokeZone}().
+  -- @param #ZONE_GOAL self
+  -- @param Utilities.Utils#SMOKECOLOR SmokeColor
   function ZONE_GOAL:Smoke( SmokeColor ) 
     self:F( { SmokeColor = SmokeColor} )
+
+    -- Fix: a new color was only visible after the old smoke ended, up to 5 min later. Now the old smoke is stopped and the next update starts the new one.
+    if SmokeColor ~= self.SmokeColor then
+      self:_StopSmoke()
+    end
 
     self.SmokeColor = SmokeColor
   end
 
   --- Flare the zone boundary.
   -- @param #ZONE_GOAL self
-  -- @param DCS#SMOKECOLOR.Color FlareColor
+  -- @param Utilities.Utils#FLARECOLOR FlareColor
   function ZONE_GOAL:Flare( FlareColor )
     self:FlareZone( FlareColor, 30)
   end
@@ -100198,7 +100230,7 @@ do -- Zone
     self:F("Guard")
 
     -- Start smoke
-    if self.SmokeZone and not self.SmokeScheduler then
+    if self.SmokeOn and not self.SmokeScheduler then
       self.SmokeScheduler = self:ScheduleRepeat(1, 1, 0.1, nil, self.StatusSmoke, self)
     end
   end
@@ -100208,7 +100240,7 @@ do -- Zone
   function ZONE_GOAL:StatusSmoke()
     self:F({self.SmokeTime, self.SmokeColor})
 
-    if self.SmokeZone then
+    if self.SmokeOn then
 
       -- Current time.
       local CurrentTime = timer.getTime()
@@ -100216,7 +100248,9 @@ do -- Zone
       -- Restart smoke every 5 min.
       if self.SmokeTime == nil or self.SmokeTime + 300 <= CurrentTime then
         if self.SmokeColor then
-          self:GetCoordinate():Smoke( self.SmokeColor )
+          -- Fix: the smoke has a name, so Smoke() can stop it when the color changes.
+          self.SmokeName = string.format( "ZoneGoal-%s-%d", self:GetZoneName(), math.floor( CurrentTime * 10 ) )
+          self:GetCoordinate():Smoke( self.SmokeColor, nil, nil, self.SmokeName )
           self.SmokeTime = CurrentTime
         end
       end
@@ -100230,18 +100264,26 @@ do -- Zone
   function ZONE_GOAL:__Destroyed( EventData )
     self:F( { "EventDead", EventData } )
 
-    self:F( { EventData.IniUnit } )
+    if EventData.IniDCSUnit and EventData.IniUnitName then
 
-    if EventData.IniDCSUnit then
-
-      local Vec3 = EventData.IniDCSUnit:getPosition().p
+      -- Fix: getPosition() can fail if the dead object is already gone.
+      local Success, Position = pcall( EventData.IniDCSUnit.getPosition, EventData.IniDCSUnit )
+      local Vec3 = Success and Position and Position.p or nil
       self:F( { Vec3 = Vec3 } )    
 
       if Vec3 and self:IsVec3InZone(Vec3)  then
 
         local PlayerHits = _DATABASE.HITS[EventData.IniUnitName]
 
-        if PlayerHits then
+        -- Fix: aircraft can fire both a Crash and a Dead event and were counted twice.
+        self.DestroyedTimes = self.DestroyedTimes or {}
+        local Tnow = timer.getTime()
+        local Tlast = self.DestroyedTimes[EventData.IniUnitName]
+        local Counted = Tlast ~= nil and Tnow < Tlast + 60
+
+        if PlayerHits and not Counted then
+
+          self.DestroyedTimes[EventData.IniUnitName] = Tnow
 
           for PlayerName, PlayerHit in pairs( PlayerHits.Players or {} ) do
             self.Goal:AddPlayerContribution( PlayerName )
@@ -100255,7 +100297,7 @@ do -- Zone
 
   end
 
-  --- Activate the event UnitDestroyed to be fired when a unit is destroyed in the zone.
+  --- Activate the event DestroyedUnit to be fired when a unit that was hit by a player is destroyed in the zone.
   -- @param #ZONE_GOAL self
   function ZONE_GOAL:MonitorDestroyedUnits()
 
@@ -100323,7 +100365,7 @@ do -- ZoneGoal
   -- @param Core.Zone#ZONE Zone A @{Core.Zone} object with the goal to be achieved.
   -- @param #number Coalition (Optional) The initial coalition owning the zone. Default coalition.side.NEUTRAL.
   -- @param #table UnitCategories (Optional) Table of unit categories. See [DCS Class Unit](https://wiki.hoggitworld.com/view/DCS_Class_Unit). Default {Unit.Category.GROUND_UNIT}.
-  -- @return #ZONE_GOAL_COALITION
+  -- @return #ZONE_GOAL_COALITION self or `nil` if there is no zone.
   function ZONE_GOAL_COALITION:New( Zone, Coalition, UnitCategories )
 
     if not Zone then
@@ -100332,8 +100374,17 @@ do -- ZoneGoal
     end
 
     -- Inherit ZONE_GOAL.
-    local self = BASE:Inherit( self, ZONE_GOAL:New( Zone ) ) -- #ZONE_GOAL_COALITION
+    -- Fix: ZONE_GOAL returns nil if the group of a polygon does not exist.
+    local ZoneGoal = ZONE_GOAL:New( Zone )
+    if not ZoneGoal then
+      return nil
+    end
+
+    local self = BASE:Inherit( self, ZoneGoal ) -- #ZONE_GOAL_COALITION
     self:F( { Zone = Zone, Coalition = Coalition } )
+
+    -- Fix: before the first scan, the check functions such as IsGuarded() caused a script error. Now the zone counts as empty.
+    self.ScanData = { Coalitions = {}, Scenery = {}, SceneryTable = {}, Units = {} }
 
     -- Set initial owner.
     self:SetCoalition( Coalition or coalition.side.NEUTRAL )
@@ -100355,7 +100406,7 @@ do -- ZoneGoal
     return self
   end
 
-  --- Set the owning coalition of the zone.
+  --- Set the unit categories that are able to capture and hold the zone.
   -- @param #ZONE_GOAL_COALITION self
   -- @param #table UnitCategories (Optional) Table of unit categories. See [DCS Class Unit](https://wiki.hoggitworld.com/view/DCS_Class_Unit). Default {Unit.Category.GROUND_UNIT}.
   -- @return #ZONE_GOAL_COALITION
@@ -100370,9 +100421,9 @@ do -- ZoneGoal
     return self
   end
 
-  --- Set the owning coalition of the zone.
+  --- Set the object categories that are able to capture and hold the zone.
   -- @param #ZONE_GOAL_COALITION self
-  -- @param #table ObjectCategories (Optional) Table of unit categories. See [DCS Class Object](https://wiki.hoggitworld.com/view/DCS_Class_Object). Default {Object.Category.UNIT, Object.Category.STATIC}, i.e. all UNITS and STATICS.
+  -- @param #table ObjectCategories (Optional) Table of object categories. See [DCS Class Object](https://wiki.hoggitworld.com/view/DCS_Class_Object). Default {Object.Category.UNIT, Object.Category.STATIC}, i.e. all UNITS and STATICS.
   -- @return #ZONE_GOAL_COALITION
   function ZONE_GOAL_COALITION:SetObjectCategories( ObjectCategories )
 
@@ -100497,8 +100548,8 @@ do -- ZONE_CAPTURE_COALITION
   -- In order to use ZONE_CAPTURE_COALITION, you need to:
   -- 
   --   * Create a @{Core.Zone} object from one of the ZONE_ classes.    
-  --     The functional ZONE_ classses are those derived from a ZONE_RADIUS.
-  --     In order to use a ZONE_POLYGON, hand over the **GROUP name** of a late activated group forming a polygon with it's waypoints.
+  --     Circular zones and polygon zones, e.g. quad zones of the mission editor, can be used. The capture zone is a copy and does not move with the given zone.
+  --     Alternatively, hand over the **GROUP name** of a late activated group forming a polygon with its waypoints.
   --   * Set the state of the zone. Most of the time, Guarded would be the initial state.
   --   * Start the zone capturing **monitoring process**.  
   --     This will check the presence of friendly and/or enemy units within the zone and will transition the state of the zone when the tactical situation changed.
@@ -100552,7 +100603,8 @@ do -- ZONE_CAPTURE_COALITION
   --   
   -- ## 2.2 ZONE_CAPTURE_COALITION Events
   -- 
-  --   * **Capture**: The Zone has been captured by an other coalition.
+  --   * **Capture**: The Zone has been captured by an other coalition. Note that @{#ZONE_CAPTURE_COALITION.OnAfterCapture}() is called before the owner changes.
+  --     Use @{#ZONE_CAPTURE_COALITION.OnEnterCaptured}() if you need the new owner.
   --   * **Attack**: The Zone is currently intruded by an other coalition. There are units of the owning coalition and an other coalition in the Zone.
   --   * **Guard**: The Zone is guarded by the owning coalition. There is no other unit of an other coalition in the Zone.
   --   * **Empty**: The Zone is empty. There is not valid unit in the Zone.
@@ -100661,6 +100713,10 @@ do -- ZONE_CAPTURE_COALITION
   -- Do accomodate this, it is very simple, as explained above.
   -- We use **Event Handlers** to tailor the logic.
   -- 
+  -- The smoke of the zone is off by default. We switch it on, so the colors set below are shown.
+  -- 
+  --      ZoneCaptureCoalition:SetSmokeZone( true )
+  -- 
   -- Here we place an Event Handler at the Guarded event. So when the **Guarded** event is triggered, then this method is called!
   -- With the variables **From**, **Event**, **To**. Each of these variables containing a string.
   -- 
@@ -100692,7 +100748,7 @@ do -- ZONE_CAPTURE_COALITION
   -- Next is the Event Handler when the **Empty** state transition is triggered.
   -- Now we smoke the ZoneCaptureCoalition with a green color, using `self:Smoke( SMOKECOLOR.Green )`.
   --      
-  --      -- @param Functional.Protect#ZONE_CAPTURE_COALITION self
+  --      -- @param Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION self
   --      function ZoneCaptureCoalition:OnEnterEmpty()
   --        self:Smoke( SMOKECOLOR.Green )
   --        MESSAGE:New(string.format( "%s is unprotected, and can be captured!", ZoneCaptureCoalition:GetZoneName() ),15,MESSAGE.Type.Information):ToCoalition(coalition.side.BLUE)
@@ -100702,7 +100758,7 @@ do -- ZONE_CAPTURE_COALITION
   -- The next Event Handlers speak for itself.
   -- When the zone is Attacked, we smoke the zone white and send some messages to each coalition.     
   --      
-  --      -- @param Functional.Protect#ZONE_CAPTURE_COALITION self
+  --      -- @param Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION self
   --      function ZoneCaptureCoalition:OnEnterAttacked()
   --        ZoneCaptureCoalition:Smoke( SMOKECOLOR.White )
   --        local Coalition = self:GetCoalition()
@@ -100719,7 +100775,7 @@ do -- ZONE_CAPTURE_COALITION
   -- When the zone is Captured, we send some victory or loss messages to the correct coalition.
   -- And we add some score.
   -- 
-  --      -- @param Functional.Protect#ZONE_CAPTURE_COALITION self
+  --      -- @param Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION self
   --      function ZoneCaptureCoalition:OnEnterCaptured()
   --        local Coalition = self:GetCoalition()
   --        self:E({Coalition = Coalition})
@@ -100765,17 +100821,24 @@ do -- ZONE_CAPTURE_COALITION
   -- @param #number Coalition The initial coalition owning the zone.
   -- @param #table UnitCategories (Optional) Table of unit categories. See [DCS Class Unit](https://wiki.hoggitworld.com/view/DCS_Class_Unit). Default {Unit.Category.GROUND_UNIT}.
   -- @param #table ObjectCategories (Optional) Table of unit categories. See [DCS Class Object](https://wiki.hoggitworld.com/view/DCS_Class_Object). Default {Object.Category.UNIT, Object.Category.STATIC}, i.e. all UNITS and STATICS.
-  -- @return #ZONE_CAPTURE_COALITION
+  -- @return #ZONE_CAPTURE_COALITION self or `nil` if there is no zone.
   -- @usage
   -- 
   --  AttackZone = ZONE:New( "AttackZone" )
   --
-  --  ZoneCaptureCoalition = ZONE_CAPTURE_COALITION:New( AttackZone, coalition.side.RED, {UNITS ) -- Create a new ZONE_CAPTURE_COALITION object of zone AttackZone with ownership RED coalition.
+  --  ZoneCaptureCoalition = ZONE_CAPTURE_COALITION:New( AttackZone, coalition.side.RED, {Unit.Category.GROUND_UNIT} ) -- Create a new ZONE_CAPTURE_COALITION object of zone AttackZone with ownership RED coalition.
   --  ZoneCaptureCoalition:__Guard( 1 ) -- Start the Guarding of the AttackZone.
+  --  ZoneCaptureCoalition:Start( 5, 30 ) -- Start the monitoring.
   --  
   function ZONE_CAPTURE_COALITION:New( Zone, Coalition, UnitCategories, ObjectCategories )
   
-    local self = BASE:Inherit( self, ZONE_GOAL_COALITION:New( Zone, Coalition, UnitCategories ) ) -- #ZONE_CAPTURE_COALITION
+    -- Fix: a missing zone, e.g. a wrong zone name, caused a script error.
+    local ZoneGoalCoalition = ZONE_GOAL_COALITION:New( Zone, Coalition, UnitCategories )
+    if not ZoneGoalCoalition then
+      return nil
+    end
+
+    local self = BASE:Inherit( self, ZoneGoalCoalition ) -- #ZONE_CAPTURE_COALITION
     self:F( { Zone = Zone, Coalition  = Coalition, UnitCategories = UnitCategories, ObjectCategories = ObjectCategories } )
     
     self:SetObjectCategories(ObjectCategories)
@@ -100918,7 +100981,8 @@ do -- ZONE_CAPTURE_COALITION
     -- @param #number Delay
     
     
-    self:AddTransition( {  "Guarded", "Empty" }, "Attack", "Attacked" )
+    -- Fix: an attack on a zone that was just captured was rejected until the zone was guarded.
+    self:AddTransition( {  "Guarded", "Empty", "Captured" }, "Attack", "Attacked" )
   
     --- Attack Handler OnBefore for ZONE_CAPTURE_COALITION
     -- @function [parent=#ZONE_CAPTURE_COALITION] OnBeforeAttack
@@ -100944,7 +101008,8 @@ do -- ZONE_CAPTURE_COALITION
     -- @param #ZONE_CAPTURE_COALITION self
     -- @param #number Delay
     
-    self:AddTransition( { "Guarded", "Attacked", "Empty" }, "Capture", "Captured" )
+    -- Fix: a zone that was just captured could not be recaptured. It stayed "Captured" with the wrong owner until it was empty.
+    self:AddTransition( { "Guarded", "Attacked", "Empty", "Captured" }, "Capture", "Captured" )
    
     --- Capture Handler OnBefore for ZONE_CAPTURE_COALITION
     -- @function [parent=#ZONE_CAPTURE_COALITION] OnBeforeCapture
@@ -100984,8 +101049,8 @@ do -- ZONE_CAPTURE_COALITION
   -- When the zone is of no relevance, it is advised NOT to start the monitoring process, or to stop the monitoring process to save CPU resources.
   -- Therefore, the mission designer will need to use the `:Start()` method within his script to start the monitoring process specifically.  
   -- @param #ZONE_CAPTURE_COALITION self
-  -- @param #number StartInterval (optional) Specifies the start time interval in seconds when the zone state will be checked for the first time.
-  -- @param #number RepeatInterval (optional) Specifies the repeat time interval in seconds when the zone state will be checked repeatedly.
+  -- @param #number StartInterval (optional) Specifies the start time interval in seconds when the zone state will be checked for the first time. Default 1 sec.
+  -- @param #number RepeatInterval (optional) Specifies the repeat time interval in seconds when the zone state will be checked repeatedly. Default 15 sec.
   -- @return #ZONE_CAPTURE_COALITION self
   -- @usage
   -- 
@@ -100993,7 +101058,7 @@ do -- ZONE_CAPTURE_COALITION
   -- CaptureZone = ZONE:New( "CaptureZone" )
   -- ZoneCaptureCoalition = ZONE_CAPTURE_COALITION:New( CaptureZone, coalition.side.RED )
   --
-  -- -- This starts the monitoring process within 15 seconds, repeating every 15 seconds.
+  -- -- This starts the monitoring process within 1 second, repeating every 15 seconds.
   -- ZoneCaptureCoalition:Start() 
   --      
   -- -- This starts the monitoring process immediately, but repeats every 30 seconds.
@@ -101014,7 +101079,7 @@ do -- ZONE_CAPTURE_COALITION
     -- Restart the smoke updates that were running before Stop(). Otherwise they start with the next Guard event.
     if self.SmokeRestart then
       self.SmokeRestart = nil
-      if self.SmokeZone and not self.SmokeScheduler then
+      if self.SmokeOn and not self.SmokeScheduler then
         self.SmokeScheduler = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusSmoke, self )
       end
     end
@@ -101039,7 +101104,7 @@ do -- ZONE_CAPTURE_COALITION
   -- CaptureZone = ZONE:New( "CaptureZone" )
   -- ZoneCaptureCoalition = ZONE_CAPTURE_COALITION:New( CaptureZone, coalition.side.RED )
   --
-  -- -- This starts the monitoring process within 15 seconds, repeating every 15 seconds.
+  -- -- This starts the monitoring process within 1 second, repeating every 15 seconds.
   -- ZoneCaptureCoalition:Start() 
   -- 
   -- -- When the zone capturing is of no relevance anymore, stop the monitoring!
@@ -101047,7 +101112,7 @@ do -- ZONE_CAPTURE_COALITION
   -- 
   -- @usage
   -- -- For example, one could stop the monitoring when the zone was captured!
-  -- -- @param Functional.Protect#ZONE_CAPTURE_COALITION self
+  -- -- @param Functional.ZoneCaptureCoalition#ZONE_CAPTURE_COALITION self
   -- function ZoneCaptureCoalition:OnEnterCaptured()
   --   local Coalition = self:GetCoalition()
   --   self:E({Coalition = Coalition})
@@ -101074,6 +101139,8 @@ do -- ZONE_CAPTURE_COALITION
     if self.SmokeScheduler then
       self:ScheduleStop(self.SmokeScheduler, true)
       self.SmokeScheduler = nil
+      -- Fix: the existing smoke is stopped, too. It kept burning for up to 5 min.
+      self:_StopSmoke()
       -- Start() restarts the smoke updates.
       self.SmokeRestart = true
     end
@@ -101107,6 +101174,8 @@ do -- ZONE_CAPTURE_COALITION
       self.MarkOn=true
     else
       self.MarkOn=false
+      -- Fix: marks that were already shown stayed on the map with an outdated status.
+      self:_RemoveMarks()
     end
     return self
   end
@@ -101153,8 +101222,9 @@ do -- ZONE_CAPTURE_COALITION
   function ZONE_CAPTURE_COALITION:onafterGuard()
     self:F2("After Guard")
 
-    if self.SmokeZone and not self.SmokeScheduler then
-      self.SmokeScheduler = self:ScheduleRepeat( self.StartInterval, self.RepeatInterval, 0.1, nil, self.StatusSmoke, self )
+    if self.SmokeOn and not self.SmokeScheduler then
+      -- Fix: without a call of Start() before, the intervals were nil and the smoke was only created once.
+      self.SmokeScheduler = self:ScheduleRepeat( self.StartInterval or 1, self.RepeatInterval or 15, 0.1, nil, self.StatusSmoke, self )
     end
     
   end
@@ -101176,7 +101246,13 @@ do -- ZONE_CAPTURE_COALITION
     self:F( { NewCoalition = NewCoalition } )
     
     -- Set new owner of zone.
-    self:SetCoalition(NewCoalition)
+    -- Fix: if Capture() was triggered by a script while none or several coalitions are in the zone, the owner became nil, i.e. the initial owner.
+    if NewCoalition then
+      self:SetCoalition(NewCoalition)
+    end
+
+    -- Fix: hits on units of the previous owner kept the zone "Captured" for up to 5 min.
+    self.HitTimeLast=nil
   
     -- Update mark.
     self:Mark()
@@ -101264,7 +101340,8 @@ do -- ZONE_CAPTURE_COALITION
     if State ~= "Guarded" and self:IsGuarded() then
       
       -- Check that there was a sufficient amount of time after the last hit before going back to "Guarded".
-      if self.HitTimeLast==nil or Tnow>=self.HitTimeLast+self.HitTimeAttackOver then
+      -- Fix: the time after the last hit only counts for the state "Attacked". It also kept an empty zone "Empty" after defenders returned.
+      if State~="Attacked" or self.HitTimeLast==nil or Tnow>=self.HitTimeLast+self.HitTimeAttackOver then
         self:Guard()
         self.HitTimeLast=nil
       end
@@ -101281,40 +101358,37 @@ do -- ZONE_CAPTURE_COALITION
     end
     
     -- Check if zone is captured.
-    if State ~= "Captured" and self:IsCaptured() then  
+    -- Fix: also checked in state "Captured", because another coalition can take the zone before it is guarded.
+    if self:IsCaptured() then  
       self:Capture()
     end
     
-    -- Count stuff in zone.
-    local unitset=self:GetScannedSetUnit()    
-    local nRed=0
-    local nBlue=0
-    for _,object in pairs(unitset:GetSet()) do
-      local coal=object:GetCoalition()
-      if object:IsAlive() then          
-        if coal==coalition.side.RED then
-          nRed=nRed+1
-        elseif coal==coalition.side.BLUE then
-          nBlue=nBlue+1
-        end
-      end
-    end
-    
-    -- Status text.
-    if false then
-      local text=string.format("CAPTURE ZONE %s: Owner=%s (Previous=%s): #blue=%d, #red=%d, Status %s", self:GetZoneName(), self:GetCoalitionName(), UTILS.GetCoalitionName(self:GetPreviousCoalition()), nBlue, nRed, State)
-      local NewState = self:GetState()
-      if NewState~=State then
-        text=text..string.format(" --> %s", NewState)
-      end
-      self:I(text)
-    end
+    -- Fix: removed a set of all scanned units, which was built in each check only for a disabled debug text.
 
   end
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- Misc Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+  --- (Internal) Remove the marks of the zone from the F10 map.
+  -- @param #ZONE_CAPTURE_COALITION self
+  function ZONE_CAPTURE_COALITION:_RemoveMarks()
+
+    -- Fix: new. Used by Mark() and SetMarkZone().
+    local Coord = self:GetCoordinate()
+
+    if self.MarkRed then
+      Coord:RemoveMark(self.MarkRed)
+      self.MarkRed = nil
+    end
+
+    if self.MarkBlue then
+      Coord:RemoveMark(self.MarkBlue)
+      self.MarkBlue = nil
+    end
+
+  end
 
   --- Update Mark on F10 map.
   -- @param #ZONE_CAPTURE_COALITION self
@@ -101327,12 +101401,7 @@ do -- ZONE_CAPTURE_COALITION
       local State    = self:GetState()
 
       -- Remove marks.
-      if self.MarkRed then
-        Coord:RemoveMark(self.MarkRed)
-      end
-      if self.MarkBlue then
-        Coord:RemoveMark(self.MarkBlue)
-      end
+      self:_RemoveMarks()
 
       -- Create new marks for each coalition.
       if self.Coalition == coalition.side.BLUE then
@@ -193147,11 +193216,12 @@ end
 -- @field #boolean isMobile If true, group is mobile.
 -- @field #ARMYGROUP.Target engage Engage target.
 -- @field Core.Set#SET_ZONE retreatZones Set of retreat zones.
--- @field #boolean suppressOn Bla
--- @field #boolean isSuppressed Bla
--- @field #number TsuppressMin Bla
--- @field #number TsuppressMax Bla
--- @field #number TsuppressAve Bla
+-- @field #boolean suppressionOn If `true`, group is suppressed when it gets hit.
+-- @field #number suppressionROE ROE backup while the group is suppressed.
+-- @field #number TsuppressionOver Time when the suppression is over. This is `nil` if the group is not suppressed.
+-- @field #number TsuppressMin Minimum suppression time in seconds.
+-- @field #number TsuppressMax Maximum suppression time in seconds.
+-- @field #number TsuppressAve Average suppression time in seconds.
 -- @extends Ops.OpsGroup#OPSGROUP
 
 --- *Your soul may belong to Jesus, but your ass belongs to the marines.* -- Eugene B Sledge
@@ -193181,7 +193251,7 @@ ARMYGROUP = {
 
 --- Army Group version.
 -- @field #string version
-ARMYGROUP.version="1.0.4"
+ARMYGROUP.version="1.0.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -193658,7 +193728,8 @@ end
 -- @return Ops.OpsGroup#OPSGROUP.Task The task table.
 function ARMYGROUP:AddTaskAttackGroup(TargetGroup, WeaponExpend, WeaponType, Clock, Prio)
 
-  local DCStask=CONTROLLABLE.TaskAttackGroup(nil, TargetGroup, WeaponType, WeaponExpend, AttackQty, Direction, Altitude, AttackQtyLimit, GroupAttack)
+  -- Fix: removed parameters that were undefined global variables.
+  local DCStask=CONTROLLABLE.TaskAttackGroup(nil, TargetGroup, WeaponType, WeaponExpend)
 
   local task=self:AddTask(DCStask, Clock, nil, Prio)
 
@@ -193705,16 +193776,16 @@ end
 
 --- Set suppression on. average, minimum and maximum time a unit is suppressed each time it gets hit.
 -- @param #ARMYGROUP self
--- @param #number Tave (Optional) Average time [seconds] a group will be suppressed. Default is 15 seconds.
--- @param #number Tmin (Optional) Minimum time [seconds] a group will be suppressed. Default is 5 seconds.
--- @param #number Tmax (Optional) Maximum time a group will be suppressed. Default is 25 seconds.
+-- @param #number Tave (Optional) Average time [seconds] a group will be suppressed. Default is 10 seconds.
+-- @param #number Tmin (Optional) Minimum time [seconds] a group will be suppressed. Default is 1 second.
+-- @param #number Tmax (Optional) Maximum time [seconds] a group will be suppressed. Default is 15 seconds.
 -- @return #ARMYGROUP self
 function ARMYGROUP:SetSuppressionOn(Tave, Tmin, Tmax)
 
   -- Activate suppression.
   self.suppressionOn=true
 
-  -- Minimum suppression time is input or default 5 sec (but at least 1 second).
+  -- Minimum suppression time is input or default 1 sec (but at least 1 second).
   self.TsuppressMin=Tmin or 1
   self.TsuppressMin=math.max(self.TsuppressMin, 1)
 
@@ -193724,8 +193795,9 @@ function ARMYGROUP:SetSuppressionOn(Tave, Tmin, Tmax)
 
   -- Expected suppression time is input or default but at leat Tmin and at most Tmax.
   self.TsuppressAve=Tave or 10
-  self.TsuppressAve=math.max(self.TsuppressMin)
-  self.TsuppressAve=math.min(self.TsuppressMax)
+  -- Fix: parameter Tave was ignored and the average time was always the maximum time.
+  self.TsuppressAve=math.max(self.TsuppressAve, self.TsuppressMin)
+  self.TsuppressAve=math.min(self.TsuppressAve, self.TsuppressMax)
 
   -- Debug Info
   self:T(self.lid..string.format("Set ave suppression time to %d seconds.", self.TsuppressAve))
@@ -193739,8 +193811,10 @@ end
 -- @param #ARMYGROUP self
 -- @return #ARMYGROUP self
 function ARMYGROUP:SetSuppressionOff()
-  -- Activate suppression.
+  -- Deactivate suppression.
   self.suppressionOn=false
+  -- Fix: return value was missing.
+  return self
 end
 
 
@@ -193765,13 +193839,14 @@ function ARMYGROUP:IsOnDetour()
   return self:Is("OnDetour")
 end
 
---- Check if the group is ready for combat. I.e. not reaming, retreating, retreated, out of ammo or engaging.
+--- Check if the group is ready for combat. I.e. not rearming, retreating, retreated, out of ammo or engaging.
 -- @param #ARMYGROUP self
 -- @return #boolean If true, group is on a combat ready.
 function ARMYGROUP:IsCombatReady()
   local combatready=true
 
-  if self:IsRearming() or self:IsRetreating() or self:IsOutOfAmmo() or self:IsEngaging() or self:IsDead() or self:IsStopped() or self:IsInUtero() then
+  -- Fix: added check if group has retreated.
+  if self:IsRearming() or self:IsRetreating() or self:IsRetreated() or self:IsOutOfAmmo() or self:IsEngaging() or self:IsDead() or self:IsStopped() or self:IsInUtero() then
     combatready=false
   end
 
@@ -194225,10 +194300,12 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
   local coordRoad=coordinate:GetClosestPointToRoad()
 
   -- Road distance.
-  local roaddist=coordinate:Get2DDistance(coordRoad)
+  -- Fix: there might be no road at all, which raised an error.
+  local roaddist=coordRoad and coordinate:Get2DDistance(coordRoad) or math.huge
 
   -- Formation at the current position.
-  local formation0=wp.action
+  -- Fix: the permanent formation and the formation passed to this function were ignored for the current position.
+  local formation0=self.formationPerma or Formation or wp.action
   if formation0==ENUMS.Formation.Vehicle.OnRoad then
     -- Next waypoint is on road. Check if we are already on road.
     if roaddist>10 then
@@ -194291,20 +194368,30 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
       end
 
       -- Add waypoint in between because this waypoint is "On Road" but lies "Off Road".
-      if wp.action==ENUMS.Formation.Vehicle.OnRoad and wp0.roaddist>=0 then
+      -- Fix: there might be no road at all (no road coordinate), which raised an error.
+      if wp.action==ENUMS.Formation.Vehicle.OnRoad then
 
-        -- Add "On Road" waypoint in between.
-        local wproad=wp0.roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed), ENUMS.Formation.Vehicle.OnRoad) --Ops.OpsGroup#OPSGROUP.Waypoint
+        -- Fix: for the first leg, we take the road closest to the current position. Before, it was the road closest to the last passed waypoint and the group drove back.
+        local roadcoord=wp0.roadcoord
+        if j==n then
+          roadcoord=roaddist>10 and coordRoad or nil
+        end
 
-        -- Debug
-        --wp0.roadcoord:MarkToAll(self.lid.." Added road wp near "..tostring(wproad.action))
+        if roadcoord then
 
-        -- Insert road waypoint.
-        table.insert(waypoints, wproad)
+          -- Add "On Road" waypoint in between.
+          local wproad=roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed), ENUMS.Formation.Vehicle.OnRoad) --Ops.OpsGroup#OPSGROUP.Waypoint
+
+          -- Debug
+          --roadcoord:MarkToAll(self.lid.." Added road wp near "..tostring(wproad.action))
+
+          -- Insert road waypoint.
+          table.insert(waypoints, wproad)
+        end
       end
 
       -- Add waypoint in between because this waypoint is "On Road" but lies "Off Road".
-      if wp.action==ENUMS.Formation.Vehicle.OnRoad and wp.roaddist>=0 then
+      if wp.action==ENUMS.Formation.Vehicle.OnRoad and wp.roadcoord then
 
         -- The real waypoint is actually off road.
         wp.action=ENUMS.Formation.Vehicle.OffRoad
@@ -194337,7 +194424,10 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
     local wp=UTILS.DeepCopy(self.waypoints[n]) --Ops.OpsGroup#OPSGROUP.Waypoint
 
     -- Speed.
-    if wp.speed<0.1 then
+    -- Fix: parameter Speed was ignored for the last waypoint.
+    if Speed then
+      wp.speed=UTILS.KnotsToMps(tonumber(Speed))
+    elseif wp.speed<0.1 then
       wp.speed=UTILS.KmphToMps(self.speedCruise)
     end
 
@@ -194349,13 +194439,16 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
       formation=Formation
     end
 
+    -- Fix: formation was not applied to the last waypoint.
+    wp.action=formation
+
     -- Debug
     --env.info(self.lid..string.format("FF Formation %s", formation))
 
     -- Add road waypoint.
     if formation==ENUMS.Formation.Vehicle.OnRoad then
 
-      if roaddist>10 then
+      if roaddist>10 and coordRoad then
 
         -- Add "On Road" waypoint in between.
         local wproad=coordRoad:WaypointGround(UTILS.MpsToKmph(wp.speed), ENUMS.Formation.Vehicle.OnRoad) --Ops.OpsGroup#OPSGROUP.Waypoint
@@ -194368,7 +194461,7 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
 
       end
 
-      if wp.roaddist>10 then
+      if wp.roaddist>10 and wp.roadcoord then
 
         -- Add "On Road" waypoint in between.
         local wproad=wp.roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed), ENUMS.Formation.Vehicle.OnRoad) --Ops.OpsGroup#OPSGROUP.Waypoint
@@ -194396,13 +194489,17 @@ function ARMYGROUP:onafterUpdateRoute(From, Event, To, n, N, Speed, Formation)
 
   end
 
-  -- First (next wp).
+  -- Current position.
   local wp=waypoints[1] --Ops.OpsGroup#OPSGROUP.Waypoint
 
   -- Current set formation.
   self.option.Formation=wp.action
 
   -- Current set speed in m/s.
+  -- Fix: speed was taken from the current position, which is the previously set speed. So it never changed. Now we take the speed to the next waypoint.
+  if waypoints[2] then
+    wp.speed=waypoints[2].speed
+  end
   self.speedWp=wp.speed
   self:T(self.lid..string.format("Expected/waypoint speed=%.1f m/s", self.speedWp))
 
@@ -194476,12 +194573,16 @@ end
 -- @param #number ResumeRoute If true, resume route after detour point was reached. If false, the group will stop at the detour point and wait for futher commands.
 function ARMYGROUP:onafterDetour(From, Event, To, Coordinate, Speed, Formation, ResumeRoute)
 
-  for _,_wp in pairs(self.waypoints) do
-    local wp=_wp --Ops.OpsGroup#OPSGROUP.Waypoint
-    if wp.detour then
+  -- Fix: loop backwards as waypoints are removed from the table. So some were skipped.
+  for i=#self.waypoints,1,-1 do
+    local wp=self.waypoints[i] --Ops.OpsGroup#OPSGROUP.Waypoint
+    if wp and wp.detour then
       self:RemoveWaypointByID(wp.uid)
     end
   end
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
 
   -- Speed in knots.
   Speed=Speed or self:GetSpeedCruise()
@@ -194611,6 +194712,9 @@ function ARMYGROUP:onafterRearm(From, Event, To, Coordinate, Formation)
   -- Debug info.
   self:T(self.lid..string.format("Group send to rearm"))
 
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
+
   -- ID of current waypoint.
   local uid=self:GetWaypointCurrentUID()
 
@@ -194685,6 +194789,9 @@ end
 -- @param #number Formation Formation of the group.
 function ARMYGROUP:onafterRTZ(From, Event, To, Zone, Formation)
   self:T(self.lid.."onafterRTZ")
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
 
   -- Zone.
   local zone=Zone or self.homezone
@@ -194815,6 +194922,9 @@ function ARMYGROUP:onafterRetreat(From, Event, To, Zone, Formation)
   -- Debug info.
   self:T(self.lid..string.format("Retreating to zone %s", Zone:GetName()))
 
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
+
   -- Add waypoint after current.
   local wp=self:AddWaypoint(Coordinate, nil, uid, Formation, true)
 
@@ -194864,6 +194974,12 @@ function ARMYGROUP:onbeforeEngageTarget(From, Event, To, Target, Speed, Formatio
     return false
   end
 
+  -- Fix: new. Target might not exist any more, which raised an error.
+  if Target==nil or (Target.GetCoordinate and not Target:GetCoordinate()) then
+    self:T(self.lid.."WARNING: Cannot engage TARGET because it has no coordinate!")
+    return false
+  end
+
   -- Get current mission.
   local mission=self:GetMissionCurrent()
 
@@ -194878,7 +194994,8 @@ function ARMYGROUP:onbeforeEngageTarget(From, Event, To, Target, Speed, Formatio
   -- Try again...
   if dt then
     self:T(self.lid..string.format("Trying Engage again in %.2f sec", dt))
-    self:__EngageTarget(dt, Target)
+    -- Fix: pass speed and formation, which were lost.
+    self:__EngageTarget(dt, Target, Speed, Formation)
     allowed=false
   end
 
@@ -194895,6 +195012,9 @@ end
 -- @param #string Formation (Optional) Formation used in the engagement. Default `ENUMS.Formation.Vehicle.Vee`.
 function ARMYGROUP:onafterEngageTarget(From, Event, To, Target, Speed, Formation)
   self:T(self.lid.."Engaging Target")
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
 
   -- Make sure this is a target.
   if Target:IsInstanceOf("TARGET") then
@@ -194915,7 +195035,13 @@ function ARMYGROUP:onafterEngageTarget(From, Event, To, Target, Speed, Formation
 
   -- Switch ROE and alarm state.
   self:SwitchAlarmstate(ENUMS.AlarmState.Auto)
-  self:SwitchROE(ENUMS.ROE.OpenFire)
+  if self.TsuppressionOver then
+    -- Fix: group is suppressed. Before, weapon hold was the ROE backup and the group did not shoot any more after it disengaged.
+    self.engage.roe=self.suppressionROE
+    self.suppressionROE=ENUMS.ROE.OpenFire
+  else
+    self:SwitchROE(ENUMS.ROE.OpenFire)
+  end
 
   -- ID of current waypoint.
   local uid=self:GetWaypointCurrentUID()
@@ -195001,7 +195127,12 @@ function ARMYGROUP:onafterDisengage(From, Event, To)
   self:T(self.lid.."Disengage Target")
 
   -- Restore previous ROE and alarm state.
-  self:SwitchROE(self.engage.roe)
+  if self.TsuppressionOver then
+    -- Fix: group is suppressed. ROE is restored when this is over.
+    self.suppressionROE=self.engage.roe
+  else
+    self:SwitchROE(self.engage.roe)
+  end
   self:SwitchAlarmstate(self.engage.alarmstate)
 
   -- Get current task
@@ -195084,7 +195215,7 @@ function ARMYGROUP:onafterHit(From, Event, To, Enemy)
   self:T(self.lid..string.format("ArmyGroup hit by %s", Enemy and Enemy:GetName() or "unknown"))
 
   if self.suppressionOn then
-    env.info(self.lid.."FF suppress")
+    self:T(self.lid.."Suppress group")
     self:_Suppress()
   end
 end
@@ -195285,7 +195416,8 @@ function ARMYGROUP:SwitchFormation(Formation, Permanently, NoRouteUpdate)
       -- Update route with the new formation.
       if NoRouteUpdate then
       else
-        self:__UpdateRoute(-1, nil, nil, Formation)
+        -- Fix: formation was passed as speed, which raised an error.
+        self:__UpdateRoute(-1, nil, nil, nil, Formation)
       end
 
       -- Debug info.
@@ -195302,7 +195434,7 @@ end
 -- Misc Functions
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
---- Find the neares ammo supply group within a given radius.
+--- Find the nearest ammo supply group within a given radius.
 -- @param #ARMYGROUP self
 -- @param #number Radius (Optional) Search radius in NM. Default 30 NM.
 -- @return Wrapper.Group#GROUP Closest ammo supplying group or `nil` if no group is in the given radius.
@@ -195411,11 +195543,17 @@ function ARMYGROUP:onbeforeUnsuppressed(From, Event, To)
   -- Current time.
   local Tnow=timer.getTime()
 
+  -- Fix: group is not suppressed any more.
+  if not self.TsuppressionOver then
+    return false
+  end
+
   -- Debug info
   self:T(self.lid..string.format("onbeforeRecovered: Time now: %d  - Time over: %d", Tnow, self.TsuppressionOver))
 
   -- Recovery is only possible if enough time since the last hit has passed.
-  if Tnow >= self.TsuppressionOver then
+  -- Fix: added a small tolerance because of rounding errors. Otherwise, the group could stay suppressed.
+  if Tnow+0.1 >= self.TsuppressionOver then
     return true
   else
     return false
@@ -195430,16 +195568,22 @@ end
 -- @param #string To To state.
 function ARMYGROUP:onafterUnsuppressed(From, Event, To)
 
+  -- Fix: time was not reset. So the group could be suppressed only once.
+  self.TsuppressionOver=nil
+
   -- Debug message.
+  -- Fix: message was always sent to all players. Now only if verbosity is at least 1.
   local text=string.format("Group %s has recovered!", self:GetName())
-  MESSAGE:New(text, 10):ToAll()
+  if self.verbose>=1 then
+    MESSAGE:New(text, 10):ToAll()
+  end
   self:T(self.lid..text)
 
   -- Set ROE back to default.
   self:SwitchROE(self.suppressionROE)
 
   -- Flare unit green.
-  if true then
+  if self:IsAlive() then
     self.group:FlareGreen()
   end
 
@@ -195555,14 +195699,8 @@ function ARMYGROUP:_HuntingPatrolUpdate()
     return
   end
 
-  -- If we have a locked target, keep or drop it
-  if self.hp_target then
-    if not self.hp_target:IsAlive() then
-      self.hp_target = nil
-      self:Disengage()
-    end
-    return
-  end
+  -- Fix: if we get here, the group is combat ready again, i.e. the engagement is over or was denied. Before, a target that was still alive blocked all new targets.
+  self.hp_target = nil
 
   -- No target → scan for new enemies
   local enemy = self:_HuntingPatrolFindEnemyInZone(self.hp_zone)
@@ -195600,7 +195738,8 @@ function ARMYGROUP:_HuntingPatrolFindEnemyInZone(Zone)
   local enemies = {}
 
   self.HuntingEnemySet:ForEachUnitCompletelyInZone(Zone, function(unit)
-    if unit:GetCoalition() ~= myCoalition and unit:IsAlive() then
+    -- Fix: neutral units are no enemies.
+    if unit:IsAlive() and unit:GetCoalition() ~= myCoalition and unit:GetCoalition() ~= coalition.side.NEUTRAL then
       table.insert(enemies, unit)
     end
   end)
@@ -236780,7 +236919,7 @@ NAVYGROUP = {
 
 --- NavyGroup version.
 -- @field #string version
-NAVYGROUP.version="1.0.4"
+NAVYGROUP.version="1.0.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -237084,7 +237223,9 @@ function NAVYGROUP:New(group)
   self:HandleEvent(EVENTS.Birth,      self.OnEventBirth)
   self:HandleEvent(EVENTS.Dead,       self.OnEventDead)
   self:HandleEvent(EVENTS.RemoveUnit, self.OnEventRemoveUnit)
-  self:HandleEvent(EVENTS.UnitLost,   self.OnEventRemoveUnit)  
+  self:HandleEvent(EVENTS.UnitLost,   self.OnEventRemoveUnit)
+  -- Fix: new. Hit events were not handled, i.e. OnAfterHit and OnAfterElementHit were never called.
+  self:HandleEvent(EVENTS.Hit,        self.OnEventHit)
   
   -- Start the status monitoring.
   self.timerStatus=TIMER:New(self.Status, self):Start(1, 30)
@@ -237209,7 +237350,8 @@ end
 -- @return Ops.OpsGroup#OPSGROUP.Task The task data.
 function NAVYGROUP:AddTaskAttackGroup(TargetGroup, WeaponExpend, WeaponType, Clock, Prio)
 
-  local DCStask=CONTROLLABLE.TaskAttackGroup(nil, TargetGroup, WeaponType, WeaponExpend, AttackQty, Direction, Altitude, AttackQtyLimit, GroupAttack)
+  -- Fix: removed parameters that were undefined global variables.
+  local DCStask=CONTROLLABLE.TaskAttackGroup(nil, TargetGroup, WeaponType, WeaponExpend)
 
   local task=self:AddTask(DCStask, Clock, nil, Prio)
   
@@ -237223,7 +237365,7 @@ end
 -- @param #number speed (Optional) Speed in knots during turn into wind leg. Defaults to 20.
 -- @param #boolean uturn (Optional) If true (or nil), carrier wil perform a U-turn and go back to where it came from before resuming its route to the next waypoint. If false, it will go directly to the next waypoint.
 -- @param #number offset (Optional) Offset angle in degrees, e.g. to account for an angled runway. Default 0 deg.
--- @return #NAVYGROUP.IntoWind Recovery window.
+-- @return #NAVYGROUP.IntoWind Recovery window or `nil` if start and stop time are not valid.
 function NAVYGROUP:_CreateTurnIntoWind(starttime, stoptime, speed, uturn, offset)
 
   -- Absolute mission time in seconds.
@@ -237258,12 +237400,13 @@ function NAVYGROUP:_CreateTurnIntoWind(starttime, stoptime, speed, uturn, offset
 
   -- Consistancy check for timing.
   if Tstart>Tstop then
-    self:E(string.format("ERROR:Into wind stop time %s lies before start time %s. Input rejected!", UTILS.SecondsToClock(Tstart), UTILS.SecondsToClock(Tstop)))
-    return self
+    -- Fix: start and stop time were swapped in the message. Return nil instead of self, which was added to the queue and raised an error.
+    self:E(string.format("ERROR:Into wind stop time %s lies before start time %s. Input rejected!", UTILS.SecondsToClock(Tstop), UTILS.SecondsToClock(Tstart)))
+    return nil
   end
   if Tstop<=Tnow then
     self:E(string.format("WARNING: Into wind stop time %s already over. Tnow=%s! Input rejected.", UTILS.SecondsToClock(Tstop), UTILS.SecondsToClock(Tnow)))
-    return self
+    return nil
   end
 
   -- Increase counter.
@@ -237290,7 +237433,7 @@ end
 -- @param #number speed (Optional) Wind speed on deck in knots during turn into wind leg. Default 20 knots.
 -- @param #boolean uturn (Optional) If `true` (or `nil`), carrier wil perform a U-turn and go back to where it came from before resuming its route to the next waypoint. If false, it will go directly to the next waypoint.
 -- @param #number offset (Optional) Offset angle clock-wise in degrees, *e.g.* to account for an angled runway. Default 0 deg. Use around -9.1° for US carriers.
--- @return #NAVYGROUP.IntoWind Turn into window data table.
+-- @return #NAVYGROUP.IntoWind Turn into window data table or `nil` if start and stop time are not valid.
 function NAVYGROUP:AddTurnIntoWind(starttime, stoptime, speed, uturn, offset)
 
   local recovery=self:_CreateTurnIntoWind(starttime, stoptime, speed, uturn, offset)
@@ -237298,7 +237441,9 @@ function NAVYGROUP:AddTurnIntoWind(starttime, stoptime, speed, uturn, offset)
   --TODO: check if window is overlapping with an other and if extend the window.
   
   -- Add to table
-  table.insert(self.Qintowind, recovery)
+  if recovery then
+    table.insert(self.Qintowind, recovery)
+  end
 
   return recovery
 end
@@ -237364,8 +237509,9 @@ function NAVYGROUP:RemoveTurnIntoWind(IntoWindData)
   -- Check if this is a window currently open.
   if self.intowind and self.intowind.Id==IntoWindData.Id then
     self:TurnIntoWindStop()
-    return
-  end  
+    -- Fix: self was not returned.
+    return self
+  end
 
   for i,_tiw in pairs(self.Qintowind) do
     local tiw=_tiw --#NAVYGROUP.IntoWind
@@ -237406,7 +237552,8 @@ end
 -- @param #NAVYGROUP self
 -- @return #boolean If true, group is currently diving.
 function NAVYGROUP:IsDiving()
-  return self:Is("Diving")
+  -- Fix: there is no state "Diving", so this was always false. Now we check the ordered depth.
+  return self.depth~=nil and self.depth>0
 end
 
 --- Check if the group is currently turning.
@@ -237507,11 +237654,22 @@ function NAVYGROUP:Status()
         if self.pathfindingOn and not self.ispathfinding then
           self.ispathfinding=self:_FindPathToNextWaypoint()
         end
-        
+
+      elseif self.collisionwarning then
+
+        -- Fix: event was never triggered.
+        self:ClearAhead()
+
       end
       
     end
     
+    -- Update engagement.
+    -- Fix: this function was never called. So the group stayed in state "Engaging" even if the target was dead and did not follow moving targets.
+    if self:IsEngaging() then
+      self:_UpdateEngageTarget()
+    end
+
     -- Check into wind queue.
     self:_CheckTurnsIntoWind()
 
@@ -237838,7 +237996,8 @@ end
 -- @param #number N Waypoint  Max waypoint index to be included in the route. Default is the final waypoint.
 -- @param #number Speed Speed in knots to the next waypoint.
 -- @param #number Depth Depth in meters to the next waypoint.
-function NAVYGROUP:onbeforeUpdateRoute(From, Event, To, n, Speed, Depth)
+function NAVYGROUP:onbeforeUpdateRoute(From, Event, To, n, N, Speed, Depth)
+  -- Fix: added missing parameter N.
 
   -- Is transition allowed? We assume yes until proven otherwise.
   local allowed=true
@@ -238023,6 +238182,9 @@ end
 -- @param #number ResumeRoute If true, resume route after detour point was reached. If false, the group will stop at the detour point and wait for futher commands.
 function NAVYGROUP:onafterDetour(From, Event, To, Coordinate, Speed, Depth, ResumeRoute)
     
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
+
   -- Depth for submarines.
   Depth=Depth or 0
 
@@ -238033,7 +238195,8 @@ function NAVYGROUP:onafterDetour(From, Event, To, Coordinate, Speed, Depth, Resu
   local uid=self:GetWaypointCurrent().uid
   
   -- Add waypoint after current.
-  local wp=self:AddWaypoint(Coordinate, Speed, uid, Depth, true)
+  -- Fix: depth is in meters but AddWaypoint() needs feet.
+  local wp=self:AddWaypoint(Coordinate, Speed, uid, UTILS.MetersToFeet(Depth), true)
   
   -- Set if we want to resume route after reaching the detour waypoint.
   if ResumeRoute then
@@ -238286,6 +238449,53 @@ function NAVYGROUP:onafterCollisionWarning(From, Event, To, Distance)
   self.collisionwarning=true
 end
 
+--- On after "ClearAhead" event.
+-- @param #NAVYGROUP self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+function NAVYGROUP:onafterClearAhead(From, Event, To)
+  -- Fix: new. Collision warning was only reset when the group stopped turning.
+  self:T(self.lid.."Clear ahead!")
+  self.collisionwarning=false
+end
+
+--- On before "EngageTarget" event.
+-- @param #NAVYGROUP self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+-- @param Ops.Target#TARGET Target The target to be engaged. Can also be a GROUP or UNIT object.
+-- @param #number Speed Attack speed in knots.
+-- @param #number Depth The depth in meters. Only for submarines.
+function NAVYGROUP:onbeforeEngageTarget(From, Event, To, Target, Speed, Depth)
+  -- Fix: new. Same checks as for ARMYGROUP.
+
+  -- Check ammo.
+  local ammo=self:GetAmmoTot()
+  if ammo.Total==0 then
+    self:T(self.lid.."WARNING: Cannot engage TARGET because no ammo left!")
+    return false
+  end
+
+  -- Target might not exist any more.
+  if Target==nil or (Target.GetCoordinate and not Target:GetCoordinate()) then
+    self:T(self.lid.."WARNING: Cannot engage TARGET because it has no coordinate!")
+    return false
+  end
+
+  -- Pause current mission unless it uses the EngageTarget command.
+  local mission=self:GetMissionCurrent()
+  if mission and mission.type~=AUFTRAG.Type.NAVALENGAGEMENT and mission.type~=AUFTRAG.Type.GROUNDATTACK and mission.type~=AUFTRAG.Type.CAPTUREZONE then
+    self:T(self.lid.."Engage command but have current mission ==> Pausing mission and trying again!")
+    self:PauseMission()
+    self:__EngageTarget(-0.1, Target, Speed, Depth)
+    return false
+  end
+
+  return true
+end
+
 --- On after "EngageTarget" event.
 -- @param #NAVYGROUP self
 -- @param #string From From state.
@@ -238296,6 +238506,9 @@ end
 -- @param #number Depth The depth in meters. Only for submarins.
 function NAVYGROUP:onafterEngageTarget(From, Event, To, Target, Speed, Depth)
   self:T(self.lid.."Engaging Target")
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
 
   if Target:IsInstanceOf("TARGET") then
     self.engage.Target=Target
@@ -238327,7 +238540,8 @@ function NAVYGROUP:onafterEngageTarget(From, Event, To, Target, Speed, Depth)
   self.engage.Speed=Speed  
   
   -- Add waypoint after current.
-  self.engage.Waypoint=self:AddWaypoint(intercoord, Speed, uid, Depth, true)
+  -- Fix: depth is in meters but AddWaypoint() needs feet.
+  self.engage.Waypoint=self:AddWaypoint(intercoord, Speed, uid, UTILS.MetersToFeet(self.engage.Depth), true)
     
   -- Set if we want to resume route after reaching the detour waypoint.
   self.engage.Waypoint.detour=1
@@ -238363,7 +238577,8 @@ function NAVYGROUP:_UpdateEngageTarget()
         local intercoord=self:GetCoordinate():GetIntermediateCoordinate(self.engage.Coordinate, 0.8)
     
           -- Add waypoint after current.
-        self.engage.Waypoint=self:AddWaypoint(intercoord, self.engage.Speed, uid, self.engage.Depth, true)
+        -- Fix: depth is in meters but AddWaypoint() needs feet.
+        self.engage.Waypoint=self:AddWaypoint(intercoord, self.engage.Speed, uid, UTILS.MetersToFeet(self.engage.Depth), true)
       
         -- Set if we want to resume route after reaching the detour waypoint.
         self.engage.Waypoint.detour=1
@@ -238424,14 +238639,8 @@ end
 function NAVYGROUP:onafterOutOfAmmo(From, Event, To)
   self:T(self.lid..string.format("Group is out of ammo at t=%.3f", timer.getTime()))
   
-  -- Check if we want to retreat once out of ammo.
-  if self.retreatOnOutOfAmmo then
-    self:__Retreat(-1)
-    return
-  end
-  
-  -- Third, check if we want to RTZ once out of ammo.
-  if self.rtzOnOutOfAmmo then
+  -- Fix: naval groups cannot retreat. Before, the group was stuck in state "Retreating" without doing anything. Now we try to return to the home zone.
+  if self.rtzOnOutOfAmmo or self.retreatOnOutOfAmmo then
     self:__RTZ(-1)
   end
 
@@ -238447,14 +238656,32 @@ function NAVYGROUP:onafterOutOfAmmo(From, Event, To)
     
 end
 
+--- On before "RTZ" event.
+-- @param #NAVYGROUP self
+-- @param #string From From state.
+-- @param #string Event Event.
+-- @param #string To To state.
+-- @param Core.Zone#ZONE Zone The zone to return to.
+function NAVYGROUP:onbeforeRTZ(From, Event, To, Zone)
+  -- Fix: new. Without a zone, the group was stuck in state "Returning".
+  if not (Zone or self.homezone) then
+    self:T(self.lid.."ERROR: No RTZ zone given!")
+    return false
+  end
+  return true
+end
+
 --- On after "RTZ" event.
 -- @param #NAVYGROUP self
 -- @param #string From From state.
 -- @param #string Event Event.
 -- @param #string To To state.
 -- @param Core.Zone#ZONE Zone The zone to return to.
--- @param #number Formation Formation of the group.
+-- @param #number Formation Formation of the group (not used).
 function NAVYGROUP:onafterRTZ(From, Event, To, Zone, Formation)
+
+  -- Fix: group might be waiting. Then the route update was denied and the group did not move.
+  self:_ClearWaiting()
   
   -- Zone.
   local zone=Zone or self.homezone
@@ -238477,7 +238704,8 @@ function NAVYGROUP:onafterRTZ(From, Event, To, Zone, Formation)
       local uid=self:GetWaypointCurrentUID()
       
       -- Add waypoint after current.
-      local wp=self:AddWaypoint(Coordinate, nil, uid, Formation, true)
+      -- Fix: formation was passed as depth, which raised an error.
+      local wp=self:AddWaypoint(Coordinate, nil, uid, nil, true)
       
       -- Set if we want to resume route after reaching the detour waypoint.
       wp.detour=0
@@ -238521,7 +238749,7 @@ end
 -- @param Core.Point#COORDINATE Coordinate The coordinate of the waypoint. Use `COORDINATE:SetAltitude()` to define the altitude.
 -- @param #number Speed (Optional) Speed in knots. Default is default cruise speed or 70% of max speed.
 -- @param #number AfterWaypointWithID (Optional) Insert waypoint after waypoint given ID. Default is to insert as last waypoint.
--- @param #number Depth (Optional) Depth at waypoint in feet. Only for submarines.
+-- @param #number Depth (Optional) Depth at waypoint in feet (positive value). Only for submarines.
 -- @param #boolean Updateroute (Optional) If true or nil, call UpdateRoute. If false, no call.
 -- @return Ops.OpsGroup#OPSGROUP.Waypoint Waypoint table.
 function NAVYGROUP:AddWaypoint(Coordinate, Speed, AfterWaypointWithID, Depth, Updateroute)
@@ -238544,6 +238772,10 @@ function NAVYGROUP:AddWaypoint(Coordinate, Speed, AfterWaypointWithID, Depth, Up
   -- Set altitude.
   if Depth then
     waypoint.alt=UTILS.FeetToMeters(Depth)
+    -- Fix: altitude must be negative or the submarine does not dive.
+    if self.isSubmarine then
+      waypoint.alt=-math.abs(waypoint.alt)
+    end
   end
 
   -- Add waypoint to table.
@@ -238609,8 +238841,9 @@ function NAVYGROUP:_InitGroup(Template, Delay)
     
     -- Radio parameters from template. Default is set on spawn if not modified by the user.
     self.radio.On=true  -- Radio is always on for ships.
-    self.radio.Freq=tonumber(template.units[1].frequency)/1000000
-    self.radio.Modu=tonumber(template.units[1].modulation)
+    -- Fix: frequency and modulation might not be defined, e.g. in templates created by script. This raised an error.
+    self.radio.Freq=(tonumber(template.units[1].frequency) or 127500000)/1000000
+    self.radio.Modu=tonumber(template.units[1].modulation) or radio.modulation.AM
     
     -- Set default formation. No really applicable for ships.
     self.optionDefault.Formation="Off Road"
@@ -238673,7 +238906,9 @@ end
 -- @return #number Free distance in meters.
 function NAVYGROUP:_CheckFreePath(DistanceMax, dx)
 
-  local distance=DistanceMax or 5000
+  -- Fix: default distance was not used below, which raised an error.
+  DistanceMax=DistanceMax or 5000
+  local distance=DistanceMax
   local dx=dx or 100
 
   -- If the group is turning, we cannot really tell anything about a possible collision.
@@ -238960,11 +239195,20 @@ function NAVYGROUP:GetHeadingIntoWind_new(Offset, vdeck)
   
   -- Ships min/max speed.
   local Vmin=4
-  local Vmax=UTILS.KmphToKnots(self.speedMax)
-  
-  -- Constant.
-  local C = math.sqrt(math.cos(alpha)^2 / math.sin(alpha)^2 + 1)
-  
+  local Vmax=math.max(UTILS.KmphToKnots(self.speedMax), Vmin)
+
+  -- Fix: no wind gave an invalid heading (NaN) or a heading into any direction. Now the current heading is kept.
+  if vwind<0.2 then
+    return self:GetHeading(), math.min(math.max(vdeck, Vmin), Vmax)
+  end
+
+  -- Fix: new. Angle between ship and wind for a given ship speed. Argument of asin is limited as it could be larger than one for low wind, which gave an invalid heading (NaN).
+  -- For offset zero, we also do not divide by zero any more.
+  local function getTheta(speed)
+    local arg=speed*math.sin(alpha)/vwind
+    local angle=alpha+math.asin(math.min(math.max(arg, -1), 1))
+    return math.min(math.max(angle, -math.pi/2), math.pi/2)
+  end
 
   -- Upper limit of desired speed due to max boat speed.
   local vdeckMax=vwind + math.cos(alpha) * Vmax
@@ -238986,7 +239230,7 @@ function NAVYGROUP:GetHeadingIntoWind_new(Offset, vdeck)
     v=Vmax
     
     -- Calculate theta.
-    theta = math.asin(v/(vwind*C)) - math.asin(-1/C)
+    theta = getTheta(v)
   
   elseif vdeck<vdeckMin then
     -- Boat cannot go slow enought
@@ -238995,13 +239239,14 @@ function NAVYGROUP:GetHeadingIntoWind_new(Offset, vdeck)
     v=Vmin
     
     -- Calculatge theta.
-    theta = math.asin(v/(vwind*C)) - math.asin(-1/C)
+    theta = getTheta(v)
   
-  elseif vdeck*math.sin(alpha)>vwind then
+  -- Fix: offset can be positive or negative.
+  elseif math.abs(vdeck*math.sin(alpha))>vwind then
     -- Too little wind
     
     -- Set theta to 90°
-    theta=math.pi/2
+    theta=alpha>0 and math.pi/2 or -math.pi/2
     
     -- Set speed.
     v = math.sqrt(vdeck^2 - vwind^2)
@@ -239011,6 +239256,9 @@ function NAVYGROUP:GetHeadingIntoWind_new(Offset, vdeck)
     theta = math.asin(vdeck * math.sin(alpha) / vwind)
     v = vdeck * math.cos(alpha) - vwind * math.cos(theta)
   end
+
+  -- Fix: new. Make sure the ship can do this speed.
+  v=math.min(math.max(v, Vmin), Vmax)
   
   
   -- Ship heading so cross wind is min for the given wind.
@@ -241053,7 +241301,7 @@ OPSGROUP.CargoStatus={
 
 --- OpsGroup version.
 -- @field #string version
-OPSGROUP.version="1.0.9"
+OPSGROUP.version="1.0.10"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -245669,6 +245917,15 @@ function OPSGROUP:onafterTaskDone(From, Event, To, Task)
     self:SwitchROE(Task.backupROE)
   end
 
+  -- Fix: ground and naval groups kept on engaging if an attack mission was cancelled or paused while the target was still alive. So the next mission did not start.
+  if (self:IsArmygroup() or self:IsNavygroup()) and self:IsEngaging() then
+    local tid=Task.dcstask and Task.dcstask.id or "none"
+    if tid==AUFTRAG.SpecialTask.GROUNDATTACK or tid==AUFTRAG.SpecialTask.ARMORATTACK or tid==AUFTRAG.SpecialTask.NAVALENGAGEMENT or tid==AUFTRAG.SpecialTask.CAPTUREZONE then
+      self:T(self.lid.."Attack task done ==> Disengage!")
+      self:Disengage()
+    end
+  end
+
   -- Check if this task was the task of the current mission ==> Mission Done!
   local Mission=self:GetMissionByTaskID(Task.id)
 
@@ -247249,6 +247506,14 @@ function OPSGROUP:onafterWait(From, Event, To, Duration)
   -- Max waiting
   self.dTwait=Duration
 
+end
+
+--- Group does not wait any more, *e.g.* because it got a new order.
+-- @param #OPSGROUP self
+function OPSGROUP:_ClearWaiting()
+  -- Fix: new. Time stamp is set in OPSGROUP:onafterWait().
+  self.Twaiting=nil
+  self.dTwait=nil
 end
 
 

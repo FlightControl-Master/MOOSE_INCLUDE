@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-10T15:48:39+01:00-d760448ffeab71bc27a2e0569a5154c9ec0c82d9 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T13:43:08+01:00-c2fe70d2c7407c5e22bee896df82475f3e400abc ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -49836,18 +49836,27 @@ ZONE_GOAL={
 ClassName="ZONE_GOAL",
 Goal=nil,
 SmokeTime=nil,
+SmokeName=nil,
 SmokeScheduler=nil,
 SmokeColor=nil,
-SmokeZone=nil,
+SmokeOn=nil,
+DestroyedTimes=nil,
 }
 function ZONE_GOAL:New(Zone)
-BASE:I({Zone=Zone})
-local self=BASE:Inherit(self,BASE:New())
+if not Zone then
+BASE:E("ERROR: No Zone specified in ZONE_GOAL!")
+return nil
+end
 if type(Zone)=="string"then
+if not GROUP:FindByName(Zone)then
+BASE:E(string.format("ERROR: No group with name %s found for the polygon in ZONE_GOAL!",Zone))
+return nil
+end
 self=BASE:Inherit(self,ZONE_POLYGON:NewFromGroupName(Zone))
+elseif Zone:IsInstanceOf("ZONE_POLYGON_BASE")then
+self=BASE:Inherit(self,ZONE_POLYGON:NewFromPointsArray(Zone:GetName(),Zone:GetVerticiesVec2()))
 else
 self=BASE:Inherit(self,ZONE_RADIUS:New(Zone:GetName(),Zone:GetVec2(),Zone:GetRadius()))
-self:F({Zone=Zone})
 end
 self.Goal=GOAL:New()
 self.SmokeTime=nil
@@ -49862,11 +49871,23 @@ function ZONE_GOAL:GetZoneName()
 return self:GetName()
 end
 function ZONE_GOAL:SetSmokeZone(switch)
-self.SmokeZone=switch
+self.SmokeOn=switch~=false
+if not self.SmokeOn then
+self:_StopSmoke()
+end
 return self
+end
+function ZONE_GOAL:_StopSmoke()
+if self.SmokeTime and self.SmokeName and timer.getTime()<self.SmokeTime+300 then
+self:GetCoordinate():StopSmoke(self.SmokeName)
+end
+self.SmokeTime=nil
 end
 function ZONE_GOAL:Smoke(SmokeColor)
 self:F({SmokeColor=SmokeColor})
+if SmokeColor~=self.SmokeColor then
+self:_StopSmoke()
+end
 self.SmokeColor=SmokeColor
 end
 function ZONE_GOAL:Flare(FlareColor)
@@ -49874,17 +49895,18 @@ self:FlareZone(FlareColor,30)
 end
 function ZONE_GOAL:onafterGuard()
 self:F("Guard")
-if self.SmokeZone and not self.SmokeScheduler then
+if self.SmokeOn and not self.SmokeScheduler then
 self.SmokeScheduler=self:ScheduleRepeat(1,1,0.1,nil,self.StatusSmoke,self)
 end
 end
 function ZONE_GOAL:StatusSmoke()
 self:F({self.SmokeTime,self.SmokeColor})
-if self.SmokeZone then
+if self.SmokeOn then
 local CurrentTime=timer.getTime()
 if self.SmokeTime==nil or self.SmokeTime+300<=CurrentTime then
 if self.SmokeColor then
-self:GetCoordinate():Smoke(self.SmokeColor)
+self.SmokeName=string.format("ZoneGoal-%s-%d",self:GetZoneName(),math.floor(CurrentTime*10))
+self:GetCoordinate():Smoke(self.SmokeColor,nil,nil,self.SmokeName)
 self.SmokeTime=CurrentTime
 end
 end
@@ -49892,13 +49914,18 @@ end
 end
 function ZONE_GOAL:__Destroyed(EventData)
 self:F({"EventDead",EventData})
-self:F({EventData.IniUnit})
-if EventData.IniDCSUnit then
-local Vec3=EventData.IniDCSUnit:getPosition().p
+if EventData.IniDCSUnit and EventData.IniUnitName then
+local Success,Position=pcall(EventData.IniDCSUnit.getPosition,EventData.IniDCSUnit)
+local Vec3=Success and Position and Position.p or nil
 self:F({Vec3=Vec3})
 if Vec3 and self:IsVec3InZone(Vec3)then
 local PlayerHits=_DATABASE.HITS[EventData.IniUnitName]
-if PlayerHits then
+self.DestroyedTimes=self.DestroyedTimes or{}
+local Tnow=timer.getTime()
+local Tlast=self.DestroyedTimes[EventData.IniUnitName]
+local Counted=Tlast~=nil and Tnow<Tlast+60
+if PlayerHits and not Counted then
+self.DestroyedTimes[EventData.IniUnitName]=Tnow
 for PlayerName,PlayerHit in pairs(PlayerHits.Players or{})do
 self.Goal:AddPlayerContribution(PlayerName)
 self:DestroyedUnit(EventData.IniUnitName,PlayerName)
@@ -49926,8 +49953,13 @@ if not Zone then
 BASE:E("ERROR: No Zone specified in ZONE_GOAL_COALITION!")
 return nil
 end
-local self=BASE:Inherit(self,ZONE_GOAL:New(Zone))
+local ZoneGoal=ZONE_GOAL:New(Zone)
+if not ZoneGoal then
+return nil
+end
+local self=BASE:Inherit(self,ZoneGoal)
 self:F({Zone=Zone,Coalition=Coalition})
+self.ScanData={Coalitions={},Scenery={},SceneryTable={},Units={}}
 self:SetCoalition(Coalition or coalition.side.NEUTRAL)
 self:SetUnitCategories(UnitCategories)
 self:SetObjectCategories()
@@ -49982,7 +50014,11 @@ HitTimeAttackOver=nil,
 MarkOn=nil,
 }
 function ZONE_CAPTURE_COALITION:New(Zone,Coalition,UnitCategories,ObjectCategories)
-local self=BASE:Inherit(self,ZONE_GOAL_COALITION:New(Zone,Coalition,UnitCategories))
+local ZoneGoalCoalition=ZONE_GOAL_COALITION:New(Zone,Coalition,UnitCategories)
+if not ZoneGoalCoalition then
+return nil
+end
+local self=BASE:Inherit(self,ZoneGoalCoalition)
 self:F({Zone=Zone,Coalition=Coalition,UnitCategories=UnitCategories,ObjectCategories=ObjectCategories})
 self:SetObjectCategories(ObjectCategories)
 self:SetSmokeZone(false)
@@ -49998,8 +50034,8 @@ do
 end
 self:AddTransition("*","Guard","Guarded")
 self:AddTransition("*","Empty","Empty")
-self:AddTransition({"Guarded","Empty"},"Attack","Attacked")
-self:AddTransition({"Guarded","Attacked","Empty"},"Capture","Captured")
+self:AddTransition({"Guarded","Empty","Captured"},"Attack","Attacked")
+self:AddTransition({"Guarded","Attacked","Empty","Captured"},"Capture","Captured")
 _EVENTDISPATCHER:CreateEventNewZoneGoal(self)
 return self
 end
@@ -50012,7 +50048,7 @@ end
 self.ScheduleStatusZone=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusZone,self)
 if self.SmokeRestart then
 self.SmokeRestart=nil
-if self.SmokeZone and not self.SmokeScheduler then
+if self.SmokeOn and not self.SmokeScheduler then
 self.SmokeScheduler=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusSmoke,self)
 end
 end
@@ -50028,6 +50064,7 @@ end
 if self.SmokeScheduler then
 self:ScheduleStop(self.SmokeScheduler,true)
 self.SmokeScheduler=nil
+self:_StopSmoke()
 self.SmokeRestart=true
 end
 self:UnHandleEvent(EVENTS.Hit)
@@ -50042,6 +50079,7 @@ if Switch==nil or Switch==true then
 self.MarkOn=true
 else
 self.MarkOn=false
+self:_RemoveMarks()
 end
 return self
 end
@@ -50061,8 +50099,8 @@ end
 end
 function ZONE_CAPTURE_COALITION:onafterGuard()
 self:F2("After Guard")
-if self.SmokeZone and not self.SmokeScheduler then
-self.SmokeScheduler=self:ScheduleRepeat(self.StartInterval,self.RepeatInterval,0.1,nil,self.StatusSmoke,self)
+if self.SmokeOn and not self.SmokeScheduler then
+self.SmokeScheduler=self:ScheduleRepeat(self.StartInterval or 1,self.RepeatInterval or 15,0.1,nil,self.StatusSmoke,self)
 end
 end
 function ZONE_CAPTURE_COALITION:onenterGuarded()
@@ -50073,7 +50111,10 @@ function ZONE_CAPTURE_COALITION:onenterCaptured()
 self:F2("Enter Captured")
 local NewCoalition=self:GetScannedCoalition()
 self:F({NewCoalition=NewCoalition})
+if NewCoalition then
 self:SetCoalition(NewCoalition)
+end
+self.HitTimeLast=nil
 self:Mark()
 self.Goal:Achieved()
 end
@@ -50110,7 +50151,7 @@ local State=self:GetState()
 self:GetParent(self,ZONE_CAPTURE_COALITION).StatusZone(self)
 local Tnow=timer.getTime()
 if State~="Guarded"and self:IsGuarded()then
-if self.HitTimeLast==nil or Tnow>=self.HitTimeLast+self.HitTimeAttackOver then
+if State~="Attacked"or self.HitTimeLast==nil or Tnow>=self.HitTimeLast+self.HitTimeAttackOver then
 self:Guard()
 self.HitTimeLast=nil
 end
@@ -50121,29 +50162,19 @@ end
 if State~="Attacked"and self:IsAttacked()then
 self:Attack()
 end
-if State~="Captured"and self:IsCaptured()then
+if self:IsCaptured()then
 self:Capture()
 end
-local unitset=self:GetScannedSetUnit()
-local nRed=0
-local nBlue=0
-for _,object in pairs(unitset:GetSet())do
-local coal=object:GetCoalition()
-if object:IsAlive()then
-if coal==coalition.side.RED then
-nRed=nRed+1
-elseif coal==coalition.side.BLUE then
-nBlue=nBlue+1
 end
+function ZONE_CAPTURE_COALITION:_RemoveMarks()
+local Coord=self:GetCoordinate()
+if self.MarkRed then
+Coord:RemoveMark(self.MarkRed)
+self.MarkRed=nil
 end
-end
-if false then
-local text=string.format("CAPTURE ZONE %s: Owner=%s (Previous=%s): #blue=%d, #red=%d, Status %s",self:GetZoneName(),self:GetCoalitionName(),UTILS.GetCoalitionName(self:GetPreviousCoalition()),nBlue,nRed,State)
-local NewState=self:GetState()
-if NewState~=State then
-text=text..string.format(" --> %s",NewState)
-end
-self:I(text)
+if self.MarkBlue then
+Coord:RemoveMark(self.MarkBlue)
+self.MarkBlue=nil
 end
 end
 function ZONE_CAPTURE_COALITION:Mark()
@@ -50151,12 +50182,7 @@ if self.MarkOn then
 local Coord=self:GetCoordinate()
 local ZoneName=self:GetZoneName()
 local State=self:GetState()
-if self.MarkRed then
-Coord:RemoveMark(self.MarkRed)
-end
-if self.MarkBlue then
-Coord:RemoveMark(self.MarkBlue)
-end
+self:_RemoveMarks()
 if self.Coalition==coalition.side.BLUE then
 self.MarkBlue=Coord:MarkToCoalitionBlue("Coalition: Blue\nGuard Zone: "..ZoneName.."\nStatus: "..State)
 self.MarkRed=Coord:MarkToCoalitionRed("Coalition: Blue\nCapture Zone: "..ZoneName.."\nStatus: "..State)
@@ -98752,7 +98778,7 @@ ClassName="ARMYGROUP",
 formationPerma=nil,
 engage={},
 }
-ARMYGROUP.version="1.0.4"
+ARMYGROUP.version="1.0.5"
 function ARMYGROUP:New(group)
 local og=_DATABASE:GetOpsGroup(group)
 if og then
@@ -98844,7 +98870,7 @@ local task=self:AddTaskWaypoint(DCStask,Waypoint,nil,Prio)
 return task
 end
 function ARMYGROUP:AddTaskAttackGroup(TargetGroup,WeaponExpend,WeaponType,Clock,Prio)
-local DCStask=CONTROLLABLE.TaskAttackGroup(nil,TargetGroup,WeaponType,WeaponExpend,AttackQty,Direction,Altitude,AttackQtyLimit,GroupAttack)
+local DCStask=CONTROLLABLE.TaskAttackGroup(nil,TargetGroup,WeaponType,WeaponExpend)
 local task=self:AddTask(DCStask,Clock,nil,Prio)
 return task
 end
@@ -98871,8 +98897,8 @@ self.TsuppressMin=math.max(self.TsuppressMin,1)
 self.TsuppressMax=Tmax or 15
 self.TsuppressMax=math.max(self.TsuppressMax,self.TsuppressMin)
 self.TsuppressAve=Tave or 10
-self.TsuppressAve=math.max(self.TsuppressMin)
-self.TsuppressAve=math.min(self.TsuppressMax)
+self.TsuppressAve=math.max(self.TsuppressAve,self.TsuppressMin)
+self.TsuppressAve=math.min(self.TsuppressAve,self.TsuppressMax)
 self:T(self.lid..string.format("Set ave suppression time to %d seconds.",self.TsuppressAve))
 self:T(self.lid..string.format("Set min suppression time to %d seconds.",self.TsuppressMin))
 self:T(self.lid..string.format("Set max suppression time to %d seconds.",self.TsuppressMax))
@@ -98880,6 +98906,7 @@ return self
 end
 function ARMYGROUP:SetSuppressionOff()
 self.suppressionOn=false
+return self
 end
 function ARMYGROUP:IsHolding()
 return self:Is("Holding")
@@ -98892,7 +98919,7 @@ return self:Is("OnDetour")
 end
 function ARMYGROUP:IsCombatReady()
 local combatready=true
-if self:IsRearming()or self:IsRetreating()or self:IsOutOfAmmo()or self:IsEngaging()or self:IsDead()or self:IsStopped()or self:IsInUtero()then
+if self:IsRearming()or self:IsRetreating()or self:IsRetreated()or self:IsOutOfAmmo()or self:IsEngaging()or self:IsDead()or self:IsStopped()or self:IsInUtero()then
 combatready=false
 end
 if self:IsPickingup()or self:IsLoading()or self:IsTransporting()or self:IsLoaded()or self:IsCargo()or self:IsCarrier()then
@@ -99117,8 +99144,8 @@ local waypoints={}
 local wp=self.waypoints[n]
 local coordinate=self:GetCoordinate()
 local coordRoad=coordinate:GetClosestPointToRoad()
-local roaddist=coordinate:Get2DDistance(coordRoad)
-local formation0=wp.action
+local roaddist=coordRoad and coordinate:Get2DDistance(coordRoad)or math.huge
+local formation0=self.formationPerma or Formation or wp.action
 if formation0==ENUMS.Formation.Vehicle.OnRoad then
 if roaddist>10 then
 formation0=ENUMS.Formation.Vehicle.OffRoad
@@ -99152,11 +99179,17 @@ wp.action=self.formationPerma
 elseif Formation then
 wp.action=Formation
 end
-if wp.action==ENUMS.Formation.Vehicle.OnRoad and wp0.roaddist>=0 then
-local wproad=wp0.roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed),ENUMS.Formation.Vehicle.OnRoad)
+if wp.action==ENUMS.Formation.Vehicle.OnRoad then
+local roadcoord=wp0.roadcoord
+if j==n then
+roadcoord=roaddist>10 and coordRoad or nil
+end
+if roadcoord then
+local wproad=roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed),ENUMS.Formation.Vehicle.OnRoad)
 table.insert(waypoints,wproad)
 end
-if wp.action==ENUMS.Formation.Vehicle.OnRoad and wp.roaddist>=0 then
+end
+if wp.action==ENUMS.Formation.Vehicle.OnRoad and wp.roadcoord then
 wp.action=ENUMS.Formation.Vehicle.OffRoad
 local wproad=wp.roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed),ENUMS.Formation.Vehicle.OnRoad)
 table.insert(waypoints,wproad)
@@ -99165,7 +99198,9 @@ table.insert(waypoints,wp)
 end
 else
 local wp=UTILS.DeepCopy(self.waypoints[n])
-if wp.speed<0.1 then
+if Speed then
+wp.speed=UTILS.KnotsToMps(tonumber(Speed))
+elseif wp.speed<0.1 then
 wp.speed=UTILS.KmphToMps(self.speedCruise)
 end
 local formation=wp.action
@@ -99174,12 +99209,13 @@ formation=self.formationPerma
 elseif Formation then
 formation=Formation
 end
+wp.action=formation
 if formation==ENUMS.Formation.Vehicle.OnRoad then
-if roaddist>10 then
+if roaddist>10 and coordRoad then
 local wproad=coordRoad:WaypointGround(UTILS.MpsToKmph(wp.speed),ENUMS.Formation.Vehicle.OnRoad)
 table.insert(waypoints,wproad)
 end
-if wp.roaddist>10 then
+if wp.roaddist>10 and wp.roadcoord then
 local wproad=wp.roadcoord:WaypointGround(UTILS.MpsToKmph(wp.speed),ENUMS.Formation.Vehicle.OnRoad)
 table.insert(waypoints,wproad)
 end
@@ -99191,6 +99227,9 @@ table.insert(waypoints,wp)
 end
 local wp=waypoints[1]
 self.option.Formation=wp.action
+if waypoints[2]then
+wp.speed=waypoints[2].speed
+end
 self.speedWp=wp.speed
 self:T(self.lid..string.format("Expected/waypoint speed=%.1f m/s",self.speedWp))
 if self.verbose>=10 then
@@ -99218,12 +99257,13 @@ self:__UpdateRoute(-0.01,n,nil,Speed,Formation)
 end
 end
 function ARMYGROUP:onafterDetour(From,Event,To,Coordinate,Speed,Formation,ResumeRoute)
-for _,_wp in pairs(self.waypoints)do
-local wp=_wp
-if wp.detour then
+for i=#self.waypoints,1,-1 do
+local wp=self.waypoints[i]
+if wp and wp.detour then
 self:RemoveWaypointByID(wp.uid)
 end
 end
+self:_ClearWaiting()
 Speed=Speed or self:GetSpeedCruise()
 local uid=self:GetWaypointCurrentUID()
 local wp=self:AddWaypoint(Coordinate,Speed,uid,Formation,true)
@@ -99297,6 +99337,7 @@ return allowed
 end
 function ARMYGROUP:onafterRearm(From,Event,To,Coordinate,Formation)
 self:T(self.lid..string.format("Group send to rearm"))
+self:_ClearWaiting()
 local uid=self:GetWaypointCurrentUID()
 local wp=self:AddWaypoint(Coordinate,nil,uid,Formation,true)
 wp.detour=0
@@ -99326,6 +99367,7 @@ return true
 end
 function ARMYGROUP:onafterRTZ(From,Event,To,Zone,Formation)
 self:T(self.lid.."onafterRTZ")
+self:_ClearWaiting()
 local zone=Zone or self.homezone
 self:CancelAllMissions()
 if zone then
@@ -99379,6 +99421,7 @@ function ARMYGROUP:onafterRetreat(From,Event,To,Zone,Formation)
 local uid=self:GetWaypointCurrentUID()
 local Coordinate=Zone:GetRandomCoordinate()
 self:T(self.lid..string.format("Retreating to zone %s",Zone:GetName()))
+self:_ClearWaiting()
 local wp=self:AddWaypoint(Coordinate,nil,uid,Formation,true)
 wp.detour=0
 self:CancelAllMissions()
@@ -99396,6 +99439,10 @@ if ammo.Total==0 then
 self:T(self.lid.."WARNING: Cannot engage TARGET because no ammo left!")
 return false
 end
+if Target==nil or(Target.GetCoordinate and not Target:GetCoordinate())then
+self:T(self.lid.."WARNING: Cannot engage TARGET because it has no coordinate!")
+return false
+end
 local mission=self:GetMissionCurrent()
 if mission and mission.type~=AUFTRAG.Type.GROUNDATTACK and mission.type~=AUFTRAG.Type.CAPTUREZONE then
 self:T(self.lid.."Engage command but have current mission ==> Pausing mission!")
@@ -99405,13 +99452,14 @@ allowed=false
 end
 if dt then
 self:T(self.lid..string.format("Trying Engage again in %.2f sec",dt))
-self:__EngageTarget(dt,Target)
+self:__EngageTarget(dt,Target,Speed,Formation)
 allowed=false
 end
 return allowed
 end
 function ARMYGROUP:onafterEngageTarget(From,Event,To,Target,Speed,Formation)
 self:T(self.lid.."Engaging Target")
+self:_ClearWaiting()
 if Target:IsInstanceOf("TARGET")then
 self.engage.Target=Target
 else
@@ -99422,7 +99470,12 @@ local intercoord=self:GetCoordinate():GetIntermediateCoordinate(self.engage.Coor
 self.engage.roe=self:GetROE()
 self.engage.alarmstate=self:GetAlarmstate()
 self:SwitchAlarmstate(ENUMS.AlarmState.Auto)
+if self.TsuppressionOver then
+self.engage.roe=self.suppressionROE
+self.suppressionROE=ENUMS.ROE.OpenFire
+else
 self:SwitchROE(ENUMS.ROE.OpenFire)
+end
 local uid=self:GetWaypointCurrentUID()
 self.engage.Formation=Formation or ENUMS.Formation.Vehicle.Vee
 self.engage.Speed=Speed
@@ -99454,7 +99507,11 @@ end
 end
 function ARMYGROUP:onafterDisengage(From,Event,To)
 self:T(self.lid.."Disengage Target")
+if self.TsuppressionOver then
+self.suppressionROE=self.engage.roe
+else
 self:SwitchROE(self.engage.roe)
+end
 self:SwitchAlarmstate(self.engage.alarmstate)
 local task=self:GetTaskCurrent()
 if task and task.dcstask.id==AUFTRAG.SpecialTask.GROUNDATTACK then
@@ -99484,7 +99541,7 @@ end
 function ARMYGROUP:onafterHit(From,Event,To,Enemy)
 self:T(self.lid..string.format("ArmyGroup hit by %s",Enemy and Enemy:GetName()or"unknown"))
 if self.suppressionOn then
-env.info(self.lid.."FF suppress")
+self:T(self.lid.."Suppress group")
 self:_Suppress()
 end
 end
@@ -99583,7 +99640,7 @@ self:T(self.lid..string.format("Will switch formation to %s (permanently=%s) whe
 else
 if NoRouteUpdate then
 else
-self:__UpdateRoute(-1,nil,nil,Formation)
+self:__UpdateRoute(-1,nil,nil,nil,Formation)
 end
 self:T(self.lid..string.format("Switching formation to %s (permanently=%s)",tostring(self.option.Formation),tostring(Permanently)))
 end
@@ -99637,19 +99694,25 @@ self:T(self.lid..string.format("Suppressed for %d sec",Tsuppress))
 end
 function ARMYGROUP:onbeforeUnsuppressed(From,Event,To)
 local Tnow=timer.getTime()
+if not self.TsuppressionOver then
+return false
+end
 self:T(self.lid..string.format("onbeforeRecovered: Time now: %d  - Time over: %d",Tnow,self.TsuppressionOver))
-if Tnow>=self.TsuppressionOver then
+if Tnow+0.1>=self.TsuppressionOver then
 return true
 else
 return false
 end
 end
 function ARMYGROUP:onafterUnsuppressed(From,Event,To)
+self.TsuppressionOver=nil
 local text=string.format("Group %s has recovered!",self:GetName())
+if self.verbose>=1 then
 MESSAGE:New(text,10):ToAll()
+end
 self:T(self.lid..text)
 self:SwitchROE(self.suppressionROE)
-if true then
+if self:IsAlive()then
 self.group:FlareGreen()
 end
 end
@@ -99697,13 +99760,7 @@ end
 if not self:IsCombatReady()then
 return
 end
-if self.hp_target then
-if not self.hp_target:IsAlive()then
 self.hp_target=nil
-self:Disengage()
-end
-return
-end
 local enemy=self:_HuntingPatrolFindEnemyInZone(self.hp_zone)
 if enemy then
 self.hp_target=enemy
@@ -99721,7 +99778,7 @@ self.HuntingEnemySet=SET_UNIT:New()
 end
 local enemies={}
 self.HuntingEnemySet:ForEachUnitCompletelyInZone(Zone,function(unit)
-if unit:GetCoalition()~=myCoalition and unit:IsAlive()then
+if unit:IsAlive()and unit:GetCoalition()~=myCoalition and unit:GetCoalition()~=coalition.side.NEUTRAL then
 table.insert(enemies,unit)
 end
 end)
@@ -119169,7 +119226,7 @@ Qintowind={},
 pathCorridor=400,
 engage={},
 }
-NAVYGROUP.version="1.0.4"
+NAVYGROUP.version="1.0.5"
 function NAVYGROUP:New(group)
 local og=_DATABASE:GetOpsGroup(group)
 if og then
@@ -119215,6 +119272,7 @@ self:HandleEvent(EVENTS.Birth,self.OnEventBirth)
 self:HandleEvent(EVENTS.Dead,self.OnEventDead)
 self:HandleEvent(EVENTS.RemoveUnit,self.OnEventRemoveUnit)
 self:HandleEvent(EVENTS.UnitLost,self.OnEventRemoveUnit)
+self:HandleEvent(EVENTS.Hit,self.OnEventHit)
 self.timerStatus=TIMER:New(self.Status,self):Start(1,30)
 self.timerQueueUpdate=TIMER:New(self._QueueUpdate,self):Start(2,5)
 self.timerCheckZone=TIMER:New(self._CheckInZones,self):Start(2,60)
@@ -119261,7 +119319,7 @@ local task=self:AddTaskWaypoint(DCStask,Waypoint,nil,Prio,Duration)
 return task
 end
 function NAVYGROUP:AddTaskAttackGroup(TargetGroup,WeaponExpend,WeaponType,Clock,Prio)
-local DCStask=CONTROLLABLE.TaskAttackGroup(nil,TargetGroup,WeaponType,WeaponExpend,AttackQty,Direction,Altitude,AttackQtyLimit,GroupAttack)
+local DCStask=CONTROLLABLE.TaskAttackGroup(nil,TargetGroup,WeaponType,WeaponExpend)
 local task=self:AddTask(DCStask,Clock,nil,Prio)
 return task
 end
@@ -119284,12 +119342,12 @@ else
 Tstop=UTILS.ClockToSeconds(stoptime)
 end
 if Tstart>Tstop then
-self:E(string.format("ERROR:Into wind stop time %s lies before start time %s. Input rejected!",UTILS.SecondsToClock(Tstart),UTILS.SecondsToClock(Tstop)))
-return self
+self:E(string.format("ERROR:Into wind stop time %s lies before start time %s. Input rejected!",UTILS.SecondsToClock(Tstop),UTILS.SecondsToClock(Tstart)))
+return nil
 end
 if Tstop<=Tnow then
 self:E(string.format("WARNING: Into wind stop time %s already over. Tnow=%s! Input rejected.",UTILS.SecondsToClock(Tstop),UTILS.SecondsToClock(Tnow)))
-return self
+return nil
 end
 self.intowindcounter=self.intowindcounter+1
 local recovery={}
@@ -119305,7 +119363,9 @@ return recovery
 end
 function NAVYGROUP:AddTurnIntoWind(starttime,stoptime,speed,uturn,offset)
 local recovery=self:_CreateTurnIntoWind(starttime,stoptime,speed,uturn,offset)
+if recovery then
 table.insert(self.Qintowind,recovery)
+end
 return recovery
 end
 function NAVYGROUP:GetTurnIntoWind(TID)
@@ -119336,7 +119396,7 @@ end
 function NAVYGROUP:RemoveTurnIntoWind(IntoWindData)
 if self.intowind and self.intowind.Id==IntoWindData.Id then
 self:TurnIntoWindStop()
-return
+return self
 end
 for i,_tiw in pairs(self.Qintowind)do
 local tiw=_tiw
@@ -119357,7 +119417,7 @@ function NAVYGROUP:IsOnDetour()
 return self:Is("OnDetour")
 end
 function NAVYGROUP:IsDiving()
-return self:Is("Diving")
+return self.depth~=nil and self.depth>0
 end
 function NAVYGROUP:IsTurning()
 return self.turning
@@ -119410,7 +119470,12 @@ end
 if self.pathfindingOn and not self.ispathfinding then
 self.ispathfinding=self:_FindPathToNextWaypoint()
 end
+elseif self.collisionwarning then
+self:ClearAhead()
 end
+end
+if self:IsEngaging()then
+self:_UpdateEngageTarget()
 end
 self:_CheckTurnsIntoWind()
 self:_CheckAmmoStatus()
@@ -119565,7 +119630,7 @@ self:FullStop()
 end
 end
 end
-function NAVYGROUP:onbeforeUpdateRoute(From,Event,To,n,Speed,Depth)
+function NAVYGROUP:onbeforeUpdateRoute(From,Event,To,n,N,Speed,Depth)
 local allowed=true
 local trepeat=nil
 if self:IsWaiting()then
@@ -119663,10 +119728,11 @@ self:FullStop()
 end
 end
 function NAVYGROUP:onafterDetour(From,Event,To,Coordinate,Speed,Depth,ResumeRoute)
+self:_ClearWaiting()
 Depth=Depth or 0
 Speed=Speed or self:GetSpeedCruise()
 local uid=self:GetWaypointCurrent().uid
-local wp=self:AddWaypoint(Coordinate,Speed,uid,Depth,true)
+local wp=self:AddWaypoint(Coordinate,Speed,uid,UTILS.MetersToFeet(Depth),true)
 if ResumeRoute then
 wp.detour=1
 else
@@ -119760,8 +119826,32 @@ function NAVYGROUP:onafterCollisionWarning(From,Event,To,Distance)
 self:T(self.lid..string.format("Iceberg ahead in %d meters!",Distance or-1))
 self.collisionwarning=true
 end
+function NAVYGROUP:onafterClearAhead(From,Event,To)
+self:T(self.lid.."Clear ahead!")
+self.collisionwarning=false
+end
+function NAVYGROUP:onbeforeEngageTarget(From,Event,To,Target,Speed,Depth)
+local ammo=self:GetAmmoTot()
+if ammo.Total==0 then
+self:T(self.lid.."WARNING: Cannot engage TARGET because no ammo left!")
+return false
+end
+if Target==nil or(Target.GetCoordinate and not Target:GetCoordinate())then
+self:T(self.lid.."WARNING: Cannot engage TARGET because it has no coordinate!")
+return false
+end
+local mission=self:GetMissionCurrent()
+if mission and mission.type~=AUFTRAG.Type.NAVALENGAGEMENT and mission.type~=AUFTRAG.Type.GROUNDATTACK and mission.type~=AUFTRAG.Type.CAPTUREZONE then
+self:T(self.lid.."Engage command but have current mission ==> Pausing mission and trying again!")
+self:PauseMission()
+self:__EngageTarget(-0.1,Target,Speed,Depth)
+return false
+end
+return true
+end
 function NAVYGROUP:onafterEngageTarget(From,Event,To,Target,Speed,Depth)
 self:T(self.lid.."Engaging Target")
+self:_ClearWaiting()
 if Target:IsInstanceOf("TARGET")then
 self.engage.Target=Target
 else
@@ -119776,7 +119866,7 @@ self:SwitchROE(ENUMS.ROE.OpenFire)
 local uid=self:GetWaypointCurrentUID()
 self.engage.Depth=Depth or 0
 self.engage.Speed=Speed
-self.engage.Waypoint=self:AddWaypoint(intercoord,Speed,uid,Depth,true)
+self.engage.Waypoint=self:AddWaypoint(intercoord,Speed,uid,UTILS.MetersToFeet(self.engage.Depth),true)
 self.engage.Waypoint.detour=1
 end
 function NAVYGROUP:_UpdateEngageTarget()
@@ -119789,7 +119879,7 @@ self.engage.Coordinate:UpdateFromVec3(vec3)
 local uid=self:GetWaypointCurrentUID()
 self:RemoveWaypointByID(self.engage.Waypoint.uid)
 local intercoord=self:GetCoordinate():GetIntermediateCoordinate(self.engage.Coordinate,0.8)
-self.engage.Waypoint=self:AddWaypoint(intercoord,self.engage.Speed,uid,self.engage.Depth,true)
+self.engage.Waypoint=self:AddWaypoint(intercoord,self.engage.Speed,uid,UTILS.MetersToFeet(self.engage.Depth),true)
 self.engage.Waypoint.detour=1
 end
 else
@@ -119815,11 +119905,7 @@ self:_CheckGroupDone(1)
 end
 function NAVYGROUP:onafterOutOfAmmo(From,Event,To)
 self:T(self.lid..string.format("Group is out of ammo at t=%.3f",timer.getTime()))
-if self.retreatOnOutOfAmmo then
-self:__Retreat(-1)
-return
-end
-if self.rtzOnOutOfAmmo then
+if self.rtzOnOutOfAmmo or self.retreatOnOutOfAmmo then
 self:__RTZ(-1)
 end
 local task=self:GetTaskCurrent()
@@ -119830,7 +119916,15 @@ self:TaskCancel(task)
 end
 end
 end
+function NAVYGROUP:onbeforeRTZ(From,Event,To,Zone)
+if not(Zone or self.homezone)then
+self:T(self.lid.."ERROR: No RTZ zone given!")
+return false
+end
+return true
+end
 function NAVYGROUP:onafterRTZ(From,Event,To,Zone,Formation)
+self:_ClearWaiting()
 local zone=Zone or self.homezone
 self:CancelAllMissions()
 if zone then
@@ -119840,7 +119934,7 @@ else
 self:T(self.lid..string.format("RTZ to Zone %s",zone:GetName()))
 local Coordinate=zone:GetRandomCoordinate()
 local uid=self:GetWaypointCurrentUID()
-local wp=self:AddWaypoint(Coordinate,nil,uid,Formation,true)
+local wp=self:AddWaypoint(Coordinate,nil,uid,nil,true)
 wp.detour=0
 end
 else
@@ -119862,6 +119956,9 @@ local wp=coordinate:WaypointNaval(UTILS.KnotsToKmph(Speed),Depth)
 local waypoint=self:_CreateWaypoint(wp)
 if Depth then
 waypoint.alt=UTILS.FeetToMeters(Depth)
+if self.isSubmarine then
+waypoint.alt=-math.abs(waypoint.alt)
+end
 end
 self:_AddWaypoint(waypoint,wpnumber)
 self:T(self.lid..string.format("Adding NAVAL waypoint index=%d uid=%d, speed=%.1f knots. Last waypoint passed was #%d. Total waypoints #%d",wpnumber,waypoint.uid,Speed,self.currentwp,#self.waypoints))
@@ -119892,8 +119989,8 @@ end
 self.speedCruise=self.speedMax*0.7
 self.ammo=self:GetAmmoTot()
 self.radio.On=true
-self.radio.Freq=tonumber(template.units[1].frequency)/1000000
-self.radio.Modu=tonumber(template.units[1].modulation)
+self.radio.Freq=(tonumber(template.units[1].frequency)or 127500000)/1000000
+self.radio.Modu=tonumber(template.units[1].modulation)or radio.modulation.AM
 self.optionDefault.Formation="Off Road"
 self.option.Formation=self.optionDefault.Formation
 if not self.tacanDefault then
@@ -119922,7 +120019,8 @@ end
 return self
 end
 function NAVYGROUP:_CheckFreePath(DistanceMax,dx)
-local distance=DistanceMax or 5000
+DistanceMax=DistanceMax or 5000
+local distance=DistanceMax
 local dx=dx or 100
 if self:IsTurning()then
 return distance
@@ -120053,25 +120151,33 @@ vwind=UTILS.MpsToKnots(vwind)
 local windto=(windfrom+180)%360
 local alpha=math.rad(-Offset)
 local Vmin=4
-local Vmax=UTILS.KmphToKnots(self.speedMax)
-local C=math.sqrt(math.cos(alpha)^2/math.sin(alpha)^2+1)
+local Vmax=math.max(UTILS.KmphToKnots(self.speedMax),Vmin)
+if vwind<0.2 then
+return self:GetHeading(),math.min(math.max(vdeck,Vmin),Vmax)
+end
+local function getTheta(speed)
+local arg=speed*math.sin(alpha)/vwind
+local angle=alpha+math.asin(math.min(math.max(arg,-1),1))
+return math.min(math.max(angle,-math.pi/2),math.pi/2)
+end
 local vdeckMax=vwind+math.cos(alpha)*Vmax
 local vdeckMin=vwind+math.cos(alpha)*Vmin
 local v=0
 local theta=0
 if vdeck>vdeckMax then
 v=Vmax
-theta=math.asin(v/(vwind*C))-math.asin(-1/C)
+theta=getTheta(v)
 elseif vdeck<vdeckMin then
 v=Vmin
-theta=math.asin(v/(vwind*C))-math.asin(-1/C)
-elseif vdeck*math.sin(alpha)>vwind then
-theta=math.pi/2
+theta=getTheta(v)
+elseif math.abs(vdeck*math.sin(alpha))>vwind then
+theta=alpha>0 and math.pi/2 or-math.pi/2
 v=math.sqrt(vdeck^2-vwind^2)
 else
 theta=math.asin(vdeck*math.sin(alpha)/vwind)
 v=vdeck*math.cos(alpha)-vwind*math.cos(theta)
 end
+v=math.min(math.max(v,Vmin),Vmax)
 local intowind=(540+(windto+math.deg(theta)))%360
 self:T(self.lid..string.format("Heading into Wind: vship=%.1f, vwind=%.1f, WindTo=%03d°, Theta=%03d°, Heading=%03d",v,vwind,windto,theta,intowind))
 return intowind,v
@@ -120760,7 +120866,7 @@ ASSIGNED="assigned to carrier",
 BOARDING="boarding",
 LOADED="loaded",
 }
-OPSGROUP.version="1.0.9"
+OPSGROUP.version="1.0.10"
 function OPSGROUP:New(group)
 local self=BASE:Inherit(self,FSM:New())
 if type(group)=="string"then
@@ -123029,6 +123135,13 @@ Task.status=OPSGROUP.TaskStatus.DONE
 if Task.backupROE then
 self:SwitchROE(Task.backupROE)
 end
+if(self:IsArmygroup()or self:IsNavygroup())and self:IsEngaging()then
+local tid=Task.dcstask and Task.dcstask.id or"none"
+if tid==AUFTRAG.SpecialTask.GROUNDATTACK or tid==AUFTRAG.SpecialTask.ARMORATTACK or tid==AUFTRAG.SpecialTask.NAVALENGAGEMENT or tid==AUFTRAG.SpecialTask.CAPTUREZONE then
+self:T(self.lid.."Attack task done ==> Disengage!")
+self:Disengage()
+end
+end
 local Mission=self:GetMissionByTaskID(Task.id)
 if Mission and Mission:IsNotOver()then
 local status=Mission:GetGroupStatus(self)
@@ -123814,6 +123927,10 @@ function OPSGROUP:onafterWait(From,Event,To,Duration)
 self:FullStop()
 self.Twaiting=timer.getAbsTime()
 self.dTwait=Duration
+end
+function OPSGROUP:_ClearWaiting()
+self.Twaiting=nil
+self.dTwait=nil
 end
 function OPSGROUP:onafterPassingWaypoint(From,Event,To,Waypoint)
 local task=self:GetTaskCurrent()
