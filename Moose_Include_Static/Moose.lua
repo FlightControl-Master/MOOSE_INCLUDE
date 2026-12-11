@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T16:20:44+01:00-5e8b5b16de3e059766646c414f978945a1c3e165 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T19:16:14+01:00-17d116522c3b7d6fac91fece24053ab6ce63f463 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -76200,7 +76200,7 @@ SCORING = {
   ClassID = 0,
   Players = {},
   AutoSave = true,
-  version = "1.18.6",
+  version = "1.18.7",
   ScoringScenery = nil, -- Core.Set#SET_SCENERY
   SceneryHitsInZone = false,
   LoadSave = false,
@@ -77147,8 +77147,10 @@ end
 -- @param #SCORING self
 -- @param Core.Event#EVENTDATA Event
 function SCORING:OnEventPlayerLeaveUnit( Event )
-  if Event.IniUnit then
-    local Menu = self:GetState( Event.IniUnit:GetGroup(), "ScoringMenu" ) -- Core.Menu#MENU_GROUP
+  -- Fix: the group is nil if the player leaves the slot after being killed, GetState(nil) raised an error. Now checked.
+  local Group = Event.IniUnit and Event.IniUnit:GetGroup()
+  if Group then
+    local Menu = self:GetState( Group, "ScoringMenu" ) -- Core.Menu#MENU_GROUP
     if Menu then
       -- TODO: Check if this fixes #281.
       -- Menu:Remove()

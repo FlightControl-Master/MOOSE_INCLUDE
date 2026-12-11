@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T16:20:44+01:00-5e8b5b16de3e059766646c414f978945a1c3e165 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T19:16:14+01:00-17d116522c3b7d6fac91fece24053ab6ce63f463 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -37741,7 +37741,7 @@ ClassName="SCORING",
 ClassID=0,
 Players={},
 AutoSave=true,
-version="1.18.6",
+version="1.18.7",
 ScoringScenery=nil,
 SceneryHitsInZone=false,
 LoadSave=false,
@@ -38242,8 +38242,9 @@ end
 end
 end
 function SCORING:OnEventPlayerLeaveUnit(Event)
-if Event.IniUnit then
-local Menu=self:GetState(Event.IniUnit:GetGroup(),"ScoringMenu")
+local Group=Event.IniUnit and Event.IniUnit:GetGroup()
+if Group then
+local Menu=self:GetState(Group,"ScoringMenu")
 if Menu then
 end
 end
