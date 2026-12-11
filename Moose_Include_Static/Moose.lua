@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T13:42:11+01:00-92d4c79f99d16588b0ce3c6a070bbd69fea745fc ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T14:02:54+01:00-d5c5a2c055b2053c2fe7e097744da7c3cc94961f ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -186086,7 +186086,7 @@ AIRWING = {
 
 --- AIRWING class version.
 -- @field #string version
-AIRWING.version="0.9.8"
+AIRWING.version="0.9.9"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -187279,7 +187279,8 @@ function AIRWING:CheckTANKER()
   -- Check missing boom tankers.
   for i=1,self.nflightsTANKERboom-Nboom do
 
-    local patrol=self:_GetPatrolData(self.pointsTANKER)
+    -- Fix: only get points for this refueling system, RefuelSystem of AddPatrolPointTANKER() was ignored.
+    local patrol=self:_GetPatrolData(self.pointsTANKER, Unit.RefuelingSystem.BOOM_AND_RECEPTACLE)
 
     local altitude=patrol.altitude+1000*patrol.noccupied
 
@@ -187298,7 +187299,8 @@ function AIRWING:CheckTANKER()
   -- Check missing probe tankers.
   for i=1,self.nflightsTANKERprobe-Nprob do
 
-    local patrol=self:_GetPatrolData(self.pointsTANKER)
+    -- Fix: only get points for this refueling system, RefuelSystem of AddPatrolPointTANKER() was ignored.
+    local patrol=self:_GetPatrolData(self.pointsTANKER, Unit.RefuelingSystem.PROBE_AND_DROGUE)
 
     local altitude=patrol.altitude+1000*patrol.noccupied
 
@@ -198026,7 +198028,7 @@ do
 --            local Squad_One = SQUADRON:New("Awacs One",2,"Awacs North")
 --            Squad_One:AddMissionCapability({AUFTRAG.Type.ORBIT},100)
 --            Squad_One:SetFuelLowRefuel(true)
---            Squad_One:SetFuelLowThreshold(0.2)
+--            Squad_One:SetFuelLowThreshold(20)
 --            Squad_One:SetTurnoverTime(10,20)
 --            AwacsAW:AddSquadron(Squad_One)
 --            AwacsAW:NewPayload("Awacs One One",-1,{AUFTRAG.Type.ORBIT},100)
@@ -198036,7 +198038,7 @@ do
 --            local Squad_Two = SQUADRON:New("Escorts",4,"Escorts North") -- taking a template with 2 planes here, will result in a group of 2 escorts which can fly in formation escorting the AWACS.
 --            Squad_Two:AddMissionCapability({AUFTRAG.Type.ESCORT})
 --            Squad_Two:SetFuelLowRefuel(true)
---            Squad_Two:SetFuelLowThreshold(0.3)
+--            Squad_Two:SetFuelLowThreshold(30)
 --            Squad_Two:SetTurnoverTime(10,20)
 --            Squad_Two:SetTakeoffAir()
 --            Squad_Two:SetRadio(255,radio.modulation.AM)
@@ -198048,7 +198050,7 @@ do
 --            local Squad_Three = SQUADRON:New("CAP",10,"CAP North")
 --            Squad_Three:AddMissionCapability({AUFTRAG.Type.ALERT5, AUFTRAG.Type.CAP, AUFTRAG.Type.GCICAP, AUFTRAG.Type.INTERCEPT},80)
 --            Squad_Three:SetFuelLowRefuel(true)
---            Squad_Three:SetFuelLowThreshold(0.3)
+--            Squad_Three:SetFuelLowThreshold(30)
 --            Squad_Three:SetTurnoverTime(10,20)
 --            Squad_Three:SetTakeoffAir()
 --            Squad_Three:SetRadio(255,radio.modulation.AM)
@@ -198360,7 +198362,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.76", -- #string
+  version = "0.2.77", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -203645,7 +203647,8 @@ function AWACS:_SetAIROE(FlightGroup,Group)
     FlightGroup:SetDefaultROT(ENUMS.ROT.EvadeFire)
   end
   FlightGroup:SetFuelLowRTB(true)
-  FlightGroup:SetFuelLowThreshold(0.2)
+  -- Fix: threshold is in percent, 0.2 meant 0.2%.
+  FlightGroup:SetFuelLowThreshold(20)
   FlightGroup:SetEngageDetectedOff()
   FlightGroup:SetOutOfAAMRTB(true)
   return self
@@ -264971,7 +264974,7 @@ EASYGCICAP = {
 
 --- EASYGCICAP class version.
 -- @field #string version
-EASYGCICAP.version="0.1.40"
+EASYGCICAP.version="0.1.41"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 
@@ -265155,7 +265158,7 @@ function EASYGCICAP:GetAirwingTable()
   return Wingtable
 end
 
---- Set "fuel low" threshold for CAP and INTERCEPT flights.
+--- Set "fuel low" threshold for all flights.
 -- @param #EASYGCICAP self
 -- @param #number Percent (Optional) RTB if fuel at this percent. Values: 1..100, defaults to 25.
 -- @return #EASYGCICAP self
@@ -265483,7 +265486,8 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   CAP_Wing:SetReportOff()
   CAP_Wing:SetMarker(false)
   CAP_Wing:SetAirbase(AIRBASE:FindByName(Airbasename))
-  CAP_Wing:SetRespawnAfterDestroyed()
+  -- Fix: hand over the delay of SetDefaultResurrection(), it was never used and the warehouse respawned at once.
+  CAP_Wing:SetRespawnAfterDestroyed(self.resurrection)
   
   --- #DONE avoid wings with no CAP points starting CAP anyhow; AirWing uses this to start CAP and creates points when there are none.
   -- Note: EASYA2G uses ManagedCP for its A2G holding points - these are no CAP points.
@@ -265972,7 +265976,8 @@ function EASYGCICAP:_AddSquadron(TemplateName, SquadName, AirbaseName, AirFrames
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.CAP, AUFTRAG.Type.GCICAP, AUFTRAG.Type.INTERCEPT, AUFTRAG.Type.PATROLRACETRACK, AUFTRAG.Type.ALERT5})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -266004,7 +266009,8 @@ function EASYGCICAP:_AddReconSquadron(TemplateName, SquadName, AirbaseName, AirF
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.RECON})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -266038,7 +266044,8 @@ function EASYGCICAP:_AddTankerSquadron(TemplateName, SquadName, AirbaseName, Air
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.TANKER})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -266090,7 +266097,8 @@ function EASYGCICAP:_AddAWACSSquadron(TemplateName, SquadName, AirbaseName, AirF
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.AWACS})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -266929,7 +266937,7 @@ EASYA2G = {
 
 --- EASYA2G class version.
 -- @field #string version
-EASYA2G.version="0.1.5"
+EASYA2G.version="0.1.6"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -267187,7 +267195,8 @@ function EASYA2G:_AddSquadron(TemplateName, SquadName, AirbaseName, AirFrames, S
   local Squadron_One = SQUADRON:New(TemplateName,AirFrames,SquadName)
   Squadron_One:AddMissionCapability({AUFTRAG.Type.CAS, AUFTRAG.Type.CASENHANCED, AUFTRAG.Type.BAI, AUFTRAG.Type.ALERT5, AUFTRAG.Type.BOMBING, AUFTRAG.Type.STRIKE})
   --Squadron_One:SetFuelLowRefuel(true)
-  Squadron_One:SetFuelLowThreshold(0.3)
+  -- Fix: threshold is in percent, 0.3 meant 0.3%.
+  Squadron_One:SetFuelLowThreshold(self.FuelLowThreshold or 25)
   Squadron_One:SetTurnoverTime(self.maintenancetime,self.repairtime)
   Squadron_One:SetModex(Modex)
   Squadron_One:SetLivery(Livery)
@@ -274163,7 +274172,7 @@ MSRS = {
 
 --- MSRS class version.
 -- @field #string version
-MSRS.version="0.3.8"
+MSRS.version="0.3.9"
 
 --- Voices
 -- @type MSRS.Voices
@@ -274683,7 +274692,7 @@ end
 -- @param #string Path (Optional) Path to SRS directory. Default `C:\\Program Files\\DCS-SimpleRadio-Standalone\\ExternalAudio`.
 -- @param #number Frequency (Optional) Radio frequency in MHz. Default 143.00 MHz. Can also be given as a #table of multiple frequencies.
 -- @param #number Modulation (Optional) Radio modulation: 0=AM (default), 1=FM. See `radio.modulation.AM` and `radio.modulation.FM` enumerators. Can also be given as a #table of multiple modulations.
--- @param #string Backend (Optional) Backend used: `MSRS.Backend.SRSEXE` (default) or `MSRS.Backend.GRPC`.
+-- @param #string Backend (Optional) Backend used: `MSRS.Backend.SRSEXE`, `MSRS.Backend.HOUND` or `MSRS.Backend.GRPC`. Default is the default backend, see @{#MSRS.SetDefaultBackend}.
 -- @return #MSRS self
 function MSRS:New(Path, Frequency, Modulation, Backend)
 
@@ -274709,7 +274718,8 @@ function MSRS:New(Path, Frequency, Modulation, Backend)
     self:SetCoalition()
     self:SetLabel()
     self:SetVolume()
-    self:SetBackend(Backend)
+    -- Fix: use the default backend. Without config file this was always SRSEXE, MSRS.SetDefaultBackendHound() etc. had no effect.
+    self:SetBackend(Backend or MSRS.backend)
 
   else
 
