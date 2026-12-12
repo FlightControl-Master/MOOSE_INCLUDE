@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T14:10:03+01:00-763ea03b945dbf4727e1444a363790a39231624b ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T14:19:42+01:00-e4616891b2c2b8d679ec9f4a54bc7f994ec77ee3 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -125831,7 +125831,7 @@ OPSZONE.ZoneType={
 Circular="Circular",
 Polygon="Polygon",
 }
-OPSZONE.version="0.7.0"
+OPSZONE.version="0.8.0"
 function OPSZONE:New(Zone,CoalitionOwner)
 local self=BASE:Inherit(self,FSM:New())
 if Zone then
@@ -125948,6 +125948,14 @@ end
 function OPSZONE:SetCaptureFunction(Function,...)
 self.captureFunc=Function
 self.captureFuncArgs={n=select("#",...),...}
+return self
+end
+function OPSZONE:SetCaptureSuperiority(Ratio)
+if Ratio==false then
+self.captureSuperiority=nil
+else
+self.captureSuperiority=Ratio or 2
+end
 return self
 end
 function OPSZONE:SetNeutralCanCapture(CanCapture)
@@ -126357,6 +126365,9 @@ if Nblu>0 then
 if not self:IsAttacked()and self.Tblu>=self.threatlevelCapture then
 self:Attacked(coalition.side.BLUE)
 end
+if self:_IsSuperior(coalition.side.BLUE)then
+captured(coalition.side.BLUE)
+end
 elseif Nblu==0 then
 if self:IsAttacked()and self:IsContested()then
 self:Defeated(coalition.side.BLUE)
@@ -126381,6 +126392,9 @@ else
 if Nred>0 then
 if not self:IsAttacked()and self.Tred>=self.threatlevelCapture then
 self:Attacked(coalition.side.RED)
+end
+if self:_IsSuperior(coalition.side.RED)then
+captured(coalition.side.RED)
 end
 elseif Nred==0 then
 if self:IsAttacked()and self:IsContested()then
@@ -126494,6 +126508,16 @@ Sets[side]=set
 end
 end
 return Sets
+end
+function OPSZONE:_IsSuperior(Coalition)
+if not self.captureSuperiority or self.airbase then
+return false
+end
+local threat={[coalition.side.RED]=self.Tred,[coalition.side.BLUE]=self.Tblu,[coalition.side.NEUTRAL]=self.Tnut}
+local Tattacker=threat[Coalition]or 0
+local Towner=threat[self.ownerCurrent]or 0
+local Nattacker=({[coalition.side.RED]=self.Nred,[coalition.side.BLUE]=self.Nblu,[coalition.side.NEUTRAL]=self.Nnut})[Coalition]or 0
+return Nattacker>=self.nunitsCapture and Tattacker>=self.threatlevelCapture and Tattacker>0 and Tattacker>=self.captureSuperiority*Towner
 end
 function OPSZONE:_CheckCaptureConditions(Coalition)
 local groups=self.captureGroups and self.captureGroups[Coalition]
