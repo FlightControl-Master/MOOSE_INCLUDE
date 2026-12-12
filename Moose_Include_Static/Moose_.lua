@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T14:21:52+01:00-3a1b609259aec9f7cf6a80aa6a1ce4afd6fea4cb ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T15:22:06+01:00-7a12405001d1b419096c707655bbe8e16d00c9f7 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -60455,7 +60455,7 @@ self.ARMLayered=onoff and true or false
 if radius then self.ARMLayerRadius=radius end
 return self
 end
-function MANTIS:_GetARMProtectors(targetName,targetGroup)
+function MANTIS:_GetARMProtectors(targetName,targetGroup,alertTargets)
 local capacity,protectors=0,{}
 local tcoord=targetGroup and targetGroup:IsAlive()and targetGroup:GetCoordinate()
 if not tcoord then return capacity,protectors end
@@ -60463,7 +60463,8 @@ local radius=self.ARMLayerRadius or 5000
 for _,rec in pairs(self.SAM_Table or{})do
 local name=rec[1]
 local cap=rec[7]
-if name~=targetName and cap and cap>0 and not rec[8]and not(self._navalSAMs and self._navalSAMs[name])then
+if name~=targetName and not(alertTargets and alertTargets[name])
+and cap and cap>0 and not rec[8]and not(self._navalSAMs and self._navalSAMs[name])then
 local jammed=self._jammerEnabled and self._jammedSAMs and self._jammedSAMs[name]
 if not(self.SuppressedGroups[name]or jammed or self:_IsScooting(name))and rec[2]and rec[2]:Get2DDistance(tcoord)<=radius then
 local grp=GROUP:FindByName(name)
@@ -60479,13 +60480,13 @@ end
 end
 return capacity,protectors
 end
-function MANTIS:_WakeARMProtectors(targetName,protectors,untiltime)
+function MANTIS:_WakeARMProtectors(targetName,protectors,untiltime,wakeDurations)
 self._armDefenseUntil=self._armDefenseUntil or{}
-local shoradwake=false
+local shoradProtectors={}
 for _,name in ipairs(protectors)do
 local shoradmanaged=self.ShoradLink and self.Shorad and self.Shorad.Groupset and self.Shorad.Groupset.Set and self.Shorad.Groupset.Set[name]
 if shoradmanaged then
-shoradwake=true
+shoradProtectors[#shoradProtectors+1]=shoradmanaged
 else
 if(self._armDefenseUntil[name]or 0)<untiltime then self._armDefenseUntil[name]=untiltime end
 local grp=GROUP:FindByName(name)
@@ -60496,9 +60497,9 @@ self:__RedState(1,grp)
 end
 end
 end
-if shoradwake then
+if#shoradProtectors>0 then
 local ontime=math.max(self.ShoradTime or 600,untiltime-timer.getTime())
-self.Shorad:WakeUpShorad(targetName,self.ARMLayerRadius or 5000,ontime,nil,true)
+self.Shorad:WakeUpShorad(targetName,self.ARMLayerRadius or 5000,ontime,nil,false,nil,shoradProtectors,wakeDurations)
 self:__ShoradActivated(1,targetName,self.ARMLayerRadius or 5000,ontime)
 end
 return self
@@ -60646,7 +60647,7 @@ end
 end
 return self
 end
-function MANTIS:SeadAllowSuppression(targetGroup,targetName,attackerGroup,weaponName,weaponWrapper,tti,delay)
+function MANTIS:SeadAllowSuppression(targetGroup,targetName,attackerGroup,weaponName,weaponWrapper,tti,delay,alertTargets,wakeDurations)
 self:T(self.lid.."SeadAllowSuppression")
 self:T(string.format("MANTIS:SeadAllowSuppression REQUEST | target=%s | weapon=%s | tti=%s | delay=%s",tostring(targetName),
 tostring(weaponName),tostring(tti),tostring(delay)))
@@ -60687,13 +60688,13 @@ end
 local inbound=#arms
 self:T(string.format("MANTIS:SeadAllowSuppression THREAT COUNT | target=%s | inboundThreats=%d",tostring(targetName),inbound))
 if self.ARMLayered then
-local layercap,protectors=self:_GetARMProtectors(targetName,targetGroup)
+local layercap,protectors=self:_GetARMProtectors(targetName,targetGroup,alertTargets)
 if layercap>0 then
 local untiltime=now
 for _,t in ipairs(arms)do
 if t>untiltime then untiltime=t end
 end
-self:_WakeARMProtectors(targetName,protectors,untiltime)
+self:_WakeARMProtectors(targetName,protectors,untiltime,wakeDurations)
 self:T(string.format("MANTIS:SeadAllowSuppression LAYERED | target=%s | own cap=%s | escort cap=%d | escorts=%d",
 tostring(targetName),tostring(armcap or 0),layercap,#protectors))
 armcap=(armcap or 0)+layercap
@@ -62360,7 +62361,7 @@ IsDetected=true
 end
 return IsDetected
 end
-function SHORAD:onafterWakeUpShorad(From,Event,To,TargetGroup,Radius,ActiveTimer,TargetCat,ShotAt,TargetedShot)
+function SHORAD:onafterWakeUpShorad(From,Event,To,TargetGroup,Radius,ActiveTimer,TargetCat,ShotAt,TargetedShot,selectedProtectors,wakeDurations)
 self:T(self.lid.." WakeUpShorad")
 local TDiff=4
 local function StopTimer(groupname)
@@ -62388,7 +62389,10 @@ else
 end
 end
 end
+if ShotAt==true and self.UseCallBack then wakeDurations={}end
 local function WakeUp(_group,groupname)
+local previousWake=wakeDurations and wakeDurations[groupname]
+if previousWake and previousWake.Timing>=ActiveTimer then return end
 local ammo=_group:GetProperty("MANTIS_AMMO")
 if ammo and(ammo.trLost or ammo.canSleep and ammo.empty)then return end
 local text=string.format("Waking up SHORAD %s",_group:GetName())
@@ -62402,8 +62406,11 @@ _group:SetProperty("SHORAD_ACTIVE",true)
 local firstwake=(self.ActiveGroups[groupname]==nil)
 if firstwake then self:_SmokeUnits(_group)end
 StopTimer(groupname)
-local ontime=ActiveTimer*math.random(75,100)/100
-self.ActiveGroups[groupname]={Timing=ActiveTimer,Timer=TIMER:New(SleepShorad,_group):Start(ontime)}
+local percent=previousWake and previousWake.Percent or math.random(75,100)
+local ontime=ActiveTimer*percent/100
+local active={Timing=ActiveTimer,Percent=percent,Timer=TIMER:New(SleepShorad,_group):Start(ontime)}
+self.ActiveGroups[groupname]=active
+if wakeDurations then wakeDurations[groupname]=active end
 if firstwake and self.shootandscoot then
 self:__ShootAndScoot(TDiff,_group)
 TDiff=TDiff+1
@@ -62431,6 +62438,15 @@ _group:RelocateGroundRandomInRadius(108,500,false,true,"Diamond",true)
 end
 end
 end
+ActiveTimer=ActiveTimer or self.ActiveTimer
+if selectedProtectors then
+for _,group in ipairs(selectedProtectors)do
+if group:IsAlive()then
+WakeUp(group,group:GetName())
+end
+end
+return self
+end
 local targetcat=TargetCat or Object.Category.UNIT
 local targetlist=(type(TargetGroup)=="table")and TargetGroup or{TargetGroup}
 local targetnames={}
@@ -62457,7 +62473,6 @@ end
 if#targetzones==0 then
 return self
 end
-ActiveTimer=ActiveTimer or self.ActiveTimer
 local groupset=self.Groupset
 local shoradset=groupset:GetAliveSet()
 local function IsInAnyZone(_group)
@@ -62476,7 +62491,7 @@ WakeUp(_group,groupname)
 else
 local allow=false
 if self.CallBack and self.UseCallBack==true then
-allow=self.CallBack:SeadAllowSuppression(_group,groupname)
+allow=self.CallBack:SeadAllowSuppression(_group,groupname,nil,nil,nil,nil,nil,targetnames,wakeDurations)
 end
 if allow==true then
 if TargetedShot and ammo then
