@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-12T14:19:42+01:00-e4616891b2c2b8d679ec9f4a54bc7f994ec77ee3 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-12T14:21:52+01:00-3a1b609259aec9f7cf6a80aa6a1ce4afd6fea4cb ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -252466,6 +252466,7 @@ end
 -- @field #table captureFuncArgs Arguments passed to the user function.
 -- @field #number captureCoalition Coalition that is currently capturing the zone, i.e. for which the capture time is running.
 -- @field #number captureSuperiority Attackers capture the zone while units of the owner are still inside, if their total threat level is this many times higher. `nil` = off.
+-- @field #boolean captureRetreat If `true`, units of the previous owner that are still inside the zone after a capture retreat (despawn).
 -- @extends Core.Fsm#FSM 
 
 --- *Gentlemen, when the enemy is committed to a mistake we must not interrupt him too soon.* --- Horation Nelson
@@ -252513,9 +252514,9 @@ end
 -- ## Superiority
 --
 -- Three riflemen should not hold a zone against a company of tanks. The attackers capture the zone, once their total threat level is three times that of the owner's units inside.
--- Units with threat level 0 (*e.g.* trucks or fortifications) no longer hold a zone on their own.
+-- Units with threat level 0 (*e.g.* trucks or fortifications) no longer hold a zone on their own. With the second parameter `true`, the defenders that are left flee (despawn) after the capture.
 --
---     opszone:SetCaptureSuperiority(3)
+--     opszone:SetCaptureSuperiority(3, true)
 --
 -- ## Own Function
 --
@@ -252994,11 +252995,13 @@ end
 -- Units with threat level 0 (*e.g.* trucks or fortifications) cannot hold a zone on their own then. All other capture conditions still apply. Not for zones of airbases.
 -- @param #OPSZONE self
 -- @param #number Ratio (Optional) Ratio of the total threat levels. Default 2. Use `false` to switch it off again (default): the owner holds the zone as long as one of its units is inside.
+-- @param #boolean Retreat (Optional) If `true`, the units of the previous owner that are left in the zone retreat after the capture, *i.e.* they are despawned with a remove event (no dead event, no kill). Default `false`: they stay and fight on.
 -- @return #OPSZONE self
 -- @usage
 -- -- Four modern tanks (threat level 5 each) take the zone from two APCs and three riflemen (2+2+1+1+1), but not from a Shilka and two tanks (6+4+4).
--- myopszone:SetCaptureSuperiority(2)
-function OPSZONE:SetCaptureSuperiority(Ratio)
+-- -- The remaining defenders flee.
+-- myopszone:SetCaptureSuperiority(2, true)
+function OPSZONE:SetCaptureSuperiority(Ratio, Retreat)
 
   -- Fix: new. Before, a single unit of the owner, even an unarmed one, held the zone against any number of attackers.
   if Ratio==false then
@@ -253006,6 +253009,7 @@ function OPSZONE:SetCaptureSuperiority(Ratio)
   else
     self.captureSuperiority=Ratio or 2
   end
+  self.captureRetreat=Retreat and self.captureSuperiority and true or false
 
   return self
 end
@@ -253389,6 +253393,26 @@ function OPSZONE:onafterCaptured(From, Event, To, NewOwnerCoalition)
   -- Set owners.
   self.ownerPrevious=self.ownerCurrent
   self.ownerCurrent=NewOwnerCoalition
+
+  -- Fix: new. With SetCaptureSuperiority(Ratio, true), the units of the previous owner that are left in the zone retreat (despawn). Before, they stayed and the zone was attacked again right away.
+  if self.captureRetreat and not self.airbase and self.ownerPrevious~=self.ownerCurrent then
+    for _,_unit in pairs(self.ScanUnitSet:GetSet()) do
+      local unit=_unit --Wrapper.Unit#UNIT
+      if unit and unit:IsAlive() and unit:GetCoalition()==self.ownerPrevious then
+        self:T(self.lid..string.format("Unit %s retreats from the zone", unit:GetName()))
+        unit:Destroy()
+      end
+    end
+    -- The scan result is outdated now.
+    self.Ncoal[self.ownerPrevious]=0
+    if self.ownerPrevious==coalition.side.RED then
+      self.Nred=0 self.Tred=0
+    elseif self.ownerPrevious==coalition.side.BLUE then
+      self.Nblu=0 self.Tblu=0
+    else
+      self.Nnut=0 self.Tnut=0
+    end
+  end
   
   if self.drawZone then
   

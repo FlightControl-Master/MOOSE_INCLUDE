@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T14:19:42+01:00-e4616891b2c2b8d679ec9f4a54bc7f994ec77ee3 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T14:21:52+01:00-3a1b609259aec9f7cf6a80aa6a1ce4afd6fea4cb ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -125950,12 +125950,13 @@ self.captureFunc=Function
 self.captureFuncArgs={n=select("#",...),...}
 return self
 end
-function OPSZONE:SetCaptureSuperiority(Ratio)
+function OPSZONE:SetCaptureSuperiority(Ratio,Retreat)
 if Ratio==false then
 self.captureSuperiority=nil
 else
 self.captureSuperiority=Ratio or 2
 end
+self.captureRetreat=Retreat and self.captureSuperiority and true or false
 return self
 end
 function OPSZONE:SetNeutralCanCapture(CanCapture)
@@ -126130,6 +126131,23 @@ function OPSZONE:onafterCaptured(From,Event,To,NewOwnerCoalition)
 self:T(self.lid..string.format("Zone captured by coalition=%d",NewOwnerCoalition))
 self.ownerPrevious=self.ownerCurrent
 self.ownerCurrent=NewOwnerCoalition
+if self.captureRetreat and not self.airbase and self.ownerPrevious~=self.ownerCurrent then
+for _,_unit in pairs(self.ScanUnitSet:GetSet())do
+local unit=_unit
+if unit and unit:IsAlive()and unit:GetCoalition()==self.ownerPrevious then
+self:T(self.lid..string.format("Unit %s retreats from the zone",unit:GetName()))
+unit:Destroy()
+end
+end
+self.Ncoal[self.ownerPrevious]=0
+if self.ownerPrevious==coalition.side.RED then
+self.Nred=0 self.Tred=0
+elseif self.ownerPrevious==coalition.side.BLUE then
+self.Nblu=0 self.Tblu=0
+else
+self.Nnut=0 self.Tnut=0
+end
+end
 if self.drawZone then
 self.zone:UndrawZone()
 local color=self:_GetZoneColor()
