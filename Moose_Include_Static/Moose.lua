@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-11T14:13:05+01:00-8191107ed4346368130b6eb55161e50c3025bbf5 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-12T13:39:06+01:00-f703144b1d19b0e3fa4de6e2a8d0f087fddab6c1 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -21131,6 +21131,10 @@ function ZONE_GROUP:GetVec2()
 
   if self._.ZoneGROUP:IsAlive() then
     ZoneVec2 = self._.ZoneGROUP:GetVec2()
+  end
+
+  -- Fix: the group can still be alive while its first unit has no position any more (just died). Returned nil and lost the last known position, so e.g. Scan() crashed.
+  if ZoneVec2 then
     self._.ZoneVec2Cache = ZoneVec2
   else
     ZoneVec2 = self._.ZoneVec2Cache
@@ -21148,11 +21152,13 @@ end
 function ZONE_GROUP:UpdateFromGroup(Group)
   if Group and Group:IsAlive() then
     local vec2 = Group:GetVec2()
-    self.Vec2 = vec2
+    -- Fix: keep the last known position if the group has none.
+    self.Vec2 = vec2 or self.Vec2
   elseif self._.ZoneGROUP and self._.ZoneGROUP:IsAlive() then
     local ZoneVec2 = self._.ZoneGROUP:GetVec2()
-    self.Vec2 = ZoneVec2
-    self._.ZoneVec2Cache = ZoneVec2
+    -- Fix: keep the last known position if the group has none.
+    self.Vec2 = ZoneVec2 or self.Vec2
+    self._.ZoneVec2Cache = ZoneVec2 or self._.ZoneVec2Cache
   end
   return self
 end
@@ -69612,6 +69618,46 @@ function AIRBASE:_GetParkingSpotByID(TerminalID)
   return self.parkingByID[TerminalID]
 end
 
+--- Get the terminal IDs of all parking spots of the airbase which are inside a zone. So you can simply draw a trigger zone around the parking spots in the mission editor, instead of looking up the IDs.
+-- Runway spots are not included. Works with circular and quad zones.
+-- @param #AIRBASE self
+-- @param Core.Zone#ZONE_BASE Zone The zone. Can also be the `#string` name of a zone of the mission editor.
+-- @param #AIRBASE.TerminalType termtype (Optional) Only get spots of this terminal type. Default is all.
+-- @return #table Sorted table of terminal ID numbers. Empty, if there is no such zone or no spot inside.
+-- @usage
+--          -- Draw a zone named "Parking Shayrat" around the parking spots in the mission editor.
+--          local ids = AIRBASE:FindByName(AIRBASE.Syria.Shayrat):GetParkingIDsInZone("Parking Shayrat")
+--          -- Use these spots for all flights of an AIRWING (or WAREHOUSE) ...
+--          airwing:SetParkingIDs(ids)
+--          -- ... or for one SQUADRON only. Call this before the squadron is added to the airwing.
+--          squadron:SetParkingIDs(ids)
+function AIRBASE:GetParkingIDsInZone(Zone, termtype)
+  -- Fix: new. Parking IDs had to be looked up one by one, they are not the numbers of the mission editor and change with map updates.
+
+  local ids={}
+
+  local zone=Zone
+  if type(Zone)=="string" then
+    zone=ZONE:FindByName(Zone)
+  end
+
+  if not zone then
+    self:E(string.format("ERROR: Zone %s not found! Cannot get parking IDs of airbase %s", tostring(Zone), tostring(self.AirbaseName)))
+    return ids
+  end
+
+  for _,_spot in pairs(self.parking or {}) do
+    local spot=_spot --#AIRBASE.ParkingSpot
+    if AIRBASE._CheckTerminalType(spot.TerminalType, termtype) and zone:IsCoordinateInZone(spot.Coordinate) then
+      table.insert(ids, spot.TerminalID)
+    end
+  end
+
+  table.sort(ids)
+
+  return ids
+end
+
 --- Get a table containing the coordinates, terminal index and terminal type of free parking spots at an airbase.
 -- @param #AIRBASE self
 -- @param #AIRBASE.TerminalType termtype Terminal type.
@@ -76154,7 +76200,7 @@ SCORING = {
   ClassID = 0,
   Players = {},
   AutoSave = true,
-  version = "1.18.6",
+  version = "1.18.7",
   ScoringScenery = nil, -- Core.Set#SET_SCENERY
   SceneryHitsInZone = false,
   LoadSave = false,
@@ -77101,8 +77147,10 @@ end
 -- @param #SCORING self
 -- @param Core.Event#EVENTDATA Event
 function SCORING:OnEventPlayerLeaveUnit( Event )
-  if Event.IniUnit then
-    local Menu = self:GetState( Event.IniUnit:GetGroup(), "ScoringMenu" ) -- Core.Menu#MENU_GROUP
+  -- Fix: the group is nil if the player leaves the slot after being killed, GetState(nil) raised an error. Now checked.
+  local Group = Event.IniUnit and Event.IniUnit:GetGroup()
+  if Group then
+    local Menu = self:GetState( Group, "ScoringMenu" ) -- Core.Menu#MENU_GROUP
     if Menu then
       -- TODO: Check if this fixes #281.
       -- Menu:Remove()
@@ -87984,6 +88032,8 @@ end
 -- @field #boolean starshape If true, aircraft travel A-->B-->A-->C-->A-->D... for commute.
 -- @field #string homebase Home base for commute and return zone. Aircraft will always return to this base but otherwise travel in a star shaped way.
 -- @field #boolean continuejourney Aircraft will continue their journey, i.e. get respawned at their destination with a new random destination.
+-- @field #table route Names of the airports that are flown in this order, see @{#RAT.SetRoute}().
+-- @field #number nrespawning Number of groups that were despawned and will be spawned again in a few seconds.
 -- @field #number ngroups Number of groups to be spawned in total.
 -- @field #number alive Number of groups which are alive.
 -- @field #boolean f10menu If true, add an F10 radiomenu for RAT. Default is false.
@@ -88156,6 +88206,10 @@ end
 -- This can be done by the @{#RAT.Commute}() function. Note that if no departure or destination airports are specified, the first departure and destination are chosen randomly.
 -- Then the aircraft will fly back and forth between those two airports indefinitely.
 --
+-- A fixed route over several airports is set with @{#RAT.SetRoute}(), e.g. `SetRoute({"Larnaca", "Ben Gurion", "Beirut", "Ben Gurion"})`.
+-- The aircraft flies from one airport to the next in this order and starts again with the first one after the last.
+-- An airport may appear more than once. A new aircraft, e.g. after the old one was destroyed, starts at the first airport.
+--
 --
 -- ### Spawn in Air
 --
@@ -88269,6 +88323,8 @@ RAT={
   starshape=false,          -- If true, aircraft travel A-->B-->A-->C-->A-->D... for commute.
   homebase=nil,             -- Home base for commute.
   continuejourney=false,    -- Aircraft will continue their journey, i.e. get respawned at their destination with a new random destination.
+  route=nil,                -- Airports flown in this order, see SetRoute().
+  nrespawning=0,            -- Groups that were despawned and will be spawned again in a few seconds.
   alive=0,                  -- Number of groups which are alive.
   ngroups=nil,              -- Number of groups to be spawned in total.
   f10menu=false,            -- Add an F10 menu for RAT.
@@ -88388,6 +88444,7 @@ RAT.status={
 -- @field #string livery Livery of the group.
 -- @field #boolean despawnme Despawn group if `true` in the next status update.
 -- @field #number nrespawn Number of respawns.
+-- @field #number routeindex Index of the destination in the route, see @{#RAT.SetRoute}().
 
 --- RAT friendly coalitions.
 -- @type RAT.coal
@@ -88460,7 +88517,7 @@ RAT.id="RAT | "
 --- RAT version.
 -- @list version
 RAT.version={
-  version = "3.1.0",
+  version = "3.2.0",
   print = true,
 }
 
@@ -89373,6 +89430,42 @@ function RAT:Commute(starshape)
   return self
 end
 
+--- Aircraft fly a fixed route: from the first airport to the second, from there to the third and so on.
+-- After the last airport the route starts again with the first one. For the way back, add the airports in reverse order.
+-- This sets the departure and destination and switches on @{#RAT.ContinueJourney}().
+-- @param #RAT self
+-- @param #table airports Names of the airports, at least two. An airport may appear more than once.
+-- @return #RAT RAT self object.
+-- @usage
+-- local airline=RAT:New("RAT_Airliner")
+-- airline:SetRoute({AIRBASE.Syria.Larnaca, AIRBASE.Syria.Ben_Gurion, AIRBASE.Syria.Beirut_Rafic_Hariri, AIRBASE.Syria.Ben_Gurion})
+-- airline:Spawn(1)
+function RAT:SetRoute(airports)
+  self:F2(airports)
+  -- Fix: new. Before, RAT only had random destinations (ContinueJourney) or back and forth between two airports (Commute).
+
+  if type(airports)~="table" or #airports<2 then
+    self:E(self.lid.."ERROR: SetRoute() needs a table with at least two airports!")
+    return self
+  end
+
+  local route={}
+  for _,name in ipairs(airports) do
+    if not self:_AirportExists(name) then
+      self:E(self.lid.."ERROR: No airport found with name "..tostring(name).." in SetRoute()!")
+      return self
+    end
+    table.insert(route, name)
+  end
+
+  self.route=route
+  self:SetDeparture(route[1])
+  self:SetDestination(route[2])
+  self:ContinueJourney()
+
+  return self
+end
+
 --- Set the delay before first group is spawned.
 -- @param #RAT self
 -- @param #number delay (Optional) Delay in seconds. Default is 5 seconds. Minimum delay is 0.5 seconds.
@@ -90097,8 +90190,9 @@ end
 -- @param Core.Point#COORDINATE _lastpos (Optional) Position where the aircraft will be spawned.
 -- @param #number _nrespawn Number of already performed respawn attempts (e.g. spawning on runway bug).
 -- @param #table parkingdata Explicitly specify the parking spots when spawning at an airport.
+-- @param #number _routeindex (Optional) Index of the destination in the route of @{#RAT.SetRoute}().
 -- @return #number Spawn index.
-function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _livery, _waypoint, _lastpos, _nrespawn, parkingdata)
+function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _livery, _waypoint, _lastpos, _nrespawn, parkingdata, _routeindex)
   self:F({rat=self.lid, departure=_departure, destination=_destination, takeoff=_takeoff, landing=_landing, livery=_livery, waypoint=_waypoint, lastpos=_lastpos, nrespawn=_nrespawn})
   
   -- Check if max spawn limit exists and is reached. SpawnIndex counting starts at 0, hence greater equal and not greater.
@@ -90131,6 +90225,13 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
   local nrespawn=0
   if _nrespawn then
     nrespawn=_nrespawn
+  end
+
+  -- Fix: new. A new aircraft on a route of SetRoute() starts with the first leg.
+  if self.route and self.continuejourney and not _departure then
+    _departure=self.route[1]
+    _destination=self.route[2]
+    _routeindex=2
   end
 
   -- Set flight plan.
@@ -90249,6 +90350,7 @@ function RAT:_SpawnWithRoute(_departure, _destination, _takeoff, _landing, _live
   ratcraft.flightgroup=flightgroup
   ratcraft.destination=destination
   ratcraft.departure=departure
+  ratcraft.routeindex=_routeindex -- Fix: new. Position on the route of SetRoute().
   ratcraft.waypoints=waypoints
   ratcraft.airborne=group:InAir()
   ratcraft.nunits=group:GetInitialSize()
@@ -90556,6 +90658,7 @@ function RAT:_Respawn(group, lastpos, delay)
     local _livery=nil
     local _lastwp=nil
     local _lastpos=nil
+    local _routeindex=nil
   
     if self.continuejourney then
     
@@ -90565,6 +90668,13 @@ function RAT:_Respawn(group, lastpos, delay)
   
       -- We continue our journey from the old departure airport.
       _departure=destination:GetName()
+
+      -- Fix: new. On a route of SetRoute() the next destination is the next airport of the route.
+      if self.route then
+        _routeindex=(ratcraft.routeindex or 1) % #self.route + 1
+        _destination=self.route[_routeindex]
+        self:I(self.lid..string.format("%s next leg on the route: %s --> %s", group:GetName(), _departure, _destination))
+      end
   
       -- Use the same livery for next aircraft.
       _livery=livery
@@ -90700,10 +90810,21 @@ function RAT:_Respawn(group, lastpos, delay)
   
     -- Spawn new group.
     self:T(self.lid..string.format("%s delayed respawn in %.1f seconds.", self.alias, respawndelay))  
-    self:ScheduleOnce(respawndelay, RAT._SpawnWithRoute, self,_departure,_destination,_takeoff,_landing,_livery, nil,_lastpos, nil, parkingdata)
+    -- Fix: counted until the new group is there. Before, RATMANAGER saw no group in between and spawned an additional one.
+    self.nrespawning=self.nrespawning+1
+    self:ScheduleOnce(respawndelay, RAT._SpawnRespawned, self,_departure,_destination,_takeoff,_landing,_livery, nil,_lastpos, nil, parkingdata, _routeindex)
     
   end
 
+end
+
+--- Spawn the new group of a respawn. Same parameters as @{#RAT._SpawnWithRoute}().
+-- @param #RAT self
+-- @return #number Spawn index.
+function RAT:_SpawnRespawned(...)
+  -- Fix: new. The group is no longer waiting for its respawn.
+  self.nrespawning=math.max(self.nrespawning-1, 0)
+  return self:_SpawnWithRoute(...)
 end
 
 --- Despawn group. The `FLIGHTGROUP` is despawned and stopped. The ratcraft is removed from the self.ratcraft table. Menues are removed.
@@ -92087,7 +92208,8 @@ function RAT:_OnBirth(EventData)
             self:T(self.lid..text)
 
             -- Spawn new group at this airport but already in air.
-            self:_SpawnWithRoute(_departure, _destination, RAT.wp.air, _landing, _livery)
+            -- Fix: keeps the position on the route of SetRoute().
+            self:_SpawnWithRoute(_departure, _destination, RAT.wp.air, _landing, _livery, nil, nil, nil, nil, ratcraft.routeindex)
           end
         end
       end -- end of workaround
@@ -94208,6 +94330,9 @@ function RATMANAGER:_Count()
         n=n+1
       end
     end
+
+    -- Fix: groups that wait for their respawn count as alive. Before, a manager check in between spawned an additional group.
+    n=n+(ratobject.nrespawning or 0)
 
     -- Alive groups of this RAT object.
     self.alive[i]=n
@@ -131370,7 +131495,6 @@ end
 -- @field Core.Set#SET_GROUP AAASet
 -- @field Core.Set#SET_GROUP SAMSet
 -- @field Core.Set#SET_GROUP ExceptionSet Groups TIRESIAS does not touch.
--- @field Core.Set#SET_OPSGROUP OpsGroupSet OpsGroups, added to the exceptions automatically.
 -- @field Core.Set#SET_GROUP FlightSet All planes and helicopters (AI and players) around which ground groups are switched on.
 -- @field #number AAARange
 -- @field #number HeloSwitchRange
@@ -131413,6 +131537,7 @@ end
 --     `HeloSwitchRange` (10 NM) of a helicopter or `PlaneSwitchRange` (25 NM) of an airplane are made visible and their AI is switched on.
 --   * Groups that are no longer near any flight are switched off again in the next cycle. Groups that stay near a flight stay on
 --     (they are not toggled every cycle, so they keep their tasks).
+--   * Groups spawned later are set up 2 seconds after they were spawned, so there is time to create an OpsGroup for them.
 --   * Groups spawned near a flight start switched off and come on with the next status cycle (up to `Interval` seconds).
 --   * Mixed groups with SAM and AAA units (e.g. SA-6 with Shilka escort) are handled as SAM (invisible only, AI stays on).
 --   * Stopping TIRESIAS restores all managed groups (visible, AI on, full AAA engagement range).
@@ -131441,7 +131566,7 @@ end
 TIRESIAS = {
   ClassName         = "TIRESIAS",
   debug             = false,
-  version           = "0.0.10",
+  version           = "0.0.12",
   Interval          = 20,
   GroundSet         = nil,
   VehicleSet        = nil,
@@ -131675,6 +131800,68 @@ function TIRESIAS:_SwitchOffGroup(grp)
   return self
 end
 
+--- [INTERNAL] Add the group to the exceptions, if there is an OpsGroup for it.
+-- @param #TIRESIAS self
+-- @param Wrapper.Group#GROUP Group
+-- @return #boolean If `true`, the group is an OpsGroup.
+function TIRESIAS:_CheckOpsGroup(Group)
+  -- Fix: new. Only looks up OpsGroups which already exist.
+  if _DATABASE:FindOpsGroup(Group) == nil then
+    return false
+  end
+  if not TIRESIAS._IsException(Group) then
+    self.ExceptionSet:AddGroup(Group, true)
+  end
+  return true
+end
+
+--- [INTERNAL] Add all ground OpsGroups to the exceptions.
+-- @param #TIRESIAS self
+-- @return #TIRESIAS self
+function TIRESIAS:_CheckOpsGroups()
+  -- Fix: new. Replaces the SET_OPSGROUP, which created an OpsGroup for every single group of the mission. So all groups were exceptions and TIRESIAS did nothing except slowing down the mission.
+  for _, _opsgroup in pairs(_DATABASE.FLIGHTGROUPS) do
+    local opsgroup = _opsgroup -- Ops.OpsGroup#OPSGROUP
+    local grp = opsgroup:GetGroup()
+    if grp and grp:IsAlive() and grp:IsGround() then
+      self:_CheckOpsGroup(grp)
+    end
+  end
+  return self
+end
+
+--- [INTERNAL] Initialize a group that was spawned after the start.
+-- @param #TIRESIAS self
+-- @param Wrapper.Group#GROUP Group
+-- @param #string Type "Vehicle", "AAA" or "SAM".
+-- @return #TIRESIAS self
+function TIRESIAS:_InitNewGroup(Group, Type)
+  -- Fix: new. Code was in the OnAfterAdded functions of the sets, but is delayed now. OpsGroups are created after their group was spawned, so they were not known yet.
+  if self:GetState() == "Stopped" or not Group:IsAlive() or TIRESIAS._IsException(Group) or self:_CheckOpsGroup(Group) then
+    return self
+  end
+
+  self:T(self.lid .. Type .. " Object Added: " .. Group:GetName())
+
+  Group:SetCommandInvisible(true)
+
+  if Type == "Vehicle" then
+    Group:SetAIOff()
+    Group.Tiresias = TIRESIAS._NewData("Vehicle", true)
+  elseif Type == "AAA" then
+    Group:OptionEngageRange(self.AAARange)
+    if self.SwitchAAA then
+      Group:SetAIOff()
+      Group:EnableEmission(false)
+    end
+    Group.Tiresias = TIRESIAS._NewData("AAA", self.SwitchAAA, self.AAARange)
+  else
+    Group.Tiresias = TIRESIAS._NewData("SAM", false)
+  end
+
+  return self
+end
+
 --- [INTERNAL] Init Groups: initialize new ground groups (switched off) and switch off managed groups that are no longer near any flight,
 -- i.e. were not switched on in the current status cycle.
 -- @param #TIRESIAS self
@@ -131761,6 +131948,11 @@ end
 function TIRESIAS:_SwitchOnGroups(group, radius)
   self:T(self.lid .. "_SwitchOnGroups " .. group:GetName() .. " Radius " .. radius .. " NM")
 
+  -- Fix: a group can be alive without a position, if its first unit just died. The error stopped TIRESIAS for good, as the next status call is scheduled last.
+  if not group:GetVec2() then
+    return self
+  end
+
   -- Cached zone per flight group and radius; ZONE_GROUP follows the group position by itself.
   local group_name = group:GetName()
   local cache_key = group_name .. "_" .. radius
@@ -131774,7 +131966,8 @@ function TIRESIAS:_SwitchOnGroups(group, radius)
   end
   local zone = entry.zone -- Core.Zone#ZONE_GROUP
 
-  zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT})
+  -- Fix: take the zone center only once. The position of the flight group was read again for every unit found.
+  zone:Scan({Object.Category.UNIT},{Unit.Category.GROUND_UNIT},true)
   local ground = zone:GetScannedSetGroup()
 
   local count = ground:CountAlive()
@@ -131839,11 +132032,8 @@ function TIRESIAS:onafterStart(From, Event, To)
   local VehicleSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterNotAAA):FilterFunction(TIRESIAS._FilterNotSAM):FilterStart()
   local AAASet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterAAA):FilterStart()
   local SAMSet = SET_GROUP:New():FilterCategoryGround():FilterFunction(TIRESIAS._FilterSAM):FilterStart()
-  local OpsGroupSet = SET_OPSGROUP:New():FilterActive(true):FilterStart()
   self.FlightSet = SET_GROUP:New():FilterCategories({"plane","helicopter"}):FilterStart()
 
-  local EngageRange = self.AAARange
-  local SwitchAAA = self.SwitchAAA
   local ExceptionSet = self.ExceptionSet
 
   function ExceptionSet:OnAfterAdded(From, Event, To, ObjectName, Object)
@@ -131855,58 +132045,26 @@ function TIRESIAS:onafterStart(From, Event, To)
   end
 
   -- OpsGroups are exceptions
-  local OGS = OpsGroupSet:GetAliveSet()
-  for _, _OG in pairs(OGS or {}) do
-    local OG = _OG -- Ops.OpsGroup#OPSGROUP
-    local grp = OG:GetGroup()
-    if grp then
-      ExceptionSet:AddGroup(grp, true)
-    end
-  end
+  self:_CheckOpsGroups()
 
-  function OpsGroupSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    local grp = Object:GetGroup()
-    if grp then
-      ExceptionSet:AddGroup(grp, true)
-    end
-  end
-
-  -- New groups. Exceptions are skipped (an OpsGroup may be added to the exceptions before the type set sees it).
-  function VehicleSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    BASE:T("TIRESIAS: VEHICLE Object Added: " .. Object:GetName())
-    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
-      Object:SetAIOff()
-      Object:SetCommandInvisible(true)
-      Object.Tiresias = TIRESIAS._NewData("Vehicle", true)
-    end
-  end
-
-  function AAASet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
-      BASE:T("TIRESIAS: AAA Object Added: " .. Object:GetName())
-      Object:OptionEngageRange(EngageRange)
-      Object:SetCommandInvisible(true)
-      if SwitchAAA then
-        Object:SetAIOff()
-        Object:EnableEmission(false)
+  -- New groups.
+  -- Fix: Init is delayed, so that OpsGroups and exceptions are known. See _InitNewGroup().
+  local function newgroups(Set, Type)
+    Set.OnAfterAdded = function(_, From, Event, To, ObjectName, Object)
+      if Object then
+        self:ScheduleOnce(2, TIRESIAS._InitNewGroup, self, Object, Type)
       end
-      Object.Tiresias = TIRESIAS._NewData("AAA", SwitchAAA, EngageRange)
     end
   end
 
-  function SAMSet:OnAfterAdded(From, Event, To, ObjectName, Object)
-    if Object and Object:IsAlive() and not TIRESIAS._IsException(Object) then
-      BASE:T("TIRESIAS: SAM Object Added: " .. Object:GetName())
-      Object:SetCommandInvisible(true)
-      Object.Tiresias = TIRESIAS._NewData("SAM", false)
-    end
-  end
+  newgroups(VehicleSet, "Vehicle")
+  newgroups(AAASet, "AAA")
+  newgroups(SAMSet, "SAM")
 
   -- Store references
   self.VehicleSet = VehicleSet
   self.AAASet = AAASet
   self.SAMSet = SAMSet
-  self.OpsGroupSet = OpsGroupSet
 
   -- Registered here (not in New) so a Start after Stop (which unhandles it) works again.
   self:HandleEvent(EVENTS.PlayerEnterAircraft, self._EventHandler)
@@ -131949,6 +132107,9 @@ function TIRESIAS:onafterStatus(From, Event, To)
   -- Before, all groups were switched off first and the ones near flights on again right after, i.e. units in
   -- combat had their AI toggled off/on every cycle and lost their tasks.
   self._cycle = self._cycle + 1
+
+  -- Fix: OpsGroups that were created since the last cycle.
+  self:_CheckOpsGroups()
 
   local flight_count = self.FlightSet:CountAlive()
   if flight_count > 0 then
@@ -132002,7 +132163,7 @@ function TIRESIAS:onafterStop(From, Event, To)
   end
 
   -- Stop the sets, otherwise their OnAfterAdded handlers keep switching new groups off.
-  for _, set in pairs({self.VehicleSet, self.AAASet, self.SAMSet, self.OpsGroupSet, self.FlightSet}) do
+  for _, set in pairs({self.VehicleSet, self.AAASet, self.SAMSet, self.FlightSet}) do
     if set then set:FilterStop() end
   end
 
@@ -196631,7 +196792,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.4"
+AUFTRAG.version="1.4.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -202203,8 +202364,14 @@ function AUFTRAG:GetMissionWaypointCoord(group, randomradius, surfacetypes)
   -- Create waypoint coordinate half way between us and the target.
   local waypointcoord=COORDINATE:New(0,0,0)
   
-  if coord then
-    waypointcoord=coord:GetIntermediateCoordinate(self:GetTargetCoordinate(), self.missionFraction)
+  -- Fix: Target can have no coordinate, e.g. because it is dead. This caused an error. Now we stay where we are.
+  local targetcoord=self:GetTargetCoordinate()
+
+  if coord and targetcoord then
+    waypointcoord=coord:GetIntermediateCoordinate(targetcoord, self.missionFraction)
+  elseif coord then
+    waypointcoord=COORDINATE:New(coord.x, coord.y, coord.z)
+    self:E(self.lid..string.format("ERROR: Cannot get coordinate of target! Using coordinate of group %s", tostring(group:GetName())))
   else
     self:E(self.lid..string.format("ERROR: Cannot get coordinate of group %s (alive=%s)!", tostring(group:GetName()), tostring(group:IsAlive())))
   end
@@ -241337,7 +241504,7 @@ OPSGROUP.CargoStatus={
 
 --- OpsGroup version.
 -- @field #string version
-OPSGROUP.version="1.0.10"
+OPSGROUP.version="1.0.11"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -246918,6 +247085,12 @@ function OPSGROUP:RouteToMission(mission, delay)
     -- Catch dead or stopped groups.
     if self:IsDead() or self:IsStopped() then
       self:T(self.lid..string.format("Route To Mission: I am DEAD or STOPPED! Ooops..."))
+      return
+    end
+
+    -- Fix: This is called a few seconds after the mission was started. The mission can be over by now, e.g. because the target is dead, which caused an error as it has no coordinate any more.
+    if mission:IsOver() then
+      self:T(self.lid..string.format("Route To Mission: Mission %s is already over", tostring(mission:GetName())))
       return
     end
     
