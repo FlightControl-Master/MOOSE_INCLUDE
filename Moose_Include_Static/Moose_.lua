@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T13:36:18+01:00-aa77dca033f496a53e1951caf38f88f2ed345ed5 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T14:10:03+01:00-763ea03b945dbf4727e1444a363790a39231624b ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -132688,7 +132688,7 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Air"},
 }
-EASYGCICAP.version="0.1.42"
+EASYGCICAP.version="0.1.43"
 function EASYGCICAP:New(Alias,AirbaseName,Coalition,EWRName,NoStart)
 local self=BASE:Inherit(self,FSM:New())
 self.alias=Alias or tostring(AirbaseName).." CAP Wing"
@@ -132977,6 +132977,7 @@ local NoGoZoneSet=self.NoGoZoneSet
 local FuelLow=self.FuelLowThreshold or 25
 local FuelCritical=self.FuelCriticalThreshold or 10
 local EngageTypes=self.EngageTargetTypes or{"Air"}
+local OwnTypeMissions={[AUFTRAG.Type.ESCORT]=true,[AUFTRAG.Type.GROUNDESCORT]=true,[AUFTRAG.Type.SEAD]=true}
 function CAP_Wing:onbeforeFlightOnMission(From,Event,To,Flightgroup,Mission)
 local flightgroup=Flightgroup
 if DespawnAfterLanding then
@@ -132990,7 +132991,11 @@ flightgroup:GetGroup():SetOptionRadarUsingForContinousSearch()
 flightgroup:GetGroup():SetOptionLandingOverheadBreak()
 if Mission.type~=AUFTRAG.Type.TANKER and Mission.type~=AUFTRAG.Type.AWACS and Mission.type~=AUFTRAG.Type.RECON then
 flightgroup:SetDetection(true)
-flightgroup:SetEngageDetectedOn(engagerange,EngageTypes,GoZoneSet,NoGoZoneSet)
+local types=EngageTypes
+if OwnTypeMissions[Mission.type]and Mission.engageTargetTypes then
+types=Mission.engageTargetTypes
+end
+flightgroup:SetEngageDetectedOn(engagerange,types,GoZoneSet,NoGoZoneSet)
 flightgroup:SetOutOfAAMRTB()
 flightgroup:SetFuelLowRTB(true)
 flightgroup:SetFuelLowThreshold(FuelLow)
@@ -133754,9 +133759,9 @@ defaulttakeofftype="hot",
 FuelLowThreshold=25,
 FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
-EngageTargetTypes={"Ground"},
+EngageTargetTypes={"Ground Units"},
 }
-EASYA2G.version="0.1.7"
+EASYA2G.version="0.1.8"
 function EASYA2G:New(Alias,AirbaseName,Coalition,ScoutName)
 local self=BASE:Inherit(self,EASYGCICAP:New(Alias,AirbaseName,Coalition,ScoutName,true))
 self.alias=Alias or tostring(AirbaseName).." A2G Wing"
@@ -133795,7 +133800,7 @@ self.defaulttakeofftype="hot"
 self.FuelLowThreshold=25
 self.FuelCriticalThreshold=10
 self.showpatrolpointmarks=false
-self.EngageTargetTypes={"Ground"}
+self.EngageTargetTypes={"Ground Units"}
 self:SetDefaultTurnoverTime()
 self:SetStartState("Stopped")
 self:AddTransition("Stopped","Start","Running")
@@ -133847,7 +133852,7 @@ self.capOptionVaryEndTime=End or 60
 return self
 end
 function EASYA2G:SetA2GEngageTargetTypes(types)
-self.EngageTargetTypes=types or{"Ground"}
+self.EngageTargetTypes=types or{"Ground Units"}
 return self
 end
 function EASYA2G:AddHoldingPointA2G(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)

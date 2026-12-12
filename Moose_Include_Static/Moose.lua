@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-12T13:36:18+01:00-aa77dca033f496a53e1951caf38f88f2ed345ed5 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-12T14:10:03+01:00-763ea03b945dbf4727e1444a363790a39231624b ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -265180,7 +265180,7 @@ EASYGCICAP = {
 
 --- EASYGCICAP class version.
 -- @field #string version
-EASYGCICAP.version="0.1.42"
+EASYGCICAP.version="0.1.43"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- 
@@ -265736,6 +265736,8 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
   local FuelLow = self.FuelLowThreshold or 25
   local FuelCritical = self.FuelCriticalThreshold or 10
   local EngageTypes = self.EngageTargetTypes or {"Air"}
+  -- Fix: new. Missions whose own target types define the job; engage-detected of their flights uses these instead of the wing default (e.g. "Air", which includes helicopters).
+  local OwnTypeMissions = { [AUFTRAG.Type.ESCORT]=true, [AUFTRAG.Type.GROUNDESCORT]=true, [AUFTRAG.Type.SEAD]=true }
   
   function CAP_Wing:onbeforeFlightOnMission(From, Event, To, Flightgroup, Mission)
     local flightgroup = Flightgroup -- Ops.FlightGroup#FLIGHTGROUP
@@ -265750,7 +265752,12 @@ function EASYGCICAP:_AddAirwing(Airbasename, Alias)
     flightgroup:GetGroup():SetOptionLandingOverheadBreak()
     if Mission.type ~= AUFTRAG.Type.TANKER and Mission.type ~= AUFTRAG.Type.AWACS and Mission.type ~= AUFTRAG.Type.RECON then
       flightgroup:SetDetection(true)
-      flightgroup:SetEngageDetectedOn(engagerange,EngageTypes,GoZoneSet,NoGoZoneSet)
+      -- Fix: was always the wing default EngageTypes; now ESCORT, GROUNDESCORT and SEAD flights engage only the mission's target types (e.g. escorts with {"Planes"} leave helicopters alone), all others keep the default.
+      local types = EngageTypes
+      if OwnTypeMissions[Mission.type] and Mission.engageTargetTypes then
+        types = Mission.engageTargetTypes
+      end
+      flightgroup:SetEngageDetectedOn(engagerange,types,GoZoneSet,NoGoZoneSet)
       flightgroup:SetOutOfAAMRTB()
       flightgroup:SetFuelLowRTB(true)
       flightgroup:SetFuelLowThreshold(FuelLow)
@@ -267122,7 +267129,8 @@ EASYA2G = {
   FuelLowThreshold = 25,
   FuelCriticalThreshold = 10,
   showpatrolpointmarks = false,
-  EngageTargetTypes = {"Ground"},
+  -- Fix: was {"Ground"}, which is no DCS attribute, so engage-detected never matched; now "Ground Units".
+  EngageTargetTypes = {"Ground Units"},
 }
 
 --- Internal Squadron data type
@@ -267159,7 +267167,7 @@ EASYA2G = {
 
 --- EASYA2G class version.
 -- @field #string version
-EASYA2G.version="0.1.7"
+EASYA2G.version="0.1.8"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -267225,7 +267233,8 @@ function EASYA2G:New(Alias, AirbaseName, Coalition, ScoutName)
   self.FuelLowThreshold = 25
   self.FuelCriticalThreshold = 10
   self.showpatrolpointmarks = false
-  self.EngageTargetTypes = {"Ground"}
+  -- Fix: was {"Ground"} (no DCS attribute, never matched); now "Ground Units".
+  self.EngageTargetTypes = {"Ground Units"}
   self:SetDefaultTurnoverTime()
   
   -- Add FSM transitions.
@@ -267357,13 +267366,14 @@ function EASYA2G:SetA2GStartTimeVariation(Start, End)
   return self
 end
 
---- Set which target types A2G flights will prefer to engage, defaults to {"Ground"}
+--- Set which target types A2G flights will prefer to engage, defaults to {"Ground Units"}
 -- @param #EASYA2G self
--- @param #table types (Optional) Table of comma separated #string entries, defaults to {"Ground"} (everything that is ground and is not a weapon). Useful other options are e.g. {"Armored vehicles"}, {"Tanks"}, 
+-- @param #table types (Optional) Table of comma separated #string entries, defaults to {"Ground Units"} (all ground vehicles and armed ground units). Useful other options are e.g. {"Armed vehicles"}, {"Tanks"}, 
 -- or {"APC"} or combinations like {"APC", "Tanks", "Artillery"}. See [Hoggit Wiki](https://wiki.hoggitworld.com/view/DCS_enum_attributes).
 -- @return #EASYA2G self
 function EASYA2G:SetA2GEngageTargetTypes(types)
-  self.EngageTargetTypes = types or {"Ground"}
+  -- Fix: default was {"Ground"} (no DCS attribute, never matched); now "Ground Units".
+  self.EngageTargetTypes = types or {"Ground Units"}
   return self
 end
 
