@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-12T15:22:06+01:00-7a12405001d1b419096c707655bbe8e16d00c9f7 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-12T17:55:16+01:00-a7922941a871c910e97b67483eb5e63c7d716457 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -16014,9 +16014,9 @@ function EVENT:onEvent( Event )
     end
 
     if self and self.Events and self.Events[Event.id] and MissionEnded==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
-
+    
       if Event.initiator then
-
+        
         Event.IniObjectCategory = Object.getCategory(Event.initiator)
         
         if Event.IniObjectCategory == Object.Category.STATIC then
@@ -26147,6 +26147,7 @@ do -- SET_BASE
   -- @field #table Filter Table of filters.
   -- @field #table Set Table of objects.
   -- @field #table Index Table of indices.
+  -- @field #table PendingGroupChecks Schedule IDs keyed by set member, used only by SET_GROUP and SET_OPSGROUP.
   -- @field #table List Unused table.
   -- @field Core.Scheduler#SCHEDULER CallScheduler
   -- @field #SET_BASE.Filters Filter Filters
@@ -26224,14 +26225,15 @@ do -- SET_BASE
 
     self:AddTransition("*", "Added", "*")
 
-    --- Removed Handler OnAfter for SET_BASE
+    --- Called when the set raises its `Removed` event.
+    -- The member has already left the set. Use the object passed to the callback to access it.
     -- @function [parent=#SET_BASE] OnAfterRemoved
     -- @param #SET_BASE self
     -- @param #string From
     -- @param #string Event
     -- @param #string To
-    -- @param #string ObjectName The name of the object.
-    -- @param Object The object.
+    -- @param #string ObjectName The key of the removed member.
+    -- @param Object The removed member, such as a GROUP, OPSGROUP or STATIC.
 
     self:AddTransition("*", "Removed", "*")
 
@@ -26872,9 +26874,10 @@ do -- SET_BASE
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive units set.
+  --- Removes an individual member by name when a subscribed loss event arrives.
+  -- Group sets override this handler to check for remaining units first.
   -- @param #SET_BASE self
-  -- @param Core.Event#EVENTDATA Event
+  -- @param Core.Event#EVENTDATA Event Loss or removal event for the initiating object.
   function SET_BASE:_EventOnDeadOrCrash(Event)
     --self:F({ Event })
 
@@ -26883,6 +26886,49 @@ do -- SET_BASE
       if ObjectName then
         self:Remove(ObjectName)
       end
+    end
+  end
+
+  --- Removes a GROUP or OPSGROUP when @{Wrapper.Group#GROUP.HasUnits}() returns `false` for the underlying group.
+  -- The check runs immediately if the initiating unit is missing or no longer exists. Otherwise, the set
+  -- schedules one check per member with a delay of 0.01 seconds so that @{Wrapper.Group#GROUP.Destroy}() can finish.
+  -- The delayed check skips a replacement member and checks the current DCS group in case of a respawn.
+  -- @param #SET_BASE self
+  -- @param Core.Event#EVENTDATA Event UnitLost, Dead, Crash or RemoveUnit event.
+  -- @param #string Name Group name from the event, or `nil` if unavailable.
+  -- @param Wrapper.Group#GROUP Group The underlying GROUP of the set member, or `nil` if absent.
+  function SET_BASE:_CheckGroupLoss(Event, Name, Group)
+    if not Group then
+      return
+    end
+
+    if not Event.IniDCSUnit or not Event.IniDCSUnit:isExist() then
+      if not Group:HasUnits() then
+        self:Remove(Name)
+      end
+      return
+    end
+
+    -- MOOSE can send several unit events before destroying the group. Schedule one check per member.
+    local member = self.Set[Name]
+    if not self.PendingGroupChecks[member] then
+      self.PendingGroupChecks[member] = self:ScheduleOnce(0.01, function()
+        self.PendingGroupChecks[member] = nil
+
+        -- A respawn may have replaced the set member or just the native group.
+        if self.Set[Name] == member and not Group:HasUnits() then
+          self:Remove(Name)
+        end
+      end)
+    end
+  end
+
+  --- Cancels pending group loss checks without affecting other schedules on this set.
+  -- @param #SET_BASE self
+  function SET_BASE:_CancelGroupChecks()
+    for member, scheduleID in pairs(self.PendingGroupChecks) do
+      self:ScheduleStop(scheduleID, true)
+      self.PendingGroupChecks[member] = nil
     end
   end
 
@@ -27321,25 +27367,21 @@ do
   --   * @{#SET_GROUP.ForEachGroupNotInZone}() iterates the SET_GROUP and calls an iterator function for each **alive** GROUP presence not in a @{Core.Zone}, providing the GROUP and optional parameters to the called function.
   --
   --
-  -- ## SET_GROUP trigger events on the GROUP objects.
+  -- ## Tracking group removals
   --
-  -- The SET is derived from the FSM class, which provides extra capabilities to track the contents of the GROUP objects in the SET_GROUP.
+  -- After @{#SET_GROUP.FilterStart}(), the set handles `UnitLost`, `Dead`, `Crash` and `RemoveUnit`.
+  -- A loss event removes a group only when @{Wrapper.Group#GROUP.HasUnits}() returns `false`. Inactive units count.
+  -- If the unit still exists during the event, the set schedules a check with a delay of 0.01 seconds.
+  -- Multiple events for the same member share the pending check. @{#SET_GROUP.FilterStop}() cancels it.
+  -- A silent removal such as `group:Destroy(false)` sends no event to trigger this check.
   --
-  -- ### When a GROUP object crashes or is dead, the SET_GROUP will trigger a **Dead** event.
-  --
-  -- You can handle the event using the OnBefore and OnAfter event handlers.
-  -- The event handlers need to have the parameters From, Event, To, GroupObject.
-  -- The GroupObject is the GROUP object that is dead and within the SET_GROUP, and is passed as a parameter to the event handler.
-  -- See the following example:
-  --
-  --        -- Create the SetCarrier SET_GROUP collection.
+  -- Use `OnAfterRemoved` to observe changes in set membership. A group can also leave the set for other reasons,
+  -- such as a player leaving a single-unit group.
   --
   --        local SetHelicopter = SET_GROUP:New():FilterPrefixes("Helicopter"):FilterStart()
   --
-  --        -- Put a Dead event handler on SetCarrier, to ensure that when a carrier is destroyed, that all internal parameters are reset.
-  --
-  --        function SetHelicopter:OnAfterDead(From, Event, To, GroupObject)
-  --          --self:F({ GroupObject = GroupObject:GetName() })
+  --        function SetHelicopter:OnAfterRemoved(From, Event, To, GroupName, GroupObject)
+  --          self:I("Group removed from the set: " .. GroupName)
   --        end
   --
   -- ===
@@ -27371,17 +27413,19 @@ do
     },
   }
 
-  --- Creates a new SET_GROUP object, building a set of groups belonging to a coalitions, categories, countries, types or with defined prefix names.
+  --- Creates an empty set of groups.
+  -- Configure the filters, then call @{#SET_GROUP.FilterOnce}() for a snapshot or @{#SET_GROUP.FilterStart}() for ongoing updates.
+  -- By default, inactive groups are eligible for inclusion.
   -- @param #SET_GROUP self
-  -- @return #SET_GROUP
+  -- @return #SET_GROUP The new set.
   -- @usage
-  -- -- Define a new SET_GROUP Object. This DBObject will contain a reference to all alive GROUPS.
-  -- DBObject = SET_GROUP:New()
+  -- local activeGroups = SET_GROUP:New():FilterActive():FilterStart()
   function SET_GROUP:New()
 
     -- Inherits from BASE
     local self = BASE:Inherit(self, SET_BASE:New(_DATABASE.GROUPS)) -- #SET_GROUP
 
+    self.PendingGroupChecks = {}
     self:FilterActive(false)
 
     return self
@@ -27515,10 +27559,10 @@ do
     return self
   end
 
-  --- Finds a Group based on the Group Name.
+  --- Looks up a group in this set by name.
   -- @param #SET_GROUP self
-  -- @param #string GroupName
-  -- @return Wrapper.Group#GROUP The found Group.
+  -- @param #string GroupName Name of the group.
+  -- @return Wrapper.Group#GROUP The stored GROUP, or `nil` if it is absent from the set.
   function SET_GROUP:FindGroup(GroupName)
 
     local GroupFound = self.Set[GroupName]
@@ -27754,7 +27798,8 @@ do
     return self
   end
 
-  --- Starts the filtering.
+  --- Adds matching groups from the database and starts tracking births, unit losses and player departures.
+  -- If a zone filter is configured, the set also checks zone membership periodically.
   -- @param #SET_GROUP self
   -- @return #SET_GROUP self
   function SET_GROUP:FilterStart()
@@ -27766,7 +27811,7 @@ do
       self:HandleEvent(EVENTS.Crash, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.RemoveUnit, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
-      self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventOnDeadOrCrash)
+      self:HandleEvent(EVENTS.PlayerLeaveUnit, self._EventOnPlayerLeaveUnit)
       if self.Filter.Zones then
         -- Reuse the zone timer. TIMER:Start() replaces the native timer of a running zone timer.
         self.ZoneTimer = self.ZoneTimer or TIMER:New(self._ContinousZoneFilter, self)
@@ -27788,7 +27833,8 @@ do
     return self
   end
   
-  --- Stops the filtering.
+  --- Stops event handling and zone checks for this filter, keeping the current set members.
+  -- Cancels pending group loss checks without affecting other schedules on this set.
   -- @param #SET_GROUP self
   -- @return #SET_GROUP self
   function SET_GROUP:FilterStop()
@@ -27808,17 +27854,23 @@ do
       end
     end
 
+    self:_CancelGroupChecks()
+
     return self
   end
 
-
-  --- Handles the OnDead or OnCrash event for alive groups set.
-  -- Note: The GROUP object in the SET_GROUP collection will only be removed if the last unit is destroyed of the GROUP.
+  --- Checks the stored GROUP even if the native group is no longer available in the event.
   -- @param #SET_GROUP self
-  -- @param Core.Event#EVENTDATA Event
+  -- @param Core.Event#EVENTDATA Event UnitLost, Dead, Crash or RemoveUnit event.
   function SET_GROUP:_EventOnDeadOrCrash(Event)
-    --self:F({ Event })
+    local name = Event.IniGroupName or Event.IniDCSGroupName
+    self:_CheckGroupLoss(Event, name, self:FindGroup(name))
+  end
 
+  --- Removes a single-unit group when its player leaves, even if the unit still exists.
+  -- @param #SET_GROUP self
+  -- @param Core.Event#EVENTDATA Event PlayerLeaveUnit event.
+  function SET_GROUP:_EventOnPlayerLeaveUnit(Event)
     if Event.IniDCSUnit then
       local ObjectName, Object = self:FindInDatabase(Event)
       if ObjectName then
@@ -27833,7 +27885,7 @@ do
         elseif Object:IsAlive() then
           size = Object:CountAliveUnits()
         end
-        if size == 1 then -- Only remove if the last unit of the group was destroyed.
+        if size == 1 then
           self:Remove(ObjectName)
         end
       end
@@ -29688,7 +29740,7 @@ do -- SET_STATIC
   --
   -- ## SET_STATIC filter criteria
   --
-  -- You can set filter criteria to define the set of units within the SET_STATIC.
+  -- You can set filter criteria to select static objects for the SET_STATIC.
   -- Filter criteria are defined by:
   --
   --    * @{#SET_STATIC.FilterCoalitions}() builds the SET_STATIC with the statics belonging to the coalition(s).
@@ -29699,9 +29751,13 @@ do -- SET_STATIC
   --    * @{#SET_STATIC.FilterZones}() builds the SET_STATIC with the statics within a @{Core.Zone#ZONE}.
   --    * @{#SET_STATIC.FilterFunction}() builds the SET_STATIC with a custom condition.
   --    
-  -- Once the filter criteria have been set for the SET_STATIC, you can start filtering using:
+  -- Use @{#SET_STATIC.FilterOnce}() for a snapshot or @{#SET_STATIC.FilterStart}() for ongoing updates.
   --
-  --   * @{#SET_STATIC.FilterStart}() starts the filtering of the statics within the SET_STATIC.
+  -- ## Tracking static object removals
+  --
+  -- With filtering active, the first `UnitLost`, `Dead`, `Crash` or `RemoveUnit` event for the current static removes it immediately.
+  -- If another static spawns under the same name, a late event for the old DCS object leaves the replacement in the set.
+  -- Use `OnAfterRemoved(From, Event, To, StaticName, StaticObject)` to access the removed STATIC.
   --
   -- ## SET_STATIC iterators
   --
@@ -29751,17 +29807,16 @@ do -- SET_STATIC
   }
 
 
-  --- Get the first unit from the set.
+  --- Gets the first static object in the set.
   -- @function [parent=#SET_STATIC] GetFirst
   -- @param #SET_STATIC self
-  -- @return Wrapper.Static#STATIC The STATIC object.
+  -- @return Wrapper.Static#STATIC The first STATIC, or `nil` if the set is empty.
 
-  --- Creates a new SET_STATIC object, building a set of units belonging to a coalitions, categories, countries, types or with defined prefix names.
+  --- Creates an empty set of static objects.
   -- @param #SET_STATIC self
-  -- @return #SET_STATIC
+  -- @return #SET_STATIC The new set.
   -- @usage
-  -- -- Define a new SET_STATIC Object. This DBObject will contain a reference to all alive Statics.
-  -- DBObject = SET_STATIC:New()
+  -- local depots = SET_STATIC:New():FilterPrefixes("Depot"):FilterStart()
   function SET_STATIC:New()
 
     -- Inherits from BASE
@@ -29833,10 +29888,10 @@ do -- SET_STATIC
     return self
   end
 
-  --- Finds a Static based on the Static Name.
+  --- Looks up a static object in this set by name.
   -- @param #SET_STATIC self
-  -- @param #string StaticName
-  -- @return Wrapper.Static#STATIC The found Static.
+  -- @param #string StaticName Name of the static object.
+  -- @return Wrapper.Static#STATIC The stored STATIC, or `nil` if it is absent from the set.
   function SET_STATIC:FindStatic(StaticName)
 
     local StaticFound = self.Set[StaticName]
@@ -29963,7 +30018,10 @@ do -- SET_STATIC
     return self
   end
 
-  --- Starts the filtering.
+  --- Adds matching statics and tracks `Birth`, `UnitLost`, `Dead`, `Crash` and `RemoveUnit`.
+  -- The default @{Wrapper.Static#STATIC.Destroy}() sends `RemoveUnit` before removing the DCS object.
+  -- `Destroy(true)` sends `Crash` for statics classified as airplanes or helicopters and `Dead` for other statics.
+  -- A silent `Destroy(false)` sends no event.
   -- @param #SET_STATIC self
   -- @return #SET_STATIC self
   function SET_STATIC:FilterStart()
@@ -29972,13 +30030,15 @@ do -- SET_STATIC
       self:_FilterStart()
       self:HandleEvent(EVENTS.Birth, self._EventOnBirth)
       self:HandleEvent(EVENTS.Dead, self._EventOnDeadOrCrash)
+      self:HandleEvent(EVENTS.Crash, self._EventOnDeadOrCrash)
+      self:HandleEvent(EVENTS.RemoveUnit, self._EventOnDeadOrCrash)
       self:HandleEvent(EVENTS.UnitLost, self._EventOnDeadOrCrash)
     end
 
     return self
   end
 
-  --- Stops the filtering.
+  --- Stops tracking static object events and keeps the current set members.
   -- @param #SET_STATIC self
   -- @return #SET_STATIC self
   function SET_STATIC:FilterStop()
@@ -29986,15 +30046,32 @@ do -- SET_STATIC
     if _DATABASE then
       self:UnHandleEvent(EVENTS.Birth)
       self:UnHandleEvent(EVENTS.Dead)
+      self:UnHandleEvent(EVENTS.Crash)
+      self:UnHandleEvent(EVENTS.RemoveUnit)
       self:UnHandleEvent(EVENTS.UnitLost)
     end
 
     return self
   end
 
-  --- Iterate the SET_STATIC and count how many STATICSs are alive.
+  --- Removes the static unless a different DCS object has taken its name.
   -- @param #SET_STATIC self
-  -- @return #number The number of UNITs alive.
+  -- @param Core.Event#EVENTDATA Event UnitLost, Dead, Crash or RemoveUnit event.
+  function SET_STATIC:_EventOnDeadOrCrash(Event)
+    local name = Event.IniDCSUnitName
+    if not Event.IniDCSUnit or not self.Set[name] then
+      return
+    end
+
+    -- A respawn can reuse the STATIC wrapper, so compare the native object IDs.
+    if not _DATABASE:_IsReplaced(name, Event.IniDCSUnit.id_, StaticObject) then
+      self:Remove(name)
+    end
+  end
+
+  --- Counts the static objects in this set that are still alive.
+  -- @param #SET_STATIC self
+  -- @return #number The number of members for which `IsAlive()` returns `true`.
   function SET_STATIC:CountAlive()
 
     local Set = self:GetSet()
@@ -30029,12 +30106,11 @@ do -- SET_STATIC
     return Event.IniDCSUnitName, self.Database[Event.IniDCSUnitName]
   end
 
-  --- Handles the Database to check on any event that Object exists in the Database.
-  -- This is required, because sometimes the _DATABASE event gets called later than the SET_BASE event or vise versa!
+  --- Looks up the event initiator in this set, even if it has already left the database.
   -- @param #SET_STATIC self
-  -- @param Core.Event#EVENTDATA Event
-  -- @return #string The name of the STATIC
-  -- @return #table The STATIC
+  -- @param Core.Event#EVENTDATA Event Event identifying the static by name.
+  -- @return #string The initiator name from the event.
+  -- @return Wrapper.Static#STATIC The stored STATIC, or `nil` if it is absent from the set.
   function SET_STATIC:FindInDatabase(Event)
     --self:F2({ Event.IniDCSUnitName, self.Set[Event.IniDCSUnitName], Event })
 
@@ -33460,8 +33536,8 @@ do -- SET_OPSGROUP
   --
   -- Once the filter criteria have been set for the SET_OPSGROUP, you can start filtering using:
   --
-  --    * @{#SET_OPSGROUP.FilterStart}() starts the filtering of the groups within the SET_OPSGROUP and adds or removes GROUP objects **dynamically**.
-  --    * @{#SET_OPSGROUP.FilterOnce}() filters the groups **once**.
+  --    * @{#SET_OPSGROUP.FilterStart}() filters GROUP objects and keeps the corresponding OPSGROUP members up to date.
+  --    * @{#SET_BASE.FilterOnce}() applies the filters once without starting event handling.
   --
   --
   -- ## SET_OPSGROUP iterators
@@ -33472,25 +33548,20 @@ do -- SET_OPSGROUP
   --
   --   * @{#SET_OPSGROUP.ForEachGroup}() calls a function for each OPS group in the set.
   --
-  -- ## SET_OPSGROUP trigger events on the GROUP objects.
+  -- ## Tracking OPS group removals
   --
-  -- The SET is derived from the FSM class, which provides extra capabilities to track the contents of the GROUP objects in the SET_OPSGROUP.
+  -- After @{#SET_OPSGROUP.FilterStart}(), the set handles `UnitLost`, `Dead`, `Crash` and `RemoveUnit`.
+  -- The OPSGROUP stays in the set while @{Wrapper.Group#GROUP.HasUnits}() finds an existing unit, including an inactive one.
+  -- If the unit still exists during the event, the set schedules a check with a delay of 0.01 seconds.
+  -- Multiple events for the same member share the pending check. @{#SET_OPSGROUP.FilterStop}() cancels it.
+  -- Calling `opsGroup:GetGroup():Destroy(false)` on the underlying GROUP sends no removal event.
   --
-  -- ### When a GROUP object crashes or is dead, the SET_OPSGROUP will trigger a **Dead** event.
-  --
-  -- You can handle the event using the OnBefore and OnAfter event handlers.
-  -- The event handlers need to have the parameters From, Event, To, GroupObject.
-  -- The GroupObject is the GROUP object that is dead and within the SET_OPSGROUP, and is passed as a parameter to the event handler.
-  -- See the following example:
-  --
-  --        -- Create the SetCarrier SET_OPSGROUP collection.
+  -- The `OnAfterRemoved` callback receives the OPSGROUP that was in the set.
   --
   --        local SetHelicopter = SET_OPSGROUP:New():FilterPrefixes("Helicopter"):FilterStart()
   --
-  --        -- Put a Dead event handler on SetCarrier, to ensure that when a carrier is destroyed, that all internal parameters are reset.
-  --
-  --        function SetHelicopter:OnAfterDead(From, Event, To, GroupObject)
-  --          --self:F({ GroupObject = GroupObject:GetName() })
+  --        function SetHelicopter:OnAfterRemoved(From, Event, To, GroupName, OpsGroup)
+  --          self:I("OPS group removed from the set: " .. GroupName)
   --        end
   --
   --
@@ -33522,15 +33593,15 @@ do -- SET_OPSGROUP
   }
 
 
-  --- Creates a new SET_OPSGROUP object, building a set of groups belonging to a coalitions, categories, countries, types or with defined prefix names.
+  --- Creates an empty set of OPS groups. Inactive groups are eligible for inclusion by default.
   -- @param #SET_OPSGROUP self
-  -- @return #SET_OPSGROUP self
+  -- @return #SET_OPSGROUP The new set.
   function SET_OPSGROUP:New()
 
     -- Inherit SET_BASE.
     local self = BASE:Inherit(self, SET_BASE:New(_DATABASE.GROUPS)) -- #SET_OPSGROUP
 
-    -- Include non activated 
+    self.PendingGroupChecks = {}
     self:FilterActive(false)
 
     return self
@@ -33878,7 +33949,7 @@ do -- SET_OPSGROUP
   end
 
 
-  --- Starts the filtering.
+  --- Adds matching OPS groups and starts tracking births and unit losses.
   -- @param #SET_OPSGROUP self
   -- @return #SET_OPSGROUP self
   function SET_OPSGROUP:FilterStart()
@@ -33895,7 +33966,7 @@ do -- SET_OPSGROUP
     return self
   end
 
-  --- Stops the filtering.
+  --- Stops filtering and cancels pending loss checks, keeping the current set members.
   -- @param #SET_OPSGROUP self
   -- @return #SET_OPSGROUP self
   function SET_OPSGROUP:FilterStop()
@@ -33907,6 +33978,8 @@ do -- SET_OPSGROUP
       self:UnHandleEvent(EVENTS.RemoveUnit)
       self:UnHandleEvent(EVENTS.UnitLost)
     end
+
+    self:_CancelGroupChecks()
 
     return self
   end
@@ -33957,21 +34030,13 @@ function SET_OPSGROUP:_EventOnBirth(Event)
     end
   end
 
-  --- Handles the OnDead or OnCrash event for alive groups set.
-  -- Note: The GROUP object in the SET_OPSGROUP collection will only be removed if the last unit is destroyed of the GROUP.
+  --- Checks the underlying GROUP of the OPSGROUP stored in this set.
   -- @param #SET_OPSGROUP self
-  -- @param Core.Event#EVENTDATA Event
+  -- @param Core.Event#EVENTDATA Event UnitLost, Dead, Crash or RemoveUnit event.
   function SET_OPSGROUP:_EventOnDeadOrCrash(Event)
-    --self:F({ Event })
-
-    if Event.IniDCSGroup then
-      local ObjectName, Object = self:FindInDatabase(Event)
-      if ObjectName then
-        if Event.IniDCSGroup:getSize() == 1 then -- Only remove if the last unit of the group was destroyed.
-          self:Remove(ObjectName)
-        end
-      end
-    end
+    local name = Event.IniGroupName or Event.IniDCSGroupName
+    local opsGroup = self:FindGroup(name)
+    self:_CheckGroupLoss(Event, name, opsGroup and opsGroup:GetGroup())
   end
 
   --- Handles the Database to check on an event (birth) that the Object was added in the Database.
@@ -60882,63 +60947,60 @@ end
 
 
 
---- Destroys the DCS Group and all of its DCS Units.
--- Note that this destroy method also can raise a destroy event at run-time.
--- So all event listeners will catch the destroy event of this group for each unit in the group.
--- To raise these events, provide the `GenerateEvent` parameter.
--- @param #GROUP self
--- @param #boolean GenerateEvent If true, a crash [AIR] or dead [GROUND] event for each unit is generated. If false, if no event is triggered. If nil, a RemoveUnit event is triggered.
--- @param #number delay Delay in seconds before despawning the group.
--- @usage
--- -- Air unit example: destroy the Helicopter and generate a S_EVENT_CRASH for each unit in the Helicopter group.
--- Helicopter = GROUP:FindByName( "Helicopter" )
--- Helicopter:Destroy( true )
--- @usage
--- -- Ground unit example: destroy the Tanks and generate a S_EVENT_DEAD for each unit in the Tanks group.
--- Tanks = GROUP:FindByName( "Tanks" )
--- Tanks:Destroy( true )
--- @usage
--- -- Ship unit example: destroy the Ship silently.
--- Ship = GROUP:FindByName( "Ship" )
--- Ship:Destroy()
+--- Destroys the DCS group and all its units.
+-- When enabled, MOOSE sends one event per unit before destroying the group so handlers can still resolve it.
+-- The group and its units may therefore still exist during the callback.
+-- MOOSE sets the user flag named after the group to `100` before removal, even when events are disabled.
 --
+-- A delayed call looks up the group by name when the delay expires. If the group has respawned under
+-- that name, the call applies to the replacement. If no group is found, the call does nothing.
+-- @param #GROUP self
+-- @param #boolean GenerateEvent (Optional) Use `nil` (default) for `RemoveUnit`, `true` for `Crash` (aircraft) or `Dead` (other units), or `false` for no events.
+-- @param #number delay (Optional) Delay in seconds before sending events and removing the group. Omit or pass a non-positive value for immediate removal.
+-- @return #nil
 -- @usage
--- -- Destroy without event generation example.
--- Ship = GROUP:FindByName( "Boat" )
--- Ship:Destroy( false ) -- Don't generate an event upon destruction.
+-- -- Send RemoveUnit for each ship after five seconds, then remove the group.
+-- local ships = GROUP:FindByName( "Ships" )
+-- ships:Destroy( nil, 5 )
+-- @usage
+-- -- Send Crash for each helicopter.
+-- local helicopters = GROUP:FindByName( "Helicopters" )
+-- helicopters:Destroy( true )
+-- @usage
+-- -- Send Dead for each ground unit.
+-- local tanks = GROUP:FindByName( "Tanks" )
+-- tanks:Destroy( true )
+-- @usage
+-- -- Remove the group silently. Event-driven sets receive no removal notification.
+-- local convoy = GROUP:FindByName( "Convoy" )
+-- convoy:Destroy( false )
 --
 function GROUP:Destroy( GenerateEvent, delay )
-  --self:F2( self.GroupName )
+  if delay and delay > 0 then
+    self:ScheduleOnce( delay, GROUP.Destroy, self, GenerateEvent )
+    return nil
+  end
 
-  if delay and delay>0 then
-    self:ScheduleOnce(delay, GROUP.Destroy, self, GenerateEvent)
-  else
+  local DCSGroup = Group.getByName( self.GroupName )
+  if not DCSGroup then
+    return nil
+  end
 
-    --local DCSGroup = self:GetDCSObject()
-    local DCSGroup = Group.getByName( self.GroupName )
+  -- Keep the group intact until all unit events have been dispatched.
+  if GenerateEvent ~= false then
+    local createEvent = self.CreateEventRemoveUnit
+    if GenerateEvent == true then
+      createEvent = self:IsAir() and self.CreateEventCrash or self.CreateEventDead
+    end
 
-    if DCSGroup then
-      for Index, UnitData in pairs( DCSGroup:getUnits() ) do
-        if GenerateEvent and GenerateEvent == true then
-          if self:IsAir() then
-            self:CreateEventCrash( timer.getTime(), UnitData )
-            --self:ScheduleOnce(1,self.CreateEventCrash,self,timer.getTime(),UnitData)
-          else
-            self:CreateEventDead( timer.getTime(), UnitData )
-            --self:ScheduleOnce(1,self.CreateEventDead,self,timer.getTime(),UnitData)
-          end
-        elseif GenerateEvent == false then
-          -- Do nothing!
-        else
-          self:CreateEventRemoveUnit( timer.getTime(), UnitData )
-          --self:ScheduleOnce(1,self.CreateEventRemoveUnit,self,timer.getTime(),UnitData)
-        end
-      end
-      USERFLAG:New( self:GetName() ):Set( 100 )
-      DCSGroup:destroy()
-      DCSGroup = nil
+    local eventTime = timer.getTime()
+    for _, unit in pairs( DCSGroup:getUnits() or {} ) do
+      createEvent( self, eventTime, unit )
     end
   end
+
+  USERFLAG:New( self:GetName() ):Set( 100 )
+  DCSGroup:destroy()
 
   return nil
 end
@@ -61196,6 +61258,26 @@ function GROUP:IsPlayer()
   local unit = self:GetUnit(1)
   if unit then
     return unit:IsPlayer()
+  end
+  return false
+end
+
+--- Checks whether at least one unit in the current DCS group still exists.
+-- During a loss event, `getUnits()` can still list a removed unit. This method checks `isExist()` on each
+-- listed unit until it finds one that exists. Inactive units count as well.
+-- During an event sent by @{#GROUP.Destroy}(), the unit being removed may still count.
+-- @param #GROUP self
+-- @return #boolean `true` if a unit exists, `false` if the group is gone or no units remain.
+function GROUP:HasUnits()
+  local DCSGroup = self:GetDCSObject()
+  if not DCSGroup or not DCSGroup:isExist() then
+    return false
+  end
+
+  for _, unit in pairs( DCSGroup:getUnits() or {} ) do
+    if unit:isExist() then
+      return true
+    end
   end
   return false
 end

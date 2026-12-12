@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T15:22:06+01:00-7a12405001d1b419096c707655bbe8e16d00c9f7 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T17:55:16+01:00-a7922941a871c910e97b67483eb5e63c7d716457 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -14455,6 +14455,32 @@ self:Remove(ObjectName)
 end
 end
 end
+function SET_BASE:_CheckGroupLoss(Event,Name,Group)
+if not Group then
+return
+end
+if not Event.IniDCSUnit or not Event.IniDCSUnit:isExist()then
+if not Group:HasUnits()then
+self:Remove(Name)
+end
+return
+end
+local member=self.Set[Name]
+if not self.PendingGroupChecks[member]then
+self.PendingGroupChecks[member]=self:ScheduleOnce(0.01,function()
+self.PendingGroupChecks[member]=nil
+if self.Set[Name]==member and not Group:HasUnits()then
+self:Remove(Name)
+end
+end)
+end
+end
+function SET_BASE:_CancelGroupChecks()
+for member,scheduleID in pairs(self.PendingGroupChecks)do
+self:ScheduleStop(scheduleID,true)
+self.PendingGroupChecks[member]=nil
+end
+end
 local function _CallConditionFunction(Function,FunctionArguments,Object)
 local Arguments={}
 local n=0
@@ -14643,6 +14669,7 @@ structure=Group.Category.STRUCTURE,
 }
 function SET_GROUP:New()
 local self=BASE:Inherit(self,SET_BASE:New(_DATABASE.GROUPS))
+self.PendingGroupChecks={}
 self:FilterActive(false)
 return self
 end
@@ -14832,7 +14859,7 @@ self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
-self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventOnDeadOrCrash)
+self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventOnPlayerLeaveUnit)
 if self.Filter.Zones then
 self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
@@ -14857,9 +14884,14 @@ if self.ZoneTimer and self.ZoneTimer:IsRunning()then
 self.ZoneTimer:Stop()
 end
 end
+self:_CancelGroupChecks()
 return self
 end
 function SET_GROUP:_EventOnDeadOrCrash(Event)
+local name=Event.IniGroupName or Event.IniDCSGroupName
+self:_CheckGroupLoss(Event,name,self:FindGroup(name))
+end
+function SET_GROUP:_EventOnPlayerLeaveUnit(Event)
 if Event.IniDCSUnit then
 local ObjectName,Object=self:FindInDatabase(Event)
 if ObjectName then
@@ -15920,6 +15952,8 @@ if _DATABASE then
 self:_FilterStart()
 self:HandleEvent(EVENTS.Birth,self._EventOnBirth)
 self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
+self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
+self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
 end
 return self
@@ -15928,9 +15962,20 @@ function SET_STATIC:FilterStop()
 if _DATABASE then
 self:UnHandleEvent(EVENTS.Birth)
 self:UnHandleEvent(EVENTS.Dead)
+self:UnHandleEvent(EVENTS.Crash)
+self:UnHandleEvent(EVENTS.RemoveUnit)
 self:UnHandleEvent(EVENTS.UnitLost)
 end
 return self
+end
+function SET_STATIC:_EventOnDeadOrCrash(Event)
+local name=Event.IniDCSUnitName
+if not Event.IniDCSUnit or not self.Set[name]then
+return
+end
+if not _DATABASE:_IsReplaced(name,Event.IniDCSUnit.id_,StaticObject)then
+self:Remove(name)
+end
 end
 function SET_STATIC:CountAlive()
 local Set=self:GetSet()
@@ -17662,6 +17707,7 @@ ship=Group.Category.SHIP,
 }
 function SET_OPSGROUP:New()
 local self=BASE:Inherit(self,SET_BASE:New(_DATABASE.GROUPS))
+self.PendingGroupChecks={}
 self:FilterActive(false)
 return self
 end
@@ -17840,6 +17886,7 @@ self:UnHandleEvent(EVENTS.Crash)
 self:UnHandleEvent(EVENTS.RemoveUnit)
 self:UnHandleEvent(EVENTS.UnitLost)
 end
+self:_CancelGroupChecks()
 return self
 end
 function SET_OPSGROUP:Activate(Delay)
@@ -17872,14 +17919,9 @@ end
 end
 end
 function SET_OPSGROUP:_EventOnDeadOrCrash(Event)
-if Event.IniDCSGroup then
-local ObjectName,Object=self:FindInDatabase(Event)
-if ObjectName then
-if Event.IniDCSGroup:getSize()==1 then
-self:Remove(ObjectName)
-end
-end
-end
+local name=Event.IniGroupName or Event.IniDCSGroupName
+local opsGroup=self:FindGroup(name)
+self:_CheckGroupLoss(Event,name,opsGroup and opsGroup:GetGroup())
 end
 function SET_OPSGROUP:AddInDatabase(Event)
 if Event.IniObjectCategory==Object.Category.UNIT then
@@ -30343,26 +30385,24 @@ end
 function GROUP:Destroy(GenerateEvent,delay)
 if delay and delay>0 then
 self:ScheduleOnce(delay,GROUP.Destroy,self,GenerateEvent)
-else
-local DCSGroup=Group.getByName(self.GroupName)
-if DCSGroup then
-for Index,UnitData in pairs(DCSGroup:getUnits())do
-if GenerateEvent and GenerateEvent==true then
-if self:IsAir()then
-self:CreateEventCrash(timer.getTime(),UnitData)
-else
-self:CreateEventDead(timer.getTime(),UnitData)
+return nil
 end
-elseif GenerateEvent==false then
-else
-self:CreateEventRemoveUnit(timer.getTime(),UnitData)
+local DCSGroup=Group.getByName(self.GroupName)
+if not DCSGroup then
+return nil
+end
+if GenerateEvent~=false then
+local createEvent=self.CreateEventRemoveUnit
+if GenerateEvent==true then
+createEvent=self:IsAir()and self.CreateEventCrash or self.CreateEventDead
+end
+local eventTime=timer.getTime()
+for _,unit in pairs(DCSGroup:getUnits()or{})do
+createEvent(self,eventTime,unit)
 end
 end
 USERFLAG:New(self:GetName()):Set(100)
 DCSGroup:destroy()
-DCSGroup=nil
-end
-end
 return nil
 end
 function GROUP:GetCategory()
@@ -30509,6 +30549,18 @@ function GROUP:IsPlayer()
 local unit=self:GetUnit(1)
 if unit then
 return unit:IsPlayer()
+end
+return false
+end
+function GROUP:HasUnits()
+local DCSGroup=self:GetDCSObject()
+if not DCSGroup or not DCSGroup:isExist()then
+return false
+end
+for _,unit in pairs(DCSGroup:getUnits()or{})do
+if unit:isExist()then
+return true
+end
 end
 return false
 end
