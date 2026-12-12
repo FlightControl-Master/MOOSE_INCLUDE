@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-11T19:16:45+01:00-dad761bc11f876ac100066f663fba5a3279544bb ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T13:38:25+01:00-b6086a861574be1b78ba3ffbf56a6f9c31489e07 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -43580,6 +43580,8 @@ commute=false,
 starshape=false,
 homebase=nil,
 continuejourney=false,
+route=nil,
+nrespawning=0,
 alive=0,
 ngroups=nil,
 f10menu=false,
@@ -43697,7 +43699,7 @@ RAT.markerid=0
 RAT.MenuF10=nil
 RAT.id="RAT | "
 RAT.version={
-version="3.1.0",
+version="3.2.0",
 print=true,
 }
 function RAT:New(groupname,alias)
@@ -44204,6 +44206,26 @@ self.starshape=false
 end
 return self
 end
+function RAT:SetRoute(airports)
+self:F2(airports)
+if type(airports)~="table"or#airports<2 then
+self:E(self.lid.."ERROR: SetRoute() needs a table with at least two airports!")
+return self
+end
+local route={}
+for _,name in ipairs(airports)do
+if not self:_AirportExists(name)then
+self:E(self.lid.."ERROR: No airport found with name "..tostring(name).." in SetRoute()!")
+return self
+end
+table.insert(route,name)
+end
+self.route=route
+self:SetDeparture(route[1])
+self:SetDestination(route[2])
+self:ContinueJourney()
+return self
+end
 function RAT:SetSpawnDelay(delay)
 self:F2(delay)
 delay=delay or 5
@@ -44601,7 +44623,7 @@ text=text..string.format("Ceiling         = %6.1f km = FL%3.0f\n",self.aircraft.
 text=text..string.format("******************************************************\n")
 self:T(self.lid..text)
 end
-function RAT:_SpawnWithRoute(_departure,_destination,_takeoff,_landing,_livery,_waypoint,_lastpos,_nrespawn,parkingdata)
+function RAT:_SpawnWithRoute(_departure,_destination,_takeoff,_landing,_livery,_waypoint,_lastpos,_nrespawn,parkingdata,_routeindex)
 self:F({rat=self.lid,departure=_departure,destination=_destination,takeoff=_takeoff,landing=_landing,livery=_livery,waypoint=_waypoint,lastpos=_lastpos,nrespawn=_nrespawn})
 if self.NspawnMax and self.SpawnIndex>=self.NspawnMax then
 self:T(self.lid..string.format("Max limit of spawns reached %d >= %d! Will not spawn any more groups",self.NspawnMax,self.SpawnIndex))
@@ -44624,6 +44646,11 @@ end
 local nrespawn=0
 if _nrespawn then
 nrespawn=_nrespawn
+end
+if self.route and self.continuejourney and not _departure then
+_departure=self.route[1]
+_destination=self.route[2]
+_routeindex=2
 end
 local departure,destination,waypoints,wpdesc,wpstatus=self:_SetRoute(takeoff,landing,_departure,_destination,_waypoint)
 if not(departure and destination and waypoints)then
@@ -44695,6 +44722,7 @@ ratcraft.group=group
 ratcraft.flightgroup=flightgroup
 ratcraft.destination=destination
 ratcraft.departure=departure
+ratcraft.routeindex=_routeindex
 ratcraft.waypoints=waypoints
 ratcraft.airborne=group:InAir()
 ratcraft.nunits=group:GetInitialSize()
@@ -44874,8 +44902,14 @@ local _landing=nil
 local _livery=nil
 local _lastwp=nil
 local _lastpos=nil
+local _routeindex=nil
 if self.continuejourney then
 _departure=destination:GetName()
+if self.route then
+_routeindex=(ratcraft.routeindex or 1)%#self.route+1
+_destination=self.route[_routeindex]
+self:I(self.lid..string.format("%s next leg on the route: %s --> %s",group:GetName(),_departure,_destination))
+end
 _livery=livery
 if landing==RAT.wp.landing and not(self.respawn_at_landing or self.respawn_after_takeoff)then
 if destination:GetCategory()==4 then
@@ -44942,8 +44976,13 @@ end
 self:T2({departure=_departure,destination=_destination,takeoff=_takeoff,landing=_landing,livery=_livery,lastwp=_lastwp})
 local respawndelay=self.respawn_delay or 1
 self:T(self.lid..string.format("%s delayed respawn in %.1f seconds.",self.alias,respawndelay))
-self:ScheduleOnce(respawndelay,RAT._SpawnWithRoute,self,_departure,_destination,_takeoff,_landing,_livery,nil,_lastpos,nil,parkingdata)
+self.nrespawning=self.nrespawning+1
+self:ScheduleOnce(respawndelay,RAT._SpawnRespawned,self,_departure,_destination,_takeoff,_landing,_livery,nil,_lastpos,nil,parkingdata,_routeindex)
 end
+end
+function RAT:_SpawnRespawned(...)
+self.nrespawning=math.max(self.nrespawning-1,0)
+return self:_SpawnWithRoute(...)
 end
 function RAT:_Despawn(group,delay)
 if delay and delay>0 then
@@ -45792,7 +45831,7 @@ if self.respawn_inair and not self.uncontrolled then
 text=string.format("Spawning new aircraft of group %s in air since no parking slot is available at %s.",self.alias,_departure)
 MESSAGE:New(text,10):ToAll()
 self:T(self.lid..text)
-self:_SpawnWithRoute(_departure,_destination,RAT.wp.air,_landing,_livery)
+self:_SpawnWithRoute(_departure,_destination,RAT.wp.air,_landing,_livery,nil,nil,nil,nil,ratcraft.routeindex)
 end
 end
 end
@@ -46932,6 +46971,7 @@ if group and group:IsAlive()then
 n=n+1
 end
 end
+n=n+(ratobject.nrespawning or 0)
 self.alive[i]=n
 ntotal=ntotal+n
 local text=string.format("Number of alive groups of %s = %d, planned=%d",self.name[i],n,self.planned[i])
