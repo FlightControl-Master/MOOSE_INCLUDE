@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T13:39:06+01:00-f703144b1d19b0e3fa4de6e2a8d0f087fddab6c1 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-13T12:12:42+01:00-78945692143a66db16045807ac85b60cedb51dcf ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -14455,6 +14455,32 @@ self:Remove(ObjectName)
 end
 end
 end
+function SET_BASE:_CheckGroupLoss(Event,Name,Group)
+if not Group then
+return
+end
+if not Event.IniDCSUnit or not Event.IniDCSUnit:isExist()then
+if not Group:HasUnits()then
+self:Remove(Name)
+end
+return
+end
+local member=self.Set[Name]
+if not self.PendingGroupChecks[member]then
+self.PendingGroupChecks[member]=self:ScheduleOnce(0.01,function()
+self.PendingGroupChecks[member]=nil
+if self.Set[Name]==member and not Group:HasUnits()then
+self:Remove(Name)
+end
+end)
+end
+end
+function SET_BASE:_CancelGroupChecks()
+for member,scheduleID in pairs(self.PendingGroupChecks)do
+self:ScheduleStop(scheduleID,true)
+self.PendingGroupChecks[member]=nil
+end
+end
 local function _CallConditionFunction(Function,FunctionArguments,Object)
 local Arguments={}
 local n=0
@@ -14643,6 +14669,7 @@ structure=Group.Category.STRUCTURE,
 }
 function SET_GROUP:New()
 local self=BASE:Inherit(self,SET_BASE:New(_DATABASE.GROUPS))
+self.PendingGroupChecks={}
 self:FilterActive(false)
 return self
 end
@@ -14832,7 +14859,7 @@ self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
-self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventOnDeadOrCrash)
+self:HandleEvent(EVENTS.PlayerLeaveUnit,self._EventOnPlayerLeaveUnit)
 if self.Filter.Zones then
 self.ZoneTimer=self.ZoneTimer or TIMER:New(self._ContinousZoneFilter,self)
 local timing=self.ZoneTimerInterval or 30
@@ -14857,9 +14884,14 @@ if self.ZoneTimer and self.ZoneTimer:IsRunning()then
 self.ZoneTimer:Stop()
 end
 end
+self:_CancelGroupChecks()
 return self
 end
 function SET_GROUP:_EventOnDeadOrCrash(Event)
+local name=Event.IniGroupName or Event.IniDCSGroupName
+self:_CheckGroupLoss(Event,name,self:FindGroup(name))
+end
+function SET_GROUP:_EventOnPlayerLeaveUnit(Event)
 if Event.IniDCSUnit then
 local ObjectName,Object=self:FindInDatabase(Event)
 if ObjectName then
@@ -15920,6 +15952,8 @@ if _DATABASE then
 self:_FilterStart()
 self:HandleEvent(EVENTS.Birth,self._EventOnBirth)
 self:HandleEvent(EVENTS.Dead,self._EventOnDeadOrCrash)
+self:HandleEvent(EVENTS.Crash,self._EventOnDeadOrCrash)
+self:HandleEvent(EVENTS.RemoveUnit,self._EventOnDeadOrCrash)
 self:HandleEvent(EVENTS.UnitLost,self._EventOnDeadOrCrash)
 end
 return self
@@ -15928,9 +15962,20 @@ function SET_STATIC:FilterStop()
 if _DATABASE then
 self:UnHandleEvent(EVENTS.Birth)
 self:UnHandleEvent(EVENTS.Dead)
+self:UnHandleEvent(EVENTS.Crash)
+self:UnHandleEvent(EVENTS.RemoveUnit)
 self:UnHandleEvent(EVENTS.UnitLost)
 end
 return self
+end
+function SET_STATIC:_EventOnDeadOrCrash(Event)
+local name=Event.IniDCSUnitName
+if not Event.IniDCSUnit or not self.Set[name]then
+return
+end
+if not _DATABASE:_IsReplaced(name,Event.IniDCSUnit.id_,StaticObject)then
+self:Remove(name)
+end
 end
 function SET_STATIC:CountAlive()
 local Set=self:GetSet()
@@ -17662,6 +17707,7 @@ ship=Group.Category.SHIP,
 }
 function SET_OPSGROUP:New()
 local self=BASE:Inherit(self,SET_BASE:New(_DATABASE.GROUPS))
+self.PendingGroupChecks={}
 self:FilterActive(false)
 return self
 end
@@ -17840,6 +17886,7 @@ self:UnHandleEvent(EVENTS.Crash)
 self:UnHandleEvent(EVENTS.RemoveUnit)
 self:UnHandleEvent(EVENTS.UnitLost)
 end
+self:_CancelGroupChecks()
 return self
 end
 function SET_OPSGROUP:Activate(Delay)
@@ -17872,14 +17919,9 @@ end
 end
 end
 function SET_OPSGROUP:_EventOnDeadOrCrash(Event)
-if Event.IniDCSGroup then
-local ObjectName,Object=self:FindInDatabase(Event)
-if ObjectName then
-if Event.IniDCSGroup:getSize()==1 then
-self:Remove(ObjectName)
-end
-end
-end
+local name=Event.IniGroupName or Event.IniDCSGroupName
+local opsGroup=self:FindGroup(name)
+self:_CheckGroupLoss(Event,name,opsGroup and opsGroup:GetGroup())
 end
 function SET_OPSGROUP:AddInDatabase(Event)
 if Event.IniObjectCategory==Object.Category.UNIT then
@@ -30343,26 +30385,24 @@ end
 function GROUP:Destroy(GenerateEvent,delay)
 if delay and delay>0 then
 self:ScheduleOnce(delay,GROUP.Destroy,self,GenerateEvent)
-else
-local DCSGroup=Group.getByName(self.GroupName)
-if DCSGroup then
-for Index,UnitData in pairs(DCSGroup:getUnits())do
-if GenerateEvent and GenerateEvent==true then
-if self:IsAir()then
-self:CreateEventCrash(timer.getTime(),UnitData)
-else
-self:CreateEventDead(timer.getTime(),UnitData)
+return nil
 end
-elseif GenerateEvent==false then
-else
-self:CreateEventRemoveUnit(timer.getTime(),UnitData)
+local DCSGroup=Group.getByName(self.GroupName)
+if not DCSGroup then
+return nil
+end
+if GenerateEvent~=false then
+local createEvent=self.CreateEventRemoveUnit
+if GenerateEvent==true then
+createEvent=self:IsAir()and self.CreateEventCrash or self.CreateEventDead
+end
+local eventTime=timer.getTime()
+for _,unit in pairs(DCSGroup:getUnits()or{})do
+createEvent(self,eventTime,unit)
 end
 end
 USERFLAG:New(self:GetName()):Set(100)
 DCSGroup:destroy()
-DCSGroup=nil
-end
-end
 return nil
 end
 function GROUP:GetCategory()
@@ -30509,6 +30549,18 @@ function GROUP:IsPlayer()
 local unit=self:GetUnit(1)
 if unit then
 return unit:IsPlayer()
+end
+return false
+end
+function GROUP:HasUnits()
+local DCSGroup=self:GetDCSObject()
+if not DCSGroup or not DCSGroup:isExist()then
+return false
+end
+for _,unit in pairs(DCSGroup:getUnits()or{})do
+if unit:isExist()then
+return true
+end
 end
 return false
 end
@@ -60455,7 +60507,7 @@ self.ARMLayered=onoff and true or false
 if radius then self.ARMLayerRadius=radius end
 return self
 end
-function MANTIS:_GetARMProtectors(targetName,targetGroup)
+function MANTIS:_GetARMProtectors(targetName,targetGroup,alertTargets)
 local capacity,protectors=0,{}
 local tcoord=targetGroup and targetGroup:IsAlive()and targetGroup:GetCoordinate()
 if not tcoord then return capacity,protectors end
@@ -60463,7 +60515,8 @@ local radius=self.ARMLayerRadius or 5000
 for _,rec in pairs(self.SAM_Table or{})do
 local name=rec[1]
 local cap=rec[7]
-if name~=targetName and cap and cap>0 and not rec[8]and not(self._navalSAMs and self._navalSAMs[name])then
+if name~=targetName and not(alertTargets and alertTargets[name])
+and cap and cap>0 and not rec[8]and not(self._navalSAMs and self._navalSAMs[name])then
 local jammed=self._jammerEnabled and self._jammedSAMs and self._jammedSAMs[name]
 if not(self.SuppressedGroups[name]or jammed or self:_IsScooting(name))and rec[2]and rec[2]:Get2DDistance(tcoord)<=radius then
 local grp=GROUP:FindByName(name)
@@ -60479,13 +60532,13 @@ end
 end
 return capacity,protectors
 end
-function MANTIS:_WakeARMProtectors(targetName,protectors,untiltime)
+function MANTIS:_WakeARMProtectors(targetName,protectors,untiltime,wakeDurations)
 self._armDefenseUntil=self._armDefenseUntil or{}
-local shoradwake=false
+local shoradProtectors={}
 for _,name in ipairs(protectors)do
 local shoradmanaged=self.ShoradLink and self.Shorad and self.Shorad.Groupset and self.Shorad.Groupset.Set and self.Shorad.Groupset.Set[name]
 if shoradmanaged then
-shoradwake=true
+shoradProtectors[#shoradProtectors+1]=shoradmanaged
 else
 if(self._armDefenseUntil[name]or 0)<untiltime then self._armDefenseUntil[name]=untiltime end
 local grp=GROUP:FindByName(name)
@@ -60496,9 +60549,9 @@ self:__RedState(1,grp)
 end
 end
 end
-if shoradwake then
+if#shoradProtectors>0 then
 local ontime=math.max(self.ShoradTime or 600,untiltime-timer.getTime())
-self.Shorad:WakeUpShorad(targetName,self.ARMLayerRadius or 5000,ontime,nil,true)
+self.Shorad:WakeUpShorad(targetName,self.ARMLayerRadius or 5000,ontime,nil,false,nil,shoradProtectors,wakeDurations)
 self:__ShoradActivated(1,targetName,self.ARMLayerRadius or 5000,ontime)
 end
 return self
@@ -60646,7 +60699,7 @@ end
 end
 return self
 end
-function MANTIS:SeadAllowSuppression(targetGroup,targetName,attackerGroup,weaponName,weaponWrapper,tti,delay)
+function MANTIS:SeadAllowSuppression(targetGroup,targetName,attackerGroup,weaponName,weaponWrapper,tti,delay,alertTargets,wakeDurations)
 self:T(self.lid.."SeadAllowSuppression")
 self:T(string.format("MANTIS:SeadAllowSuppression REQUEST | target=%s | weapon=%s | tti=%s | delay=%s",tostring(targetName),
 tostring(weaponName),tostring(tti),tostring(delay)))
@@ -60687,13 +60740,13 @@ end
 local inbound=#arms
 self:T(string.format("MANTIS:SeadAllowSuppression THREAT COUNT | target=%s | inboundThreats=%d",tostring(targetName),inbound))
 if self.ARMLayered then
-local layercap,protectors=self:_GetARMProtectors(targetName,targetGroup)
+local layercap,protectors=self:_GetARMProtectors(targetName,targetGroup,alertTargets)
 if layercap>0 then
 local untiltime=now
 for _,t in ipairs(arms)do
 if t>untiltime then untiltime=t end
 end
-self:_WakeARMProtectors(targetName,protectors,untiltime)
+self:_WakeARMProtectors(targetName,protectors,untiltime,wakeDurations)
 self:T(string.format("MANTIS:SeadAllowSuppression LAYERED | target=%s | own cap=%s | escort cap=%d | escorts=%d",
 tostring(targetName),tostring(armcap or 0),layercap,#protectors))
 armcap=(armcap or 0)+layercap
@@ -62360,7 +62413,7 @@ IsDetected=true
 end
 return IsDetected
 end
-function SHORAD:onafterWakeUpShorad(From,Event,To,TargetGroup,Radius,ActiveTimer,TargetCat,ShotAt,TargetedShot)
+function SHORAD:onafterWakeUpShorad(From,Event,To,TargetGroup,Radius,ActiveTimer,TargetCat,ShotAt,TargetedShot,selectedProtectors,wakeDurations)
 self:T(self.lid.." WakeUpShorad")
 local TDiff=4
 local function StopTimer(groupname)
@@ -62388,7 +62441,10 @@ else
 end
 end
 end
+if ShotAt==true and self.UseCallBack then wakeDurations={}end
 local function WakeUp(_group,groupname)
+local previousWake=wakeDurations and wakeDurations[groupname]
+if previousWake and previousWake.Timing>=ActiveTimer then return end
 local ammo=_group:GetProperty("MANTIS_AMMO")
 if ammo and(ammo.trLost or ammo.canSleep and ammo.empty)then return end
 local text=string.format("Waking up SHORAD %s",_group:GetName())
@@ -62402,8 +62458,11 @@ _group:SetProperty("SHORAD_ACTIVE",true)
 local firstwake=(self.ActiveGroups[groupname]==nil)
 if firstwake then self:_SmokeUnits(_group)end
 StopTimer(groupname)
-local ontime=ActiveTimer*math.random(75,100)/100
-self.ActiveGroups[groupname]={Timing=ActiveTimer,Timer=TIMER:New(SleepShorad,_group):Start(ontime)}
+local percent=previousWake and previousWake.Percent or math.random(75,100)
+local ontime=ActiveTimer*percent/100
+local active={Timing=ActiveTimer,Percent=percent,Timer=TIMER:New(SleepShorad,_group):Start(ontime)}
+self.ActiveGroups[groupname]=active
+if wakeDurations then wakeDurations[groupname]=active end
 if firstwake and self.shootandscoot then
 self:__ShootAndScoot(TDiff,_group)
 TDiff=TDiff+1
@@ -62431,6 +62490,15 @@ _group:RelocateGroundRandomInRadius(108,500,false,true,"Diamond",true)
 end
 end
 end
+ActiveTimer=ActiveTimer or self.ActiveTimer
+if selectedProtectors then
+for _,group in ipairs(selectedProtectors)do
+if group:IsAlive()then
+WakeUp(group,group:GetName())
+end
+end
+return self
+end
 local targetcat=TargetCat or Object.Category.UNIT
 local targetlist=(type(TargetGroup)=="table")and TargetGroup or{TargetGroup}
 local targetnames={}
@@ -62457,7 +62525,6 @@ end
 if#targetzones==0 then
 return self
 end
-ActiveTimer=ActiveTimer or self.ActiveTimer
 local groupset=self.Groupset
 local shoradset=groupset:GetAliveSet()
 local function IsInAnyZone(_group)
@@ -62476,7 +62543,7 @@ WakeUp(_group,groupname)
 else
 local allow=false
 if self.CallBack and self.UseCallBack==true then
-allow=self.CallBack:SeadAllowSuppression(_group,groupname)
+allow=self.CallBack:SeadAllowSuppression(_group,groupname,nil,nil,nil,nil,nil,targetnames,wakeDurations)
 end
 if allow==true then
 if TargetedShot and ammo then
@@ -128931,7 +128998,7 @@ OPSZONE.ZoneType={
 Circular="Circular",
 Polygon="Polygon",
 }
-OPSZONE.version="0.7.0"
+OPSZONE.version="0.8.0"
 function OPSZONE:New(Zone,CoalitionOwner)
 local self=BASE:Inherit(self,FSM:New())
 if Zone then
@@ -129048,6 +129115,15 @@ end
 function OPSZONE:SetCaptureFunction(Function,...)
 self.captureFunc=Function
 self.captureFuncArgs={n=select("#",...),...}
+return self
+end
+function OPSZONE:SetCaptureSuperiority(Ratio,Retreat)
+if Ratio==false then
+self.captureSuperiority=nil
+else
+self.captureSuperiority=Ratio or 2
+end
+self.captureRetreat=Retreat and self.captureSuperiority and true or false
 return self
 end
 function OPSZONE:SetNeutralCanCapture(CanCapture)
@@ -129222,6 +129298,23 @@ function OPSZONE:onafterCaptured(From,Event,To,NewOwnerCoalition)
 self:T(self.lid..string.format("Zone captured by coalition=%d",NewOwnerCoalition))
 self.ownerPrevious=self.ownerCurrent
 self.ownerCurrent=NewOwnerCoalition
+if self.captureRetreat and not self.airbase and self.ownerPrevious~=self.ownerCurrent then
+for _,_unit in pairs(self.ScanUnitSet:GetSet())do
+local unit=_unit
+if unit and unit:IsAlive()and unit:GetCoalition()==self.ownerPrevious then
+self:T(self.lid..string.format("Unit %s retreats from the zone",unit:GetName()))
+unit:Destroy()
+end
+end
+self.Ncoal[self.ownerPrevious]=0
+if self.ownerPrevious==coalition.side.RED then
+self.Nred=0 self.Tred=0
+elseif self.ownerPrevious==coalition.side.BLUE then
+self.Nblu=0 self.Tblu=0
+else
+self.Nnut=0 self.Tnut=0
+end
+end
 if self.drawZone then
 self.zone:UndrawZone()
 local color=self:_GetZoneColor()
@@ -129457,6 +129550,9 @@ if Nblu>0 then
 if not self:IsAttacked()and self.Tblu>=self.threatlevelCapture then
 self:Attacked(coalition.side.BLUE)
 end
+if self:_IsSuperior(coalition.side.BLUE)then
+captured(coalition.side.BLUE)
+end
 elseif Nblu==0 then
 if self:IsAttacked()and self:IsContested()then
 self:Defeated(coalition.side.BLUE)
@@ -129481,6 +129577,9 @@ else
 if Nred>0 then
 if not self:IsAttacked()and self.Tred>=self.threatlevelCapture then
 self:Attacked(coalition.side.RED)
+end
+if self:_IsSuperior(coalition.side.RED)then
+captured(coalition.side.RED)
 end
 elseif Nred==0 then
 if self:IsAttacked()and self:IsContested()then
@@ -129594,6 +129693,16 @@ Sets[side]=set
 end
 end
 return Sets
+end
+function OPSZONE:_IsSuperior(Coalition)
+if not self.captureSuperiority or self.airbase then
+return false
+end
+local threat={[coalition.side.RED]=self.Tred,[coalition.side.BLUE]=self.Tblu,[coalition.side.NEUTRAL]=self.Tnut}
+local Tattacker=threat[Coalition]or 0
+local Towner=threat[self.ownerCurrent]or 0
+local Nattacker=({[coalition.side.RED]=self.Nred,[coalition.side.BLUE]=self.Nblu,[coalition.side.NEUTRAL]=self.Nnut})[Coalition]or 0
+return Nattacker>=self.nunitsCapture and Tattacker>=self.threatlevelCapture and Tattacker>0 and Tattacker>=self.captureSuperiority*Towner
 end
 function OPSZONE:_CheckCaptureConditions(Coalition)
 local groups=self.captureGroups and self.captureGroups[Coalition]
@@ -135788,7 +135897,7 @@ FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
 EngageTargetTypes={"Air"},
 }
-EASYGCICAP.version="0.1.42"
+EASYGCICAP.version="0.1.43"
 function EASYGCICAP:New(Alias,AirbaseName,Coalition,EWRName,NoStart)
 local self=BASE:Inherit(self,FSM:New())
 self.alias=Alias or tostring(AirbaseName).." CAP Wing"
@@ -136077,6 +136186,7 @@ local NoGoZoneSet=self.NoGoZoneSet
 local FuelLow=self.FuelLowThreshold or 25
 local FuelCritical=self.FuelCriticalThreshold or 10
 local EngageTypes=self.EngageTargetTypes or{"Air"}
+local OwnTypeMissions={[AUFTRAG.Type.ESCORT]=true,[AUFTRAG.Type.GROUNDESCORT]=true,[AUFTRAG.Type.SEAD]=true}
 function CAP_Wing:onbeforeFlightOnMission(From,Event,To,Flightgroup,Mission)
 local flightgroup=Flightgroup
 if DespawnAfterLanding then
@@ -136090,7 +136200,11 @@ flightgroup:GetGroup():SetOptionRadarUsingForContinousSearch()
 flightgroup:GetGroup():SetOptionLandingOverheadBreak()
 if Mission.type~=AUFTRAG.Type.TANKER and Mission.type~=AUFTRAG.Type.AWACS and Mission.type~=AUFTRAG.Type.RECON then
 flightgroup:SetDetection(true)
-flightgroup:SetEngageDetectedOn(engagerange,EngageTypes,GoZoneSet,NoGoZoneSet)
+local types=EngageTypes
+if OwnTypeMissions[Mission.type]and Mission.engageTargetTypes then
+types=Mission.engageTargetTypes
+end
+flightgroup:SetEngageDetectedOn(engagerange,types,GoZoneSet,NoGoZoneSet)
 flightgroup:SetOutOfAAMRTB()
 flightgroup:SetFuelLowRTB(true)
 flightgroup:SetFuelLowThreshold(FuelLow)
@@ -136854,9 +136968,9 @@ defaulttakeofftype="hot",
 FuelLowThreshold=25,
 FuelCriticalThreshold=10,
 showpatrolpointmarks=false,
-EngageTargetTypes={"Ground"},
+EngageTargetTypes={"Ground Units"},
 }
-EASYA2G.version="0.1.7"
+EASYA2G.version="0.1.8"
 function EASYA2G:New(Alias,AirbaseName,Coalition,ScoutName)
 local self=BASE:Inherit(self,EASYGCICAP:New(Alias,AirbaseName,Coalition,ScoutName,true))
 self.alias=Alias or tostring(AirbaseName).." A2G Wing"
@@ -136895,7 +137009,7 @@ self.defaulttakeofftype="hot"
 self.FuelLowThreshold=25
 self.FuelCriticalThreshold=10
 self.showpatrolpointmarks=false
-self.EngageTargetTypes={"Ground"}
+self.EngageTargetTypes={"Ground Units"}
 self:SetDefaultTurnoverTime()
 self:SetStartState("Stopped")
 self:AddTransition("Stopped","Start","Running")
@@ -136947,7 +137061,7 @@ self.capOptionVaryEndTime=End or 60
 return self
 end
 function EASYA2G:SetA2GEngageTargetTypes(types)
-self.EngageTargetTypes=types or{"Ground"}
+self.EngageTargetTypes=types or{"Ground Units"}
 return self
 end
 function EASYA2G:AddHoldingPointA2G(AirbaseName,Coordinate,Altitude,Speed,Heading,LegLength)
