@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-13T12:23:50+01:00-14213daa8bd4eb30d12b9a71e51478dbaf5ca31d ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-13T13:03:51+01:00-0a89745727e52a807bb1ea13b339ae1387b85ee0 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -16013,7 +16013,23 @@ function EVENT:onEvent( Event )
       self.MissionEnd = true
     end
 
-    if self and self.Events and self.Events[Event.id] and MissionEnded==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
+    -- Fix: new. Before, the EVENTDATA was filled (many DCS calls) even if nobody was subscribed any more, e.g. after all subscriptions
+    -- of an event were removed or collected. A Birth is still processed while subscriptions are kept for Reset().
+    local HasSubscriber = false
+    local EventPriorities = self.Events and self.Events[Event.id]
+    if EventPriorities then
+      for _, EventClasses in pairs( EventPriorities ) do
+        if next( EventClasses ) ~= nil then
+          HasSubscriber = true
+          break
+        end
+      end
+    end
+    if Event.id == EVENTS.Birth and self.EventsDead then
+      HasSubscriber = true
+    end
+
+    if HasSubscriber and MissionEnded==false and (Event.initiator~=nil or (Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit)) then
     
       if Event.initiator then
         
@@ -16310,32 +16326,36 @@ function EVENT:onEvent( Event )
       -- Collect the subscriptions of all priorities before the first handler is called.
       -- Handlers may subscribe, unsubscribe or change the priority of classes while the event is processed.
       -- New subscriptions get the next event. Changing a table during a pairs() traversal would skip or repeat classes.
-      local Subscriptions = {}
+      -- Fix: was one new table per subscription and event (garbage for every shot and hit). Now four parallel lists per event.
+      local SubClasses, SubDatas, SubTables, SubPriorities = {}, {}, {}, {}
+      local NSubscriptions = 0
+      local EventPriorityTables = self.Events[Event.id] or {}
       for EventPriority = PriorityBegin, PriorityEnd, PriorityOrder do
-        local EventClasses = self.Events[Event.id][EventPriority]
+        local EventClasses = EventPriorityTables[EventPriority]
         if EventClasses then
-          for EventClass in pairs( EventClasses ) do
-            Subscriptions[#Subscriptions + 1] = { EventClasses = EventClasses, EventClass = EventClass, EventData = EventClasses[EventClass], EventPriority = EventPriority }
+          for EventClass, EventData in pairs( EventClasses ) do
+            NSubscriptions = NSubscriptions + 1
+            SubClasses[NSubscriptions] = EventClass
+            SubDatas[NSubscriptions] = EventData
+            SubTables[NSubscriptions] = EventClasses
+            SubPriorities[NSubscriptions] = EventPriority
           end
         end
       end
 
-      for _, Subscription in ipairs( Subscriptions ) do
+      -- Fix: the groups were looked up again for every subscription inside the loop. Now once per event.
+      Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
+      Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
+
+      for SubscriptionIndex = 1, NSubscriptions do
 
         -- Skip subscriptions that an earlier handler of this event removed or moved to another priority.
         -- A subscription that is removed or moved and then made again during this event is a new one and gets the next event.
         -- HandleEvent() for an existing subscription on the same priority keeps the subscription and only updates its callback,
         -- which then already applies to this event.
-        local EventClass = Subscription.EventClass
-        local EventData = Subscription.EventData
-        if Subscription.EventClasses[EventClass] == EventData then
-
-          --if Event.IniObjectCategory ~= Object.Category.STATIC then
-          --  self:E( { "Evaluating: ", EventClass:GetClassNameAndID() } )
-          --end
-
-          Event.IniGroup = Event.IniGroup or GROUP:FindByName( Event.IniDCSGroupName )
-          Event.TgtGroup = Event.TgtGroup or GROUP:FindByName( Event.TgtDCSGroupName )
+        local EventClass = SubClasses[SubscriptionIndex]
+        local EventData = SubDatas[SubscriptionIndex]
+        if SubTables[SubscriptionIndex][EventClass] == EventData then
 
           -- If the EventData is for a UNIT, the call directly the EventClass EventFunction for that UNIT.
           if EventData.EventUnit then
@@ -16378,7 +16398,7 @@ function EVENT:onEvent( Event )
               end
             else
               -- The EventClass is not alive anymore, we remove it from the EventHandlers and keep it for Reset().
-              self:_RemoveDeadEvent( EventClass, Event.id, Subscription.EventPriority )
+              self:_RemoveDeadEvent( EventClass, Event.id, SubPriorities[SubscriptionIndex] )
             end
 
           else
@@ -25298,7 +25318,8 @@ end
 -- @param #DATABASE self
 -- @param Core.Event#EVENTDATA Event
 function DATABASE:_EventOnBirth( Event )
-  self:T( { Event } )
+  -- Fix: was self:T( { Event } ), i.e. a new table for every birth even with tracing off.
+  self:T( Event )
 
   if Event.IniDCSUnit then
 
@@ -26017,7 +26038,8 @@ end
   -- @param #DATABASE self
   -- @param Core.Event#EVENTDATA Event
   function DATABASE:AccountHits( Event )
-    self:F( { Event } )
+    -- Fix: was self:F( { Event } ), i.e. a new table for every hit in the mission even with tracing off.
+    self:F( Event )
 
     if Event.IniPlayerName ~= nil then -- It is a player that is hitting something
       self:T( "Hitting Something" )
@@ -26060,7 +26082,8 @@ end
   -- @param #DATABASE self
   -- @param Core.Event#EVENTDATA Event
   function DATABASE:AccountDestroys( Event )
-    self:F( { Event } )
+    -- Fix: was self:F( { Event } ), i.e. a new table for every Dead, Crash, RemoveUnit and UnitLost event even with tracing off.
+    self:F( Event )
 
     if self.HITS[Event.IniUnitName] then
       self.DESTROYS[Event.IniUnitName] = true
@@ -164886,7 +164909,7 @@ _ATIS = {}
 
 --- ATIS class version.
 -- @field #string version
-ATIS.version = "1.1.0"
+ATIS.version = "1.1.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -165676,7 +165699,9 @@ function ATIS:SetSRS(PathToSRS, Gender, Culture, Voice, Port, GoogleKey,Provider
     end
    -- Pre-configured Google?
     if (not GoogleKey) and self.msrs:GetProvider() == MSRS.Provider.GOOGLE then
-      voice = Voice or MSRS.poptions.gcloud.voice
+      -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+      -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+      voice = Voice or self.msrs:GetProviderOptions(MSRS.Provider.GOOGLE).voice or voice
     end
     self.msrs:SetVoice(voice)
     self.msrs:SetCoordinate(self.airbase:GetCoordinate())
@@ -168275,7 +168300,7 @@ CTLD.FixedWingTypes = {
 
 --- CTLD class version.
 -- @field #string version
-CTLD.version="1.4.45"
+CTLD.version="1.4.46"
 
 --- Instantiate a new CTLD.
 -- @param #CTLD self
@@ -169014,9 +169039,12 @@ function CTLD:SetSRS(Frequency,Modulation,PathToSRS,Gender,Culture,Port,Voice,Vo
   end
    -- Pre-configured Google?
   if (not PathToGoogleKey) and self.SRS:GetProvider() == MSRS.Provider.GOOGLE then
-    self.PathToGoogleKey = MSRS.poptions.gcloud.credentials
-    self.Voice = Voice or MSRS.poptions.gcloud.voice
-    self.AccessKey = AccessKey or MSRS.poptions.gcloud.key
+    -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+    -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+    local GoogleOptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+    self.PathToGoogleKey = GoogleOptions.credentials
+    self.Voice = Voice or GoogleOptions.voice or self.Voice
+    self.AccessKey = AccessKey or GoogleOptions.key
   end
   if Backend then
     self.SRS:SetBackend(Backend)
@@ -198643,7 +198671,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.77", -- #string
+  version = "0.2.78", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -200385,9 +200413,12 @@ function AWACS:SetSRS(PathToSRS,Gender,Culture,Port,Voice,Volume,PathToGoogleKey
   end
    -- Pre-configured Google?
   if (not PathToGoogleKey) and self.AwacsSRS:GetProvider() == MSRS.Provider.GOOGLE then
-    self.PathToGoogleKey = MSRS.poptions.gcloud.credentials
-    self.Voice = Voice or MSRS.poptions.gcloud.voice
-    self.AccessKey = AccessKey or MSRS.poptions.gcloud.key
+    -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+    -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+    local GoogleOptions = self.AwacsSRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+    self.PathToGoogleKey = GoogleOptions.credentials
+    self.Voice = Voice or GoogleOptions.voice or self.Voice
+    self.AccessKey = AccessKey or GoogleOptions.key
   end
   self.AwacsSRS:SetVoice(self.Voice)
   return self
@@ -256754,7 +256785,7 @@ PLAYERTASKCONTROLLER.Messages = {
   
 --- PLAYERTASKCONTROLLER class version.
 -- @field #string version
-PLAYERTASKCONTROLLER.version="0.1.74"
+PLAYERTASKCONTROLLER.version="0.1.75"
 
 --- Create and run a new TASKCONTROLLER instance.
 -- @param #PLAYERTASKCONTROLLER self
@@ -259740,9 +259771,12 @@ function PLAYERTASKCONTROLLER:SetSRS(Frequency,Modulation,PathToSRS,Gender,Cultu
   end
    -- Pre-configured Google?
   if (not PathToGoogleKey) and self.SRS:GetProvider() == MSRS.Provider.GOOGLE then
-    self.PathToGoogleKey = MSRS.poptions.gcloud.credentials
-    self.Voice = Voice or MSRS.poptions.gcloud.voice
-    self.AccessKey = AccessKey or MSRS.poptions.gcloud.key
+    -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+    -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+    local GoogleOptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+    self.PathToGoogleKey = GoogleOptions.credentials
+    self.Voice = Voice or GoogleOptions.voice or self.Voice
+    self.AccessKey = AccessKey or GoogleOptions.key
   end
   if Provider then
     self.SRS:SetProvider(Provider)
@@ -260346,7 +260380,7 @@ PLAYERRECCE = {
   ClassName          =   "PLAYERRECCE",
   verbose            =   true,
   lid                =   nil,
-  version            =   "0.1.27",
+  version            =   "0.1.28",
   ViewZone           =   {},
   ViewZoneVisual     =   {},
   ViewZoneLaser      =   {},
@@ -261845,8 +261879,11 @@ function PLAYERRECCE:SetSRS(Frequency,Modulation,PathToSRS,Gender,Culture,Port,V
   end
      -- Pre-configured Google?
   if (not PathToGoogleKey) and self.SRS:GetProvider() == MSRS.Provider.GOOGLE then
-    self.PathToGoogleKey = MSRS.poptions.gcloud.credentials
-    self.Voice = Voice or MSRS.poptions.gcloud.voice
+    -- Fix: MSRS.poptions.gcloud errored if Google is the provider without Google options (e.g. Hound backend without config file).
+    -- Now the options of the MSRS object are read nil-safe, and without a Google voice the voice set above is kept instead of nil.
+    local GoogleOptions = self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+    self.PathToGoogleKey = GoogleOptions.credentials
+    self.Voice = Voice or GoogleOptions.voice or self.Voice
   end
   self.SRS:SetVoice(self.Voice)
   if Speaker then
