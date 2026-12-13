@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-12T17:55:16+01:00-a7922941a871c910e97b67483eb5e63c7d716457 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-13T12:23:50+01:00-14213daa8bd4eb30d12b9a71e51478dbaf5ca31d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -58545,7 +58545,7 @@ end
 MANTIS={
 ClassName="MANTIS",
 name="mymantis",
-version="0.9.46",
+version="0.9.47",
 SAM_Templates_Prefix="",
 SAM_Group=nil,
 EWR_Templates_Prefix="",
@@ -62129,7 +62129,7 @@ MANTIS._InjectNavyGroupAPI()
 end
 SHORAD={
 ClassName="SHORAD",
-version="0.3.8",
+version="0.3.9",
 StaticTargetRadius=3000,
 GlideRatio=10,
 SeekerHalfAngle=10,

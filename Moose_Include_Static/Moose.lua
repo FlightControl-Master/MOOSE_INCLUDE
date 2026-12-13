@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-12T17:55:16+01:00-a7922941a871c910e97b67483eb5e63c7d716457 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-13T12:23:50+01:00-14213daa8bd4eb30d12b9a71e51478dbaf5ca31d ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -120973,7 +120973,7 @@ end
 -- @module Functional.Mantis
 -- @image Functional.Mantis.jpg
 --
--- Last Update: November 2026
+-- Last Update: December 2026
 
 -------------------------------------------------------------------------
 --- **MANTIS** class, extends Core.Base#BASE
@@ -121347,7 +121347,7 @@ end
 MANTIS = {
   ClassName             = "MANTIS",
   name                  = "mymantis",
-  version               = "0.9.46",
+  version               = "0.9.47",
   SAM_Templates_Prefix  = "",
   SAM_Group             = nil,
   EWR_Templates_Prefix  = "",
@@ -122086,6 +122086,8 @@ do
     -- DONE: Allow tables of prefixes for the setup
     -- DONE: Auto-Mode with range setups for various known SAM types.
     -- DONE: Added reaction on HIT and UNIT LOST events.
+    -- DONE: Endless loop with layered ARM defense: waking the SHORAD escorts re-ran the SHORAD alert and called SeadAllowSuppression again (fix by Lekaa, 0.9.47).
+    -- DONE: Groups of the same SHORAD alert are no ARM escorts for each other (by Lekaa, 0.9.47).
     
     self.name = name or "mymantis"
     self.SAM_Templates_Prefix = samprefix or "Red SAM"
@@ -126698,6 +126700,9 @@ end
 -- Date: Nov 2021
 -- Last Update: Dec 2026
 
+-- DONE: WakeUpShorad with groups selected by MANTIS (ARM escorts) wakes only these, without zone scan and MANTIS callback - ends an endless loop (fix by Lekaa, 0.3.9).
+-- DONE: A group woken twice in one alert keeps the longer wake time and the same random percentage (by Lekaa, 0.3.9).
+
 -------------------------------------------------------------------------
 --- **SHORAD** class, extends Core.Base#BASE
 -- @type SHORAD
@@ -126792,7 +126797,7 @@ end
 -- @field #SHORAD
 SHORAD = {
   ClassName = "SHORAD",
-  version = "0.3.8",
+  version = "0.3.9",
   StaticTargetRadius = 3000, -- a weapon targeting a static object is treated as shot at the nearest SAM/SHORAD group within this radius (m), same as SEAD
   GlideRatio = 10, -- AGM-154 without target data: assumed range = release height x this ratio, same as SEAD
   SeekerHalfAngle = 10, -- weapons without target data: seeker half-angle (degrees) of the target corridor, same as SEAD
