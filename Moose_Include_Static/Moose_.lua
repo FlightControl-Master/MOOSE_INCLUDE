@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-14T10:38:20+01:00-ac5a911798a40ceea917f8a858c34289c185f864 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-14T14:39:35+01:00-34c23e7fe3bc6926072a2b0a3c4a3389c573d938 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -102854,6 +102854,12 @@ local carrier=self.engageTarget and self.engageTarget:GetObject()or nil
 local carriergroup=carrier
 if carrier and carrier.IsInstanceOf and carrier:IsInstanceOf("UNIT")then
 carriergroup=carrier:GetGroup()
+local lead=carriergroup and carriergroup:GetUnit(1)
+if lead and lead:GetName()~=carrier:GetName()and not self.rescueheloLeadWarned then
+self.rescueheloLeadWarned=true
+self:E(self.lid..string.format("WARNING: RESCUEHELO carrier %s is not the lead unit of group %s (lead is %s). DCS Follow forms up on the lead unit! Make the carrier unit #1 of its group.",
+carrier:GetName(),carriergroup:GetName(),lead:GetName()))
+end
 end
 if carriergroup then
 local DCStask=carriergroup:TaskFollow(carriergroup,self.followVec3 or{x=-200,y=70,z=240})
