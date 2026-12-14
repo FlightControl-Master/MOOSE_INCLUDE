@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-13T12:12:42+01:00-78945692143a66db16045807ac85b60cedb51dcf ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-14T10:14:09+01:00-b664baea1fb607a2a4b78e06981bcbd5fab21b69 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -196310,6 +196310,7 @@ end
 -- * @{#AUFTRAG.NewCAP}: Combat air patrol. Detected targets inside a zone are engaged.
 -- * @{#AUFTRAG.NewCAPGROUP}: Combat air patrol over a moving group, *e.g.* a carrier strike group.
 -- * @{#AUFTRAG.NewESCORT}: Escort another group and engage threats. Can also be used to simply follow the group.
+-- * @{#AUFTRAG.NewFOLLOW}: Follow another group at a fixed relative position, without engaging anything.
 -- * @{#AUFTRAG.NewGCICAP}: Ground controlled CAP. Does not engage on its own but waits until a CHIEF assigns a target.
 -- * @{#AUFTRAG.NewINTERCEPT}: Intercept a specific group or unit.
 --
@@ -196346,7 +196347,7 @@ end
 -- * @{#AUFTRAG.NewGROUNDESCORT}: Escort a ground group (helicopters).
 -- * @{#AUFTRAG.NewHOVER}: Hover at a coordinate (helicopters).
 -- * @{#AUFTRAG.NewLANDATCOORDINATE}: Land at a coordinate (helicopters).
--- * @{#AUFTRAG.NewRESCUEHELO}: Fly in formation with a carrier (helicopters).
+-- * @{#AUFTRAG.NewRESCUEHELO}: Plane guard next to a carrier (helicopters), via the DCS Follow task.
 -- * @{#AUFTRAG.NewTROOPTRANSPORT}: Transport infantry (helicopters).
 --
 -- ## Ground and Naval Groups
@@ -196695,6 +196696,7 @@ AUFTRAG.Type={
   FAC="FAC",
   FACA="FAC-A",
   FERRY="Ferry Flight",
+  FOLLOW="Follow",
   GROUNDESCORT="Ground Escort",
   INTERCEPT="Intercept",
   ORBIT="Orbit",
@@ -196901,7 +196903,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.5"
+AUFTRAG.version="1.4.7"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -198358,15 +198360,66 @@ function AUFTRAG:NewESCORT(EscortGroup, OffsetVector, EngageMaxDistance, TargetT
   return mission
 end
 
---- **[AIR ROTARY]** Create a RESCUE HELO mission. The helicopter flies next to the carrier. The mission fails only if all helicopters are lost.
+--- **[AIR]** Create a FOLLOW mission. The flight keeps a fixed position relative to the lead unit of another group,
+-- using the DCS [Follow](https://wiki.hoggitworld.com/view/DCS_task_follow) task. Nothing is engaged (ROE weapon hold).
+-- Unlike @{#AUFTRAG.NewESCORT} with an empty target list, this is its own mission type: no escort payloads/capabilities,
+-- and ROE/ROT suitable for pure station keeping.
+--
+-- The mission is cancelled (and counts as failed) if the followed group is destroyed. Without `LastWaypointIndex`
+-- the follow never ends by itself, so set a duration with @{#AUFTRAG.SetDuration} or cancel it when done.
+--
+-- DCS notes: wingmen of both groups stay in their own formation. If the followed group is on the ground, DCS lets the
+-- AI orbit overhead instead of following.
+-- @param #AUFTRAG self
+-- @param Wrapper.Group#GROUP FollowGroup The group to follow. Can also be given by its name, if the group is not alive yet.
+-- @param DCS#Vec3 OffsetVector (Optional) Position relative to the lead unit of `FollowGroup`, in meters, in a frame aligned
+-- with its course: x forward, y up, z right. Default `{x=-100, y=0, z=200}`, i.e. 100 m behind, same altitude, 200 m right.
+-- @param #number LastWaypointIndex (Optional) Waypoint index of `FollowGroup` at which the follow ends. Default: never.
+-- @return #AUFTRAG self
+function AUFTRAG:NewFOLLOW(FollowGroup, OffsetVector, LastWaypointIndex)
+
+  local mission=AUFTRAG:New(AUFTRAG.Type.FOLLOW)
+
+  -- If only a string is passed we set a variable and check later if the group exists (same mechanism as ESCORT).
+  if type(FollowGroup)=="string" then
+    mission.escortGroupName=FollowGroup
+    mission:_TargetFromObject()
+  else
+    mission:_TargetFromObject(FollowGroup)
+  end
+
+  -- DCS task parameters:
+  mission.followVec3=OffsetVector or {x=-100, y=0, z=200}
+  mission.followLastWaypoint=LastWaypointIndex
+
+  -- Mission options:
+  mission.missionTask=ENUMS.MissionTask.NOTHING
+  mission.missionFraction=0.1
+  mission.optionROE=ENUMS.ROE.WeaponHold
+  mission.optionROT=ENUMS.ROT.PassiveDefense
+
+  mission.categories={AUFTRAG.Category.AIRCRAFT}
+
+  mission.DCStask=mission:GetDCSMissionTask()
+
+  return mission
+end
+
+--- **[AIR ROTARY]** Create a RESCUE HELO mission. The helicopter keeps station next to the carrier (plane guard) using the
+-- DCS Follow task, like @{#AUFTRAG.NewFOLLOW}. The mission fails only if all helicopters are lost.
 -- @param #AUFTRAG self
 -- @param Wrapper.Unit#UNIT Carrier The carrier unit.
+-- @param DCS#Vec3 OffsetVector (Optional) Station relative to the carrier in meters, course frame (x forward, y up, z right).
+-- Default `{x=-200, y=70, z=240}`: 200 m behind, 70 m above, 240 m to starboard (same as the former FORMATION values).
 -- @return #AUFTRAG self
-function AUFTRAG:NewRESCUEHELO(Carrier)
+function AUFTRAG:NewRESCUEHELO(Carrier, OffsetVector)
 
   local mission=AUFTRAG:New(AUFTRAG.Type.RESCUEHELO)
 
   mission:_TargetFromObject(Carrier)
+
+  -- Plane guard station.
+  mission.followVec3=OffsetVector or {x=-200, y=70, z=240}
 
   -- Mission options:
   mission.missionTask=ENUMS.MissionTask.NOTHING
@@ -200694,7 +200747,7 @@ function AUFTRAG:onafterStatus(From, Event, To)
     if group and group:IsAlive() then
 
       -- Debug info.
-      self:T(self.lid..string.format("ESCORT group %s is now alive. Updating DCS task and adding group to TARGET", tostring(self.escortGroupName)))
+      self:T(self.lid..string.format("ESCORT/FOLLOW group %s is now alive. Updating DCS task and adding group to TARGET", tostring(self.escortGroupName)))
 
       -- Add TARGET object.
       self.engageTarget:AddObject(group)
@@ -200889,9 +200942,9 @@ function AUFTRAG:Evaluate()
     ---
 
     -- Check if failed.
-    if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT then
+    if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT or self.type==AUFTRAG.Type.FOLLOW then
 
-      -- Transported or escorted groups have to survive.
+      -- Transported, escorted or followed groups have to survive.
       if Ntargets<Ntargets0 then
         failed=true
       end
@@ -202763,6 +202816,20 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
 
     table.insert(DCStasks, DCStask)
     
+  elseif self.type==AUFTRAG.Type.FOLLOW then
+
+    --------------------
+    -- FOLLOW Mission --
+    --------------------
+
+    -- Group might not be alive yet if only its name was given. The task is created in onafterStatus once it is.
+    local FollowGroup=self.engageTarget and self.engageTarget:GetObject() or nil
+    if FollowGroup then
+      -- Called on the followed group itself: TaskFollow logs via self, so it cannot be called with self=nil.
+      local DCStask=FollowGroup:TaskFollow(FollowGroup, self.followVec3, self.followLastWaypoint)
+      table.insert(DCStasks, DCStask)
+    end
+
   elseif self.type==AUFTRAG.Type.GROUNDESCORT then
 
     --------------------
@@ -203024,21 +203091,17 @@ function AUFTRAG:GetDCSMissionTask(MissionGroup)
     -- RESCUE HELO Mission --
     -------------------------
 
-    local DCStask={}
-
-    DCStask.id=AUFTRAG.SpecialTask.FORMATION
-
-    -- We create a "fake" DCS task and pass the parameters to the OPSGROUP.
-    local param={}
-    param.unitname=self:GetTargetName()
-    param.offsetX=200
-    param.offsetZ=240
-    param.altitude=70
-    param.dtFollow=1.0
-
-    DCStask.params=param
-
-    table.insert(DCStasks, DCStask)
+    -- Follow the carrier's group (DCS Follow works on groups). Replaces the former FORMATION special task,
+    -- which created a RESCUEHELO FSM inside OPSGROUP that steered the helo via FORMATION/SetTask every second.
+    local carrier=self.engageTarget and self.engageTarget:GetObject() or nil
+    local carriergroup=carrier
+    if carrier and carrier.IsInstanceOf and carrier:IsInstanceOf("UNIT") then
+      carriergroup=carrier:GetGroup()
+    end
+    if carriergroup then
+      local DCStask=carriergroup:TaskFollow(carriergroup, self.followVec3 or {x=-200, y=70, z=240})
+      table.insert(DCStasks, DCStask)
+    end
 
   elseif self.type==AUFTRAG.Type.ARTY then
 
@@ -203592,6 +203655,8 @@ function AUFTRAG:GetMissionTaskforMissionType(MissionType)
   elseif MissionType==AUFTRAG.Type.FAC then
     mtask=ENUMS.MissionTask.AFAC    
   elseif MissionType==AUFTRAG.Type.FERRY then
+    mtask=ENUMS.MissionTask.NOTHING
+  elseif MissionType==AUFTRAG.Type.FOLLOW then
     mtask=ENUMS.MissionTask.NOTHING
   elseif MissionType==AUFTRAG.Type.GROUNDESCORT then
     mtask=ENUMS.MissionTask.GROUNDESCORT
@@ -245483,27 +245548,9 @@ function OPSGROUP:_UpdateTask(Task, Mission)
   Mission=Mission or self:GetMissionByTaskID(self.taskcurrent)
 
   if Task.dcstask.id==AUFTRAG.SpecialTask.FORMATION then
-      
-    if Mission.type == AUFTRAG.Type.RESCUEHELO then
-      self:T("**********")
-      self:T("** RESCUEHELO USED")
-      self:T("**********")
-      local param=Task.dcstask.params
-      local followUnit=UNIT:FindByName(param.unitname)
-      local helogroupname = self:GetGroup():GetName()
-      Task.formation = RESCUEHELO:New(followUnit,helogroupname)
-      Task.formation:SetRespawnOnOff(false)
-      Task.formation.respawninair=false
-      Task.formation:SetTakeoffCold()
-      Task.formation:SetHomeBase(followUnit)
-      Task.formation.helo = self:GetGroup() 
-      -- Start formation FSM.
-      Task.formation:Start()
-      if self:IsFlightgroup() then
-        self:SetDespawnAfterLanding()
-      end
-    else  
-      
+
+    -- Note: RESCUEHELO missions no longer use this special task (DCS Follow task instead, see AUFTRAG:NewRESCUEHELO).
+
     -- Set of group(s) to follow Mother.
     local followSet=SET_GROUP:New():AddGroup(self.group)
 
@@ -245520,14 +245567,9 @@ function OPSGROUP:_UpdateTask(Task, Mission)
     -- Set follow time interval.
     Task.formation:SetFollowTimeInterval(param.dtFollow)
 
-    -- Formation mode.
-    --Task.formation:SetFlightModeFormation(self.group)
-
     -- Start formation FSM.
     Task.formation:Start()
-    
-    end
-    
+
   elseif Task.dcstask.id==AUFTRAG.SpecialTask.PATROLZONE then
 
     ---
@@ -246544,9 +246586,9 @@ function OPSGROUP:_GetNextMission()
     -- TODO: One could think of opsgroup specific start conditions. A legion also checks if "ready" but it can be other criteria for the group to actually start the mission.
     --       Good example is the above transport. The legion should start the mission but the group should only start after the transport is finished.
 
-    -- Escort mission. Check that escorted group is alive.
+    -- Escort/follow mission. Check that escorted/followed group is alive.
     local isEscort=true
-    if mission.type==AUFTRAG.Type.ESCORT then
+    if mission.type==AUFTRAG.Type.ESCORT or mission.type==AUFTRAG.Type.FOLLOW then
       local target=mission:GetTargetData()
       if not target:IsAlive() then
         isEscort=false

@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-13T12:12:42+01:00-78945692143a66db16045807ac85b60cedb51dcf ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-14T10:14:09+01:00-b664baea1fb607a2a4b78e06981bcbd5fab21b69 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -99976,6 +99976,7 @@ ESCORT="Escort",
 FAC="FAC",
 FACA="FAC-A",
 FERRY="Ferry Flight",
+FOLLOW="Follow",
 GROUNDESCORT="Ground Escort",
 INTERCEPT="Intercept",
 ORBIT="Orbit",
@@ -100074,7 +100075,7 @@ HELICOPTER="Helicopter",
 GROUND="Ground",
 NAVAL="Naval",
 }
-AUFTRAG.version="1.4.5"
+AUFTRAG.version="1.4.7"
 function AUFTRAG:New(Type)
 local self=BASE:Inherit(self,FSM:New())
 _AUFTRAGSNR=_AUFTRAGSNR+1
@@ -100606,9 +100607,28 @@ mission.categories={AUFTRAG.Category.AIRCRAFT}
 mission.DCStask=mission:GetDCSMissionTask()
 return mission
 end
-function AUFTRAG:NewRESCUEHELO(Carrier)
+function AUFTRAG:NewFOLLOW(FollowGroup,OffsetVector,LastWaypointIndex)
+local mission=AUFTRAG:New(AUFTRAG.Type.FOLLOW)
+if type(FollowGroup)=="string"then
+mission.escortGroupName=FollowGroup
+mission:_TargetFromObject()
+else
+mission:_TargetFromObject(FollowGroup)
+end
+mission.followVec3=OffsetVector or{x=-100,y=0,z=200}
+mission.followLastWaypoint=LastWaypointIndex
+mission.missionTask=ENUMS.MissionTask.NOTHING
+mission.missionFraction=0.1
+mission.optionROE=ENUMS.ROE.WeaponHold
+mission.optionROT=ENUMS.ROT.PassiveDefense
+mission.categories={AUFTRAG.Category.AIRCRAFT}
+mission.DCStask=mission:GetDCSMissionTask()
+return mission
+end
+function AUFTRAG:NewRESCUEHELO(Carrier,OffsetVector)
 local mission=AUFTRAG:New(AUFTRAG.Type.RESCUEHELO)
 mission:_TargetFromObject(Carrier)
+mission.followVec3=OffsetVector or{x=-200,y=70,z=240}
 mission.missionTask=ENUMS.MissionTask.NOTHING
 mission.missionFraction=0.9
 mission.optionROE=ENUMS.ROE.WeaponHold
@@ -101684,7 +101704,7 @@ local Tnow=timer.getAbsTime()
 if self.escortGroupName then
 local group=GROUP:FindByName(self.escortGroupName)
 if group and group:IsAlive()then
-self:T(self.lid..string.format("ESCORT group %s is now alive. Updating DCS task and adding group to TARGET",tostring(self.escortGroupName)))
+self:T(self.lid..string.format("ESCORT/FOLLOW group %s is now alive. Updating DCS task and adding group to TARGET",tostring(self.escortGroupName)))
 self.engageTarget:AddObject(group)
 self.DCStask=self:GetDCSMissionTask()
 self.escortGroupName=nil
@@ -101786,7 +101806,7 @@ local Ntargets0=self:GetTargetInitialNumber()
 local Life=self:GetTargetLife()
 local Life0=self:GetTargetInitialLife()
 if Ntargets0>0 then
-if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT then
+if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT or self.type==AUFTRAG.Type.FOLLOW then
 if Ntargets<Ntargets0 then
 failed=true
 end
@@ -102721,6 +102741,12 @@ else
 DCStask=CONTROLLABLE.TaskEscort(nil,FollowGroup,self.escortVec3,nil,self.engageMaxDistance,self.engageTargetTypes)
 end
 table.insert(DCStasks,DCStask)
+elseif self.type==AUFTRAG.Type.FOLLOW then
+local FollowGroup=self.engageTarget and self.engageTarget:GetObject()or nil
+if FollowGroup then
+local DCStask=FollowGroup:TaskFollow(FollowGroup,self.followVec3,self.followLastWaypoint)
+table.insert(DCStasks,DCStask)
+end
 elseif self.type==AUFTRAG.Type.GROUNDESCORT then
 local DCSTask=CONTROLLABLE.TaskGroundEscort(nil,self.engageTarget:GetObject(),nil,self.orbitDistance,self.engageTargetTypes)
 table.insert(DCStasks,DCSTask)
@@ -102824,16 +102850,15 @@ local TaskCargoUnload={
 table.insert(DCStasks,TaskCargoUnload)
 end
 elseif self.type==AUFTRAG.Type.RESCUEHELO then
-local DCStask={}
-DCStask.id=AUFTRAG.SpecialTask.FORMATION
-local param={}
-param.unitname=self:GetTargetName()
-param.offsetX=200
-param.offsetZ=240
-param.altitude=70
-param.dtFollow=1.0
-DCStask.params=param
+local carrier=self.engageTarget and self.engageTarget:GetObject()or nil
+local carriergroup=carrier
+if carrier and carrier.IsInstanceOf and carrier:IsInstanceOf("UNIT")then
+carriergroup=carrier:GetGroup()
+end
+if carriergroup then
+local DCStask=carriergroup:TaskFollow(carriergroup,self.followVec3 or{x=-200,y=70,z=240})
 table.insert(DCStasks,DCStask)
+end
 elseif self.type==AUFTRAG.Type.ARTY then
 if self.artyShots==1 or self.artyRadius<10 or true then
 local DCStask=CONTROLLABLE.TaskFireAtPoint(nil,self:GetTargetVec2(),self.artyRadius,self.artyShots,self.engageWeaponType,self.artyAltitude)
@@ -103105,6 +103130,8 @@ mtask=ENUMS.MissionTask.AFAC
 elseif MissionType==AUFTRAG.Type.FAC then
 mtask=ENUMS.MissionTask.AFAC
 elseif MissionType==AUFTRAG.Type.FERRY then
+mtask=ENUMS.MissionTask.NOTHING
+elseif MissionType==AUFTRAG.Type.FOLLOW then
 mtask=ENUMS.MissionTask.NOTHING
 elseif MissionType==AUFTRAG.Type.GROUNDESCORT then
 mtask=ENUMS.MissionTask.GROUNDESCORT
@@ -122928,24 +122955,6 @@ end
 function OPSGROUP:_UpdateTask(Task,Mission)
 Mission=Mission or self:GetMissionByTaskID(self.taskcurrent)
 if Task.dcstask.id==AUFTRAG.SpecialTask.FORMATION then
-if Mission.type==AUFTRAG.Type.RESCUEHELO then
-self:T("**********")
-self:T("** RESCUEHELO USED")
-self:T("**********")
-local param=Task.dcstask.params
-local followUnit=UNIT:FindByName(param.unitname)
-local helogroupname=self:GetGroup():GetName()
-Task.formation=RESCUEHELO:New(followUnit,helogroupname)
-Task.formation:SetRespawnOnOff(false)
-Task.formation.respawninair=false
-Task.formation:SetTakeoffCold()
-Task.formation:SetHomeBase(followUnit)
-Task.formation.helo=self:GetGroup()
-Task.formation:Start()
-if self:IsFlightgroup()then
-self:SetDespawnAfterLanding()
-end
-else
 local followSet=SET_GROUP:New():AddGroup(self.group)
 local param=Task.dcstask.params
 local followUnit=UNIT:FindByName(param.unitname)
@@ -122953,7 +122962,6 @@ Task.formation=FORMATION:New(followUnit,followSet,AUFTRAG.SpecialTask.FORMATION)
 Task.formation:FormationCenterWing(-param.offsetX,50,math.abs(param.altitude),50,param.offsetZ,50)
 Task.formation:SetFollowTimeInterval(param.dtFollow)
 Task.formation:Start()
-end
 elseif Task.dcstask.id==AUFTRAG.SpecialTask.PATROLZONE then
 local zone=Task.dcstask.params.zone
 local surfacetypes=nil
@@ -123449,7 +123457,7 @@ end
 for _,_mission in pairs(self.missionqueue)do
 local mission=_mission
 local isEscort=true
-if mission.type==AUFTRAG.Type.ESCORT then
+if mission.type==AUFTRAG.Type.ESCORT or mission.type==AUFTRAG.Type.FOLLOW then
 local target=mission:GetTargetData()
 if not target:IsAlive()then
 isEscort=false
