@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-14T14:39:35+01:00-34c23e7fe3bc6926072a2b0a3c4a3389c573d938 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T06:44:42+01:00-59f473ae6d8417b60369ae7acd08c5f16315ec37 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -83100,10 +83100,10 @@ carrier=nil,
 carriertype=nil,
 helogroupname=nil,
 helo=nil,
+flightgroup=nil,
+mission=nil,
 airbase=nil,
 takeoff=nil,
-followset=nil,
-formation=nil,
 lowfuel=nil,
 altitude=nil,
 offsetX=nil,
@@ -83115,17 +83115,15 @@ uncontrolledac=nil,
 rescueon=nil,
 rescueduration=nil,
 rescuespeed=nil,
-rescuestopboat=nil,
-HeloFuel0=nil,
-rtb=nil,
-carrierstop=nil,
+hid=nil,
 alias=nil,
 uid=0,
 modex=nil,
-dtFollow=nil,
+spawner=nil,
+nspawned=0,
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="1.2.0"
+RESCUEHELO.version="2.0.0"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83137,7 +83135,6 @@ self.carriertype=self.carrier:GetTypeName()
 self.helogroupname=helogroupname
 _RESCUEHELOID=_RESCUEHELOID+1
 self.uid=_RESCUEHELOID
-self.carrier:SetState(self.carrier,string.format("RESCUEHELO_%d",self.uid),self)
 self.alias=string.format("%s_%s_%02d",self.carrier:GetName(),self.helogroupname,_RESCUEHELOID)
 self.lid=string.format("RESCUEHELO %s | ",self.alias)
 self:SetHomeBase(AIRBASE:FindByName(self.carrier:GetName()))
@@ -83151,16 +83148,6 @@ self:SetRescueOn()
 self:SetRescueZone()
 self:SetRescueHoverSpeed()
 self:SetRescueDuration()
-self:SetFollowTimeInterval()
-self:SetRescueStopBoatOff()
-self.rtb=false
-self.carrierstop=false
-if false then
-self.Debug=true
-BASE:TraceOnOff(true)
-BASE:TraceClass(self.ClassName)
-BASE:TraceLevel(1)
-end
 self:SetStartState("Stopped")
 self:AddTransition("Stopped","Start","Running")
 self:AddTransition("Running","Rescue","Rescuing")
@@ -83171,7 +83158,6 @@ self:AddTransition("Running","Run","Running")
 self:AddTransition("Returned","Run","Running")
 self:AddTransition("*","Status","*")
 self:AddTransition("*","Stop","Stopped")
-self:I(self.lid.."Started.")
 return self
 end
 function RESCUEHELO:SetLowFuelThreshold(threshold)
@@ -83211,11 +83197,10 @@ self.rescueon=false
 return self
 end
 function RESCUEHELO:SetRescueStopBoatOn()
-self.rescuestopboat=true
+self:T(self.lid.."SetRescueStopBoatOn() is deprecated and has no effect.")
 return self
 end
 function RESCUEHELO:SetRescueStopBoatOff()
-self.rescuestopboat=false
 return self
 end
 function RESCUEHELO:SetTakeoff(takeofftype)
@@ -83255,11 +83240,7 @@ self.respawn=false
 return self
 end
 function RESCUEHELO:SetRespawnOnOff(switch)
-if switch==nil or switch==true then
-self.respawn=true
-else
-self.respawn=false
-end
+self.respawn=(switch==nil or switch==true)
 return self
 end
 function RESCUEHELO:SetRespawnInAir()
@@ -83271,7 +83252,7 @@ self.modex=modex
 return self
 end
 function RESCUEHELO:SetFollowTimeInterval(dt)
-self.dtFollow=dt or 1.0
+self:T(self.lid.."SetFollowTimeInterval() is deprecated and has no effect (DCS Follow task).")
 return self
 end
 function RESCUEHELO:SetUseUncontrolledAircraft()
@@ -83302,245 +83283,135 @@ function RESCUEHELO:GetAlias()
 return self.alias
 end
 function RESCUEHELO:GetUnitName()
-local unit=self.helo:GetUnit(1)
+local unit=self.helo and self.helo:GetUnit(1)
 if unit then
 return unit:GetName()
 end
 return nil
 end
-function RESCUEHELO:OnEventLand(EventData)
-local group=EventData.IniGroup
-if group and group:IsAlive()then
-local groupname=group:GetName()
-if groupname==self.helo:GetName()then
-local airbase=nil
-local airbasename="unknown"
-if EventData.Place then
-airbase=EventData.Place
-airbasename=airbase:GetName()
-end
-local text=string.format("Rescue helo group %s landed at airbase %s.",groupname,airbasename)
-MESSAGE:New(text,10,"DEBUG"):ToAllIf(self.Debug)
-self:T(self.lid..text)
-if self:IsRescuing()then
-self:T(self.lid..string.format("Rescue helo %s returned from rescue operation.",groupname))
-end
-if self.takeoff==SPAWN.Takeoff.Air or self.respawninair then
-if not self:IsRescuing()then
-self:E(self.lid..string.format("WARNING: Rescue helo %s landed. This should not happen for Takeoff=Air or respawninair=true and no rescue operation in progress.",groupname))
-end
-end
-self:__Returned(3,airbase)
-end
-end
-end
-function RESCUEHELO:_OnEventCrashOrEject(EventData)
-self:F2({eventdata=EventData})
-if EventData and EventData.IniUnit then
-local unit=EventData.IniUnit
-local unitname=tostring(EventData.IniUnitName)
-if EventData.IniGroupName~=self.helo:GetName()then
-local text=string.format("Unit %s crashed or ejected.",unitname)
-MESSAGE:New(text,10,"DEBUG"):ToAllIf(self.Debug)
-self:T(self.lid..text)
-local Vec3=EventData.IniDCSUnit:getPoint()
-local coord=COORDINATE:NewFromVec3(Vec3)
-if coord and self.rescuezone:IsCoordinateInZone(coord)then
-if self.Debug then
-coord:MarkToCoalition(self.lid..string.format("Crash site of unit %s.",unitname),self.helo:GetCoalition())
-end
-local rightcoalition=EventData.IniGroup:GetCoalition()==self.helo:GetCoalition()
-if self:IsRunning()and self.rescueon and rightcoalition then
-self:Rescue(coord)
-end
-end
-else
-self:E(self.lid..string.format("Rescue helo %s crashed!",unitname))
-self:Stop()
-if self.respawn then
-self:__Start(5)
-end
-end
-end
+function RESCUEHELO:GetFlightGroup()
+return self.flightgroup
 end
 function RESCUEHELO:onafterStart(From,Event,To)
-local text=string.format("Starting Rescue Helo Formation v%s for carrier unit %s of type %s.",RESCUEHELO.version,self.carrier:GetName(),self.carriertype)
-self:I(self.lid..text)
-self:HandleEvent(EVENTS.Land)
-self:HandleEvent(EVENTS.Crash,self._OnEventCrashOrEject)
-self:HandleEvent(EVENTS.Ejection,self._OnEventCrashOrEject)
-local delay=120
-local UsesAliveGroup=false
-local Spawn=GROUP:FindByName(self.helogroupname)
-if Spawn and Spawn:IsAlive()then
-self.helo=Spawn
-UsesAliveGroup=true
-delay=1
-else
-Spawn=SPAWN:NewWithAlias(self.helogroupname,self.alias)
-Spawn:InitModex(self.modex)
+self:I(self.lid..string.format("Starting Rescue Helo v%s for carrier unit %s of type %s.",RESCUEHELO.version,self.carrier:GetName(),self.carriertype))
+local lead=self.carrier:GetGroup():GetUnit(1)
+if lead and lead:GetName()~=self.carrier:GetName()then
+self:E(self.lid..string.format("WARNING: Carrier %s is not the lead unit of its group (lead is %s). The helo will form up on %s!",
+self.carrier:GetName(),lead:GetName(),lead:GetName()))
 end
-if UsesAliveGroup==false and self.takeoff==SPAWN.Takeoff.Air then
-local hdg=self.carrier:GetHeading()
-local dist=UTILS.NMToMeters(0.2)
-local Carrier=self.carrier:GetCoordinate():Translate(dist,hdg):SetAltitude(math.max(100,self.altitude))
-Spawn:InitHeading(hdg)
-self.helo=Spawn:SpawnFromCoordinate(Carrier)
-delay=1
-elseif UsesAliveGroup==false and self.uncontrolledac then
-if self.uncontrolledac then
-self.helo=GROUP:FindByName(self.helogroupname)
-if self.helo and self.helo:IsAlive()then
-self.helo:StartUncontrolled()
-delay=60
-else
-self:E(string.format("ERROR: No uncontrolled (alive) rescue helo group with name %s could be found!",self.helogroupname))
-return
+if self.rescueon then
+self:T(self.lid.."Rescue operations are not implemented yet in v2 (development state).")
 end
-end
-elseif UsesAliveGroup==false then
-self.helo=Spawn:SpawnAtAirbase(self.airbase,self.takeoff,nil,AIRBASE.TerminalType.HelicopterUsable)
-if self.takeoff==SPAWN.Takeoff.Runway then
-delay=5
-elseif self.takeoff==SPAWN.Takeoff.Hot then
-delay=30
-elseif self.takeoff==SPAWN.Takeoff.Cold then
-delay=60
-end
-end
-self.followset=SET_GROUP:New()
-self.followset:AddGroup(self.helo)
-self.HeloFuel0=self.helo:GetFuel()
-self.formation=FORMATION:New(self.carrier,self.followset,"Helo Formation with Carrier")
-self.formation:FormationCenterWing(-self.offsetX,50,math.abs(self.altitude),50,self.offsetZ,50)
-self.formation:SetFollowTimeInterval(self.dtFollow)
-self.formation:__Start(delay)
-self:__Status(1)
-return self
+self:_SpawnHelo(true)
+self:__Status(30)
 end
 function RESCUEHELO:onafterStatus(From,Event,To)
-local time=timer.getTime()
-if self.helo and self.helo:IsAlive()then
-local fuel=self.helo:GetFuel()*100
-local fuelrel=fuel/self.HeloFuel0
-local life=self.helo:GetUnit(1):GetLife()
-local life0=self.helo:GetUnit(1):GetLife0()
-local lifeR=self.helo:GetUnit(1):GetLifeRelative()
-local text=string.format("Rescue Helo %s: state=%s fuel=%.1f, rel.fuel=%.1f, life=%.1f/%.1f=%d",self.helo:GetName(),self:GetState(),fuel,fuelrel,life,life0,lifeR*100)
-MESSAGE:New(text,10,"DEBUG"):ToAllIf(self.Debug)
-self:T(self.lid..text)
-if self:IsRunning()then
-if fuel<self.lowfuel then
-if self.takeoff==SPAWN.Takeoff.Air or self.respawninair then
-if self.respawn then
-self.helo:InitModex(self.modex)
-self.helo=self.helo:Respawn(nil,true)
+local fg=self.flightgroup
+if self.Debug or self.verbose then
+local text=string.format("State %s | helo %s | flightgroup state %s | mission %s",
+self:GetState(),tostring(self:GetUnitName()),fg and fg:GetState()or"none",self.mission and self.mission:GetState()or"none")
+self:I(self.lid..text)
+if self.Debug then MESSAGE:New(text,25,"DEBUG"):ToAll()end
 end
-else
-self:RTB(self.airbase)
-end
-end
-elseif self:IsRescuing()then
+if(not fg or fg:IsDead()or not fg:IsAlive())and self.respawn and not self.respawnPending and not self:IsStopped()then
+self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
+self:_SpawnHelo(false)
 end
 if not self:IsStopped()then
 self:__Status(-30)
 end
-else
-if not self:IsStopped()then
-self:E(self.lid.."Rescue helo is NOT alive (and not stopped)!")
-self:Stop()
-if self.respawn then
-self:__Start(5)
-end
-end
-end
-end
-function RESCUEHELO:onafterRun(From,Event,To)
-if self.formation:Is("Stopped")then
-local text=string.format("Restarting formation of rescue helo %s.",self.helo:GetName())
-MESSAGE:New(text,10,"DEBUG"):ToAllIf(self.Debug)
-self:T(self.lid..text)
-self.formation:Start()
-end
-end
-function RESCUEHELO:_TaskRTB()
-local carriername=self.carrier:GetName()
-local DCSScript={}
-DCSScript[#DCSScript+1]=string.format('local mycarrier = UNIT:FindByName(\"%s\") ',carriername)
-DCSScript[#DCSScript+1]=string.format('local myhelo    = mycarrier:GetState(mycarrier, \"RESCUEHELO_%d\") ',self.uid)
-DCSScript[#DCSScript+1]=string.format('myhelo:RTB()')
-local DCSTask=CONTROLLABLE.TaskWrappedAction(self,CONTROLLABLE.CommandDoScript(self,table.concat(DCSScript)))
-return DCSTask
-end
-function RESCUEHELO:onafterRescue(From,Event,To,RescueCoord)
-local text=string.format("Helo %s is send to rescue mission.",self.helo:GetName())
-MESSAGE:New(text,10,"DEBUG"):ToAllIf(self.Debug)
-self:I(self.lid..text)
-local wp={}
-local RescueTask={}
-RescueTask.id="ControlledTask"
-RescueTask.params={}
-RescueTask.params.task=self.helo:TaskOrbit(RescueCoord,20,self.rescuespeed)
-RescueTask.params.stopCondition={duration=self.rescueduration}
-local TaskRTB=self:_TaskRTB()
-local speed=self.helo:GetSpeedMax()*0.9
-wp[1]=self.helo:GetCoordinate():WaypointAirTurningPoint(nil,speed,{},"Current Position")
-wp[2]=RescueCoord:SetAltitude(50):WaypointAirTurningPoint(nil,speed,{RescueTask,TaskRTB},"Crash Site")
-wp[3]=self.airbase:GetCoordinate():SetAltitude(50):WaypointAirTurningPoint(nil,speed,{},"RTB")
-self.helo:WayPointInitialize(wp)
-self.helo:Route(wp,1)
-self.formation:Stop()
 end
 function RESCUEHELO:onafterRTB(From,Event,To,airbase)
 airbase=airbase or self.airbase
-local text=string.format("Rescue helo %s is returning to airbase %s.",self.helo:GetName(),airbase:GetName())
-MESSAGE:New(text,10,"DEBUG"):ToAllIf(self.Debug)
-self:T(self.lid..text)
-if From=="Running"then
-self.formation:Stop()
+self:T(self.lid..string.format("Helo returning to %s",airbase and airbase:GetName()or"unknown"))
+if self.flightgroup and self.flightgroup:IsAlive()and not self.flightgroup:IsInbound()then
+self.flightgroup:RTB(airbase)
 end
-self:RouteRTB(airbase)
 end
 function RESCUEHELO:onafterReturned(From,Event,To,airbase)
-if airbase then
-local airbasename=airbase:GetName()
-self:I(self.lid..string.format("Helo returned to airbase %s",tostring(airbasename)))
-else
-self:E(self.lid..string.format("WARNING: Helo landed but airbase (EventData.Place) is nil!"))
-end
+self:T(self.lid..string.format("Helo landed at %s.",airbase and airbase:GetName()or"unknown"))
 if self.respawn then
-self.helo:InitModex(self.modex)
-if self.helo and self.helo:IsAlive()then
-self:ScheduleOnce(5,self.helo.RespawnAtCurrentAirbase,self.helo)
-end
-self:__Run(10)
+self:_SpawnHelo(false,5)
 end
 end
 function RESCUEHELO:onafterStop(From,Event,To)
-self.formation:Stop()
-self:UnHandleEvent(EVENTS.Land)
-self:UnHandleEvent(EVENTS.Crash)
-self:UnHandleEvent(EVENTS.Ejection)
-self.CallScheduler:Clear()
-if self.helo and self.helo:IsAlive()then
-self:I(self.lid.."Stopping FSM and despawning helo.")
-self.helo:Destroy()
+if self.mission and not self.mission:IsOver()then
+self.mission:Cancel()
+end
+self:I(self.lid.."Stopped.")
+end
+function RESCUEHELO:_SpawnHelo(initial,delay)
+if delay and delay>0 then
+self.respawnPending=true
+TIMER:New(function()self.respawnPending=false;self:_SpawnHelo(initial)end):Start(delay)
+return
+end
+if self.flightgroup and self.flightgroup:IsAlive()and not self.flightgroup:IsLanded()and not self.flightgroup:IsArrived()then
+self:T(self.lid.."Helo still alive, no spawn needed.")
+return
+end
+local helo=nil
+local existing=initial and GROUP:FindByName(self.helogroupname)or nil
+if existing and existing:IsAlive()then
+helo=existing
+if self.uncontrolledac then
+self:T(self.lid.."Using uncontrolled group "..existing:GetName())
 else
-self:I(self.lid.."Stopping FSM. Helo was not alive.")
+self:T(self.lid.."Using alive group "..existing:GetName())
+end
+else
+if not self.spawner then
+self.spawner=SPAWN:NewWithAlias(self.helogroupname,self.alias)
+end
+if self.modex then
+self.spawner:InitModex(self.modex)
+end
+local takeoff=self.takeoff
+if not initial and self.respawninair then
+takeoff=SPAWN.Takeoff.Air
+end
+if takeoff==SPAWN.Takeoff.Air then
+local hdg=self.carrier:GetHeading()
+local coord=self.carrier:GetCoordinate():Translate(UTILS.NMToMeters(0.2),hdg):SetAltitude(math.max(100,self.altitude))
+self.spawner:InitHeading(hdg)
+helo=self.spawner:SpawnFromCoordinate(coord)
+else
+helo=self.spawner:SpawnAtAirbase(self.airbase,takeoff,nil,AIRBASE.TerminalType.HelicopterUsable)
 end
 end
-function RESCUEHELO:RouteRTB(RTBAirbase,Speed)
-local Speed=Speed or self.helo:GetSpeedMax()*0.8
-local coord=self.helo:GetCoordinate()
-local PointFrom=coord:WaypointAirTurningPoint(nil,Speed,{},"Current")
-local PointLanding=RTBAirbase:GetCoordinate():SetAltitude(20):WaypointAirLanding(Speed,RTBAirbase,{},"Landing")
-local Points={PointFrom,PointLanding}
-local Template=self.helo:GetTemplate()
-Template.route.points=Points
-self.helo:InitModex(self.modex)
-self.helo=self.helo:Respawn(Template,true)
-self.helo:Route(Points,1)
-return self
+if not helo then
+self:E(self.lid.."ERROR: Could not spawn rescue helo! Template "..tostring(self.helogroupname))
+return
+end
+self.helo=helo
+self.nspawned=self.nspawned+1
+local fg=FLIGHTGROUP:New(helo)
+fg:SetHomebase(self.airbase)
+fg:SetDestinationbase(self.airbase)
+fg:SetFuelLowThreshold(self.lowfuel)
+fg:SetFuelLowRTB(true)
+fg:SetDespawnAfterLanding()
+if existing and self.uncontrolledac then
+fg:StartUncontrolled()
+end
+local rescuehelo=self
+function fg:OnAfterRTB(From,Event,To,airbase)
+if rescuehelo:is("Running")or rescuehelo:is("Rescuing")then
+rescuehelo:RTB(airbase)
+end
+end
+function fg:OnAfterLanded(From,Event,To,airbase)
+if rescuehelo:is("Returning")then
+rescuehelo:Returned(airbase)
+end
+end
+self.flightgroup=fg
+self.mission=AUFTRAG:NewRESCUEHELO(self.carrier,{x=-self.offsetX,y=self.altitude,z=self.offsetZ})
+fg:AddMission(self.mission)
+if self:is("Returned")then
+self:Run()
+end
+self:I(self.lid..string.format("Rescue helo #%d %s assigned (takeoff %s).",self.nspawned,helo:GetName(),tostring(initial and self.takeoff or(self.respawninair and SPAWN.Takeoff.Air or self.takeoff))))
 end
 ATIS={
 ClassName="ATIS",
