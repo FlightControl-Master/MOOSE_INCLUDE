@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T07:04:45+01:00-393367bc4101b49c81433df2a292488323b19b3e ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T07:12:04+01:00-30278e29086bca252c9b4623cfc5158ccd52ad92 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -83133,9 +83133,13 @@ modex=nil,
 spawner=nil,
 nspawned=0,
 airboss=nil,
+chatter=true,
+callsign="Angel",
+towercallsign="Tower",
+chattervoice=nil,
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.0.1"
+RESCUEHELO.version="2.1.0"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83161,6 +83165,7 @@ self:SetRescueZone()
 self:SetRescueHoverSpeed()
 self:SetRescueDuration()
 self:SetRescueStopBoatOff()
+self:SetChatterVoice()
 self:SetStartState("Stopped")
 self:AddTransition("Stopped","Start","Running")
 self:AddTransition("Running","Rescue","Rescuing")
@@ -83229,6 +83234,26 @@ return self
 end
 function RESCUEHELO:GetAirboss()
 return self.airboss
+end
+function RESCUEHELO:SetChatterOn()
+self.chatter=true
+return self
+end
+function RESCUEHELO:SetChatterOff()
+self.chatter=false
+return self
+end
+function RESCUEHELO:SetCallsign(callsign)
+self.callsign=callsign
+return self
+end
+function RESCUEHELO:SetTowerCallsign(callsign)
+self.towercallsign=callsign or"Tower"
+return self
+end
+function RESCUEHELO:SetChatterVoice(gender,culture,voice)
+self.chattervoice={gender=gender or"female",culture=culture or"en-US",voice=voice}
+return self
 end
 function RESCUEHELO:SetTakeoff(takeofftype)
 self.takeoff=takeofftype or SPAWN.Takeoff.Hot
@@ -83340,6 +83365,17 @@ self:GetState(),tostring(self:GetUnitName()),fg and fg:GetState()or"none",self.m
 self:I(self.lid..text)
 if self.Debug then MESSAGE:New(text,25,"DEBUG"):ToAll()end
 end
+if fg and fg:IsAlive()and fg:IsAirborne()and not self.onstationcalled and self.mission and self.mission:IsExecuting()then
+local unit=self.helo and self.helo:GetUnit(1)
+if unit and unit:IsAlive()then
+local dist=unit:GetCoordinate():Get2DDistance(self.carrier:GetCoordinate())
+local station=math.sqrt(self.offsetX^2+self.offsetZ^2)
+if dist<station+400 then
+self.onstationcalled=true
+self:_RadioExchange("on station, plane guard.","roger.")
+end
+end
+end
 if(not fg or fg:IsDead()or not fg:IsAlive())and self.respawn and not self.respawnPending and not self:IsStopped()then
 self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
 self:_SpawnHelo(false)
@@ -83354,9 +83390,11 @@ self:T(self.lid..string.format("Helo returning to %s",airbase and airbase:GetNam
 if self.flightgroup and self.flightgroup:IsAlive()and not self.flightgroup:IsInbound()then
 self.flightgroup:RTB(airbase)
 end
+self:_RadioExchange(self.respawn and"low state, request charlie. Relief on deck."or"low state, request charlie.","charlie.")
 end
 function RESCUEHELO:onafterReturned(From,Event,To,airbase)
 self:T(self.lid..string.format("Helo landed at %s.",airbase and airbase:GetName()or"unknown"))
+self:_RadioExchange("on deck.",nil)
 if self.respawn then
 self:_SpawnHelo(false,5)
 end
@@ -83412,6 +83450,7 @@ return
 end
 self.helo=helo
 self.nspawned=self.nspawned+1
+self.airbornecalled=self.airbornecalled or{}
 local fg=FLIGHTGROUP:New(helo)
 fg:SetHomebase(self.airbase)
 fg:SetDestinationbase(self.airbase)
@@ -83432,6 +83471,14 @@ if rescuehelo:is("Returning")then
 rescuehelo:Returned(airbase)
 end
 end
+local nhelo=self.nspawned
+function fg:OnAfterAirborne(From,Event,To)
+if not rescuehelo.airbornecalled[nhelo]then
+rescuehelo.airbornecalled[nhelo]=true
+rescuehelo:_RadioExchange(nhelo>1 and"airborne, relieving plane guard."or"airborne, proceeding to station.","roger.")
+end
+end
+self.onstationcalled=false
 self.flightgroup=fg
 self.mission=AUFTRAG:NewRESCUEHELO(self.carrier,{x=-self.offsetX,y=self.altitude,z=self.offsetZ})
 fg:AddMission(self.mission)
@@ -83439,6 +83486,41 @@ if self:is("Returned")then
 self:Run()
 end
 self:I(self.lid..string.format("Rescue helo #%d %s assigned (takeoff %s).",self.nspawned,helo:GetName(),tostring(initial and self.takeoff or(self.respawninair and SPAWN.Takeoff.Air or self.takeoff))))
+end
+function RESCUEHELO:_GetCallsign()
+if self.callsign then
+return self.callsign
+end
+local ok,cs=pcall(function()return self.helo:GetCustomCallSign(false,false)end)
+return ok and cs or"Rescue"
+end
+function RESCUEHELO:_RadioExchange(helotext,towertext)
+if not self.chatter then return end
+local cs=self:_GetCallsign()
+local call=string.format("%s, %s, %s",self.towercallsign,cs,helotext)
+local reply=towertext and string.format("%s, %s, %s",cs,self.towercallsign,towertext)or nil
+local boss=self.airboss
+if not(boss and boss.SRS and boss.SRSQ and boss.AirbossRadio)then
+self:T(self.lid.."Chatter (no AIRBOSS SRS): "..call..(reply and(" | "..reply)or""))
+if self.Debug then
+MESSAGE:New(call..(reply and("\n"..reply)or""),15,"RADIO"):ToAll()
+end
+return
+end
+local freq,modu=boss.AirbossRadio.frequency,boss.AirbossRadio.modulation
+local google=boss.SRS:GetProvider()==MSRS.Provider.GOOGLE
+local v=self.chattervoice or{}
+local helovoice=nil
+if google then
+helovoice=v.voice or MSRS.Voices.Google.Standard.en_US_Standard_C
+end
+local d1=MSRS.getSpeechTime(call,1,google)
+boss.SRSQ:NewTransmission(call,d1,boss.SRS,nil,0.5,nil,call,d1,freq,modu,v.gender,v.culture,helovoice,nil,string.upper(cs))
+if reply then
+local r=boss.AirbossRadio
+local d2=MSRS.getSpeechTime(reply,1,google)
+boss.SRSQ:NewTransmission(reply,d2,boss.SRS,nil,1.0,nil,reply,d2,freq,modu,r.gender,r.culture,google and r.voice or nil,nil,string.upper(self.towercallsign))
+end
 end
 ATIS={
 ClassName="ATIS",
