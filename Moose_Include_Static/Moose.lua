@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-15T07:12:04+01:00-30278e29086bca252c9b4623cfc5158ccd52ad92 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-15T07:14:31+01:00-0a33a12ad1b083cb895063f45cfb05298f52f25d ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -168239,6 +168239,7 @@ end
 -- @field #string towercallsign Voice callsign of the tower. Default "Tower".
 -- @field #table chattervoice Helo voice: gender, culture, voice (voice name only used with Google).
 -- @field #boolean onstationcalled If true, the current helo has reported on station.
+-- @field #string stationname Name of the station for radio calls, e.g. "plane guard" or "starboard delta".
 -- @field #number nspawned Number of helos spawned so far.
 -- @extends Core.Fsm#FSM
 
@@ -168288,6 +168289,13 @@ end
 --    * @{#RESCUEHELO.SetAltitude}(*altitude*): Altitude above the carrier in meters. Default 70 m.
 --    * @{#RESCUEHELO.SetOffsetX}(*distance*): Distance behind the carrier in meters. Default 200 m.
 --    * @{#RESCUEHELO.SetOffsetZ}(*distance*): Distance to starboard in meters. Default 240 m.
+--
+-- Presets (call before @{#RESCUEHELO.Start}; a running helo keeps its station until it is relieved):
+--
+--    * @{#RESCUEHELO.SetStationClose}(): Close plane guard, 200 m astern, 240 m starboard, 70 m (default).
+--    * @{#RESCUEHELO.SetStationDelta}(): Starboard Delta as in CV NATOPS, 1 NM abeam to starboard at 300 ft.
+--      NATOPS Delta is a holding pattern aligned with the base recovery course; the DCS Follow task holds a fixed point,
+--      so the helo keeps station at the center of the Delta instead of flying the pattern.
 --
 -- ## Rescue Operations
 --
@@ -168367,6 +168375,7 @@ RESCUEHELO = {
   callsign       = "Angel",
   towercallsign  = "Tower",
   chattervoice   = nil,
+  stationname    = "plane guard",
 }
 
 --- Unique ID (global).
@@ -168375,7 +168384,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.1.0"
+RESCUEHELO.version="2.2.0"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -168743,6 +168752,31 @@ function RESCUEHELO:SetOffsetZ(distance)
   return self
 end
 
+--- Preset: close plane guard station, 200 m astern, 240 m to starboard, 70 m above the carrier (default).
+-- @param #RESCUEHELO self
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetStationClose()
+  self:SetOffsetX(200)
+  self:SetOffsetZ(240)
+  self:SetAltitude(70)
+  self.stationname="plane guard"
+  return self
+end
+
+--- Preset: starboard Delta (CV NATOPS helicopter holding), 1 NM abeam to starboard at 300 ft.
+-- The DCS Follow task holds a fixed point, so the helo keeps station at the center of the Delta.
+-- @param #RESCUEHELO self
+-- @param #number distance (Optional) Distance abeam to starboard in NM. Default 1 NM.
+-- @param #number altitude (Optional) Altitude in feet. Default 300 ft.
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetStationDelta(distance, altitude)
+  self:SetOffsetX(0)
+  self:SetOffsetZ(UTILS.NMToMeters(distance or 1))
+  self:SetAltitude(UTILS.FeetToMeters(altitude or 300))
+  self.stationname="starboard delta"
+  return self
+end
+
 --- Enable respawning of a relief helo after landing or loss.
 -- @param #RESCUEHELO self
 -- @return #RESCUEHELO self
@@ -168929,7 +168963,7 @@ function RESCUEHELO:onafterStatus(From, Event, To)
       local station=math.sqrt(self.offsetX^2+self.offsetZ^2)
       if dist<station+400 then
         self.onstationcalled=true
-        self:_RadioExchange("on station, plane guard.", "roger.")
+        self:_RadioExchange(string.format("on station, %s.", self.stationname or "plane guard"), "roger.")
       end
     end
   end
@@ -169086,7 +169120,7 @@ function RESCUEHELO:_SpawnHelo(initial, delay)
   function fg:OnAfterAirborne(From, Event, To)
     if not rescuehelo.airbornecalled[nhelo] then
       rescuehelo.airbornecalled[nhelo]=true
-      rescuehelo:_RadioExchange(nhelo>1 and "airborne, relieving plane guard." or "airborne, proceeding to station.", "roger.")
+      rescuehelo:_RadioExchange(nhelo>1 and "airborne, relieving plane guard." or string.format("airborne, proceeding %s.", rescuehelo.stationname=="starboard delta" and "to starboard delta" or "to station"), "roger.")
     end
   end
   self.onstationcalled=false

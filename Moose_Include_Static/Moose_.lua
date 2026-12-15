@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T07:12:04+01:00-30278e29086bca252c9b4623cfc5158ccd52ad92 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T07:14:31+01:00-0a33a12ad1b083cb895063f45cfb05298f52f25d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -83137,9 +83137,10 @@ chatter=true,
 callsign="Angel",
 towercallsign="Tower",
 chattervoice=nil,
+stationname="plane guard",
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.1.0"
+RESCUEHELO.version="2.2.0"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83283,6 +83284,20 @@ function RESCUEHELO:SetOffsetZ(distance)
 self.offsetZ=distance or 240
 return self
 end
+function RESCUEHELO:SetStationClose()
+self:SetOffsetX(200)
+self:SetOffsetZ(240)
+self:SetAltitude(70)
+self.stationname="plane guard"
+return self
+end
+function RESCUEHELO:SetStationDelta(distance,altitude)
+self:SetOffsetX(0)
+self:SetOffsetZ(UTILS.NMToMeters(distance or 1))
+self:SetAltitude(UTILS.FeetToMeters(altitude or 300))
+self.stationname="starboard delta"
+return self
+end
 function RESCUEHELO:SetRespawnOn()
 self.respawn=true
 return self
@@ -83372,7 +83387,7 @@ local dist=unit:GetCoordinate():Get2DDistance(self.carrier:GetCoordinate())
 local station=math.sqrt(self.offsetX^2+self.offsetZ^2)
 if dist<station+400 then
 self.onstationcalled=true
-self:_RadioExchange("on station, plane guard.","roger.")
+self:_RadioExchange(string.format("on station, %s.",self.stationname or"plane guard"),"roger.")
 end
 end
 end
@@ -83475,7 +83490,7 @@ local nhelo=self.nspawned
 function fg:OnAfterAirborne(From,Event,To)
 if not rescuehelo.airbornecalled[nhelo]then
 rescuehelo.airbornecalled[nhelo]=true
-rescuehelo:_RadioExchange(nhelo>1 and"airborne, relieving plane guard."or"airborne, proceeding to station.","roger.")
+rescuehelo:_RadioExchange(nhelo>1 and"airborne, relieving plane guard."or string.format("airborne, proceeding %s.",rescuehelo.stationname=="starboard delta"and"to starboard delta"or"to station"),"roger.")
 end
 end
 self.onstationcalled=false
