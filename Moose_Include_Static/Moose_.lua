@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T11:29:46+01:00-b98b270f2660200abc2926cd01e50bc651ca915d ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T17:34:10+01:00-37b594e46dc7e6997db2fc57f2c35cc68c12a807 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -9198,7 +9198,20 @@ local MissionEnded=self.MissionEnd
 if Event.id==EVENTS.MissionEnd then
 self.MissionEnd=true
 end
-if self and self.Events and self.Events[Event.id]and MissionEnded==false and(Event.initiator~=nil or(Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit))then
+local HasSubscriber=false
+local EventPriorities=self.Events and self.Events[Event.id]
+if EventPriorities then
+for _,EventClasses in pairs(EventPriorities)do
+if next(EventClasses)~=nil then
+HasSubscriber=true
+break
+end
+end
+end
+if Event.id==EVENTS.Birth and self.EventsDead then
+HasSubscriber=true
+end
+if HasSubscriber and MissionEnded==false and(Event.initiator~=nil or(Event.initiator==nil and Event.id~=EVENTS.PlayerLeaveUnit))then
 if Event.initiator then
 Event.IniObjectCategory=Object.getCategory(Event.initiator)
 if Event.IniObjectCategory==Object.Category.STATIC then
@@ -9412,21 +9425,27 @@ end
 local PriorityOrder=EventMeta.Order
 local PriorityBegin=PriorityOrder==-1 and 10 or 1
 local PriorityEnd=PriorityOrder==-1 and 1 or 10
-local Subscriptions={}
+local SubClasses,SubDatas,SubTables,SubPriorities={},{},{},{}
+local NSubscriptions=0
+local EventPriorityTables=self.Events[Event.id]or{}
 for EventPriority=PriorityBegin,PriorityEnd,PriorityOrder do
-local EventClasses=self.Events[Event.id][EventPriority]
+local EventClasses=EventPriorityTables[EventPriority]
 if EventClasses then
-for EventClass in pairs(EventClasses)do
-Subscriptions[#Subscriptions+1]={EventClasses=EventClasses,EventClass=EventClass,EventData=EventClasses[EventClass],EventPriority=EventPriority}
+for EventClass,EventData in pairs(EventClasses)do
+NSubscriptions=NSubscriptions+1
+SubClasses[NSubscriptions]=EventClass
+SubDatas[NSubscriptions]=EventData
+SubTables[NSubscriptions]=EventClasses
+SubPriorities[NSubscriptions]=EventPriority
 end
 end
 end
-for _,Subscription in ipairs(Subscriptions)do
-local EventClass=Subscription.EventClass
-local EventData=Subscription.EventData
-if Subscription.EventClasses[EventClass]==EventData then
 Event.IniGroup=Event.IniGroup or GROUP:FindByName(Event.IniDCSGroupName)
 Event.TgtGroup=Event.TgtGroup or GROUP:FindByName(Event.TgtDCSGroupName)
+for SubscriptionIndex=1,NSubscriptions do
+local EventClass=SubClasses[SubscriptionIndex]
+local EventData=SubDatas[SubscriptionIndex]
+if SubTables[SubscriptionIndex][EventClass]==EventData then
 if EventData.EventUnit then
 if EventClass:IsAlive()or
 Event.id==EVENTS.PlayerEnterUnit or
@@ -9453,7 +9472,7 @@ end
 end
 end
 else
-self:_RemoveDeadEvent(EventClass,Event.id,Subscription.EventPriority)
+self:_RemoveDeadEvent(EventClass,Event.id,SubPriorities[SubscriptionIndex])
 end
 else
 if EventData.EventGroup then
@@ -13702,7 +13721,7 @@ end
 return self
 end
 function DATABASE:_EventOnBirth(Event)
-self:T({Event})
+self:T(Event)
 if Event.IniDCSUnit then
 if Event.IniObjectCategory==Object.Category.STATIC then
 local Static=self.STATICS[Event.IniDCSUnitName]
@@ -14074,7 +14093,7 @@ end
 return self
 end
 function DATABASE:AccountHits(Event)
-self:F({Event})
+self:F(Event)
 if Event.IniPlayerName~=nil then
 self:T("Hitting Something")
 if Event.TgtCategory then
@@ -14098,7 +14117,7 @@ end
 end
 end
 function DATABASE:AccountDestroys(Event)
-self:F({Event})
+self:F(Event)
 if self.HITS[Event.IniUnitName]then
 self.DESTROYS[Event.IniUnitName]=true
 end
@@ -58545,7 +58564,7 @@ end
 MANTIS={
 ClassName="MANTIS",
 name="mymantis",
-version="0.9.46",
+version="0.9.47",
 SAM_Templates_Prefix="",
 SAM_Group=nil,
 EWR_Templates_Prefix="",
@@ -62129,7 +62148,7 @@ MANTIS._InjectNavyGroupAPI()
 end
 SHORAD={
 ClassName="SHORAD",
-version="0.3.8",
+version="0.3.9",
 StaticTargetRadius=3000,
 GlideRatio=10,
 SeekerHalfAngle=10,
@@ -84012,7 +84031,7 @@ DELIMITER="Décimal",
 }
 ATIS.locale="en"
 _ATIS={}
-ATIS.version="1.1.0"
+ATIS.version="1.1.1"
 function ATIS:New(AirbaseName,Frequency,Modulation)
 local self=BASE:Inherit(self,FSM:New())
 self.airbasename=AirbaseName
@@ -84370,7 +84389,7 @@ self.msrs:SetProviderOptionsGoogle(GoogleKey,GoogleKey)
 self.msrs:SetProvider(MSRS.Provider.GOOGLE)
 end
 if(not GoogleKey)and self.msrs:GetProvider()==MSRS.Provider.GOOGLE then
-voice=Voice or MSRS.poptions.gcloud.voice
+voice=Voice or self.msrs:GetProviderOptions(MSRS.Provider.GOOGLE).voice or voice
 end
 self.msrs:SetVoice(voice)
 self.msrs:SetCoordinate(self.airbase:GetCoordinate())
@@ -85607,7 +85626,7 @@ CTLD.FixedWingTypes={
 ["Mosquito"]="Mosquito",
 ["C-130J-30"]="C-130J-30",
 }
-CTLD.version="1.4.45"
+CTLD.version="1.4.46"
 function CTLD:New(Coalition,Prefixes,Alias)
 local self=BASE:Inherit(self,FSM:New())
 BASE:T({Coalition,Prefixes,Alias})
@@ -85863,9 +85882,10 @@ self.SRS:SetProviderOptionsGoogle(self.PathToGoogleKey,self.AccessKey)
 self.SRS:SetProvider(Provider or MSRS.Provider.GOOGLE)
 end
 if(not PathToGoogleKey)and self.SRS:GetProvider()==MSRS.Provider.GOOGLE then
-self.PathToGoogleKey=MSRS.poptions.gcloud.credentials
-self.Voice=Voice or MSRS.poptions.gcloud.voice
-self.AccessKey=AccessKey or MSRS.poptions.gcloud.key
+local GoogleOptions=self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+self.PathToGoogleKey=GoogleOptions.credentials
+self.Voice=Voice or GoogleOptions.voice or self.Voice
+self.AccessKey=AccessKey or GoogleOptions.key
 end
 if Backend then
 self.SRS:SetBackend(Backend)
@@ -100115,7 +100135,7 @@ HELICOPTER="Helicopter",
 GROUND="Ground",
 NAVAL="Naval",
 }
-AUFTRAG.version="1.4.7"
+AUFTRAG.version="1.4.6"
 function AUFTRAG:New(Type)
 local self=BASE:Inherit(self,FSM:New())
 _AUFTRAGSNR=_AUFTRAGSNR+1
@@ -100665,10 +100685,9 @@ mission.categories={AUFTRAG.Category.AIRCRAFT}
 mission.DCStask=mission:GetDCSMissionTask()
 return mission
 end
-function AUFTRAG:NewRESCUEHELO(Carrier,OffsetVector)
+function AUFTRAG:NewRESCUEHELO(Carrier)
 local mission=AUFTRAG:New(AUFTRAG.Type.RESCUEHELO)
 mission:_TargetFromObject(Carrier)
-mission.followVec3=OffsetVector or{x=-200,y=70,z=240}
 mission.missionTask=ENUMS.MissionTask.NOTHING
 mission.missionFraction=0.9
 mission.optionROE=ENUMS.ROE.WeaponHold
@@ -102890,21 +102909,16 @@ local TaskCargoUnload={
 table.insert(DCStasks,TaskCargoUnload)
 end
 elseif self.type==AUFTRAG.Type.RESCUEHELO then
-local carrier=self.engageTarget and self.engageTarget:GetObject()or nil
-local carriergroup=carrier
-if carrier and carrier.IsInstanceOf and carrier:IsInstanceOf("UNIT")then
-carriergroup=carrier:GetGroup()
-local lead=carriergroup and carriergroup:GetUnit(1)
-if lead and lead:GetName()~=carrier:GetName()and not self.rescueheloLeadWarned then
-self.rescueheloLeadWarned=true
-self:E(self.lid..string.format("WARNING: RESCUEHELO carrier %s is not the lead unit of group %s (lead is %s). DCS Follow forms up on the lead unit! Make the carrier unit #1 of its group.",
-carrier:GetName(),carriergroup:GetName(),lead:GetName()))
-end
-end
-if carriergroup then
-local DCStask=carriergroup:TaskFollow(carriergroup,self.followVec3 or{x=-200,y=70,z=240})
+local DCStask={}
+DCStask.id=AUFTRAG.SpecialTask.FORMATION
+local param={}
+param.unitname=self:GetTargetName()
+param.offsetX=200
+param.offsetZ=240
+param.altitude=70
+param.dtFollow=1.0
+DCStask.params=param
 table.insert(DCStasks,DCStask)
-end
 elseif self.type==AUFTRAG.Type.ARTY then
 if self.artyShots==1 or self.artyRadius<10 or true then
 local DCStask=CONTROLLABLE.TaskFireAtPoint(nil,self:GetTargetVec2(),self.artyRadius,self.artyShots,self.engageWeaponType,self.artyAltitude)
@@ -103252,7 +103266,7 @@ end
 do
 AWACS={
 ClassName="AWACS",
-version="0.2.77",
+version="0.2.78",
 lid="",
 coalition=coalition.side.BLUE,
 coalitiontxt="blue",
@@ -104265,9 +104279,10 @@ if Provider then
 self.AwacsSRS:SetProvider(Provider)
 end
 if(not PathToGoogleKey)and self.AwacsSRS:GetProvider()==MSRS.Provider.GOOGLE then
-self.PathToGoogleKey=MSRS.poptions.gcloud.credentials
-self.Voice=Voice or MSRS.poptions.gcloud.voice
-self.AccessKey=AccessKey or MSRS.poptions.gcloud.key
+local GoogleOptions=self.AwacsSRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+self.PathToGoogleKey=GoogleOptions.credentials
+self.Voice=Voice or GoogleOptions.voice or self.Voice
+self.AccessKey=AccessKey or GoogleOptions.key
 end
 self.AwacsSRS:SetVoice(self.Voice)
 return self
@@ -130890,7 +130905,7 @@ RADIOS="Frequenzen",
 INTERCEPTCOURSE="Abfangkurs",
 },
 }
-PLAYERTASKCONTROLLER.version="0.1.74"
+PLAYERTASKCONTROLLER.version="0.1.75"
 function PLAYERTASKCONTROLLER:New(Name,Coalition,Type,ClientFilter)
 local self=BASE:Inherit(self,FSM:New())
 self.Name=Name or"CentCom"
@@ -132867,9 +132882,10 @@ self.SRS:SetProviderOptionsGoogle(self.PathToGoogleKey,self.AccessKey)
 self.SRS:SetProvider(MSRS.Provider.GOOGLE)
 end
 if(not PathToGoogleKey)and self.SRS:GetProvider()==MSRS.Provider.GOOGLE then
-self.PathToGoogleKey=MSRS.poptions.gcloud.credentials
-self.Voice=Voice or MSRS.poptions.gcloud.voice
-self.AccessKey=AccessKey or MSRS.poptions.gcloud.key
+local GoogleOptions=self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+self.PathToGoogleKey=GoogleOptions.credentials
+self.Voice=Voice or GoogleOptions.voice or self.Voice
+self.AccessKey=AccessKey or GoogleOptions.key
 end
 if Provider then
 self.SRS:SetProvider(Provider)
@@ -133210,7 +133226,7 @@ PLAYERRECCE={
 ClassName="PLAYERRECCE",
 verbose=true,
 lid=nil,
-version="0.1.27",
+version="0.1.28",
 ViewZone={},
 ViewZoneVisual={},
 ViewZoneLaser={},
@@ -134196,8 +134212,9 @@ if Provider then
 self.SRS:SetProvider(Provider)
 end
 if(not PathToGoogleKey)and self.SRS:GetProvider()==MSRS.Provider.GOOGLE then
-self.PathToGoogleKey=MSRS.poptions.gcloud.credentials
-self.Voice=Voice or MSRS.poptions.gcloud.voice
+local GoogleOptions=self.SRS:GetProviderOptions(MSRS.Provider.GOOGLE)
+self.PathToGoogleKey=GoogleOptions.credentials
+self.Voice=Voice or GoogleOptions.voice or self.Voice
 end
 self.SRS:SetVoice(self.Voice)
 if Speaker then
