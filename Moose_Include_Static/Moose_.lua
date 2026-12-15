@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T06:44:42+01:00-59f473ae6d8417b60369ae7acd08c5f16315ec37 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T07:04:45+01:00-393367bc4101b49c81433df2a292488323b19b3e ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -73448,7 +73448,7 @@ HARD="TOPGUN Graduate",
 }
 AIRBOSS.MenuF10={}
 AIRBOSS.MenuF10Root=nil
-AIRBOSS.version="1.5.0"
+AIRBOSS.version="1.5.1"
 function AIRBOSS:New(carriername,alias)
 local self=BASE:Inherit(self,FSM:New())
 self:F2({carriername=carriername,alias=alias})
@@ -74203,6 +74203,16 @@ end
 function AIRBOSS:SetRecoveryTanker(recoverytanker)
 self.tanker=recoverytanker
 return self
+end
+function AIRBOSS:SetRescueHelo(rescuehelo)
+self.rescuehelo=rescuehelo
+if rescuehelo and rescuehelo.airboss~=self and rescuehelo.SetAirboss then
+rescuehelo:SetAirboss(self)
+end
+return self
+end
+function AIRBOSS:GetRescueHelo()
+return self.rescuehelo
 end
 function AIRBOSS:SetAWACS(awacs)
 self.awacs=awacs
@@ -77055,7 +77065,8 @@ self:T(self.lid..string.format("AI group %s completely recovered. Despawning gro
 self:_RemoveFlight(flight)
 local istanker=self.tanker and self.tanker.tanker:GetName()==EventData.IniGroupName
 local isawacs=self.awacs and self.awacs.tanker:GetName()==EventData.IniGroupName
-if self.despawnshutdown and not(istanker or isawacs)then
+local isrescuehelo=self.rescuehelo and self.rescuehelo.helo and self.rescuehelo.helo:GetName()==EventData.IniGroupName
+if self.despawnshutdown and not(istanker or isawacs or isrescuehelo)then
 EventData.IniGroup:Destroy(nil,5)
 end
 end
@@ -83121,9 +83132,10 @@ uid=0,
 modex=nil,
 spawner=nil,
 nspawned=0,
+airboss=nil,
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.0.0"
+RESCUEHELO.version="2.0.1"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83148,6 +83160,7 @@ self:SetRescueOn()
 self:SetRescueZone()
 self:SetRescueHoverSpeed()
 self:SetRescueDuration()
+self:SetRescueStopBoatOff()
 self:SetStartState("Stopped")
 self:AddTransition("Stopped","Start","Running")
 self:AddTransition("Running","Rescue","Rescuing")
@@ -83197,11 +83210,25 @@ self.rescueon=false
 return self
 end
 function RESCUEHELO:SetRescueStopBoatOn()
-self:T(self.lid.."SetRescueStopBoatOn() is deprecated and has no effect.")
+self.rescuestopboat=true
 return self
 end
 function RESCUEHELO:SetRescueStopBoatOff()
+self.rescuestopboat=false
 return self
+end
+function RESCUEHELO:SetAirboss(airboss)
+self.airboss=airboss
+if airboss and airboss.rescuehelo~=self and airboss.SetRescueHelo then
+airboss:SetRescueHelo(self)
+end
+if airboss and airboss.carrier and airboss.carrier:GetName()~=self.carrier:GetName()then
+self:E(self.lid..string.format("WARNING: AIRBOSS carrier %s differs from rescue helo carrier %s!",airboss.carrier:GetName(),self.carrier:GetName()))
+end
+return self
+end
+function RESCUEHELO:GetAirboss()
+return self.airboss
 end
 function RESCUEHELO:SetTakeoff(takeofftype)
 self.takeoff=takeofftype or SPAWN.Takeoff.Hot

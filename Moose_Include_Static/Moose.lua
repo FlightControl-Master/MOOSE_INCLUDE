@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-15T06:44:42+01:00-59f473ae6d8417b60369ae7acd08c5f16315ec37 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-15T07:04:45+01:00-393367bc4101b49c81433df2a292488323b19b3e ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -147060,6 +147060,7 @@ end
 -- @field #number NmaxStack Number of max flights per stack. Default 2.
 -- @field #boolean handleai If true (default), handle AI aircraft.
 -- @field Ops.RecoveryTanker#RECOVERYTANKER tanker Recovery tanker flying overhead of carrier.
+-- @field Ops.RescueHelo#RESCUEHELO rescuehelo Rescue helo (plane guard) associated with the carrier.
 -- @field DCS#Vec3 Corientation Carrier orientation in space.
 -- @field DCS#Vec3 Corientlast Last known carrier orientation.
 -- @field Core.Point#COORDINATE Cposition Carrier position.
@@ -148635,7 +148636,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.0"
+AIRBOSS.version = "1.5.1"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -150381,6 +150382,26 @@ end
 function AIRBOSS:SetRecoveryTanker( recoverytanker )
   self.tanker = recoverytanker
   return self
+end
+
+--- Define the rescue helo (plane guard) associated with the carrier. The link is bidirectional: the RESCUEHELO object
+-- also gets a reference to this AIRBOSS (see @{Ops.RescueHelo#RESCUEHELO.SetAirboss}).
+-- @param #AIRBOSS self
+-- @param Ops.RescueHelo#RESCUEHELO rescuehelo Rescue helo object.
+-- @return #AIRBOSS self
+function AIRBOSS:SetRescueHelo( rescuehelo )
+  self.rescuehelo = rescuehelo
+  if rescuehelo and rescuehelo.airboss ~= self and rescuehelo.SetAirboss then
+    rescuehelo:SetAirboss( self )
+  end
+  return self
+end
+
+--- Get the rescue helo associated with the carrier.
+-- @param #AIRBOSS self
+-- @return Ops.RescueHelo#RESCUEHELO Rescue helo object or nil.
+function AIRBOSS:GetRescueHelo()
+  return self.rescuehelo
 end
 
 --- Define an AWACS associated with the carrier.
@@ -155782,9 +155803,10 @@ function AIRBOSS:OnEventEngineShutdown( EventData )
         -- Check if this is a tanker or AWACS associated with the carrier.
         local istanker = self.tanker and self.tanker.tanker:GetName() == EventData.IniGroupName
         local isawacs = self.awacs and self.awacs.tanker:GetName() == EventData.IniGroupName
+        local isrescuehelo = self.rescuehelo and self.rescuehelo.helo and self.rescuehelo.helo:GetName() == EventData.IniGroupName
 
-        -- Destroy group if desired. Recovery tankers have their own logic for despawning.
-        if self.despawnshutdown and not (istanker or isawacs) then
+        -- Destroy group if desired. Recovery tankers and the rescue helo have their own logic for despawning.
+        if self.despawnshutdown and not (istanker or isawacs or isrescuehelo) then
           EventData.IniGroup:Destroy( nil, 5 )
         end
 
@@ -168205,11 +168227,13 @@ end
 -- @field #boolean rescueon If true, helo will rescue crashed pilots. If false, no recuing will happen.
 -- @field #number rescueduration Time the rescue helicopter hovers over the crash site in seconds.
 -- @field #number rescuespeed Speed in m/s the rescue helicopter hovers at over the crash site.
+-- @field #boolean rescuestopboat If true, stop/slow the carrier during rescue operations (via AIRBOSS, not implemented yet).
 -- @field #number hid Unit ID of the helo group. (Global) Running number.
 -- @field #string alias Alias of the spawn group.
 -- @field #number uid Unique ID of this helo.
 -- @field #number modex Tail number of the helo.
 -- @field Core.Spawn#SPAWN spawner SPAWN object of the helo template.
+-- @field Ops.Airboss#AIRBOSS airboss AIRBOSS of the carrier (provisional link, see @{#RESCUEHELO.SetAirboss}).
 -- @field #number nspawned Number of helos spawned so far.
 -- @extends Core.Fsm#FSM
 
@@ -168265,6 +168289,16 @@ end
 -- **v2 development state:** the simulated rescue of ejected pilots is being rebuilt (urgent HOVER mission at the survivor's
 -- position). The rescue setters are kept for compatibility, but no rescue is flown yet.
 --
+-- ## AIRBOSS
+--
+-- @{#RESCUEHELO.SetAirboss}(*airboss*) or @{Ops.Airboss#AIRBOSS.SetRescueHelo}(*rescuehelo*) link both objects in both directions.
+-- **Provisional:** for now the link only makes both objects known to each other (and AIRBOSS does not despawn the helo
+-- after engine shutdown). Carrier control during rescue operations (e.g. stopping the boat) will use this link.
+--
+--      AirbossStennis=AIRBOSS:New("USS Stennis")
+--      RescueheloStennis=RESCUEHELO:New("USS Stennis", "Rescue Helo")
+--      RescueheloStennis:SetAirboss(AirbossStennis)
+--
 -- # Finite State Machine
 --
 --    * @{#RESCUEHELO.Start}: Spawns the helo and assigns the plane guard mission.
@@ -168311,6 +168345,7 @@ RESCUEHELO = {
   modex          = nil,
   spawner        = nil,
   nspawned       = 0,
+  airboss        = nil,
 }
 
 --- Unique ID (global).
@@ -168319,14 +168354,15 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.0.0"
+RESCUEHELO.version="2.0.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 -- TODO: Simulated sea rescue: LandingAfterEjection -> urgent AUFTRAG HOVER, survivor queue, Rescued/RescueFailed events.
--- TODO: AIRBOSS link: AIRBOSS:SetRescueHelo(), recovery windows, radio calls, Marshal queue exclusion.
+-- TODO: AIRBOSS link: recovery windows, radio calls, stop/slow the carrier during a rescue via AIRBOSS.
+-- DONE: AIRBOSS link (provisional, bidirectional): RESCUEHELO:SetAirboss() / AIRBOSS:SetRescueHelo().
 -- TODO: Unit-based station keeping if the carrier is not the lead unit of its group.
 -- DONE: v2: FLIGHTGROUP + AUFTRAG.RESCUEHELO (DCS Follow) instead of FORMATION.
 
@@ -168381,6 +168417,7 @@ function RESCUEHELO:New(carrierunit, helogroupname)
   self:SetRescueZone()
   self:SetRescueHoverSpeed()
   self:SetRescueDuration()
+  self:SetRescueStopBoatOff()
 
   -----------------------
   --- FSM Transitions ---
@@ -168537,19 +168574,44 @@ function RESCUEHELO:SetRescueOff()
   return self
 end
 
---- **[DEPRECATED]** Stopping the carrier during rescue operations was never functional and conflicts with AIRBOSS. No effect.
+--- Stop (slow) the carrier during rescue operations. **Not implemented yet**: will be done via the AIRBOSS link
+-- (see @{#RESCUEHELO.SetAirboss}), because AIRBOSS steers the carrier. The setting is stored.
 -- @param #RESCUEHELO self
 -- @return #RESCUEHELO self
 function RESCUEHELO:SetRescueStopBoatOn()
-  self:T(self.lid.."SetRescueStopBoatOn() is deprecated and has no effect.")
+  self.rescuestopboat=true
   return self
 end
 
---- **[DEPRECATED]** No effect.
+--- Do not stop the carrier during rescue operations (default).
 -- @param #RESCUEHELO self
 -- @return #RESCUEHELO self
 function RESCUEHELO:SetRescueStopBoatOff()
+  self.rescuestopboat=false
   return self
+end
+
+--- Link this rescue helo with the AIRBOSS of its carrier. The link is bidirectional: the AIRBOSS also gets a reference
+-- to this RESCUEHELO (see @{Ops.Airboss#AIRBOSS.SetRescueHelo}).
+-- @param #RESCUEHELO self
+-- @param Ops.Airboss#AIRBOSS airboss The AIRBOSS object.
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetAirboss(airboss)
+  self.airboss=airboss
+  if airboss and airboss.rescuehelo~=self and airboss.SetRescueHelo then
+    airboss:SetRescueHelo(self)
+  end
+  if airboss and airboss.carrier and airboss.carrier:GetName()~=self.carrier:GetName() then
+    self:E(self.lid..string.format("WARNING: AIRBOSS carrier %s differs from rescue helo carrier %s!", airboss.carrier:GetName(), self.carrier:GetName()))
+  end
+  return self
+end
+
+--- Get the AIRBOSS linked with this rescue helo.
+-- @param #RESCUEHELO self
+-- @return Ops.Airboss#AIRBOSS The AIRBOSS object or nil.
+function RESCUEHELO:GetAirboss()
+  return self.airboss
 end
 
 --- Set takeoff type.
