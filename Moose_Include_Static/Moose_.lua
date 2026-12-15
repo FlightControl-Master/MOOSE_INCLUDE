@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-13T13:04:30+01:00-150adf25e3c2dc4f3b29c2bd1436b2d1e1955cc8 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T17:33:15+01:00-04afb3059173de79d8598530fdbae6f1a9c6d3fd ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -96896,6 +96896,7 @@ ESCORT="Escort",
 FAC="FAC",
 FACA="FAC-A",
 FERRY="Ferry Flight",
+FOLLOW="Follow",
 GROUNDESCORT="Ground Escort",
 INTERCEPT="Intercept",
 ORBIT="Orbit",
@@ -96994,7 +96995,7 @@ HELICOPTER="Helicopter",
 GROUND="Ground",
 NAVAL="Naval",
 }
-AUFTRAG.version="1.4.5"
+AUFTRAG.version="1.4.6"
 function AUFTRAG:New(Type)
 local self=BASE:Inherit(self,FSM:New())
 _AUFTRAGSNR=_AUFTRAGSNR+1
@@ -97521,6 +97522,24 @@ mission.missionTask=ENUMS.MissionTask.ESCORT
 mission.missionFraction=0.1
 mission.missionAltitude=1000
 mission.optionROE=ENUMS.ROE.OpenFire
+mission.optionROT=ENUMS.ROT.PassiveDefense
+mission.categories={AUFTRAG.Category.AIRCRAFT}
+mission.DCStask=mission:GetDCSMissionTask()
+return mission
+end
+function AUFTRAG:NewFOLLOW(FollowGroup,OffsetVector,LastWaypointIndex)
+local mission=AUFTRAG:New(AUFTRAG.Type.FOLLOW)
+if type(FollowGroup)=="string"then
+mission.escortGroupName=FollowGroup
+mission:_TargetFromObject()
+else
+mission:_TargetFromObject(FollowGroup)
+end
+mission.followVec3=OffsetVector or{x=-100,y=0,z=200}
+mission.followLastWaypoint=LastWaypointIndex
+mission.missionTask=ENUMS.MissionTask.NOTHING
+mission.missionFraction=0.1
+mission.optionROE=ENUMS.ROE.WeaponHold
 mission.optionROT=ENUMS.ROT.PassiveDefense
 mission.categories={AUFTRAG.Category.AIRCRAFT}
 mission.DCStask=mission:GetDCSMissionTask()
@@ -98604,7 +98623,7 @@ local Tnow=timer.getAbsTime()
 if self.escortGroupName then
 local group=GROUP:FindByName(self.escortGroupName)
 if group and group:IsAlive()then
-self:T(self.lid..string.format("ESCORT group %s is now alive. Updating DCS task and adding group to TARGET",tostring(self.escortGroupName)))
+self:T(self.lid..string.format("ESCORT/FOLLOW group %s is now alive. Updating DCS task and adding group to TARGET",tostring(self.escortGroupName)))
 self.engageTarget:AddObject(group)
 self.DCStask=self:GetDCSMissionTask()
 self.escortGroupName=nil
@@ -98706,7 +98725,7 @@ local Ntargets0=self:GetTargetInitialNumber()
 local Life=self:GetTargetLife()
 local Life0=self:GetTargetInitialLife()
 if Ntargets0>0 then
-if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT then
+if self.type==AUFTRAG.Type.TROOPTRANSPORT or self.type==AUFTRAG.Type.ESCORT or self.type==AUFTRAG.Type.FOLLOW then
 if Ntargets<Ntargets0 then
 failed=true
 end
@@ -99641,6 +99660,12 @@ else
 DCStask=CONTROLLABLE.TaskEscort(nil,FollowGroup,self.escortVec3,nil,self.engageMaxDistance,self.engageTargetTypes)
 end
 table.insert(DCStasks,DCStask)
+elseif self.type==AUFTRAG.Type.FOLLOW then
+local FollowGroup=self.engageTarget and self.engageTarget:GetObject()or nil
+if FollowGroup then
+local DCStask=FollowGroup:TaskFollow(FollowGroup,self.followVec3,self.followLastWaypoint)
+table.insert(DCStasks,DCStask)
+end
 elseif self.type==AUFTRAG.Type.GROUNDESCORT then
 local DCSTask=CONTROLLABLE.TaskGroundEscort(nil,self.engageTarget:GetObject(),nil,self.orbitDistance,self.engageTargetTypes)
 table.insert(DCStasks,DCSTask)
@@ -100025,6 +100050,8 @@ mtask=ENUMS.MissionTask.AFAC
 elseif MissionType==AUFTRAG.Type.FAC then
 mtask=ENUMS.MissionTask.AFAC
 elseif MissionType==AUFTRAG.Type.FERRY then
+mtask=ENUMS.MissionTask.NOTHING
+elseif MissionType==AUFTRAG.Type.FOLLOW then
 mtask=ENUMS.MissionTask.NOTHING
 elseif MissionType==AUFTRAG.Type.GROUNDESCORT then
 mtask=ENUMS.MissionTask.GROUNDESCORT
@@ -120370,7 +120397,7 @@ end
 for _,_mission in pairs(self.missionqueue)do
 local mission=_mission
 local isEscort=true
-if mission.type==AUFTRAG.Type.ESCORT then
+if mission.type==AUFTRAG.Type.ESCORT or mission.type==AUFTRAG.Type.FOLLOW then
 local target=mission:GetTargetData()
 if not target:IsAlive()then
 isEscort=false
