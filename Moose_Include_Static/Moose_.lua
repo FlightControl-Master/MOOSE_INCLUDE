@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T07:14:31+01:00-0a33a12ad1b083cb895063f45cfb05298f52f25d ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T11:29:46+01:00-b98b270f2660200abc2926cd01e50bc651ca915d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -74601,6 +74601,9 @@ MESSAGE:New(text,20,self.alias):ToAllIf(self.Debug)
 self:T(self.lid..text)
 self.case=Case
 self.holdingoffset=Offset
+if self.rescuehelo and self.rescuehelo._OnRecoveryCase then
+self.rescuehelo:_OnRecoveryCase(Case)
+end
 for _,_flight in pairs(self.flights)do
 local flight=_flight
 if not(self:_InQueue(self.Qmarshal,flight.group)or self:_InQueue(self.Qpattern,flight.group))then
@@ -83140,7 +83143,7 @@ chattervoice=nil,
 stationname="plane guard",
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.2.0"
+RESCUEHELO.version="2.3.0"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83285,17 +83288,15 @@ self.offsetZ=distance or 240
 return self
 end
 function RESCUEHELO:SetStationClose()
-self:SetOffsetX(200)
-self:SetOffsetZ(240)
-self:SetAltitude(70)
-self.stationname="plane guard"
+self:_ApplyStation(self:_ResolveStation("close"))
 return self
 end
 function RESCUEHELO:SetStationDelta(distance,altitude)
-self:SetOffsetX(0)
-self:SetOffsetZ(UTILS.NMToMeters(distance or 1))
-self:SetAltitude(UTILS.FeetToMeters(altitude or 300))
-self.stationname="starboard delta"
+self:_ApplyStation({offsetX=0,offsetZ=UTILS.NMToMeters(distance or 1),altitude=UTILS.FeetToMeters(altitude or 300),name="starboard delta"})
+return self
+end
+function RESCUEHELO:SetStationByCase(case1,case2,case3)
+self.stationbycase={[1]=case1,[2]=case2,[3]=case3}
 return self
 end
 function RESCUEHELO:SetRespawnOn()
@@ -83535,6 +83536,50 @@ if reply then
 local r=boss.AirbossRadio
 local d2=MSRS.getSpeechTime(reply,1,google)
 boss.SRSQ:NewTransmission(reply,d2,boss.SRS,nil,1.0,nil,reply,d2,freq,modu,r.gender,r.culture,google and r.voice or nil,nil,string.upper(self.towercallsign))
+end
+end
+function RESCUEHELO:_ResolveStation(spec)
+if type(spec)=="string"then
+local key=spec:lower()
+if key=="close"then
+return{offsetX=200,offsetZ=240,altitude=70,name="plane guard"}
+elseif key=="delta"then
+return{offsetX=0,offsetZ=UTILS.NMToMeters(1),altitude=UTILS.FeetToMeters(300),name="starboard delta"}
+end
+self:E(self.lid.."ERROR: Unknown station preset "..spec)
+return nil
+elseif type(spec)=="table"then
+return{offsetX=spec.offsetX or 200,offsetZ=spec.offsetZ or 240,altitude=spec.altitude or 70,name=spec.name or"plane guard"}
+end
+return nil
+end
+function RESCUEHELO:_ApplyStation(st)
+if not st then return end
+self:SetOffsetX(st.offsetX)
+self:SetOffsetZ(st.offsetZ)
+self:SetAltitude(st.altitude)
+self.stationname=st.name
+end
+function RESCUEHELO:_OnRecoveryCase(case)
+if not self.stationbycase then return end
+local st=self:_ResolveStation(self.stationbycase[case])
+if not st then return end
+if st.offsetX==self.offsetX and st.offsetZ==self.offsetZ and st.altitude==self.altitude then return end
+self:T(self.lid..string.format("Recovery case %d: new station %s (x=%d, z=%d, alt=%d m)",case,st.name,st.offsetX,st.offsetZ,st.altitude))
+self:_ApplyStation(st)
+local fg=self.flightgroup
+if fg and fg:IsAlive()and not fg:IsInbound()then
+local old=self.mission
+local new=AUFTRAG:NewRESCUEHELO(self.carrier,{x=-self.offsetX,y=self.altitude,z=self.offsetZ})
+fg:AddMission(new)
+self.mission=new
+if old and not old:IsOver()then
+old:Cancel()
+end
+self.onstationcalled=false
+if fg:IsAirborne()then
+self:_RadioExchange(string.format("repositioning to %s.",self.stationname),"roger.")
+end
 end
 end
 ATIS={
