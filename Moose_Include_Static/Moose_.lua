@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T14:20:29+01:00-f74cf03bb1cfee19b8531c2a8db9fc28114af764 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T19:35:59+01:00-e19a60b2ef2e2c5529c600e6ed4db81a1f50f1f1 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -73467,7 +73467,7 @@ HARD="TOPGUN Graduate",
 }
 AIRBOSS.MenuF10={}
 AIRBOSS.MenuF10Root=nil
-AIRBOSS.version="1.5.1"
+AIRBOSS.version="1.5.2"
 function AIRBOSS:New(carriername,alias)
 local self=BASE:Inherit(self,FSM:New())
 self:F2({carriername=carriername,alias=alias})
@@ -74363,15 +74363,18 @@ local NextWP=self:_GetNextWaypoint()
 local ExpectedSpeed=UTILS.MpsToKnots(NextWP:GetVelocity())
 if speed<0.5 and ExpectedSpeed>0 and not(self.detour or self.turnintowind)then
 if not self.holdtimestamp then
-self:E(self.lid..string.format("Carrier came to an unexpected standstill. Trying to re-route in 3 min. Speed=%.1f knots, expected=%.1f knots",speed,ExpectedSpeed))
+self:T(self.lid..string.format("Carrier came to an unexpected standstill. Trying to re-route in 3 min. Speed=%.1f knots, expected=%.1f knots",speed,ExpectedSpeed))
 self.holdtimestamp=timer.getTime()
 else
 if holdtime>3*60 then
+self:E(self.lid..string.format("Carrier stood still for %d sec. Re-routing. Expected speed=%.1f knots",holdtime,ExpectedSpeed))
 local coord=self:GetCoordinate():Translate(500,hdg+10)
 self:CarrierResumeRoute(coord)
 self.holdtimestamp=nil
 end
 end
+elseif speed>=0.5 then
+self.holdtimestamp=nil
 end
 local text=string.format("Time %s - Status %s (case=%d) - Speed=%.1f kts - Heading=%d - WP=%d - ETA=%s - Turning=%s - Collision Warning=%s - Detour=%s - Turn Into Wind=%s - Holdtime=%d sec",clock,self:GetState(),self.case,speed,hdg,self.currentwp,eta,tostring(self.turning),tostring(collision),tostring(self.detour),tostring(self.turnintowind),holdtime)
 self:T(self.lid..text)
@@ -83163,9 +83166,11 @@ catcccallsign="Marshal",
 radiocheck=1200,
 chattervoice=nil,
 stationname="plane guard",
+rescuerecoverypause=false,
+rescuecarrierstop=false,
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.6.0"
+RESCUEHELO.version="2.7.0"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83256,7 +83261,7 @@ end
 function RESCUEHELO:AddSurvivor(coordinate,name,tejected)
 self:_AddPickup(coordinate,name,tejected)
 if self:is("Running")then
-self:Rescue()
+self:__Rescue(1)
 end
 return self
 end
@@ -83311,6 +83316,23 @@ return self
 end
 function RESCUEHELO:SetRadioCheckInterval(minutes)
 self.radiocheck=(minutes or 20)*60
+return self
+end
+function RESCUEHELO:SetRescueRecoveryPause(switch)
+self.rescuerecoverypause=switch~=false
+return self
+end
+function RESCUEHELO:SetRescueCarrierLights(Mode,ModeAfter)
+if Mode==false then
+self.rescuelights=nil
+else
+self.rescuelights=Mode or 2
+end
+self.rescuelightsoff=ModeAfter or-1
+return self
+end
+function RESCUEHELO:SetRescueCarrierStop(switch)
+self.rescuecarrierstop=switch~=false
 return self
 end
 function RESCUEHELO:SetChatterVoice(gender,culture,voice)
@@ -83447,11 +83469,14 @@ local dalt=math.abs(unit:GetAltitude()-self.altitude)
 if dist<150 and dalt<30 then
 self.onstationcalled=true
 self:_RadioExchange(string.format("on station, %s.",self.stationname or"plane guard"),"roger.")
+self:_CarrierOpsContinue()
 end
 end
 end
 self:_RescueStatus()
+self:_RemoveLateSpawns()
 if self.relief and not self.relief:IsAlive()then
+self:_SpawnFailed(self.relief)
 self.relief=nil
 self.reliefmission=nil
 end
@@ -83470,6 +83495,7 @@ end
 if(not fg or fg:IsDead()or not fg:IsAlive())and(self.respawn or self.relaunch)and not self.respawnPending and not self:IsStopped()
 and not(self.relief and self.relief:IsAlive())then
 self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
+self:_SpawnFailed(fg)
 self:_SpawnHelo(false)
 end
 if not self:IsStopped()then
@@ -83489,7 +83515,7 @@ end
 if#self.aboard>0 then
 self:_RadioExchange(#self.aboard>1 and"survivors aboard, request charlie."or"survivor aboard, request charlie.","charlie.")
 else
-self:_RadioExchange(self.respawn and"low state, request charlie. Relief on deck."or"low state, request charlie.","charlie.")
+self:_RadioExchange(self.respawn and"low state, request charlie, relief to follow."or"low state, request charlie.","charlie.")
 end
 end
 function RESCUEHELO:onafterReturned(From,Event,To,airbase)
@@ -83530,6 +83556,7 @@ end
 if self.rescuemission and not self.rescuemission:IsOver()then
 self.rescuemission:Cancel()
 end
+self:_CarrierOpsContinue()
 self:I(self.lid.."Stopped.")
 end
 function RESCUEHELO:onafterRescue(From,Event,To,RescueCoord)
@@ -83587,6 +83614,7 @@ pickup.coord:SmokeOrange()
 pickup.tsmoke=timer.getAbsTime()
 self:I(self.lid..string.format("Rescue: pickup of %d survivor(s) at %s, distance %.1f NM.",#pickup.survivors,
 pickup.coord:ToStringLLDDM(),UTILS.MetersToNM(pickup.coord:Get2DDistance(self.carrier:GetCoordinate()))))
+self:_CarrierOpsHalt()
 end
 function RESCUEHELO:onafterRun(From,Event,To)
 local fg=self.flightgroup
@@ -83594,6 +83622,29 @@ if From=="Rescuing"and fg and fg:IsAlive()and not fg:IsInbound()and(not self.mis
 self.mission=self:_NewStationMission()
 fg:AddMission(self.mission)
 self.onstationcalled=false
+end
+end
+function RESCUEHELO:_SpawnFailed(fg)
+if fg and fg:IsInUtero()and not fg:IsAlive()then
+self:E(self.lid..string.format("WARNING: %s was never born (deck spot occupied?). Next spawns in the air.",fg:GetName()))
+self.tdeckfail=timer.getAbsTime()
+self.failedspawns=self.failedspawns or{}
+self.failedspawns[fg:GetName()]=timer.getAbsTime()
+fg:Stop()
+end
+end
+function RESCUEHELO:_RemoveLateSpawns()
+if not self.failedspawns then return end
+local now=timer.getAbsTime()
+for name,t in pairs(self.failedspawns)do
+local group=GROUP:FindByName(name)
+if group and group:IsAlive()then
+self:I(self.lid..string.format("Helo %s was born after it was given up: removed.",name))
+group:Destroy(false)
+self.failedspawns[name]=nil
+elseif now-t>1800 then
+self.failedspawns[name]=nil
+end
 end
 end
 function RESCUEHELO:_SpawnHelo(initial,delay,relief)
@@ -83611,6 +83662,7 @@ self:T(self.lid.."Helo still alive, no spawn needed.")
 return
 end
 local helo=nil
+local takeoffname="existing group"
 local existing=initial and GROUP:FindByName(self.helogroupname)or nil
 if existing and existing:IsAlive()then
 helo=existing
@@ -83634,9 +83686,16 @@ end
 elseif not initial and self.respawninair then
 takeoff=SPAWN.Takeoff.Air
 end
+if takeoff~=SPAWN.Takeoff.Air and self.tdeckfail and timer.getAbsTime()-self.tdeckfail<300 then
+takeoff=SPAWN.Takeoff.Air
+end
+takeoffname=({"air","runway","hot","cold"})[takeoff]or tostring(takeoff)
 if takeoff==SPAWN.Takeoff.Air then
 local hdg=self.carrier:GetHeading()
 local coord=self:_GetStationCoordinate()
+if relief then
+coord=coord:Translate(300,hdg+90)
+end
 coord.y=math.max(100,self.altitude+30)
 self.spawner:InitHeading(hdg)
 helo=self.spawner:SpawnFromCoordinate(coord)
@@ -83684,11 +83743,16 @@ end
 function fg:OnAfterDead(From,Event,To)
 self:__Stop(-5)
 end
+function fg:OnAfterSpawned(From,Event,To)
+if self.group then
+self.group:SetOptionRadioSilence(true)
+end
+end
 local nhelo=self.nspawned
 function fg:OnAfterAirborne(From,Event,To)
 if not rescuehelo.airbornecalled[nhelo]then
 rescuehelo.airbornecalled[nhelo]=true
-rescuehelo:_RadioExchange(nhelo>1 and"airborne, relieving plane guard."or string.format("airborne, proceeding %s.",rescuehelo.stationname=="starboard delta"and"to starboard delta"or"to station"),"roger.")
+rescuehelo:_RadioExchange(relief and"airborne, relieving plane guard."or string.format("airborne, proceeding %s.",rescuehelo.stationname=="starboard delta"and"to starboard delta"or"to station"),"roger.")
 end
 if rescuehelo.relief==self then
 rescuehelo:_Handover()
@@ -83721,7 +83785,7 @@ end
 if#self.pickups>0 and self:is("Running")then
 self:__Rescue(2)
 end
-self:I(self.lid..string.format("Rescue helo #%d %s assigned (takeoff %s).",self.nspawned,helo:GetName(),tostring(initial and self.takeoff or(self.respawninair and SPAWN.Takeoff.Air or self.takeoff))))
+self:I(self.lid..string.format("Rescue helo #%d %s assigned (takeoff %s).",self.nspawned,helo:GetName(),takeoffname))
 end
 function RESCUEHELO:_LaunchRelief()
 if self.reliefneeded then return end
@@ -83749,7 +83813,10 @@ end
 function RESCUEHELO:_RecoveryStatus()
 local boss=self.airboss
 if not(boss and boss.IsRecovering)then return end
-local recovering=boss:IsRecovering()
+if self.carrierhalt and self.rescuerecoverypause and boss:IsRecovering()and not self.recoverypaused then
+self:_CarrierOpsHalt()
+end
+local recovering=boss:IsRecovering()or(self.recoverypaused and boss:IsPaused())
 local now=timer.getAbsTime()
 local fg=self.flightgroup
 local airborne=fg and fg:IsAlive()and fg:IsAirborne()
@@ -83778,6 +83845,74 @@ self:_RadioExchange("radio check.","loud and clear.",false,true)
 end
 end
 self.recovering=recovering
+end
+function RESCUEHELO:_IsDark()
+local coord=self.carrier:GetCoordinate()
+local sunrise=coord:GetSunrise(true)
+local sunset=coord:GetSunset(true)
+if type(sunrise)~="number"or type(sunset)~="number"then
+return coord:IsNight()
+end
+local t=UTILS.SecondsOfToday()
+return t<sunrise+1800 or t>sunset-1800
+end
+function RESCUEHELO:_CarrierOpsHalt()
+if self.rescuelights and not self.lightson and self:_IsDark()then
+self.lightson=true
+self:I(self.lid..string.format("Sea rescue: carrier illumination mode %d.",self.rescuelights))
+pcall(function()self.carrier:SetCarrierIlluminationMode(self.rescuelights)end)
+end
+local boss=self.airboss
+if not boss or not(self.rescuerecoverypause or self.rescuecarrierstop)then return end
+self.carrierhalt=true
+if self.rescuerecoverypause and boss:IsRecovering()and not self.recoverypaused then
+self.recoverypaused=true
+self:I(self.lid.."Sea rescue: pausing AIRBOSS recovery.")
+boss:RecoveryPause()
+end
+if self.rescuecarrierstop and not self.carrierstop and boss.carrier and boss.carrier:IsAlive()then
+self.carrierstop={turnintowind=boss.turnintowind,creturnto=boss.Creturnto}
+boss.detour=true
+local wp=boss:GetCoordinate():WaypointNaval(0)
+boss.carrier:GetGroup():Route({wp})
+self:I(self.lid.."Sea rescue: carrier stops.")
+end
+end
+function RESCUEHELO:_CarrierOpsContinue()
+if self.lightson then
+self.lightson=false
+self:I(self.lid..string.format("Plane guard on station: carrier illumination mode %d.",self.rescuelightsoff or-1))
+pcall(function()self.carrier:SetCarrierIlluminationMode(self.rescuelightsoff or-1)end)
+end
+local boss=self.airboss
+if not(boss and self.carrierhalt)then return end
+self.carrierhalt=false
+if self.recoverypaused then
+self.recoverypaused=false
+if boss:IsPaused()then
+self:I(self.lid.."Plane guard on station: unpausing AIRBOSS recovery.")
+boss:RecoveryUnpause()
+end
+end
+local cs=self.carrierstop
+if cs then
+self.carrierstop=nil
+if not(boss.carrier and boss.carrier:IsAlive())then return end
+if cs.turnintowind~=boss.turnintowind then
+self:I(self.lid.."Plane guard on station: carrier is controlled by AIRBOSS again.")
+return
+end
+local window=boss.recoverywindow
+local now=timer.getAbsTime()
+if boss.turnintowind and window and window.WIND and window.STOP>now then
+self:I(self.lid.."Plane guard on station: carrier turns into the wind again.")
+boss:CarrierTurnIntoWind(math.max(window.STOP-now+(boss.dTturn or 300),24*60*60),UTILS.KnotsToMps(window.SPEED),window.UTURN)
+boss.Creturnto=cs.creturnto or boss.Creturnto
+else
+self:I(self.lid.."Plane guard on station: carrier resumes its route.")
+boss:CarrierResumeRoute(cs.turnintowind and cs.creturnto or nil)
+end
+end
 end
 function RESCUEHELO:_Handover()
 local new=self.relief
@@ -83856,13 +83991,16 @@ end
 if#msgs==0 then return end
 local boss=self.airboss
 local radio=boss and(catcc and boss.MarshalRadio or boss.AirbossRadio)or nil
-if not(boss and boss.SRS and boss.SRSQ and radio and radio.frequency)then
+local srs=boss and boss.SRS and boss.SRSQ and radio and radio.frequency
 local txt={}
 for _,m in ipairs(msgs)do table.insert(txt,m.text)end
-self:T(self.lid.."Chatter (no AIRBOSS SRS): "..table.concat(txt," | "))
 if self.Debug then
+self:I(self.lid.."Chatter: "..table.concat(txt," | "))
 MESSAGE:New(table.concat(txt,"\n"),15,"RADIO"):ToAll()
+else
+self:T(self.lid.."Chatter: "..table.concat(txt," | "))
 end
+if not srs then
 return
 end
 local freq,modu=radio.frequency,radio.modulation
