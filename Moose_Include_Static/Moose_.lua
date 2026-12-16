@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T10:14:00+01:00-a68fe4426d3c8c43d45c6ba9e2a8d94d7becd256 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T10:20:27+01:00-0c3b9cf7592c7037af784dbcf3fccabb9171115c ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -83163,7 +83163,7 @@ chattervoice=nil,
 stationname="plane guard",
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.5.2"
+RESCUEHELO.version="2.5.3"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83593,7 +83593,6 @@ self:T(self.lid.."Helo still alive, no spawn needed.")
 return
 end
 local helo=nil
-local takeoffused=initial and self.takeoff or nil
 local existing=initial and GROUP:FindByName(self.helogroupname)or nil
 if existing and existing:IsAlive()then
 helo=existing
@@ -83610,17 +83609,21 @@ if self.modex then
 self.spawner:InitModex(self.modex)
 end
 local takeoff=self.takeoff
-if not initial and self.respawninair then
+if relief then
+if takeoff==SPAWN.Takeoff.Air then
+takeoff=SPAWN.Takeoff.Hot
+end
+elseif not initial and self.respawninair then
 takeoff=SPAWN.Takeoff.Air
 end
-takeoffused=takeoff
 if takeoff==SPAWN.Takeoff.Air then
 local hdg=self.carrier:GetHeading()
-local coord=self.carrier:GetCoordinate():Translate(UTILS.NMToMeters(0.2),hdg):SetAltitude(math.max(100,self.altitude))
+local coord=self:_GetStationCoordinate()
+coord.y=math.max(100,self.altitude+30)
 self.spawner:InitHeading(hdg)
 helo=self.spawner:SpawnFromCoordinate(coord)
 else
-helo=self.spawner:SpawnAtAirbase(self.airbase,takeoff,nil,AIRBASE.TerminalType.HelicopterUsable)
+helo=self.spawner:SpawnAtAirbase(self.airbase,takeoff,nil,AIRBASE.TerminalType.HelicopterUsable,true)
 end
 end
 if not helo then
@@ -83678,9 +83681,11 @@ self.relief=fg
 self.reliefmission=self:_NewStationMission()
 self.reliefstation={self.offsetX,self.offsetZ,self.altitude}
 fg:AddMission(self.reliefmission)
-if takeoffused==SPAWN.Takeoff.Air then
-TIMER:New(function()if self.relief==fg then self:_Handover()end end):Start(5)
+TIMER:New(function()
+if self.relief==fg and fg:IsAlive()and fg:IsAirborne()then
+self:_Handover()
 end
+end):Start(5)
 self:I(self.lid..string.format("Relief helo #%d %s launched.",self.nspawned,helo:GetName()))
 return
 end
@@ -83891,8 +83896,19 @@ local ok,vec3=pcall(function()return ej.pilot:isExist()and ej.pilot:getPoint()or
 local down=false
 if ok and vec3 then
 ej.coord=COORDINATE:NewFromVec3(vec3)
-down=vec3.y-ej.coord:GetLandHeight()<3
+local agl=vec3.y-ej.coord:GetLandHeight()
+if agl<3 then
+down=true
+elseif agl>10 and ej.lasty and math.abs(vec3.y-ej.lasty)<0.3 then
+ej.ondeck=true
+down=true
+end
+ej.lasty=vec3.y
 else
+local agl=ej.coord.y-ej.coord:GetLandHeight()
+if agl>12 and ej.coord:Get2DDistance(self.carrier:GetCoordinate())<300 then
+ej.ondeck=true
+end
 down=true
 end
 if down or timer.getAbsTime()-ej.tejected>1800 then
@@ -83923,6 +83939,10 @@ function RESCUEHELO:_EjectionTimeout(ej)
 for i,e in ipairs(self.ejections)do
 if e==ej then
 table.remove(self.ejections,i)
+if ej.ondeck then
+self:T(self.lid..string.format("%s landed on a deck, no sea rescue.",ej.name))
+return
+end
 self:T(self.lid..string.format("%s is down at %s.",ej.name,ej.coord:ToStringLLDDM()))
 self:_SurvivorDown(ej,COORDINATE:NewFromVec2(ej.coord:GetVec2()))
 return
