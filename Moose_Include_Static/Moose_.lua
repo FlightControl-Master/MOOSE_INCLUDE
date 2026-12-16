@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-15T17:34:10+01:00-37b594e46dc7e6997db2fc57f2c35cc68c12a807 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T07:11:57+01:00-def7aa0a8d714bfcb53db714c4e3bef209ee3b80 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -83162,7 +83162,7 @@ chattervoice=nil,
 stationname="plane guard",
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.3.0"
+RESCUEHELO.version="2.4.0"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83188,7 +83188,12 @@ self:SetRescueZone()
 self:SetRescueHoverSpeed()
 self:SetRescueDuration()
 self:SetRescueStopBoatOff()
+self:SetRescueTimeLimit()
 self:SetChatterVoice()
+self.ejections={}
+self.pickups={}
+self.pickup=nil
+self.aboard={}
 self:SetStartState("Stopped")
 self:AddTransition("Stopped","Start","Running")
 self:AddTransition("Running","Rescue","Rescuing")
@@ -83197,6 +83202,12 @@ self:AddTransition("Rescuing","RTB","Returning")
 self:AddTransition("Returning","Returned","Returned")
 self:AddTransition("Running","Run","Running")
 self:AddTransition("Returned","Run","Running")
+self:AddTransition("Rescuing","Rescue","Rescuing")
+self:AddTransition("Rescuing","Hoist","Rescuing")
+self:AddTransition("*","Rescued","*")
+self:AddTransition("*","RescueFailed","*")
+self:AddTransition("Rescuing","Run","Running")
+self:AddTransition("Returning","Run","Running")
 self:AddTransition("*","Status","*")
 self:AddTransition("*","Stop","Stopped")
 return self
@@ -83226,7 +83237,18 @@ self.rescuespeed=UTILS.KnotsToMps(speed or 5)
 return self
 end
 function RESCUEHELO:SetRescueDuration(duration)
-self.rescueduration=(duration or 5)*60
+self.rescueduration=(duration or 1.5)*60
+return self
+end
+function RESCUEHELO:SetRescueTimeLimit(minutes)
+self.rescuetimelimit=(minutes or 30)*60
+return self
+end
+function RESCUEHELO:AddSurvivor(coordinate,name,tejected)
+self:_AddPickup(coordinate,name,tejected)
+if self:is("Running")then
+self:Rescue()
+end
 return self
 end
 function RESCUEHELO:SetRescueOn()
@@ -83386,9 +83408,8 @@ if lead and lead:GetName()~=self.carrier:GetName()then
 self:E(self.lid..string.format("WARNING: Carrier %s is not the lead unit of its group (lead is %s). The helo will form up on %s!",
 self.carrier:GetName(),lead:GetName(),lead:GetName()))
 end
-if self.rescueon then
-self:T(self.lid.."Rescue operations are not implemented yet in v2 (development state).")
-end
+self:HandleEvent(EVENTS.Ejection)
+self:HandleEvent(EVENTS.LandingAfterEjection)
 self:_SpawnHelo(true)
 self:__Status(30)
 end
@@ -83403,14 +83424,16 @@ end
 if fg and fg:IsAlive()and fg:IsAirborne()and not self.onstationcalled and self.mission and self.mission:IsExecuting()then
 local unit=self.helo and self.helo:GetUnit(1)
 if unit and unit:IsAlive()then
-local dist=unit:GetCoordinate():Get2DDistance(self.carrier:GetCoordinate())
-local station=math.sqrt(self.offsetX^2+self.offsetZ^2)
-if dist<station+400 then
+local stationcoord=self:_GetStationCoordinate()
+local dist=unit:GetCoordinate():Get2DDistance(stationcoord)
+local dalt=math.abs(unit:GetAltitude()-self.altitude)
+if dist<150 and dalt<30 then
 self.onstationcalled=true
 self:_RadioExchange(string.format("on station, %s.",self.stationname or"plane guard"),"roger.")
 end
 end
 end
+self:_RescueStatus()
 if(not fg or fg:IsDead()or not fg:IsAlive())and self.respawn and not self.respawnPending and not self:IsStopped()then
 self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
 self:_SpawnHelo(false)
@@ -83422,15 +83445,29 @@ end
 function RESCUEHELO:onafterRTB(From,Event,To,airbase)
 airbase=airbase or self.airbase
 self:T(self.lid..string.format("Helo returning to %s",airbase and airbase:GetName()or"unknown"))
+self:_RequeuePickup()
+if self.rescuemission and not self.rescuemission:IsOver()then
+self.rescuemission:Cancel()
+end
 if self.flightgroup and self.flightgroup:IsAlive()and not self.flightgroup:IsInbound()then
 self.flightgroup:RTB(airbase)
 end
+if#self.aboard>0 then
+self:_RadioExchange(#self.aboard>1 and"survivors aboard, request charlie."or"survivor aboard, request charlie.","charlie.")
+else
 self:_RadioExchange(self.respawn and"low state, request charlie. Relief on deck."or"low state, request charlie.","charlie.")
+end
 end
 function RESCUEHELO:onafterReturned(From,Event,To,airbase)
 self:T(self.lid..string.format("Helo landed at %s.",airbase and airbase:GetName()or"unknown"))
+local delivered=#self.aboard>0
+if delivered then
+self:_RadioExchange(#self.aboard>1 and"on deck, survivors delivered."or"on deck, survivor delivered.",nil)
+self.aboard={}
+else
 self:_RadioExchange("on deck.",nil)
-if self.respawn then
+end
+if self.respawn or delivered then
 self:_SpawnHelo(false,5)
 end
 end
@@ -83438,7 +83475,66 @@ function RESCUEHELO:onafterStop(From,Event,To)
 if self.mission and not self.mission:IsOver()then
 self.mission:Cancel()
 end
+self:UnHandleEvent(EVENTS.Ejection)
+self:UnHandleEvent(EVENTS.LandingAfterEjection)
+if self.hoisttimer then
+self.hoisttimer:Stop()
+self.hoisttimer=nil
+end
+if self.rescuemission and not self.rescuemission:IsOver()then
+self.rescuemission:Cancel()
+end
 self:I(self.lid.."Stopped.")
+end
+function RESCUEHELO:onafterRescue(From,Event,To,RescueCoord)
+if RescueCoord then
+self:_AddPickup(RescueCoord)
+end
+if self.pickup then return end
+local fg=self.flightgroup
+if not(fg and fg:IsAlive())or fg:IsInbound()then return end
+local pickup=table.remove(self.pickups,1)
+if not pickup then
+if self:is("Rescuing")and#self.aboard==0 then
+self:Run()
+end
+return
+end
+self.pickup=pickup
+local mission=AUFTRAG:NewORBIT_CIRCLE(COORDINATE:NewFromVec2(pickup.coord:GetVec2()),UTILS.MetersToFeet(20),UTILS.MpsToKnots(self.rescuespeed))
+mission:SetMissionWaypointCoord(COORDINATE:NewFromVec3(pickup.coord:GetVec3()))
+mission:SetMissionAltitude(200)
+mission:SetMissionSpeed(30)
+mission:SetDuration(self.rescueduration)
+mission.categories={AUFTRAG.Category.HELICOPTER}
+local unit=self.helo and self.helo:GetUnit(1)
+local helocoord=unit and unit:IsAlive()and unit:GetCoordinate()or nil
+if helocoord and helocoord:Get2DDistance(pickup.coord)>1500 then
+local ingress=pickup.coord:Translate(1000,pickup.coord:HeadingTo(helocoord))
+mission:SetMissionIngressCoord(COORDINATE:NewFromVec2(ingress:GetVec2()),200,120)
+end
+mission:SetPriority(1,true)
+local rescuehelo=self
+function mission:OnAfterExecuting(From,Event,To)
+rescuehelo:_OnHoverStart()
+end
+function mission:OnAfterDone(From,Event,To)
+rescuehelo:_OnHoverEnd()
+end
+self.rescuemission=mission
+fg:AddMission(mission)
+pickup.coord:SmokeOrange()
+pickup.tsmoke=timer.getAbsTime()
+self:I(self.lid..string.format("Rescue: pickup of %d survivor(s) at %s, distance %.1f NM.",#pickup.survivors,
+pickup.coord:ToStringLLDDM(),UTILS.MetersToNM(pickup.coord:Get2DDistance(self.carrier:GetCoordinate()))))
+end
+function RESCUEHELO:onafterRun(From,Event,To)
+local fg=self.flightgroup
+if From=="Rescuing"and fg and fg:IsAlive()and not fg:IsInbound()and(not self.mission or self.mission:IsOver())then
+self.mission=self:_NewStationMission()
+fg:AddMission(self.mission)
+self.onstationcalled=false
+end
 end
 function RESCUEHELO:_SpawnHelo(initial,delay)
 if delay and delay>0 then
@@ -83515,10 +83611,16 @@ end
 end
 self.onstationcalled=false
 self.flightgroup=fg
-self.mission=AUFTRAG:NewRESCUEHELO(self.carrier,{x=-self.offsetX,y=self.altitude,z=self.offsetZ})
+if self.stationbycase and self.airboss and self.airboss.case then
+self:_ApplyStation(self:_ResolveStation(self.stationbycase[self.airboss.case]))
+end
+self.mission=self:_NewStationMission()
 fg:AddMission(self.mission)
 if self:is("Returned")then
 self:Run()
+end
+if#self.pickups>0 and self:is("Running")then
+self:__Rescue(2)
 end
 self:I(self.lid..string.format("Rescue helo #%d %s assigned (takeoff %s).",self.nspawned,helo:GetName(),tostring(initial and self.takeoff or(self.respawninair and SPAWN.Takeoff.Air or self.takeoff))))
 end
@@ -83579,6 +83681,17 @@ self:SetOffsetZ(st.offsetZ)
 self:SetAltitude(st.altitude)
 self.stationname=st.name
 end
+function RESCUEHELO:_NewStationMission()
+local mission=AUFTRAG:NewRESCUEHELO(self.carrier,{x=-self.offsetX,y=self.altitude,z=self.offsetZ})
+mission:SetMissionAltitude(UTILS.MetersToFeet(self.altitude))
+return mission
+end
+function RESCUEHELO:_GetStationCoordinate()
+local hdg=self.carrier:GetHeading()
+local coord=self.carrier:GetCoordinate():Translate(self.offsetX,hdg-180):Translate(self.offsetZ,hdg+90)
+coord.y=self.altitude
+return coord
+end
 function RESCUEHELO:_OnRecoveryCase(case)
 if not self.stationbycase then return end
 local st=self:_ResolveStation(self.stationbycase[case])
@@ -83587,9 +83700,9 @@ if st.offsetX==self.offsetX and st.offsetZ==self.offsetZ and st.altitude==self.a
 self:T(self.lid..string.format("Recovery case %d: new station %s (x=%d, z=%d, alt=%d m)",case,st.name,st.offsetX,st.offsetZ,st.altitude))
 self:_ApplyStation(st)
 local fg=self.flightgroup
-if fg and fg:IsAlive()and not fg:IsInbound()then
+if fg and fg:IsAlive()and self:is("Running")and not fg:IsInbound()and not fg:IsLanded()and not fg:IsArrived()then
 local old=self.mission
-local new=AUFTRAG:NewRESCUEHELO(self.carrier,{x=-self.offsetX,y=self.altitude,z=self.offsetZ})
+local new=self:_NewStationMission()
 fg:AddMission(new)
 self.mission=new
 if old and not old:IsOver()then
@@ -83598,6 +83711,209 @@ end
 self.onstationcalled=false
 if fg:IsAirborne()then
 self:_RadioExchange(string.format("repositioning to %s.",self.stationname),"roger.")
+end
+end
+end
+function RESCUEHELO:OnEventEjection(EventData)
+if not self.rescueon or self:IsStopped()or not EventData then return end
+if EventData.IniCoalition~=self.carrier:GetCoalition()then return end
+local coord=nil
+if EventData.IniUnit then
+local ok,c=pcall(function()return EventData.IniUnit:GetCoordinate()end)
+if ok then coord=c end
+end
+if not coord then return end
+if coord:Get2DDistance(self.carrier:GetCoordinate())>self.rescuezone:GetRadius()*1.5 then return end
+local ej={name=EventData.IniPlayerName or EventData.IniUnitName or"unknown",coord=coord,tejected=timer.getAbsTime(),pilot=EventData.target}
+table.insert(self.ejections,ej)
+self:T(self.lid..string.format("Ejection of %s registered.",ej.name))
+if ej.pilot then
+ej.timer=TIMER:New(function()self:_TrackEjection(ej)end)
+ej.timer:Start(2,2)
+else
+local agl=math.max(0,coord.y-coord:GetLandHeight())
+TIMER:New(function()self:_EjectionTimeout(ej)end):Start(60+agl/5)
+end
+end
+function RESCUEHELO:_TrackEjection(ej)
+local ok,vec3=pcall(function()return ej.pilot:isExist()and ej.pilot:getPoint()or nil end)
+local down=false
+if ok and vec3 then
+ej.coord=COORDINATE:NewFromVec3(vec3)
+down=vec3.y-ej.coord:GetLandHeight()<3
+else
+down=true
+end
+if down or timer.getAbsTime()-ej.tejected>1800 then
+ej.timer:Stop()
+self:_EjectionTimeout(ej)
+end
+end
+function RESCUEHELO:OnEventLandingAfterEjection(EventData)
+if not self.rescueon or self:IsStopped()or not EventData or#self.ejections==0 then return end
+local ok,vec3=pcall(function()return EventData.initiator:getPoint()end)
+if not ok or not vec3 then return end
+local coord=COORDINATE:NewFromVec3(vec3)
+local ibest,dmin=nil,20000
+for i,ej in ipairs(self.ejections)do
+local d=coord:Get2DDistance(ej.coord)
+if d<dmin then
+ibest,dmin=i,d
+end
+end
+if not ibest then return end
+local ej=table.remove(self.ejections,ibest)
+if ej.timer then
+ej.timer:Stop()
+end
+self:_SurvivorDown(ej,coord)
+end
+function RESCUEHELO:_EjectionTimeout(ej)
+for i,e in ipairs(self.ejections)do
+if e==ej then
+table.remove(self.ejections,i)
+self:T(self.lid..string.format("%s is down at %s.",ej.name,ej.coord:ToStringLLDDM()))
+self:_SurvivorDown(ej,COORDINATE:NewFromVec2(ej.coord:GetVec2()))
+return
+end
+end
+end
+function RESCUEHELO:_SurvivorDown(ej,coord)
+if self:IsStopped()then return end
+local surface=coord:GetSurfaceType()
+if surface~=land.SurfaceType.WATER and surface~=land.SurfaceType.SHALLOW_WATER then
+self:T(self.lid..string.format("%s landed on land, no sea rescue.",ej.name))
+return
+end
+if not self.rescuezone:IsCoordinateInZone(coord)then
+self:T(self.lid..string.format("%s landed outside the rescue zone.",ej.name))
+return
+end
+self:AddSurvivor(coord,ej.name,ej.tejected)
+end
+function RESCUEHELO:_AddPickup(coord,name,tejected)
+local now=timer.getAbsTime()
+local survivor={name=name or"unknown",tejected=tejected or now,twater=now}
+local candidates={}
+if self.pickup and not self.pickup.thoist then
+table.insert(candidates,self.pickup)
+end
+for _,p in ipairs(self.pickups)do
+table.insert(candidates,p)
+end
+for _,p in ipairs(candidates)do
+if p.coord:Get2DDistance(coord)<300 then
+table.insert(p.survivors,survivor)
+self:I(self.lid..string.format("Survivor %s joins a pickup (%d survivors).",survivor.name,#p.survivors))
+return p
+end
+end
+local pickup={coord=COORDINATE:NewFromVec2(coord:GetVec2()),survivors={survivor}}
+table.insert(self.pickups,pickup)
+self:I(self.lid..string.format("Survivor %s in the water, pickup queued (%d waiting).",survivor.name,#self.pickups))
+if self.Debug then
+MESSAGE:New(string.format("Survivor %s in the water at %s",survivor.name,pickup.coord:ToStringLLDDM()),20,"DEBUG"):ToAll()
+end
+return pickup
+end
+function RESCUEHELO:_RequeuePickup()
+if self.hoisttimer then
+self.hoisttimer:Stop()
+self.hoisttimer=nil
+end
+local p=self.pickup
+if p and not p.done then
+p.thoist=nil
+table.insert(self.pickups,1,p)
+self:T(self.lid.."Pickup back in the queue.")
+end
+self.pickup=nil
+end
+function RESCUEHELO:_OnHoverStart()
+local p=self.pickup
+if not p or p.thoist or not self:is("Rescuing")then return end
+p.thoist=timer.getAbsTime()
+self:Hoist(p.coord)
+self.hoisttimer=TIMER:New(function()
+self.hoisttimer=nil
+self:_PickupDone(p)
+end)
+self.hoisttimer:Start(math.max(1,self.rescueduration-2))
+end
+function RESCUEHELO:_OnHoverEnd()
+local p=self.pickup
+if p and p.thoist and not p.done then
+self:T(self.lid.."Hoist interrupted.")
+self:_RequeuePickup()
+local fg=self.flightgroup
+if self:is("Rescuing")and fg and fg:IsAlive()and not fg:IsInbound()then
+self:__Rescue(5)
+end
+end
+end
+function RESCUEHELO:_PickupDone(p)
+if p.done or self.pickup~=p then return end
+local fg=self.flightgroup
+if not(fg and fg:IsAlive())then return end
+p.done=true
+self.pickup=nil
+local now=timer.getAbsTime()
+for _,s in ipairs(p.survivors)do
+table.insert(self.aboard,s)
+self:Rescued(s.name,now-s.tejected)
+end
+if#self.pickups>0 then
+self:Rescue()
+else
+self:RTB()
+end
+end
+function RESCUEHELO:onafterRescued(From,Event,To,Name,Duration)
+self:I(self.lid..string.format("Survivor %s rescued %d min after ejection.",tostring(Name),math.floor((Duration or 0)/60)))
+end
+function RESCUEHELO:onafterRescueFailed(From,Event,To,Name,Reason)
+self:I(self.lid..string.format("Survivor %s lost (%s).",tostring(Name),tostring(Reason)))
+end
+function RESCUEHELO:_RescueStatus()
+local now=timer.getAbsTime()
+local fg=self.flightgroup
+local alive=fg and fg:IsAlive()
+if fg and not alive and(self:is("Running")or self:is("Rescuing")or self:is("Returning"))then
+for _,s in ipairs(self.aboard)do
+self:RescueFailed(s.name,"helo lost")
+end
+self.aboard={}
+self:_RequeuePickup()
+if not self:is("Running")then
+self:Run()
+end
+end
+for i=#self.pickups,1,-1 do
+local p=self.pickups[i]
+for j=#p.survivors,1,-1 do
+local s=p.survivors[j]
+if now-s.twater>self.rescuetimelimit then
+table.remove(p.survivors,j)
+self:RescueFailed(s.name,"time limit")
+end
+end
+if#p.survivors==0 then
+table.remove(self.pickups,i)
+end
+end
+if self.pickup and self.pickup.tsmoke and now-self.pickup.tsmoke>=290 then
+self.pickup.coord:SmokeOrange()
+self.pickup.tsmoke=now
+end
+if alive and not fg:IsInbound()and not self.pickup then
+if#self.pickups>0 and(self:is("Running")or self:is("Rescuing"))then
+self:Rescue()
+elseif self:is("Rescuing")then
+if#self.aboard>0 then
+self:RTB()
+else
+self:Run()
+end
 end
 end
 end
@@ -100135,7 +100451,7 @@ HELICOPTER="Helicopter",
 GROUND="Ground",
 NAVAL="Naval",
 }
-AUFTRAG.version="1.4.6"
+AUFTRAG.version="1.4.8"
 function AUFTRAG:New(Type)
 local self=BASE:Inherit(self,FSM:New())
 _AUFTRAGSNR=_AUFTRAGSNR+1
@@ -100685,11 +101001,12 @@ mission.categories={AUFTRAG.Category.AIRCRAFT}
 mission.DCStask=mission:GetDCSMissionTask()
 return mission
 end
-function AUFTRAG:NewRESCUEHELO(Carrier)
+function AUFTRAG:NewRESCUEHELO(Carrier,OffsetVector)
 local mission=AUFTRAG:New(AUFTRAG.Type.RESCUEHELO)
 mission:_TargetFromObject(Carrier)
+mission.followVec3=OffsetVector or{x=-200,y=70,z=240}
 mission.missionTask=ENUMS.MissionTask.NOTHING
-mission.missionFraction=0.9
+mission.missionFraction=0.1
 mission.optionROE=ENUMS.ROE.WeaponHold
 mission.optionROT=ENUMS.ROT.NoReaction
 mission.categories={AUFTRAG.Category.HELICOPTER}
@@ -102909,16 +103226,21 @@ local TaskCargoUnload={
 table.insert(DCStasks,TaskCargoUnload)
 end
 elseif self.type==AUFTRAG.Type.RESCUEHELO then
-local DCStask={}
-DCStask.id=AUFTRAG.SpecialTask.FORMATION
-local param={}
-param.unitname=self:GetTargetName()
-param.offsetX=200
-param.offsetZ=240
-param.altitude=70
-param.dtFollow=1.0
-DCStask.params=param
+local carrier=self.engageTarget and self.engageTarget:GetObject()or nil
+local carriergroup=carrier
+if carrier and carrier.IsInstanceOf and carrier:IsInstanceOf("UNIT")then
+carriergroup=carrier:GetGroup()
+local lead=carriergroup and carriergroup:GetUnit(1)
+if lead and lead:GetName()~=carrier:GetName()and not self.rescueheloLeadWarned then
+self.rescueheloLeadWarned=true
+self:E(self.lid..string.format("WARNING: RESCUEHELO carrier %s is not the lead unit of group %s (lead is %s). DCS Follow forms up on the lead unit! Make the carrier unit #1 of its group.",
+carrier:GetName(),carriergroup:GetName(),lead:GetName()))
+end
+end
+if carriergroup then
+local DCStask=carriergroup:TaskFollow(carriergroup,self.followVec3 or{x=-200,y=70,z=240})
 table.insert(DCStasks,DCStask)
+end
 elseif self.type==AUFTRAG.Type.ARTY then
 if self.artyShots==1 or self.artyRadius<10 or true then
 local DCStask=CONTROLLABLE.TaskFireAtPoint(nil,self:GetTargetVec2(),self.artyRadius,self.artyShots,self.engageWeaponType,self.artyAltitude)
