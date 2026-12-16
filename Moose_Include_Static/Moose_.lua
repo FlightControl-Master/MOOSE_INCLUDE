@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T10:20:27+01:00-0c3b9cf7592c7037af784dbcf3fccabb9171115c ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T14:18:13+01:00-55fa3980d165fb03a1e0d940c84688075004a37c ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -83159,11 +83159,13 @@ airboss=nil,
 chatter=true,
 callsign="Angel",
 towercallsign="Tower",
+catcccallsign="Marshal",
+radiocheck=1200,
 chattervoice=nil,
 stationname="plane guard",
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.5.3"
+RESCUEHELO.version="2.6.0"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83214,8 +83216,9 @@ self:AddTransition("*","Status","*")
 self:AddTransition("*","Stop","Stopped")
 return self
 end
-function RESCUEHELO:SetReliefFuelThreshold(threshold)
+function RESCUEHELO:SetReliefFuelThreshold(threshold,hold)
 self.relieffuel=threshold or 15
+self.reliefholdfuel=hold or 10
 return self
 end
 function RESCUEHELO:SetLowFuelThreshold(threshold)
@@ -83300,6 +83303,14 @@ return self
 end
 function RESCUEHELO:SetTowerCallsign(callsign)
 self.towercallsign=callsign or"Tower"
+return self
+end
+function RESCUEHELO:SetCATCCCallsign(callsign)
+self.catcccallsign=callsign or"Marshal"
+return self
+end
+function RESCUEHELO:SetRadioCheckInterval(minutes)
+self.radiocheck=(minutes or 20)*60
 return self
 end
 function RESCUEHELO:SetChatterVoice(gender,culture,voice)
@@ -83447,7 +83458,13 @@ end
 if self.relief and self.relief:IsAlive()and self.relief:IsAirborne()then
 self:_Handover()
 end
-if self.reliefneeded and not self.relief and fg and fg:IsAlive()and(self:is("Running")or self:is("Rescuing"))and not fg:IsInbound()then
+self:_RecoveryStatus()
+if self.reliefneeded and not self.relief and fg and fg:IsAlive()and(self:is("Running")or self:is("Rescuing"))and not fg:IsInbound()
+and not self:_ReliefHold()then
+if self.reliefheld then
+self.reliefheld=false
+self:_RadioExchange("relief launching.","roger.")
+end
 self:_SpawnHelo(false,nil,true)
 end
 if(not fg or fg:IsDead()or not fg:IsAlive())and(self.respawn or self.relaunch)and not self.respawnPending and not self:IsStopped()
@@ -83503,6 +83520,7 @@ self.reliefmission:Cancel()
 end
 self.relief=nil
 self.reliefneeded=false
+self.reliefheld=false
 self:UnHandleEvent(EVENTS.Ejection)
 self:UnHandleEvent(EVENTS.LandingAfterEjection)
 if self.hoisttimer then
@@ -83708,11 +83726,58 @@ end
 function RESCUEHELO:_LaunchRelief()
 if self.reliefneeded then return end
 self.reliefneeded=true
+if self:_ReliefHold()then
+self.reliefheld=true
+self:_RadioExchange("low state, request relief after recovery.","roger.")
+return
+end
 self:_RadioExchange(self.pickup and"low state, continuing rescue, relief launching."or"low state, relief launching.","roger.")
 self:_SpawnHelo(false,nil,true)
 if not self.relief then
 self:E(self.lid.."WARNING: Relief helo could not be launched. Retry with the next status update.")
 end
+end
+function RESCUEHELO:_ReliefHold()
+local boss=self.airboss
+if not(boss and boss.IsRecovering and boss:IsRecovering())then
+return false
+end
+local fg=self.flightgroup
+local fuel=(fg and fg:IsAlive())and fg:GetFuelMin()or 0
+return fuel>(self.reliefholdfuel or 10)
+end
+function RESCUEHELO:_RecoveryStatus()
+local boss=self.airboss
+if not(boss and boss.IsRecovering)then return end
+local recovering=boss:IsRecovering()
+local now=timer.getAbsTime()
+local fg=self.flightgroup
+local airborne=fg and fg:IsAlive()and fg:IsAirborne()
+if recovering and not self.recovering then
+local case=boss.case or 1
+local answer=nil
+if self:is("Rescuing")then
+answer="engaged in rescue."
+elseif self:is("Running")and airborne and self.onstationcalled then
+answer=string.format("on station, %s.",self.stationname or"plane guard")
+elseif self:is("Running")and airborne then
+answer=string.format("proceeding %s.",self.stationname=="starboard delta"and"to starboard delta"or"to station")
+elseif self:is("Returning")then
+answer=(self.respawn or#self.aboard>0)and"returning, relief to follow."or"returning to deck."
+elseif self.relief then
+answer="relief launching."
+end
+if answer then
+self:_RadioExchange(answer,string.format("Case %d recovery starting, report plane guard.",case),true)
+end
+self.tradiocheck=now
+elseif recovering and boss.case==3 and self.radiocheck and self.radiocheck>0 and airborne and self:is("Running")then
+if now-(self.tradiocheck or now)>=self.radiocheck then
+self.tradiocheck=now
+self:_RadioExchange("radio check.","loud and clear.",false,true)
+end
+end
+self.recovering=recovering
 end
 function RESCUEHELO:_Handover()
 local new=self.relief
@@ -83730,6 +83795,7 @@ return
 end
 self.relief=nil
 self.reliefneeded=false
+self.reliefheld=false
 self:_RequeuePickup()
 if self.rescuemission and not self.rescuemission:IsOver()then
 self.rescuemission:Cancel()
@@ -83773,32 +83839,47 @@ end
 local ok,cs=pcall(function()return self.helo:GetCustomCallSign(false,false)end)
 return ok and cs or"Rescue"
 end
-function RESCUEHELO:_RadioExchange(helotext,towertext)
+function RESCUEHELO:_RadioExchange(helotext,towertext,towerfirst,catcc)
 if not self.chatter then return end
 local cs=self:_GetCallsign()
-local call=string.format("%s, %s, %s",self.towercallsign,cs,helotext)
-local reply=towertext and string.format("%s, %s, %s",cs,self.towercallsign,towertext)or nil
+local station=catcc and self.catcccallsign or self.towercallsign
+local call=helotext and string.format("%s, %s, %s",station,cs,helotext)or nil
+local reply=towertext and string.format("%s, %s, %s",cs,station,towertext)or nil
+local msgs={}
+if towerfirst then
+if reply then table.insert(msgs,{text=reply,helo=false})end
+if call then table.insert(msgs,{text=call,helo=true})end
+else
+if call then table.insert(msgs,{text=call,helo=true})end
+if reply then table.insert(msgs,{text=reply,helo=false})end
+end
+if#msgs==0 then return end
 local boss=self.airboss
-if not(boss and boss.SRS and boss.SRSQ and boss.AirbossRadio)then
-self:T(self.lid.."Chatter (no AIRBOSS SRS): "..call..(reply and(" | "..reply)or""))
+local radio=boss and(catcc and boss.MarshalRadio or boss.AirbossRadio)or nil
+if not(boss and boss.SRS and boss.SRSQ and radio and radio.frequency)then
+local txt={}
+for _,m in ipairs(msgs)do table.insert(txt,m.text)end
+self:T(self.lid.."Chatter (no AIRBOSS SRS): "..table.concat(txt," | "))
 if self.Debug then
-MESSAGE:New(call..(reply and("\n"..reply)or""),15,"RADIO"):ToAll()
+MESSAGE:New(table.concat(txt,"\n"),15,"RADIO"):ToAll()
 end
 return
 end
-local freq,modu=boss.AirbossRadio.frequency,boss.AirbossRadio.modulation
+local freq,modu=radio.frequency,radio.modulation
 local google=boss.SRS:GetProvider()==MSRS.Provider.GOOGLE
 local v=self.chattervoice or{}
 local helovoice=nil
 if google then
 helovoice=v.voice or MSRS.Voices.Google.Standard.en_US_Standard_C
 end
-local d1=MSRS.getSpeechTime(call,1,google)
-boss.SRSQ:NewTransmission(call,d1,boss.SRS,nil,0.5,nil,call,d1,freq,modu,v.gender,v.culture,helovoice,nil,string.upper(cs))
-if reply then
-local r=boss.AirbossRadio
-local d2=MSRS.getSpeechTime(reply,1,google)
-boss.SRSQ:NewTransmission(reply,d2,boss.SRS,nil,1.0,nil,reply,d2,freq,modu,r.gender,r.culture,google and r.voice or nil,nil,string.upper(self.towercallsign))
+for i,m in ipairs(msgs)do
+local d=MSRS.getSpeechTime(m.text,1,google)
+local interval=i==1 and 0.5 or 1.0
+if m.helo then
+boss.SRSQ:NewTransmission(m.text,d,boss.SRS,nil,interval,nil,m.text,d,freq,modu,v.gender,v.culture,helovoice,nil,string.upper(cs))
+else
+boss.SRSQ:NewTransmission(m.text,d,boss.SRS,nil,interval,nil,m.text,d,freq,modu,radio.gender,radio.culture,google and radio.voice or nil,nil,string.upper(station))
+end
 end
 end
 function RESCUEHELO:_ResolveStation(spec)
