@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T07:49:43+01:00-b60c2beff0e34292126daa1d35c4c1209b5d2b73 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T10:14:00+01:00-a68fe4426d3c8c43d45c6ba9e2a8d94d7becd256 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -83163,7 +83163,7 @@ chattervoice=nil,
 stationname="plane guard",
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.5.1"
+RESCUEHELO.version="2.5.2"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83450,7 +83450,8 @@ end
 if self.reliefneeded and not self.relief and fg and fg:IsAlive()and(self:is("Running")or self:is("Rescuing"))and not fg:IsInbound()then
 self:_SpawnHelo(false,nil,true)
 end
-if(not fg or fg:IsDead()or not fg:IsAlive())and(self.respawn or self.relaunch)and not self.respawnPending and not self:IsStopped()then
+if(not fg or fg:IsDead()or not fg:IsAlive())and(self.respawn or self.relaunch)and not self.respawnPending and not self:IsStopped()
+and not(self.relief and self.relief:IsAlive())then
 self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
 self:_SpawnHelo(false)
 end
@@ -83559,7 +83560,11 @@ brg=UTILS.Round(brg%360,0)
 if brg==0 then brg=360 end
 local dist=UTILS.MetersToNM(cc:Get2DDistance(pickup.coord))
 local where=dist<0.5 and"close aboard"or string.format("bearing %03d, %d miles",brg,math.max(1,UTILS.Round(dist,0)))
+local heloname=self.helo and self.helo:GetName()or""
+if pickup.calledby~=heloname then
+pickup.calledby=heloname
 self:_RadioExchange(string.format("%s in the water, %s, proceeding.",#pickup.survivors>1 and"men"or"man",where),"roger, keep me advised.")
+end
 pickup.coord:SmokeOrange()
 pickup.tsmoke=timer.getAbsTime()
 self:I(self.lid..string.format("Rescue: pickup of %d survivor(s) at %s, distance %.1f NM.",#pickup.survivors,
@@ -83654,6 +83659,9 @@ rescuehelo:_LaunchRelief()
 elseif not self:IsInbound()then
 self:RTB(rescuehelo.airbase)
 end
+end
+function fg:OnAfterDead(From,Event,To)
+self:__Stop(-5)
 end
 local nhelo=self.nspawned
 function fg:OnAfterAirborne(From,Event,To)
@@ -83855,12 +83863,19 @@ if not coord then return end
 if coord:Get2DDistance(self.carrier:GetCoordinate())>self.rescuezone:GetRadius()*1.5 then return end
 local name=EventData.IniPlayerName or EventData.IniUnitName or"unknown"
 local unitname=EventData.IniUnitName or name
+local now=timer.getAbsTime()
 self.crewcount=self.crewcount or{}
-self.crewcount[unitname]=(self.crewcount[unitname]or 0)+1
-if self.crewcount[unitname]>1 then
-name=string.format("%s (crew %d)",name,self.crewcount[unitname])
+local cc=self.crewcount[unitname]
+if not cc or now-cc.t>60 then
+cc={n=0}
+self.crewcount[unitname]=cc
 end
-local ej={name=name,coord=coord,tejected=timer.getAbsTime(),pilot=EventData.target}
+cc.n=cc.n+1
+cc.t=now
+if cc.n>1 then
+name=string.format("%s (crew %d)",name,cc.n)
+end
+local ej={name=name,coord=coord,tejected=now,pilot=EventData.target}
 table.insert(self.ejections,ej)
 self:T(self.lid..string.format("Ejection of %s registered.",ej.name))
 if ej.pilot then
