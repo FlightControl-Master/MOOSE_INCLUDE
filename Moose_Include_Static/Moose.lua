@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-16T07:40:05+01:00-4648eec46d53ac31df4a4de14bbd8592f85fa4f7 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-16T07:49:43+01:00-b60c2beff0e34292126daa1d35c4c1209b5d2b73 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -168457,7 +168457,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.5.0"
+RESCUEHELO.version="2.5.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -169145,6 +169145,10 @@ function RESCUEHELO:onafterStatus(From, Event, To)
     self.relief=nil
     self.reliefmission=nil
   end
+  -- Handover postponed (rescue was in progress when the relief got airborne): complete it once possible.
+  if self.relief and self.relief:IsAlive() and self.relief:IsAirborne() then
+    self:_Handover()
+  end
   if self.reliefneeded and not self.relief and fg and fg:IsAlive() and (self:is("Running") or self:is("Rescuing")) and not fg:IsInbound() then
     self:_SpawnHelo(false, nil, true)
   end
@@ -169519,7 +169523,7 @@ end
 function RESCUEHELO:_LaunchRelief()
   if self.reliefneeded then return end
   self.reliefneeded=true
-  self:_RadioExchange("low state, relief launching.", "roger.")
+  self:_RadioExchange(self.pickup and "low state, continuing rescue, relief launching." or "low state, relief launching.", "roger.")
   self:_SpawnHelo(false, nil, true)
   if not self.relief then
     self:E(self.lid.."WARNING: Relief helo could not be launched. Retry with the next status update.")
@@ -169535,6 +169539,12 @@ function RESCUEHELO:_Handover()
 
   local old=self.flightgroup
   local oldalive=old and old:IsAlive() and not old:IsLanded() and not old:IsArrived()
+
+  -- Rescue in progress (en route or hoisting): the old helo finishes it, then delivers (no further pickups, see _PickupDone).
+  -- The relief flies the plane guard station meanwhile. Handover after the landing (onafterReturned) or by the status update.
+  if oldalive and self.pickup and not self.pickup.done then
+    return
+  end
 
   -- Survivors aboard the old helo: it delivers them first. Relief keeps flying its station mission meanwhile.
   if oldalive and #self.aboard>0 then
@@ -169578,11 +169588,14 @@ function RESCUEHELO:_Handover()
   if oldmission and not oldmission:IsOver() then
     oldmission:Cancel()
   end
-  if oldalive then
-    if not old:IsInbound() then
-      old:RTB(self.airbase)
-    end
+  if oldalive and not old:IsInbound() then
+    old:RTB(self.airbase)
     self:_RadioExchange("relieved, request charlie.", "charlie.")
+  end
+
+  -- Old helo was already returning on its own (e.g. fuel critical during a rescue): the relief is on station now.
+  if self:is("Returning") then
+    self:Run()
   end
 
   self:I(self.lid..string.format("Handover to relief helo %s.", self.helo:GetName()))
@@ -169971,7 +169984,8 @@ function RESCUEHELO:_PickupDone(p)
     self:Rescued(s.name, now-s.tejected)
   end
 
-  if #self.pickups>0 then
+  -- Low fuel (relief launched or pending): no further pickups, deliver. The next helo takes the remaining ones.
+  if #self.pickups>0 and not self.reliefneeded then
     self:Rescue()
   else
     self:RTB()
