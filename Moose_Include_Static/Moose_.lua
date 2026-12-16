@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T07:11:57+01:00-def7aa0a8d714bfcb53db714c4e3bef209ee3b80 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-16T07:30:10+01:00-8feb8aaa46f11f11253b76f6a184c60cd80aca4a ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -83162,7 +83162,7 @@ chattervoice=nil,
 stationname="plane guard",
 }
 _RESCUEHELOID=0
-RESCUEHELO.version="2.4.0"
+RESCUEHELO.version="2.4.1"
 function RESCUEHELO:New(carrierunit,helogroupname)
 local self=BASE:Inherit(self,FSM:New())
 if type(carrierunit)=="string"then
@@ -83434,7 +83434,7 @@ end
 end
 end
 self:_RescueStatus()
-if(not fg or fg:IsDead()or not fg:IsAlive())and self.respawn and not self.respawnPending and not self:IsStopped()then
+if(not fg or fg:IsDead()or not fg:IsAlive())and(self.respawn or self.relaunch)and not self.respawnPending and not self:IsStopped()then
 self:T(self.lid.."No rescue helo alive. Spawning relief helo.")
 self:_SpawnHelo(false)
 end
@@ -83468,6 +83468,7 @@ else
 self:_RadioExchange("on deck.",nil)
 end
 if self.respawn or delivered then
+self.relaunch=true
 self:_SpawnHelo(false,5)
 end
 end
@@ -83523,6 +83524,16 @@ rescuehelo:_OnHoverEnd()
 end
 self.rescuemission=mission
 fg:AddMission(mission)
+local cc=self.carrier:GetCoordinate()
+local brg=cc:HeadingTo(pickup.coord)
+if self.airboss and self.airboss.magvar then
+brg=brg-self.airboss.magvar
+end
+brg=UTILS.Round(brg%360,0)
+if brg==0 then brg=360 end
+local dist=UTILS.MetersToNM(cc:Get2DDistance(pickup.coord))
+local where=dist<0.5 and"close aboard"or string.format("bearing %03d, %d miles",brg,math.max(1,UTILS.Round(dist,0)))
+self:_RadioExchange(string.format("%s in the water, %s, proceeding.",#pickup.survivors>1 and"men"or"man",where),"roger, keep me advised.")
 pickup.coord:SmokeOrange()
 pickup.tsmoke=timer.getAbsTime()
 self:I(self.lid..string.format("Rescue: pickup of %d survivor(s) at %s, distance %.1f NM.",#pickup.survivors,
@@ -83576,10 +83587,11 @@ helo=self.spawner:SpawnAtAirbase(self.airbase,takeoff,nil,AIRBASE.TerminalType.H
 end
 end
 if not helo then
-self:E(self.lid.."ERROR: Could not spawn rescue helo! Template "..tostring(self.helogroupname))
+self:E(self.lid.."ERROR: Could not spawn rescue helo! Template "..tostring(self.helogroupname)..". Retry with the next status update.")
 return
 end
 self.helo=helo
+self.relaunch=false
 self.nspawned=self.nspawned+1
 self.airbornecalled=self.airbornecalled or{}
 local fg=FLIGHTGROUP:New(helo)
@@ -83724,7 +83736,14 @@ if ok then coord=c end
 end
 if not coord then return end
 if coord:Get2DDistance(self.carrier:GetCoordinate())>self.rescuezone:GetRadius()*1.5 then return end
-local ej={name=EventData.IniPlayerName or EventData.IniUnitName or"unknown",coord=coord,tejected=timer.getAbsTime(),pilot=EventData.target}
+local name=EventData.IniPlayerName or EventData.IniUnitName or"unknown"
+local unitname=EventData.IniUnitName or name
+self.crewcount=self.crewcount or{}
+self.crewcount[unitname]=(self.crewcount[unitname]or 0)+1
+if self.crewcount[unitname]>1 then
+name=string.format("%s (crew %d)",name,self.crewcount[unitname])
+end
+local ej={name=name,coord=coord,tejected=timer.getAbsTime(),pilot=EventData.target}
 table.insert(self.ejections,ej)
 self:T(self.lid..string.format("Ejection of %s registered.",ej.name))
 if ej.pilot then
@@ -83834,6 +83853,7 @@ local p=self.pickup
 if not p or p.thoist or not self:is("Rescuing")then return end
 p.thoist=timer.getAbsTime()
 self:Hoist(p.coord)
+self:_RadioExchange(#p.survivors>1 and"survivors in sight, hoisting."or"survivor in sight, hoisting.",nil)
 self.hoisttimer=TIMER:New(function()
 self.hoisttimer=nil
 self:_PickupDone(p)
