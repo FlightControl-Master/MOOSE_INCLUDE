@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-17T16:55:53+01:00-8b68f7dcac191c5555404b151216439c97561c41 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-17T18:17:06+01:00-3a8c892cc054abea8db3f94b8cff3f3a1a9b7584 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -70367,7 +70367,7 @@ HARD="TOPGUN Graduate",
 }
 AIRBOSS.MenuF10={}
 AIRBOSS.MenuF10Root=nil
-AIRBOSS.version="1.5.3"
+AIRBOSS.version="1.5.15"
 function AIRBOSS:New(carriername,alias)
 local self=BASE:Inherit(self,FSM:New())
 self:F2({carriername=carriername,alias=alias})
@@ -70517,7 +70517,7 @@ local r2=stern:Translate(self.carrierparam.rwywidth*0.5,FB-90,true)
 rwy:FlareRed()
 local cR=stern:Translate(self.carrierparam.totwidthstarboard,hdg+90,true)
 local cL=stern:Translate(self.carrierparam.totwidthport,hdg-90,true)
-if self.carrier:GetTypeName()~=AIRBOSS.CarrierType.INVINCIBLE and self.carrier:GetTypeName()~=AIRBOSS.CarrierType.HERMES and self.carrier:GetTypeName()~=AIRBOSS.CarrierType.TARAWA and self.carrier:GetTypeName()~=AIRBOSS.CarrierType.AMERICA and self.carrier:GetTypeName()~=AIRBOSS.CarrierType.JCARLOS and self.carrier:GetTypeName()~=AIRBOSS.CarrierType.CANBERRA then
+if not self:_IsVSTOLCarrier()then
 local w1=stern:Translate(self.carrierparam.wire1,FB,true)
 local w2=stern:Translate(self.carrierparam.wire2,FB,true)
 local w3=stern:Translate(self.carrierparam.wire3,FB,true)
@@ -70625,7 +70625,7 @@ self:E(string.format("ERROR: Recovery stop time %s lies before recovery start ti
 return self
 end
 if Tstop<=Tnow then
-string.format("WARNING: Recovery stop time %s already over. Tnow=%s! Recovery window rejected.",UTILS.SecondsToClock(Tstop),UTILS.SecondsToClock(Tnow))
+self:E(self.lid..string.format("WARNING: Recovery stop time %s already over. Tnow=%s! Recovery window rejected.",UTILS.SecondsToClock(Tstop),UTILS.SecondsToClock(Tnow)))
 return self
 end
 case=case or self.defaultcase
@@ -70805,7 +70805,7 @@ FolderPath=FolderPath.."/"
 end
 end
 self.soundfolder=FolderPath
-self:I(self.lid..string.format("Setting sound files folder to: %s",self.soundfolder))
+self:I(self.lid..string.format("Setting sound files folder to: %s",tostring(self.soundfolder)))
 return self
 end
 function AIRBOSS:SetStatusUpdateTime(TimeInterval)
@@ -70817,12 +70817,7 @@ self.Tmessage=Duration or 10
 return self
 end
 function AIRBOSS:SetGlideslopeErrorThresholds(_max,_min,High,HIGH,Low,LOW)
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or
-self.carriertype==AIRBOSS.CarrierType.HERMES or
-self.carriertype==AIRBOSS.CarrierType.TARAWA or
-self.carriertype==AIRBOSS.CarrierType.AMERICA or
-self.carriertype==AIRBOSS.CarrierType.JCARLOS or
-self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 self.gle._max=_max or 0.7
 self.gle.High=High or 1.4
 self.gle.HIGH=HIGH or 1.9
@@ -70840,7 +70835,7 @@ end
 return self
 end
 function AIRBOSS:SetLineupErrorThresholds(_max,_min,Left,LeftMed,LEFT,Right,RightMed,RIGHT)
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 self.lue._max=_max or 1.8
 self.lue._min=_min or-1.8
 self.lue.Left=Left or-2.8
@@ -70981,7 +70976,10 @@ self.LSORadio.culture=Culture or"en-US"
 return self
 end
 function AIRBOSS:SetAirbossRadio(Frequency,Modulation,Voice,Gender,Culture)
-self.AirbossFreq=Frequency or self:_GetTowerFrequency()or 127.5
+if not Frequency then
+self:_GetTowerFrequency()
+end
+self.AirbossFreq=Frequency or(self.TowerFreq and self.TowerFreq>0 and self.TowerFreq)or 127.5
 Modulation=Modulation or"AM"
 if type(Modulation)=="table"then
 self.AirbossModu=Modulation
@@ -71244,6 +71242,9 @@ self.StatusTimer=TIMER:New(self._Status,self):Start(2,0.5)
 self:__Status(1)
 end
 function AIRBOSS:onafterStatus(From,Event,To)
+if self:is("Stopped")then
+return
+end
 local time=timer.getTime()
 if time-self.Tqueue>self.dTqueue then
 local clock=UTILS.SecondsToClock(timer.getAbsTime())
@@ -71332,6 +71333,7 @@ if flight.ai then
 for _,_element in pairs(flight.elements)do
 local element=_element
 local unit=element.unit
+if unit and unit:IsAlive()then
 local lineup=self:_Lineup(unit,true)
 local unitcoord=unit:GetCoord()
 local dist=unitcoord:Get2DDistance(self:GetCoord())
@@ -71343,6 +71345,7 @@ self:_LSOCallAircraftBall(element.onboard,self:_GetACNickname(unit:GetTypeName()
 self:RadioTransmission(self.LSORadio,self.LSOCall.ROGERBALL,nil,nil,0.5,true)
 element.ballcall=true
 flight.ballcall=true
+end
 end
 end
 end
@@ -71594,6 +71597,11 @@ self:UnHandleEvent(EVENTS.Crash)
 self:UnHandleEvent(EVENTS.Ejection)
 self:UnHandleEvent(EVENTS.PlayerLeaveUnit)
 self:UnHandleEvent(EVENTS.MissionEnd)
+self:UnHandleEvent(EVENTS.RemoveUnit)
+if self.StatusTimer then
+self.StatusTimer:Stop()
+self.StatusTimer=nil
+end
 self.CallScheduler:Clear()
 self.radiotimer:Stop(nil,true)
 self.RQLid=nil
@@ -71775,6 +71783,7 @@ self.carrierparam.wire1=57.7
 self.carrierparam.wire2=69.6
 self.carrierparam.wire3=79.5
 self.carrierparam.wire4=90.0
+self.carrierparam.landingdist=self.carrierparam.sterndist+self.carrierparam.wire3
 end
 function AIRBOSS:_InitEssex()
 self:_InitNimitz()
@@ -71813,9 +71822,27 @@ self.carrierparam.wire1=40.4
 self.carrierparam.wire2=45
 self.carrierparam.wire3=51
 self.carrierparam.wire4=58.1
+self.carrierparam.landingdist=self.carrierparam.sterndist+self.carrierparam.wire3
 end
 function AIRBOSS:_InitEssexSCB125()
 self:_InitBonHommeRichard()
+end
+function AIRBOSS:_InitVSTOL(landingspot)
+self.carrierparam.wire1=nil
+self.carrierparam.wire2=nil
+self.carrierparam.wire3=nil
+self.carrierparam.wire4=nil
+self.carrierparam.landingspot=landingspot
+self.carrierparam.landingdist=self.carrierparam.sterndist+self.carrierparam.landingspot
+self.BreakLate.name="Late Break"
+self.BreakLate.Xmin=-UTILS.NMToMeters(1)
+self.BreakLate.Xmax=UTILS.NMToMeters(5)
+self.BreakLate.Zmin=-UTILS.NMToMeters(1.6)
+self.BreakLate.Zmax=UTILS.NMToMeters(1)
+self.BreakLate.LimitXmin=0
+self.BreakLate.LimitXmax=nil
+self.BreakLate.LimitZmin=-UTILS.NMToMeters(0.5)
+self.BreakLate.LimitZmax=nil
 end
 function AIRBOSS:_InitHermes()
 self:_InitStennis()
@@ -71827,21 +71854,7 @@ self.carrierparam.totwidthstarboard=24.5
 self.carrierparam.rwyangle=0
 self.carrierparam.rwylength=215
 self.carrierparam.rwywidth=13
-self.carrierparam.wire1=nil
-self.carrierparam.wire2=nil
-self.carrierparam.wire3=nil
-self.carrierparam.wire4=nil
-self.carrierparam.landingspot=69
-self.carrierparam.landingdist=self.carrierparam.sterndist+self.carrierparam.landingspot
-self.BreakLate.name="Late Break"
-self.BreakLate.Xmin=-UTILS.NMToMeters(1)
-self.BreakLate.Xmax=UTILS.NMToMeters(5)
-self.BreakLate.Zmin=-UTILS.NMToMeters(1.6)
-self.BreakLate.Zmax=UTILS.NMToMeters(1)
-self.BreakLate.LimitXmin=0
-self.BreakLate.LimitXmax=nil
-self.BreakLate.LimitZmin=-UTILS.NMToMeters(0.5)
-self.BreakLate.LimitZmax=nil
+self:_InitVSTOL(69)
 end
 function AIRBOSS:_InitInvincible()
 self:_InitStennis()
@@ -71853,21 +71866,7 @@ self.carrierparam.totwidthstarboard=24.5
 self.carrierparam.rwyangle=0
 self.carrierparam.rwylength=215
 self.carrierparam.rwywidth=13
-self.carrierparam.wire1=nil
-self.carrierparam.wire2=nil
-self.carrierparam.wire3=nil
-self.carrierparam.wire4=nil
-self.carrierparam.landingspot=69
-self.carrierparam.landingdist=self.carrierparam.sterndist+self.carrierparam.landingspot
-self.BreakLate.name="Late Break"
-self.BreakLate.Xmin=-UTILS.NMToMeters(1)
-self.BreakLate.Xmax=UTILS.NMToMeters(5)
-self.BreakLate.Zmin=-UTILS.NMToMeters(1.6)
-self.BreakLate.Zmax=UTILS.NMToMeters(1)
-self.BreakLate.LimitXmin=0
-self.BreakLate.LimitXmax=nil
-self.BreakLate.LimitZmin=-UTILS.NMToMeters(0.5)
-self.BreakLate.LimitZmax=nil
+self:_InitVSTOL(69)
 end
 function AIRBOSS:_InitTarawa()
 self:_InitStennis()
@@ -71879,21 +71878,7 @@ self.carrierparam.totwidthstarboard=25
 self.carrierparam.rwyangle=0
 self.carrierparam.rwylength=225
 self.carrierparam.rwywidth=15
-self.carrierparam.wire1=nil
-self.carrierparam.wire2=nil
-self.carrierparam.wire3=nil
-self.carrierparam.wire4=nil
-self.carrierparam.landingspot=57
-self.carrierparam.landingdist=self.carrierparam.sterndist+self.carrierparam.landingspot
-self.BreakLate.name="Late Break"
-self.BreakLate.Xmin=-UTILS.NMToMeters(1)
-self.BreakLate.Xmax=UTILS.NMToMeters(5)
-self.BreakLate.Zmin=-UTILS.NMToMeters(1.6)
-self.BreakLate.Zmax=UTILS.NMToMeters(1)
-self.BreakLate.LimitXmin=0
-self.BreakLate.LimitXmax=nil
-self.BreakLate.LimitZmin=-UTILS.NMToMeters(0.5)
-self.BreakLate.LimitZmax=nil
+self:_InitVSTOL(57)
 end
 function AIRBOSS:_InitAmerica()
 self:_InitStennis()
@@ -71905,21 +71890,7 @@ self.carrierparam.totwidthstarboard=25
 self.carrierparam.rwyangle=0
 self.carrierparam.rwylength=240
 self.carrierparam.rwywidth=15
-self.carrierparam.wire1=nil
-self.carrierparam.wire2=nil
-self.carrierparam.wire3=nil
-self.carrierparam.wire4=nil
-self.carrierparam.landingspot=59
-self.carrierparam.landingdist=self.carrierparam.sterndist+self.carrierparam.landingspot
-self.BreakLate.name="Late Break"
-self.BreakLate.Xmin=-UTILS.NMToMeters(1)
-self.BreakLate.Xmax=UTILS.NMToMeters(5)
-self.BreakLate.Zmin=-UTILS.NMToMeters(1.6)
-self.BreakLate.Zmax=UTILS.NMToMeters(1)
-self.BreakLate.LimitXmin=0
-self.BreakLate.LimitXmax=nil
-self.BreakLate.LimitZmin=-UTILS.NMToMeters(0.5)
-self.BreakLate.LimitZmax=nil
+self:_InitVSTOL(59)
 end
 function AIRBOSS:_InitJcarlos()
 self:_InitStennis()
@@ -71931,21 +71902,7 @@ self.carrierparam.totwidthstarboard=22
 self.carrierparam.rwyangle=0
 self.carrierparam.rwylength=202
 self.carrierparam.rwywidth=14
-self.carrierparam.wire1=nil
-self.carrierparam.wire2=nil
-self.carrierparam.wire3=nil
-self.carrierparam.wire4=nil
-self.carrierparam.landingspot=89
-self.carrierparam.landingdist=self.carrierparam.sterndist+self.carrierparam.landingspot
-self.BreakLate.name="Late Break"
-self.BreakLate.Xmin=-UTILS.NMToMeters(1)
-self.BreakLate.Xmax=UTILS.NMToMeters(5)
-self.BreakLate.Zmin=-UTILS.NMToMeters(1.6)
-self.BreakLate.Zmax=UTILS.NMToMeters(1)
-self.BreakLate.LimitXmin=0
-self.BreakLate.LimitXmax=nil
-self.BreakLate.LimitZmin=-UTILS.NMToMeters(0.5)
-self.BreakLate.LimitZmax=nil
+self:_InitVSTOL(89)
 end
 function AIRBOSS:_InitCanberra()
 self:_InitJcarlos()
@@ -72310,10 +72267,11 @@ self:SetVoiceOversLSOByRaynor()
 self:SetVoiceOversMarshalByRaynor()
 end
 function AIRBOSS:SetVoiceOver(radiocall,duration,subtitle,subduration,filename,suffix)
-radiocall.duration=duration
+radiocall.duration=duration or radiocall.duration
 radiocall.subtitle=subtitle or radiocall.subtitle
-radiocall.file=filename
-radiocall.suffix=suffix or".ogg"
+radiocall.subduration=subduration or radiocall.subduration
+radiocall.file=filename or radiocall.file
+radiocall.suffix=suffix and suffix:gsub("^%.","")or radiocall.suffix or"ogg"
 end
 function AIRBOSS:_GetAircraftAoA(playerData)
 local hornet=playerData.actype==AIRBOSS.AircraftCarrier.HORNET
@@ -72601,15 +72559,26 @@ if(flight.case==1 and self.case>1)or(flight.case>1 and self.case==1)then
 local removed=self:_RemoveFlightFromQueue(self.Qmarshal,flight)
 if removed then
 local stack=self:_GetFreeStack(flight.ai)
-self:T(self.lid..string.format("Moving flight %s onboard %s from Marshal Case %d ==> %d Marshal stack %d",flight.groupname,flight.onboard,flight.case,self.case,stack))
+self:T(self.lid..string.format("Moving flight %s onboard %s from Marshal Case %d ==> %d Marshal stack %s",flight.groupname,flight.onboard,flight.case,self.case,tostring(stack)))
+if stack then
 if flight.ai then
 self:_MarshalAI(flight,stack)
 else
 self:_MarshalPlayer(flight,stack)
 end
+else
+if flight.ai then
+self:_WaitAI(flight)
+else
+self:_WaitPlayer(flight)
+end
+end
 break
+end
 elseif flight.case~=self.case then
 flight.case=self.case
+for _,_sec in pairs(flight.section or{})do
+_sec.case=self.case
 end
 end
 end
@@ -72700,7 +72669,7 @@ self:T2(self.lid..string.format("Known flight group %s of type %s in CCA.",group
 if knownflight.ai and knownflight.flag==-100 and self.handleai then
 local putintomarshal=false
 local flight=_DATABASE:GetOpsGroup(groupname)
-if flight and flight:IsInbound()and flight.destbase:GetName()==self.carrier:GetName()then
+if flight and flight:IsInbound()and flight.destbase and flight.destbase:GetName()==self.carrier:GetName()then
 if flight.ishelo then
 else
 putintomarshal=true
@@ -72887,7 +72856,7 @@ actype==AIRBOSS.AircraftCarrier.S3BTANKER then
 refuelac=true
 end
 local text=""
-if self.tanker and refuelac then
+if self.tanker and self.tanker.tanker and self.tanker.tanker:IsAlive()and refuelac then
 local tankerpos=self.tanker.tanker:GetCoordinate()
 local TaskRefuel=flight.group:TaskRefueling()
 local TaskMarshal=flight.group:TaskFunction("AIRBOSS._TaskFunctionMarshalAI",self,flight)
@@ -72959,7 +72928,7 @@ angels0=2
 local hdg=self.carrier:GetHeading()
 p1=Carrier
 p2=Carrier:Translate(UTILS.NMToMeters(1.5),hdg)
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 p1=Carrier:Translate(UTILS.NMToMeters(1.0),hdg+90)
 p2=p1:Translate(2.5,hdg)
 end
@@ -73105,9 +73074,11 @@ for i=1,nmaxstacks do
 stack[i]=self.NmaxStack
 end
 local nmax=1
+local nflights=0
 for _,_flight in pairs(self.Qmarshal)do
 local flight=_flight
 if flight.case==case then
+nflights=nflights+1
 local n=flight.flag
 if n>nmax then
 nmax=n
@@ -73124,7 +73095,9 @@ end
 end
 end
 local nfree=nil
-if stack[nmax]==0 then
+if nflights==0 then
+nfree=1
+elseif stack[nmax]==0 then
 if case==1 then
 if nmax>=nmaxstacks then
 nfree=nil
@@ -73456,33 +73429,10 @@ end
 end
 return false
 end
-function AIRBOSS:_RemoveDeadFlightGroups()
-for i=#self.flight,1,-1 do
-local flight=self.flights[i]
-if not flight.group:IsAlive()then
-self:T(string.format("Removing dead flight group %s from ALL flights table.",flight.groupname))
-table.remove(self.flights,i)
-end
-end
-for i=#self.Qmarshal,1,-1 do
-local flight=self.Qmarshal[i]
-if not flight.group:IsAlive()then
-self:T(string.format("Removing dead flight group %s from Marshal Queue table.",flight.groupname))
-table.remove(self.Qmarshal,i)
-end
-end
-for i=#self.Qpattern,1,-1 do
-local flight=self.Qpattern[i]
-if not flight.group:IsAlive()then
-self:T(string.format("Removing dead flight group %s from Pattern Queue table.",flight.groupname))
-table.remove(self.Qpattern,i)
-end
-end
-end
 function AIRBOSS:_GetLeadFlight(flight)
 local lead=flight
 if flight.name~=flight.seclead then
-lead=self.players[flight.seclead]
+lead=self.players[flight.seclead]or flight
 end
 return lead
 end
@@ -73523,13 +73473,13 @@ flight.flag=-1
 flight.time=timer.getAbsTime()
 flight.recovered=false
 for _,elem in pairs(flight.elements)do
-elem.recoverd=false
+elem.recovered=false
 end
 for _,sec in pairs(flight.section)do
 sec.flag=-1
 sec.time=timer.getAbsTime()
 for _,elem in pairs(sec.elements)do
-elem.recoverd=false
+elem.recovered=false
 end
 end
 end
@@ -73548,12 +73498,14 @@ self:_CollapseMarshalStack(flight,nopattern)
 if flight.case==1 and#self.Qwaiting>0 then
 local nextflight=self.Qwaiting[1]
 local freestack=self:_GetFreeStack(nextflight.ai)
+if freestack then
 if nextflight.ai then
 self:_MarshalAI(nextflight,freestack)
 else
 self:_MarshalPlayer(nextflight,freestack)
 end
 self:_RemoveFlightFromQueue(self.Qwaiting,nextflight)
+end
 end
 end
 return removed,idx
@@ -73835,12 +73787,12 @@ self:E(self.lid.."ERROR: EventData=nil in event BIRTH!")
 self:E(EventData)
 return
 end
-if EventData.IniUnit==nil and(not EventData.IniObjectCategory==Object.Category.STATIC)then
+if EventData.IniObjectCategory~=Object.Category.UNIT then return end
+if EventData.IniUnit==nil then
 self:E(self.lid.."ERROR: EventData.IniUnit=nil in event BIRTH!")
 self:E(EventData)
 return
 end
-if EventData.IniObjectCategory~=Object.Category.UNIT then return end
 local _unitName=EventData.IniUnitName
 local _unit,_playername=self:_GetPlayerUnitAndName(_unitName)
 self:T(self.lid.."BIRTH: unit   = "..tostring(EventData.IniUnitName))
@@ -73934,7 +73886,7 @@ self:_SetTimeInGroove(playerData)
 local text=string.format("Player %s AC type %s landed at dist=%.1f m. Tgroove=%.1f sec.",playerData.name,playerData.actype,dist,self:_GetTimeInGroove(playerData))
 text=text..string.format(" X=%.1f m, Z=%.1f m, rho=%.1f m.",X,Z,rho)
 self:T(self.lid..text)
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 self:RadioTransmission(self.LSORadio,self.LSOCall.IDLE,false,1,nil,true)
 self:_SetPlayerStep(playerData,AIRBOSS.PatternStep.DEBRIEF)
 else
@@ -73948,7 +73900,7 @@ self:E(self.lid..string.format("Player %s did not land in carrier box zone. Mayb
 end
 end
 else
-if self.carriertype~=AIRBOSS.CarrierType.INVINCIBLE and self.carriertype~=AIRBOSS.CarrierType.HERMES and self.carriertype~=AIRBOSS.CarrierType.TARAWA and self.carriertype~=AIRBOSS.CarrierType.AMERICA and self.carriertype~=AIRBOSS.CarrierType.JCARLOS and self.carriertype~=AIRBOSS.CarrierType.CANBERRA then
+if not self:_IsVSTOLCarrier()then
 local coord=EventData.IniUnit:GetCoordinate()
 local dist=coord:Get2DDistance(self:GetCoordinate())
 local wire=self:_GetWire(coord,0)
@@ -73988,8 +73940,8 @@ local recovered=self:_CheckSectionRecovered(flight)
 if recovered then
 self:T(self.lid..string.format("AI group %s completely recovered. Despawning group after engine shutdown event as requested in 5 seconds.",tostring(EventData.IniGroupName)))
 self:_RemoveFlight(flight)
-local istanker=self.tanker and self.tanker.tanker:GetName()==EventData.IniGroupName
-local isawacs=self.awacs and self.awacs.tanker:GetName()==EventData.IniGroupName
+local istanker=self.tanker and self.tanker.tanker and self.tanker.tanker:GetName()==EventData.IniGroupName
+local isawacs=self.awacs and self.awacs.tanker and self.awacs.tanker:GetName()==EventData.IniGroupName
 local isrescuehelo=self.rescuehelo and self.rescuehelo.helo and self.rescuehelo.helo:GetName()==EventData.IniGroupName
 if self.despawnshutdown and not(istanker or isawacs or isrescuehelo)then
 EventData.IniGroup:Destroy(nil,5)
@@ -74062,6 +74014,8 @@ end
 else
 self:T2(self.lid..string.format("AI unit %s crashed!",EventData.IniUnitName))
 self:_RemoveUnitFromFlight(EventData.IniUnit)
+local flight=self:_GetFlightFromGroupInQueue(EventData.IniGroup,self.flights)
+self:_CheckSectionRecovered(flight)
 end
 end
 function AIRBOSS:OnEventEjection(EventData)
@@ -74388,7 +74342,7 @@ function AIRBOSS:_DirtyUp(playerData)
 self:_CheckCorridor(playerData)
 local inzone=playerData.unit:IsInZone(self:_GetZoneDirtyUp(playerData.case))
 if inzone then
-playerData.Tgroove=timer.getTime()-playerData.TIG0-1.5
+self:_PlayerHint(playerData)
 playerData.wrappedUpAtWakeLittle=false
 playerData.wrappedUpAtWakeFull=false
 playerData.wrappedUpAtWakeUnderline=false
@@ -74499,7 +74453,7 @@ end
 function AIRBOSS:_CheckForLongDownwind(playerData)
 local X,Z=self:_GetDistances(playerData.unit)
 local limit=UTILS.NMToMeters(-1.6)
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 limit=UTILS.NMToMeters(-2.0)
 end
 if X<limit then
@@ -74549,7 +74503,7 @@ end
 local relheading=self:_GetRelativeHeading(playerData.unit,false)
 if relheading<=90 then
 self:_PlayerHint(playerData)
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 self:_SetPlayerStep(playerData,AIRBOSS.PatternStep.FINAL)
 else
 self:_SetPlayerStep(playerData,AIRBOSS.PatternStep.WAKE)
@@ -74746,21 +74700,17 @@ else
 end
 if rho>=RAR and rho<=RIM then
 if gd.LUE>0.22 and lineupError<-0.22 then
-env.info" Drift Right across centre ==> DR-"
 gd.Drift="DR"
 self:T(self.lid..string.format("Got Drift Right across centre step %s, d=%.3f: Max LUE=%.3f, lower LUE=%.3f",gs,d,gd.LUE,lineupError))
 elseif gd.LUE<-0.22 and lineupError>0.22 then
-env.info" Drift Left ==> DL-"
 gd.Drift="DL"
 self:T(self.lid..string.format("Got Drift Left across centre at step %s, d=%.3f: Min LUE=%.3f, lower LUE=%.3f",gs,d,gd.LUE,lineupError))
 elseif gd.LUE>0.13 and lineupError<-0.14 then
-env.info" Little Drift Right across centre ==> (DR-)"
 gd.Drift="(DR)"
 self:T(self.lid..string.format("Got Little Drift Right across centre at step %s, d=%.3f: Max LUE=%.3f, lower LUE=%.3f",gs,d,gd.LUE,lineupError))
 elseif gd.LUE<-0.13 and lineupError>0.14 then
-env.info" Little Drift Left across centre ==> (DL-)"
 gd.Drift="(DL)"
-self:E(self.lid..string.format("Got Little Drift Left across centre at step %s, d=%.3f: Min LUE=%.3f, lower LUE=%.3f",gs,d,gd.LUE,lineupError))
+self:T(self.lid..string.format("Got Little Drift Left across centre at step %s, d=%.3f: Min LUE=%.3f, lower LUE=%.3f",gs,d,gd.LUE,lineupError))
 end
 end
 if math.abs(lineupError)>math.abs(gd.LUE)then
@@ -74772,7 +74722,7 @@ gd.FlyThrough="\\"
 self:T(self.lid..string.format("Got Fly through DOWN at step %s, d=%.3f: Max GSE=%.3f, lower GSE=%.3f",gs,d,gd.GSE,glideslopeError))
 elseif gd.GSE<-0.3 and glideslopeError>0.4 then
 gd.FlyThrough="/"
-self:E(self.lid..string.format("Got Fly through UP at step %s, d=%.3f: Min GSE=%.3f, lower GSE=%.3f",gs,d,gd.GSE,glideslopeError))
+self:T(self.lid..string.format("Got Fly through UP at step %s, d=%.3f: Min GSE=%.3f, lower GSE=%.3f",gs,d,gd.GSE,glideslopeError))
 end
 if math.abs(glideslopeError)>math.abs(gd.GSE)then
 self:T(self.lid..string.format("Got bigger GSE at step %s, d=%.3f: GSE |%.3f|>|%.3f|",gs,d,glideslopeError,gd.GSE))
@@ -74920,7 +74870,7 @@ local hdg=self.carrier:GetHeading()
 local FB=self:GetFinalBearing()
 local case=self.case
 self.sterncoord:UpdateFromCoordinate(self:GetCoordinate())
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 if case==3 then
 self.sterncoord:Translate(self.carrierparam.sterndist,hdg,true,true):Translate(8,FB-90,true,true)
 elseif case==2 or case==1 then
@@ -75048,7 +74998,7 @@ self:_AddToDebrief(playerData,hint,"Groove: IW")
 else
 local text=string.format("Player %s boltered in trapped function.",playerData.name)
 self:T(self.lid..text)
-MESSAGE:New(text,5,"DEBUG"):ToAllIf(self.debug)
+MESSAGE:New(text,5,"DEBUG"):ToAllIf(self.Debug)
 playerData.boltered=true
 end
 playerData.step=AIRBOSS.PatternStep.DEBRIEF
@@ -75263,7 +75213,7 @@ local hdg=self:GetHeading()
 local D=UTILS.NMToMeters(2.5)
 local Post=self:GetCoordinate():Translate(D,hdg+270)
 self.zoneHolding=ZONE_RADIUS:New("CASE I Holding Zone",Post:GetVec2(),self.marshalradius)
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 self.zoneHolding=ZONE_RADIUS:New("CASE I Holding Zone",self.carrier:GetVec2(),UTILS.NMToMeters(5))
 end
 else
@@ -75273,8 +75223,9 @@ p[1]=c2:Translate(UTILS.NMToMeters(1),radial-90):GetVec2()
 p[2]=c1:Translate(UTILS.NMToMeters(1),radial-90):GetVec2()
 p[3]=c1:Translate(UTILS.NMToMeters(7),radial+90):GetVec2()
 p[4]=c2:Translate(UTILS.NMToMeters(7),radial+90):GetVec2()
-self.zoneHolding=self.zoneHolding or ZONE_POLYGON_BASE:New("CASE II/III Holding Zone")
-self.zoneHolding:UpdateFromVec2(p)
+self.zoneHolding23=self.zoneHolding23 or ZONE_POLYGON_BASE:New("CASE II/III Holding Zone")
+self.zoneHolding23:UpdateFromVec2(p)
+self.zoneHolding=self.zoneHolding23
 end
 return self.zoneHolding
 end
@@ -75285,14 +75236,15 @@ local hdg=self:GetHeading()
 local D=UTILS.NMToMeters(4.75)
 local R=UTILS.NMToMeters(1)
 local Three=self:GetCoordinate():Translate(D,hdg+275)
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 local Dx=UTILS.NMToMeters(2.25)
 local Dz=UTILS.NMToMeters(2.25)
 R=UTILS.NMToMeters(1)
 Three=self:GetCoordinate():Translate(Dz,hdg-90):Translate(Dx,hdg-180)
 end
-self.zoneCommence=self.zoneCommence or ZONE_RADIUS:New("CASE I Commence Zone")
-self.zoneCommence:UpdateFromVec2(Three:GetVec2(),R)
+self.zoneCommence1=self.zoneCommence1 or ZONE_RADIUS:New("CASE I Commence Zone")
+self.zoneCommence1:UpdateFromVec2(Three:GetVec2(),R)
+self.zoneCommence=self.zoneCommence1
 else
 stack=stack or 1
 local l=20+stack
@@ -75307,8 +75259,9 @@ local p={}
 for _i,_c in ipairs(c)do
 p[_i]=_c:GetVec2()
 end
-self.zoneCommence=self.zoneCommence or ZONE_POLYGON_BASE:New("CASE II/III Commence Zone")
-self.zoneCommence:UpdateFromVec2(p)
+self.zoneCommence23=self.zoneCommence23 or ZONE_POLYGON_BASE:New("CASE II/III Commence Zone")
+self.zoneCommence23:UpdateFromVec2(p)
+self.zoneCommence=self.zoneCommence23
 end
 return self.zoneCommence
 end
@@ -75351,6 +75304,7 @@ local vcarrier=self.carrier:GetVelocityKMH()
 local dv=math.abs(vplayer-vcarrier)
 local alt=self:_GetAltCarrier(playerData.unit)
 text=text..string.format("\nDist=%.1f m Alt=%.1f m delta|V|=%.1f km/h",dist,alt,dv)
+local lue=nil
 if playerData.step==AIRBOSS.PatternStep.FINAL or
 playerData.step==AIRBOSS.PatternStep.GROOVE_XX or
 playerData.step==AIRBOSS.PatternStep.GROOVE_IM or
@@ -75359,7 +75313,7 @@ playerData.step==AIRBOSS.PatternStep.GROOVE_AR or
 playerData.step==AIRBOSS.PatternStep.GROOVE_AL or
 playerData.step==AIRBOSS.PatternStep.GROOVE_LC or
 playerData.step==AIRBOSS.PatternStep.GROOVE_IW then
-local lue=self:_Lineup(playerData.unit,true)
+lue=self:_Lineup(playerData.unit,true)
 local gle=self:_Glideslope(playerData.unit)
 text=text..string.format("\nGamma=%.1f° | Rho=%.1f°",relhead,phi)
 text=text..string.format("\nLineUp=%.2f° | GlideSlope=%.2f° | AoA=%.1f Units",lue,gle,self:_AoADeg2Units(playerData,aoa))
@@ -75415,25 +75369,6 @@ h=unit:GetAltitude()-(UTILS.FeetToMeters(50)+self.carrierparam.deckheight+2)
 end
 local glideslope=math.atan(h/x)
 local gs=math.deg(glideslope)-optangle
-return gs
-end
-function AIRBOSS:_Glideslope2(unit,optangle)
-if optangle==nil then
-if unit:GetTypeName()==AIRBOSS.AircraftCarrier.AV8B then
-optangle=3.0
-else
-optangle=3.5
-end
-end
-local landingcoord=self:_GetOptLandingCoordinate()
-local x=unit:GetCoordinate():Get3DDistance(landingcoord)
-local h=self:_GetAltCarrier(unit)
-if unit:GetTypeName()==AIRBOSS.AircraftCarrier.AV8B then
-h=unit:GetAltitude()-(UTILS.FeetToMeters(50)+self.carrierparam.deckheight+2)
-end
-local glideslope=math.asin(h/x)
-local gs=math.deg(glideslope)-optangle
-self:T3(self.lid..string.format("Glide slope error = %.1f, x=%.1f h=%.1f",gs,x,h))
 return gs
 end
 function AIRBOSS:_Lineup(unit,runway)
@@ -75520,7 +75455,7 @@ function AIRBOSS:_GetOptLandingCoordinate()
 self.landingcoord:UpdateFromCoordinate(self:_GetSternCoord())
 local FB=self:GetFinalBearing(false)
 local case=self.case
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 if case==3 then
 self.landingcoord:UpdateFromCoordinate(self:_GetLandingSpotCoordinate())
 self.landingcoord:SetAltitude(UTILS.FeetToMeters(120))
@@ -75537,14 +75472,15 @@ end
 return self.landingcoord
 end
 function AIRBOSS:_GetOptLandingCoordinateWIRE()
-self.landingcoord:UpdateFromCoordinate(self:_GetSternCoord())
+self.landingcoordwire=self.landingcoordwire or COORDINATE:New(0,0,0)
+self.landingcoordwire:UpdateFromCoordinate(self:_GetSternCoord())
 local FB=self:GetFinalBearing(false)
 local case=self.case
 if self.carrierparam.wire3 then
-self.landingcoord:Translate(self.carrierparam.wire3+500,FB,true,true)
+self.landingcoordwire:Translate(self.carrierparam.wire3+500,FB,true,true)
 end
-self.landingcoord.y=self.landingcoord.y+2
-return self.landingcoord
+self.landingcoordwire.y=self.landingcoordwire.y+2
+return self.landingcoordwire
 end
 function AIRBOSS:_GetLandingSpotCoordinate()
 self.landingspotcoord:UpdateFromCoordinate(self:_GetSternCoord())
@@ -75643,12 +75579,19 @@ local vdeckMax=vwind+math.cos(alpha)*Vmax
 local vdeckMin=vwind+math.cos(alpha)*Vmin
 local v=0
 local theta=0
+local function _theta(v)
+local s=v/(vwind*C)
+if s>1 then
+return math.pi/2
+end
+return math.asin(s)-math.asin(-1/C)
+end
 if vdeck>vdeckMax then
 v=Vmax
-theta=math.asin(v/(vwind*C))-math.asin(-1/C)
+theta=_theta(v)
 elseif vdeck<vdeckMin then
 v=Vmin
-theta=math.asin(v/(vwind*C))-math.asin(-1/C)
+theta=_theta(v)
 elseif vdeck*math.sin(alpha)>vwind then
 theta=math.pi/2
 v=math.sqrt(vdeck^2-vwind^2)
@@ -75811,7 +75754,15 @@ end
 function AIRBOSS:_EvalGrooveTime(playerData)
 local t=playerData.Tgroove
 local grade=""
-if t<9 then
+if playerData.actype==AIRBOSS.AircraftCarrier.AV8B then
+if t<55 then
+grade="FAST V/STOL Groove"
+elseif t<75 then
+grade="OK V/STOL Groove"
+else
+grade="SLOW V/STOL Groove"
+end
+elseif t<9 then
 grade="_NESA_"
 elseif t<12 then
 grade="NESA"
@@ -75823,18 +75774,10 @@ elseif t<22 then
 grade="(LIG)"
 elseif t<25 then
 grade="LIG"
-elseif t>=25 then
-grade="_LIG_"
-elseif playerData.actype==AIRBOSS.AircraftCarrier.AV8B and t<55 then
-grade="FAST V/STOL Groove"
-elseif playerData.actype==AIRBOSS.AircraftCarrier.AV8B and t<75 then
-grade="OK V/STOL Groove"
-elseif playerData.actype==AIRBOSS.AircraftCarrier.AV8B and t>=76 then
-grade="SLOW V/STOL Groove"
 else
-grade="LIG"
+grade="_LIG_"
 end
-if t>=16.49 and t<=16.6 then
+if t>=16.49 and t<=16.6 and playerData.actype~=AIRBOSS.AircraftCarrier.AV8B then
 grade="_OK_"
 end
 if playerData.actype==AIRBOSS.AircraftCarrier.AV8B and(t>=60.0 and t<=65.0)then
@@ -75858,7 +75801,7 @@ local GIW,nIW=self:_Flightdata2Text(playerData,AIRBOSS.GroovePos.IW)
 local vtol=playerData.actype==AIRBOSS.AircraftCarrier.AV8B
 local G=GXX.." "..GIM.." ".." "..GIC.." "..GAR.." "..GIW.." "..TIG
 local gradeWithDeviations=GXX.."["..nXX.."] "..GIM.."["..nIM.."] "..GIC.."["..nIC.."] "..GAR.."["..nAR.."] "..GIW.."["..nIW.."]"
-env.info("LSO Grade [with deviation count]: "..gradeWithDeviations)
+self:T2(self.lid.."LSO Grade [with deviation count]: "..gradeWithDeviations)
 local N=nXX+nIM+nIC+nAR+nIW
 local nL=count(G,'_')/2
 local nS=count(G,'%(')
@@ -75927,7 +75870,6 @@ text=text.."# of large deviations _ = "..nL.."\n"
 text=text.."# of normal deviations  = "..nN.."\n"
 text=text.."# of small deviations ( = "..nS.."\n"
 self:T2(self.lid..text)
-env.info(text)
 if playerData.wop then
 if playerData.lig then
 grade="WO"
@@ -75980,7 +75922,7 @@ elseif points==2 then
 grade="--"
 end
 end
-env.info("Returning: "..grade.."  "..points.."  "..G)
+self:T2(self.lid.."Returning: "..grade.."  "..points.."  "..G)
 return grade,points,G
 end
 function AIRBOSS:_Flightdata2Text(playerData,groovestep)
@@ -76028,7 +75970,7 @@ end
 local S=nil
 local A=nil
 if step~=AIRBOSS.PatternStep.GROOVE_IW then
-if AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff==true and playerData.owo==true then
+if step==AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff==true and playerData.owo==true then
 else
 if AOA>acaoa.SLOW then
 S=underline("SLO")
@@ -76063,7 +76005,7 @@ local D=nil
 local DW=nil
 local Rol=nil
 local Noz=nil
-if AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff==true and playerData.owo==true then
+if step==AIRBOSS.PatternStep.GROOVE_AR and playerData.waveoff==true and playerData.owo==true then
 else
 if LUE>self.lue.RIGHT and step~=AIRBOSS.PatternStep.GROOVE_XX and step~=AIRBOSS.PatternStep.GROOVE_IW then
 D=underline("LUL")
@@ -76128,17 +76070,17 @@ local n=0
 if stepMod=="XX"then
 if playerData.case<3 then
 if fdata.WrappedUp then
-env.info("Adding WrappedUp deviation.")
+self:T2(self.lid.."Adding WrappedUp deviation.")
 G=G..fdata.WrappedUp
 n=n+1
 end
 if fdata.AngledApch then
-env.info("Adding AngledApch deviation.")
+self:T2(self.lid.."Adding AngledApch deviation.")
 G=G..fdata.AngledApch
 n=n+1
 end
 if fdata.AFU then
-env.info("Adding AFU deviation.")
+self:T2(self.lid.."Adding AFU deviation.")
 G=G..fdata.AFU
 n=n+1
 end
@@ -76148,42 +76090,42 @@ if fdata.FlyThrough then
 G=G..fdata.FlyThrough
 end
 if S then
-env.info("Adding speed deviation.")
+self:T2(self.lid.."Adding speed deviation.")
 G=G..S
 n=n+1
 end
 if A then
-env.info("Adding altitude deviation.")
+self:T2(self.lid.."Adding altitude deviation.")
 G=G..A
 n=n+1
 end
 if D then
-env.info("Adding line up deviation.")
+self:T2(self.lid.."Adding line up deviation.")
 G=G..D
 n=n+1
 end
 if fdata.Drift then
-env.info("Adding drift deviation.")
+self:T2(self.lid.."Adding drift deviation.")
 G=G..fdata.Drift
 n=n
 end
 if O then
-env.info("Adding overshoot deviation.")
+self:T2(self.lid.."Adding overshoot deviation.")
 G=G..O
 n=n+1
 end
 if DW then
-env.info("Adding landed L/R deviation.")
+self:T2(self.lid.."Adding landed L/R deviation.")
 G=G..DW
 n=n+1
 end
 if Rol then
-env.info("Adding landed rol deviation.")
+self:T2(self.lid.."Adding landed rol deviation.")
 G=G..Rol
 n=n+1
 end
 if Noz then
-env.info("Adding eased guns deviation.")
+self:T2(self.lid.."Adding eased guns deviation.")
 G=G..Noz
 n=n+1
 end
@@ -76241,7 +76183,7 @@ gp=AIRBOSS.GroovePos.AR
 if n==-1 then
 gp=AIRBOSS.GroovePos.IC
 elseif n==1 then
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 gp=AIRBOSS.GroovePos.AL
 else
 gp=AIRBOSS.GroovePos.IW
@@ -76315,7 +76257,7 @@ elseif posData.Zmax and Z>posData.Zmax then
 if posData.Zmax>=0 then
 ztext="far starboard of "
 else
-ztext="too close to "
+ztext="close to "
 end
 end
 if xtext and ztext then
@@ -76584,7 +76526,7 @@ hint=string.format("You're slightly too far from the boat.")
 elseif _error<-badscore then
 hint=string.format("You're too close to the boat!")
 elseif _error<-lowscore then
-hint=string.format("You're slightly too far from the boat.")
+hint=string.format("You're slightly too close to the boat.")
 else
 hint=string.format("Good distance to the boat.")
 end
@@ -76615,7 +76557,11 @@ if playerData.landed and not playerData.unit:InAir()then
 for _,_points in pairs(playerData.points)do
 Points=Points+_points
 end
+if#playerData.points>0 then
 Points=Points/#playerData.points
+else
+Points=points
+end
 playerData.points={}
 else
 Points=points
@@ -76626,7 +76572,7 @@ mygrade.points=points
 mygrade.details=analysis
 mygrade.wire=playerData.wire
 mygrade.Tgroove=playerData.Tgroove
-if playerData.landed and not playerData.unit:InAir()then
+if playerData.landed and not playerData.unit:InAir()and Points and Points>=0 then
 mygrade.finalscore=Points
 end
 mygrade.case=playerData.case
@@ -76839,7 +76785,7 @@ local distNM=UTILS.MetersToNM(dist)
 local hdg=self:GetHeading()
 local deltaH=self:_GetDeltaHeading(hdg,hiw)
 self:I(self.lid..string.format("Carrier steaming into the wind (%.1f kts). Heading=%03d-->%03d (Delta=%.1f), Speed=%.1f knots, Distance=%.1f NM, Time=%d sec",
-UTILS.MpsToKnots(vwind),hdg,hiw,deltaH,speedknots,distNM,speedknots,time))
+UTILS.MpsToKnots(vwind),hdg,hiw,deltaH,speedknots,distNM,time))
 local Cv=self:GetCoordinate()
 local Ctiw=nil
 local Csoo=nil
@@ -77117,7 +77063,7 @@ local n=tostring(unit.onboard_num)
 local name=unit.name
 local skill=unit.skill or"Unknown"
 text=text..string.format("\n- unit %s: onboard #=%s  skill=%s",name,n,tostring(skill))
-if playeronly and skill=="Client"or skill=="Player"then
+if playeronly and(skill=="Client"or skill=="Player")then
 return n
 end
 numbers[name]=n
@@ -77141,7 +77087,7 @@ self.TowerFreq=0
 local striketemplate=self.carrier:GetGroup():GetTemplate()
 for _,unit in pairs(striketemplate.units)do
 if self.carrier:GetName()==unit.name then
-self.TowerFreq=unit.frequency/1000000
+self.TowerFreq=(unit.frequency or 0)/1000000
 return
 end
 end
@@ -77173,16 +77119,25 @@ return true
 end
 return false
 end
+function AIRBOSS:_IsVSTOLCarrier()
+local ct=self.carriertype
+return ct==AIRBOSS.CarrierType.INVINCIBLE
+or ct==AIRBOSS.CarrierType.HERMES
+or ct==AIRBOSS.CarrierType.TARAWA
+or ct==AIRBOSS.CarrierType.AMERICA
+or ct==AIRBOSS.CarrierType.JCARLOS
+or ct==AIRBOSS.CarrierType.CANBERRA
+end
 function AIRBOSS:_IsCarrierAircraft(unit)
 local aircrafttype=unit:GetTypeName()
 if aircrafttype==AIRBOSS.AircraftCarrier.AV8B then
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 return true
 else
 return false
 end
 end
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 if aircrafttype~=AIRBOSS.AircraftCarrier.AV8B then
 return false
 end
@@ -77308,10 +77263,6 @@ if weather.enable_fog==true then
 fog=weather.fog
 end
 return clouds,visibility,fog,dust
-end
-function AIRBOSS._CheckRadioQueueT(param,time)
-AIRBOSS._CheckRadioQueue(param.airboss,param.radioqueue,param.name)
-return time+0.05
 end
 function AIRBOSS:_CheckRadioQueue(radioqueue,name)
 if#radioqueue==0 then
@@ -77565,7 +77516,7 @@ end
 local lastchar=string.sub(subtitle,-1)
 if loud then
 if lastchar=="."or lastchar=="!"then
-subtitle=string.sub(subtitle,1,-1)
+subtitle=string.sub(subtitle,1,-2)
 end
 subtitle=subtitle.."!"
 else
@@ -77581,10 +77532,10 @@ function AIRBOSS:_RadioFilename(call,loud,channel)
 local prefix=call.file or""
 local suffix=call.suffix or"ogg"
 local path=self.soundfolder or"l10n/DEFAULT/"
-if string.find(call.file,"LSO-")and channel and(channel=="LSO"or channel=="LSOCall")then
+if string.find(prefix,"LSO-",1,true)and channel and(channel=="LSO"or channel=="LSOCall")then
 path=self.soundfolderLSO or path
 end
-if string.find(call.file,"MARSHAL-")and channel and(channel=="MARSHAL"or channel=="MarshalCall")then
+if string.find(prefix,"MARSHAL-",1,true)and channel and(channel=="MARSHAL"or channel=="MarshalCall")then
 path=self.soundfolderMSH or path
 end
 if loud then
@@ -77753,14 +77704,6 @@ return false
 end
 function AIRBOSS:_Number2Sound(playerData,sender,number,delay)
 delay=delay or 0
-local function _split(str)
-local chars={}
-for i=1,#str do
-local c=str:sub(i,i)
-table.insert(chars,c)
-end
-return chars
-end
 local Sender
 if sender=="LSO"then
 Sender="LSOCall"
@@ -77770,7 +77713,7 @@ else
 self:E(self.lid..string.format("ERROR: Unknown radio sender %s!",tostring(sender)))
 return
 end
-local numbers=_split(tostring(number))
+local numbers=UTILS.GetCharacters(tostring(number))
 local wait=0
 for i=1,#numbers do
 local n=numbers[i]
@@ -77783,14 +77726,6 @@ end
 return wait
 end
 function AIRBOSS:_Number2Radio(radio,number,delay,interval,pilotcall)
-local function _split(str)
-local chars={}
-for i=1,#str do
-local c=str:sub(i,i)
-table.insert(chars,c)
-end
-return chars
-end
 local Sender=""
 if radio.alias=="LSO"then
 Sender="LSOCall"
@@ -77806,7 +77741,7 @@ if Sender==""then
 self:E(self.lid..string.format("ERROR: Sender unknown!"))
 return
 end
-local numbers=_split(tostring(number))
+local numbers=UTILS.GetCharacters(tostring(number))
 local wait=0
 for i=1,#numbers do
 local n=numbers[i]
@@ -77844,7 +77779,7 @@ self:RadioTransmission(self.MarshalRadio,self.PilotCall.STATE,nil,nil,nil,nil,tr
 self:_Number2Radio(self.MarshalRadio,FS[1],nil,nil,true)
 self:RadioTransmission(self.MarshalRadio,self.PilotCall.POINT,nil,nil,nil,nil,true)
 self:_Number2Radio(self.MarshalRadio,FS[2],nil,nil,true)
-self:RadioTransmission(self.MarshalRadio,self.MarshalRadio.CLICK,nil,nil,nil,nil,true)
+self:RadioTransmission(self.MarshalRadio,self.MarshalCall.CLICK,nil,nil,nil,nil,true)
 end
 function AIRBOSS:_CommencingCall(unit,modex)
 local text=string.format("%s, commencing",modex)
@@ -77853,14 +77788,14 @@ local commencingCall=self:_NewRadioCall(self.MarshalCall.CLICK,unit.UnitName:upp
 self:RadioTransmission(self.MarshalRadio,commencingCall)
 self:_Number2Radio(self.MarshalRadio,modex,nil,nil,true)
 self:RadioTransmission(self.MarshalRadio,self.PilotCall.COMMENCING,nil,nil,nil,nil,true)
-self:RadioTransmission(self.MarshalRadio,self.MarshalRadio.CLICK,nil,nil,nil,nil,true)
+self:RadioTransmission(self.MarshalRadio,self.MarshalCall.CLICK,nil,nil,nil,nil,true)
 end
 function AIRBOSS:_LSOCallAircraftBall(modex,nickname,fuelstate)
 local text=string.format("%s Ball, %.1f.",nickname,fuelstate)
 self:T(self.lid..text)
 local NICKNAME=nickname:upper()
 local FS=UTILS.Split(string.format("%.1f",fuelstate),".")
-local call=self:_NewRadioCall(self.PilotCall[NICKNAME],modex,text,self.Tmessage,nil,modex)
+local call=self:_NewRadioCall(self.PilotCall[NICKNAME]or self.LSOCall.CLICK,modex,text,self.Tmessage,nil,modex)
 self:RadioTransmission(self.LSORadio,call,nil,nil,nil,nil,true)
 self:RadioTransmission(self.LSORadio,self.PilotCall.BALL,nil,nil,nil,nil,true)
 self:_Number2Radio(self.LSORadio,FS[1],nil,nil,true)
@@ -78035,7 +77970,7 @@ self:F(_unitName)
 local _unit,playername=self:_GetPlayerUnitAndName(_unitName)
 if _unit and playername then
 local group=_unit:GetGroup()
-local gid=group:GetID()
+local gid=group and group:GetID()
 if group and gid then
 if not self.menuadded[gid]then
 self.menuadded[gid]=true
@@ -78453,6 +78388,8 @@ self:_SetPlayerStep(sec,AIRBOSS.PatternStep.REFUELING)
 end
 elseif self.tanker:IsReturning()then
 text="negative, tanker is RTB. Request denied!\nWait for the tanker to be back on station if you can."
+else
+text="negative, tanker is not on station. Request denied!"
 end
 else
 text="negative, you are not inside the CCA yet."
@@ -78502,7 +78439,7 @@ end
 local section={}
 for _,_flight in pairs(self.flights)do
 local flight=_flight
-if flight.ai==false and flight.groupname~=playerData.groupname and#flight.section==0 and flight.seclead==flight.name then
+if flight.ai==false and flight.groupname~=playerData.groupname and#flight.section==0 and flight.seclead==flight.name and flight.group:IsAlive()then
 local distance=flight.group:GetCoordinate():Get3DDistance(mycoord)
 if distance<dmax then
 self:T(self.lid..string.format("Found potential section member %s for lead %s at distance %.1f m.",flight.name,playerData.name,distance))
@@ -78514,8 +78451,8 @@ table.sort(section,function(a,b)
 return a.distance<b.distance
 end)
 playerData.seclead=playerData.name
-for _,_flight in pairs(playerData.section)do
-local flight=_flight
+for j=#playerData.section,1,-1 do
+local flight=playerData.section[j]
 local gotit=false
 for _,_new in pairs(section)do
 local newflight=_new.flight
@@ -78529,12 +78466,13 @@ flight.seclead=flight.name
 self:_RemoveSectionMember(playerData,flight)
 end
 end
-for i,_new in pairs(section)do
-local newflight=_new.flight
+for i=#section,1,-1 do
+local newflight=section[i].flight
 for _,_flight in pairs(playerData.section)do
 local currentflight=_flight
 if newflight.name==currentflight.name then
 table.remove(section,i)
+break
 end
 end
 end
@@ -78606,7 +78544,7 @@ if i==1 then
 text=text.."\nNo results yet."
 end
 local playerData=self.players[_playername]
-if playerData.client then
+if playerData and playerData.client then
 MESSAGE:New(text,30,nil,true):ToClient(playerData.client)
 end
 end
@@ -78870,13 +78808,13 @@ if playerData then
 playerData.difficulty=difficulty
 local text=string.format("roger, your skill level is now: %s.",difficulty)
 self:MessageToPlayer(playerData,text,nil,playerData.name,5)
-else
-self:E(self.lid..string.format("ERROR: Could not get player data for player %s.",playername))
-end
 if playerData.difficulty==AIRBOSS.Difficulty.HARD then
 playerData.showhints=false
 else
 playerData.showhints=true
+end
+else
+self:E(self.lid..string.format("ERROR: Could not get player data for player %s.",playername))
 end
 end
 end
@@ -78963,7 +78901,7 @@ end
 local stack=playerData.flag
 local stacktext=nil
 if stack>0 then
-local stackalt=self:_GetMarshalAltitude(stack)
+local stackalt=self:_GetMarshalAltitude(stack,playerData.case)
 local angels=self:_GetAngels(stackalt)
 stacktext=string.format("Marshal Stack %d, Angels %d\n",stack,angels)
 if playerData.step==AIRBOSS.PatternStep.HOLDING and playerData.case>1 then
@@ -79080,7 +79018,7 @@ if case==3 then
 text=text.."\n* bullseye with GREEN flares"
 self:_GetZoneBullseye(case):FlareZone(FLARECOLOR.Green,45)
 end
-if self.carriertype==AIRBOSS.CarrierType.INVINCIBLE or self.carriertype==AIRBOSS.CarrierType.HERMES or self.carriertype==AIRBOSS.CarrierType.TARAWA or self.carriertype==AIRBOSS.CarrierType.AMERICA or self.carriertype==AIRBOSS.CarrierType.JCARLOS or self.carriertype==AIRBOSS.CarrierType.CANBERRA then
+if self:_IsVSTOLCarrier()then
 text=text.."\n* abeam landing stop with RED flares"
 local ALSPT=self:_GetZoneAbeamLandingSpot()
 ALSPT:FlareZone(FLARECOLOR.Red,5,nil,UTILS.FeetToMeters(110))
@@ -79184,12 +79122,12 @@ for i=1,#playerData.trapsheet do
 local groove=playerData.trapsheet[i]
 local t=groove.Time-T0
 local a=UTILS.MetersToNM(groove.Rho or 0)
-local b=-groove.X or 0
+local b=-(groove.X or 0)
 local c=groove.Z or 0
 local d=UTILS.MetersToFeet(groove.Alt or 0)
 local e=groove.AoA or 0
 local f=groove.GSE or 0
-local g=-groove.LUE or 0
+local g=-(groove.LUE or 0)
 local h=UTILS.MpsToKnots(groove.Vel or 0)
 local i=(groove.Vy or 0)*196.85
 local j=groove.Gamma or 0
