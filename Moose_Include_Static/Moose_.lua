@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-17T18:17:06+01:00-3a8c892cc054abea8db3f94b8cff3f3a1a9b7584 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-17T18:37:04+01:00-aa329749c7d916574ca6dbc3c4bd585632a061d3 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -97755,7 +97755,7 @@ HELICOPTER="Helicopter",
 GROUND="Ground",
 NAVAL="Naval",
 }
-AUFTRAG.version="1.4.9"
+AUFTRAG.version="1.4.10"
 function AUFTRAG:New(Type)
 local self=BASE:Inherit(self,FSM:New())
 _AUFTRAGSNR=_AUFTRAGSNR+1
@@ -99708,26 +99708,6 @@ if not(groupdata.status==AUFTRAG.GroupStatus.DONE or groupdata.status==AUFTRAG.G
 self:T2(self.lid..string.format("CheckGroupsDone: OPSGROUP %s is not DONE or CANCELLED but in state %s. Mission NOT DONE!",groupdata.opsgroup.groupname,groupdata.status:upper()))
 return false
 end
-end
-end
-for _,_legion in pairs(self.legions)do
-local legion=_legion
-local status=self:GetLegionStatus(legion)
-if not status==AUFTRAG.Status.CANCELLED then
-self:T2(self.lid..string.format("CheckGroupsDone: LEGION %s is not CANCELLED but in state %s. Mission NOT DONE!",legion.alias,status))
-return false
-end
-end
-if self.commander then
-if not self.statusCommander==AUFTRAG.Status.CANCELLED then
-self:T2(self.lid..string.format("CheckGroupsDone: COMMANDER is not CANCELLED but in state %s. Mission NOT DONE!",self.statusCommander))
-return false
-end
-end
-if self.chief then
-if not self.statusChief==AUFTRAG.Status.CANCELLED then
-self:T2(self.lid..string.format("CheckGroupsDone: CHIEF is not CANCELLED but in state %s. Mission NOT DONE!",self.statusChief))
-return false
 end
 end
 if self:IsPlanned()or self:IsQueued()or self:IsRequested()then
