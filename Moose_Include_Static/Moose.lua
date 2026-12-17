@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-16T19:35:59+01:00-e19a60b2ef2e2c5529c600e6ed4db81a1f50f1f1 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-17T13:25:54+01:00-97e96f564dae540c1509ad032ee1c711ae724f53 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -148664,7 +148664,7 @@ AIRBOSS.MenuF10Root = nil
 
 --- Airboss class version.
 -- @field #string version
-AIRBOSS.version = "1.5.2"
+AIRBOSS.version = "1.5.3"
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -162836,18 +162836,23 @@ function AIRBOSS:RadioTransmission( radio, call, loud, delay, interval, click, p
         culture = self.LSORadio.culture
       end
 
+      -- Fix: the alias was written into the radio table (radio.alias = "PILOT"). The radio of a pilot call is self.LSORadio, so after
+      -- the first AI "ball" call the LSO radio was "PILOT" for good: LSO calls went out on the Marshal frequency without the LSO voice,
+      -- and _Number2Radio logged "Unknown radio alias PILOT". Now a local alias is used for the transmission only.
+      local alias = radio.alias
+
       if pilotcall then
         voice = self.PilotRadio.voice
         gender = self.PilotRadio.gender
         culture = self.PilotRadio.culture
-        radio.alias = "PILOT"
+        alias = "PILOT"
       end
 
-      if not radio.alias then
+      if not alias then
         -- TODO - what freq to use here?
         frequency = self.AirbossRadio.frequency
         modulation = self.AirbossRadio.modulation
-        radio.alias = "AIRBOSS"
+        alias = "AIRBOSS"
       end
 
       local volume = nil
@@ -162860,7 +162865,7 @@ function AIRBOSS:RadioTransmission( radio, call, loud, delay, interval, click, p
       local text = call.subtitle
       self:T(self.lid..text)
       local srstext = self:_GetNiceSRSText(text)
-      self.SRSQ:NewTransmission(srstext, call.duration, self.SRS, nil, 0.1, nil, call.subtitle, call.subduration, frequency, modulation, gender, culture, voice, volume, radio.alias)
+      self.SRSQ:NewTransmission(srstext, call.duration, self.SRS, nil, 0.1, nil, call.subtitle, call.subduration, frequency, modulation, gender, culture, voice, volume, alias)
     end
   end
 end
@@ -168234,6 +168239,9 @@ end
 --    * CH-53E does only report 27.5% fuel even if fuel is set to 100% in the ME. See [bug report](https://forums.eagle.ru/showthread.php?t=223712)
 --    * CH-53E does not accept USS Tarawa as landing airbase (even it can be spawned on it).
 --    * DCS Follow forms up on the **lead unit** of the carrier's group. The carrier must be unit #1 of its group.
+--      If unit #1 is lost and the carrier becomes the lead, the helo moves to the carrier on its own (DCS test).
+--    * The AI helo does not land on a carrier at night. It circles and finally diverts to an airfield. After the deck transfer time
+--      (@{#RESCUEHELO.SetDeckTransferTime}, default 5 min) the helo hoists its survivors to the deck and is despawned as if it had landed.
 --
 -- ===
 --
@@ -168471,6 +168479,7 @@ RESCUEHELO = {
   stationname    = "plane guard",
   rescuerecoverypause = false,
   rescuecarrierstop   = false,
+  decktransfer        = nil,
 }
 
 --- Unique ID (global).
@@ -168479,7 +168488,7 @@ _RESCUEHELOID=0
 
 --- Class version.
 -- @field #string version
-RESCUEHELO.version="2.7.0"
+RESCUEHELO.version="2.7.3"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -168551,6 +168560,8 @@ function RESCUEHELO:New(carrierunit, helogroupname)
   self:SetRescueStopBoatOff()
   self:SetRescueTimeLimit()
   self:SetChatterVoice()
+  -- Fix: new. Helos that cannot land on the carrier (DCS AI at night).
+  self:SetDeckTransferTime()
 
   -- Fix: new. Sea rescue bookkeeping (per object, not in the class table).
   self.ejections={}
@@ -168919,6 +168930,22 @@ function RESCUEHELO:SetRescueCarrierLights(Mode, ModeAfter)
   return self
 end
 
+--- Time a helo may spend in the landing pattern of the carrier before it is treated as landed. The DCS AI helo does not land on
+-- a carrier at night: it circles and finally diverts to an airfield. After this time a helo on its way home hoists its survivors
+-- to the deck and is despawned, as if it had landed. A fresh helo spawns on deck as usual.
+-- @param #RESCUEHELO self
+-- @param #number Seconds (Optional) Time in seconds. Default 300. `0` or `false` switches the deck transfer off.
+-- @return #RESCUEHELO self
+function RESCUEHELO:SetDeckTransferTime(Seconds)
+  -- Fix: new.
+  if Seconds==false then
+    self.decktransfer=0
+  else
+    self.decktransfer=Seconds or 300
+  end
+  return self
+end
+
 --- Stop the carrier during a sea rescue. Needs a linked AIRBOSS.
 -- The carrier stops when the helo leaves for a pickup. When a helo reports on station again, it continues into the wind
 -- (recovery window still open) or resumes its route.
@@ -169242,6 +169269,9 @@ function RESCUEHELO:onafterStatus(From, Event, To)
   -- Fix: new. Helos that appeared after their deck spawn was given up.
   self:_RemoveLateSpawns()
 
+  -- Fix: new. Helos that cannot land on the carrier.
+  self:_LandingWatch()
+
   -- Relief lost before takeoff (or never launched, e.g. no free deck spot): try again while the old helo is still on station.
   if self.relief and not self.relief:IsAlive() then
     -- Fix: a relief that was never born (deck spawn failed) was simply dropped and spawned again on deck every 30 s,
@@ -169320,10 +169350,17 @@ function RESCUEHELO:onafterReturned(From, Event, To, airbase)
 
   -- Fix: new. Survivors delivered. A fresh helo relaunches in any case (also if respawn is off), as the helo only landed to deliver.
   local delivered=#self.aboard>0
+  -- Fix: new. Deck transfer (helo could not land, see _LandingWatch): survivors hoisted to the deck, no "on deck" call.
+  local transfer=self.decktransferred
+  self.decktransferred=nil
   if delivered then
-    self:_RadioExchange(#self.aboard>1 and "on deck, survivors delivered." or "on deck, survivor delivered.", nil)
+    if transfer then
+      self:_RadioExchange(#self.aboard>1 and "unable to land, survivors hoisted to the deck." or "unable to land, survivor hoisted to the deck.", "copy.")
+    else
+      self:_RadioExchange(#self.aboard>1 and "on deck, survivors delivered." or "on deck, survivor delivered.", nil)
+    end
     self.aboard={}
-  else
+  elseif not transfer then
     self:_RadioExchange("on deck.", nil)
   end
 
@@ -169408,16 +169445,27 @@ function RESCUEHELO:onafterRescue(From, Event, To, RescueCoord)
   -- it only sets the speed to ~0 and the helo flew on along its route (DCS test: several km away during the "hoist").
   -- Mission waypoint exactly at the survivor at 200 ft (copy: AUFTRAG sets its altitude). Transit at 120 kts to an ingress point
   -- 1 km before the survivor, the final leg at 30 kts.
-  local mission=AUFTRAG:NewORBIT_CIRCLE(COORDINATE:NewFromVec2(pickup.coord:GetVec2()), UTILS.MetersToFeet(20), UTILS.MpsToKnots(self.rescuespeed))
-  mission:SetMissionWaypointCoord(COORDINATE:NewFromVec3(pickup.coord:GetVec3()))
+  -- Fix: a survivor right next to the carrier (DCS: a pilot landing on deck slides off into the water) had the 20 m orbit
+  -- at the hull, very close to deck and island (DCS test). Now the orbit center is moved out to 300 m from the carrier,
+  -- in the direction of the survivor (abeam if he is right below). The hoist is simulated anyway.
+  local orbitcoord=COORDINATE:NewFromVec2(pickup.coord:GetVec2())
+  local carriercoord=self.carrier:GetCoordinate()
+  local dcarrier=carriercoord:Get2DDistance(orbitcoord)
+  if dcarrier<300 then
+    local brg=dcarrier>20 and carriercoord:HeadingTo(orbitcoord) or (self.carrier:GetHeading()+90)
+    orbitcoord=COORDINATE:NewFromVec2(carriercoord:Translate(300, brg):GetVec2())
+    self:T(self.lid..string.format("Survivor %.0f m from the carrier: orbit 300 m out, bearing %03d.", dcarrier, brg%360))
+  end
+  local mission=AUFTRAG:NewORBIT_CIRCLE(orbitcoord, UTILS.MetersToFeet(20), UTILS.MpsToKnots(self.rescuespeed))
+  mission:SetMissionWaypointCoord(COORDINATE:NewFromVec2(orbitcoord:GetVec2()))
   mission:SetMissionAltitude(200)
   mission:SetMissionSpeed(30)
   mission:SetDuration(self.rescueduration)
   mission.categories={AUFTRAG.Category.HELICOPTER}
   local unit=self.helo and self.helo:GetUnit(1)
   local helocoord=unit and unit:IsAlive() and unit:GetCoordinate() or nil
-  if helocoord and helocoord:Get2DDistance(pickup.coord)>1500 then
-    local ingress=pickup.coord:Translate(1000, pickup.coord:HeadingTo(helocoord))
+  if helocoord and helocoord:Get2DDistance(orbitcoord)>1500 then
+    local ingress=orbitcoord:Translate(1000, orbitcoord:HeadingTo(helocoord))
     mission:SetMissionIngressCoord(COORDINATE:NewFromVec2(ingress:GetVec2()), 200, 120)
   end
   mission:SetPriority(1, true)
@@ -169516,6 +169564,48 @@ function RESCUEHELO:_RemoveLateSpawns()
   end
 end
 
+--- Helos on the way home that cannot land on the carrier: deck transfer by hoist, then despawn.
+-- @param #RESCUEHELO self
+function RESCUEHELO:_LandingWatch()
+  -- Fix: new. DCS test: at night the AI helo did not land on the carrier (moving or stopped, Stennis or Supercarrier, any deck
+  -- lights). It circled the carrier for 15 min and then diverted to the next airfield, also a relieved helo without survivors.
+  -- Now a helo in the landing pattern near the carrier for longer than the deck transfer time hoists the survivors to the deck
+  -- and is despawned, as if it had landed.
+  if not self.flightgroups or not self.decktransfer or self.decktransfer<=0 then return end
+  local now=timer.getAbsTime()
+  self.landwatch=self.landwatch or {}
+  for name,fg in pairs(self.flightgroups) do
+    if not fg:IsAlive() or fg:IsStopped() then
+      self.flightgroups[name]=nil
+      self.landwatch[name]=nil
+    else
+      -- The station helo while returning, or a relieved helo on its way home.
+      local onstation=fg==self.flightgroup
+      local homebound=(onstation and self:is("Returning")) or (not onstation and fg~=self.relief)
+      local unit=fg:GetGroup() and fg:GetGroup():GetUnit(1)
+      local near=unit and unit:IsAlive() and unit:GetCoordinate():Get2DDistance(self.carrier:GetCoordinate())<10000
+      -- In the air by the unit: FLIGHTGROUP:IsAirborne() is only the FSM state Airborne/Cruising, never true while Holding/Landing.
+      if homebound and near and unit:InAir(true) and (fg:IsHolding() or fg:IsLanding()) then
+        self.landwatch[name]=self.landwatch[name] or now
+        local dt=now-self.landwatch[name]
+        if dt>self.decktransfer then
+          self:I(self.lid..string.format("%s did not land within %d sec: deck transfer, despawned.", name, dt))
+          self.flightgroups[name]=nil
+          self.landwatch[name]=nil
+          -- Despawn first, so that the handover in onafterReturned does not send it home again.
+          fg:Despawn()
+          if onstation then
+            self.decktransferred=true
+            self:Returned(self.airbase)
+          end
+        end
+      else
+        self.landwatch[name]=nil
+      end
+    end
+  end
+end
+
 --- Spawn a helo (or take over an alive/uncontrolled group) and give it the plane guard mission as FLIGHTGROUP.
 -- @param #RESCUEHELO self
 -- @param #boolean initial If true, this is the first helo (uncontrolled/alive group and initial takeoff type apply).
@@ -169606,6 +169696,9 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
 
   -- FLIGHTGROUP.
   local fg=FLIGHTGROUP:New(helo)
+  -- Fix: new. All helos of this RESCUEHELO, for the landing watch (helos that cannot land on the carrier).
+  self.flightgroups=self.flightgroups or {}
+  self.flightgroups[helo:GetName()]=fg
   fg:SetHomebase(self.airbase)
   fg:SetDestinationbase(self.airbase)
   -- Fuel: with respawn on, "FuelLow" launches the relief (no automatic RTB), "FuelCritical" at the low fuel threshold
@@ -169687,6 +169780,11 @@ function RESCUEHELO:_SpawnHelo(initial, delay, relief)
   self.onstationcalled=false
 
   self.flightgroup=fg
+
+  -- Fix: the low state of the old helo stayed set. If it was lost (and its relief too), the replacement helo launched
+  -- another relief right after takeoff and was relieved at once (DCS test: two helos). A fresh helo needs no relief.
+  self.reliefneeded=false
+  self.reliefheld=false
 
   -- Fix: the station was only set on a case change. A helo spawned in another case than the default station (e.g. the first
   -- helo while AIRBOSS is already in Case III) went to the wrong station. Now it takes the station of the current case.
@@ -169843,11 +169941,11 @@ end
 --- Plane guard back on station: unpause the recovery and let the carrier continue, if they were halted for the sea rescue.
 -- @param #RESCUEHELO self
 function RESCUEHELO:_CarrierOpsContinue()
-  -- Fix: new.
+  -- Fix: new. Log prefix was "Plane guard on station:", also when called by Stop. Now "Carrier ops continue:".
   -- Carrier lights back (DCS gives no way to read the previous mode).
   if self.lightson then
     self.lightson=false
-    self:I(self.lid..string.format("Plane guard on station: carrier illumination mode %d.", self.rescuelightsoff or -1))
+    self:I(self.lid..string.format("Carrier ops continue: carrier illumination mode %d.", self.rescuelightsoff or -1))
     pcall(function() self.carrier:SetCarrierIlluminationMode(self.rescuelightsoff or -1) end)
   end
 
@@ -169858,7 +169956,7 @@ function RESCUEHELO:_CarrierOpsContinue()
   if self.recoverypaused then
     self.recoverypaused=false
     if boss:IsPaused() then
-      self:I(self.lid.."Plane guard on station: unpausing AIRBOSS recovery.")
+      self:I(self.lid.."Carrier ops continue: unpausing AIRBOSS recovery.")
       boss:RecoveryUnpause()
     end
   end
@@ -169870,18 +169968,18 @@ function RESCUEHELO:_CarrierOpsContinue()
     if cs.turnintowind~=boss.turnintowind then
       -- AIRBOSS took the carrier over meanwhile (new recovery window turned it into the wind, or the window closed and
       -- the carrier resumed its route): leave it.
-      self:I(self.lid.."Plane guard on station: carrier is controlled by AIRBOSS again.")
+      self:I(self.lid.."Carrier ops continue: carrier is controlled by AIRBOSS again.")
       return
     end
     local window=boss.recoverywindow
     local now=timer.getAbsTime()
     if boss.turnintowind and window and window.WIND and window.STOP>now then
       -- Back into the wind, as AIRBOSS does it (long detour, the recovery stop resumes the route). Keep the original return point.
-      self:I(self.lid.."Plane guard on station: carrier turns into the wind again.")
+      self:I(self.lid.."Carrier ops continue: carrier turns into the wind again.")
       boss:CarrierTurnIntoWind(math.max(window.STOP-now+(boss.dTturn or 300), 24*60*60), UTILS.KnotsToMps(window.SPEED), window.UTURN)
       boss.Creturnto=cs.creturnto or boss.Creturnto
     else
-      self:I(self.lid.."Plane guard on station: carrier resumes its route.")
+      self:I(self.lid.."Carrier ops continue: carrier resumes its route.")
       boss:CarrierResumeRoute(cs.turnintowind and cs.creturnto or nil)
     end
   end
@@ -170142,14 +170240,29 @@ end
 function RESCUEHELO:OnEventEjection(EventData)
   -- Fix: new. v1 used the crash position of the aircraft. Now the pilot's own landing position is used.
   if not self.rescueon or self:IsStopped() or not EventData then return end
-  if EventData.IniCoalition~=self.carrier:GetCoalition() then return end
 
+  -- Fix: the second crew member (F-14 with Jester, DCS test) was lost: only the unit's coalition and position were used,
+  -- which may be gone already for a later ejection. Now the ejected pilot object (event target) is the fallback for both.
+  local pilot=EventData.target
+  local coalition=EventData.IniCoalition
+  if coalition==nil and pilot then
+    local ok, c=pcall(function() return pilot:getCoalition() end)
+    if ok then coalition=c end
+  end
   local coord=nil
   if EventData.IniUnit then
     local ok, c=pcall(function() return EventData.IniUnit:GetCoordinate() end)
     if ok then coord=c end
   end
-  if not coord then return end
+  if not coord and pilot then
+    local ok, v=pcall(function() return pilot:getPoint() end)
+    if ok and v then coord=COORDINATE:NewFromVec3(v) end
+  end
+  if self.Debug then
+    self:I(self.lid..string.format("Ejection event: %s, coalition %s, unit %s, pilot object %s.", tostring(EventData.IniPlayerName or EventData.IniUnitName),
+      tostring(coalition), EventData.IniUnit and "yes" or "no", pilot and "yes" or "no"))
+  end
+  if coalition~=self.carrier:GetCoalition() or not coord then return end
 
   -- Generous radius, the pilot may drift into the rescue zone. The landing point is checked against the zone.
   if coord:Get2DDistance(self.carrier:GetCoordinate())>self.rescuezone:GetRadius()*1.5 then return end
@@ -170172,7 +170285,8 @@ function RESCUEHELO:OnEventEjection(EventData)
   end
   local ej={name=name, coord=coord, tejected=now, pilot=EventData.target}
   table.insert(self.ejections, ej)
-  self:T(self.lid..string.format("Ejection of %s registered.", ej.name))
+  -- Fix: ejection, down, deck and land messages were trace only, so a missing pickup could not be told apart in the log.
+  self:I(self.lid..string.format("Ejection of %s registered.", ej.name))
 
   if ej.pilot then
     -- DCS sends "landing after ejection" only over land. Track the pilot object (target of the ejection event) until it
@@ -170258,10 +170372,10 @@ function RESCUEHELO:_EjectionTimeout(ej)
     if e==ej then
       table.remove(self.ejections, i)
       if ej.ondeck then
-        self:T(self.lid..string.format("%s landed on a deck, no sea rescue.", ej.name))
+        self:I(self.lid..string.format("%s landed on a deck, no sea rescue.", ej.name))
         return
       end
-      self:T(self.lid..string.format("%s is down at %s.", ej.name, ej.coord:ToStringLLDDM()))
+      self:I(self.lid..string.format("%s is down at %s.", ej.name, ej.coord:ToStringLLDDM()))
       self:_SurvivorDown(ej, COORDINATE:NewFromVec2(ej.coord:GetVec2()))
       return
     end
@@ -170277,11 +170391,11 @@ function RESCUEHELO:_SurvivorDown(ej, coord)
   if self:IsStopped() then return end
   local surface=coord:GetSurfaceType()
   if surface~=land.SurfaceType.WATER and surface~=land.SurfaceType.SHALLOW_WATER then
-    self:T(self.lid..string.format("%s landed on land, no sea rescue.", ej.name))
+    self:I(self.lid..string.format("%s landed on land, no sea rescue.", ej.name))
     return
   end
   if not self.rescuezone:IsCoordinateInZone(coord) then
-    self:T(self.lid..string.format("%s landed outside the rescue zone.", ej.name))
+    self:I(self.lid..string.format("%s landed outside the rescue zone.", ej.name))
     return
   end
   self:AddSurvivor(coord, ej.name, ej.tejected)
@@ -197923,7 +198037,7 @@ AUFTRAG.Category={
 
 --- AUFTRAG class version.
 -- @field #string version
-AUFTRAG.version="1.4.8"
+AUFTRAG.version="1.4.9"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO list
@@ -199448,6 +199562,12 @@ function AUFTRAG:NewRESCUEHELO(Carrier, OffsetVector)
   -- (up to 1.8 km behind when repositioning) before the Follow task started. Now the waypoint is close to the helo (as for FOLLOW),
   -- and DCS Follow flies to the moving station right away.
   mission.missionFraction=0.1
+  -- Fix: no radius set, so OPSGROUP put the mission waypoint at a random point up to 1000 m around it. With the carrier moving on,
+  -- the helo first flew to a point up to 2-3 km behind the carrier (DCS test). Now the waypoint is exactly where it is computed.
+  mission.missionWaypointRadius=0
+  -- Fix: no mission altitude, so the mission waypoint got the current/cruise altitude. An AIRWING helo taking the mission while
+  -- inbound flew to the station at 450 m first (DCS test). Now the waypoint is at the station altitude (meters).
+  mission.missionAltitude=mission.followVec3.y or 70
   mission.optionROE=ENUMS.ROE.WeaponHold
   mission.optionROT=ENUMS.ROT.NoReaction
 
