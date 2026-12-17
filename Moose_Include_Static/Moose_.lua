@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-17T13:33:43+01:00-5c4ba78fd5afecc0d682a8a75bb62c43b57c77b0 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-17T16:56:30+01:00-3ba973165ee3f286fd63f20b07b2fa59e79f3e5b ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end

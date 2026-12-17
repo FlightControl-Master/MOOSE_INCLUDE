@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-17T13:33:43+01:00-5c4ba78fd5afecc0d682a8a75bb62c43b57c77b0 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-17T16:56:30+01:00-3ba973165ee3f286fd63f20b07b2fa59e79f3e5b ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -162656,12 +162656,11 @@ end
 --
 -- ## Known (DCS) Issues
 --
---    * CH-53E does only report 27.5% fuel even if fuel is set to 100% in the ME. See [bug report](https://forums.eagle.ru/showthread.php?t=223712)
---    * CH-53E does not accept USS Tarawa as landing airbase (even it can be spawned on it).
 --    * DCS Follow forms up on the **lead unit** of the carrier's group. The carrier must be unit #1 of its group.
 --      If unit #1 is lost and the carrier becomes the lead, the helo moves to the carrier on its own (DCS test).
---    * The AI helo does not land on a carrier at night. It circles and finally diverts to an airfield. After the deck transfer time
---      (@{#RESCUEHELO.SetDeckTransferTime}, default 5 min) the helo hoists its survivors to the deck and is despawned as if it had landed.
+--    * The AI helo does not land on a carrier at night (SH-60B and CH-53E, reported to ED 12/2026). It circles and finally diverts to an airfield.
+--      After the deck transfer time (@{#RESCUEHELO.SetDeckTransferTime}, default 5 min) the helo hoists its survivors to the deck and
+--      is despawned as if it had landed.
 --
 -- ===
 --
