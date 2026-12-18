@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-17T18:38:15+01:00-065ef767b25a6917c30bd5179c1740db11f372de ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-18T07:21:14+01:00-1f42a4bb5c88c6a348a7979c7c9651fbfc2feb02 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -43770,7 +43770,7 @@ RAT.markerid=0
 RAT.MenuF10=nil
 RAT.id="RAT | "
 RAT.version={
-version="3.2.0",
+version="3.2.1",
 print=true,
 }
 function RAT:New(groupname,alias)
@@ -44747,7 +44747,14 @@ local successful=self:_ModifySpawnTemplate(waypoints,livery,_lastpos,departure,t
 if not successful then
 return nil
 end
+local SpawnUnControlled=self.SpawnUnControlled
+self.SpawnUnControlled=(self.uncontrolled or uncontrolled)and true or nil
 local group=self:SpawnWithIndex(self.SpawnIndex)
+self.SpawnUnControlled=SpawnUnControlled
+if not group then
+self:E(self.lid..string.format("ERROR: Spawning RAT group %s failed!",tostring(self.SpawnTemplatePrefix)))
+return nil
+end
 local groupname=group:GetName()
 local flightgroup=FLIGHTGROUP:New(group)
 if self.ATCswitch then
