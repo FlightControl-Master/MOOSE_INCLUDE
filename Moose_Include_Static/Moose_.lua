@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-18T07:21:14+01:00-1f42a4bb5c88c6a348a7979c7c9651fbfc2feb02 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-18T13:23:22+01:00-1ad18da7ca3fc1ff92e5536a305807ddab4cd05d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -70302,6 +70302,8 @@ RHINOF="FA-18F",
 GROWLER="EA-18G",
 CORSAIR="F4U-1D",
 CORSAIR_CW="F4U-1D CW",
+A7E="A-7E-Corsair-II",
+F8E="F-8E-Crusader",
 RAFALE="Rafale-M",
 }
 AIRBOSS.CarrierType={
@@ -70374,7 +70376,7 @@ HARD="TOPGUN Graduate",
 }
 AIRBOSS.MenuF10={}
 AIRBOSS.MenuF10Root=nil
-AIRBOSS.version="1.5.15"
+AIRBOSS.version="1.5.16"
 function AIRBOSS:New(carriername,alias)
 local self=BASE:Inherit(self,FSM:New())
 self:F2({carriername=carriername,alias=alias})
@@ -72290,6 +72292,8 @@ local skyhawk=playerData.actype==AIRBOSS.AircraftCarrier.A4EC
 local harrier=playerData.actype==AIRBOSS.AircraftCarrier.AV8B
 local tomcat=self:_IsTomcat(playerData.actype)
 local corsair=playerData.actype==AIRBOSS.AircraftCarrier.CORSAIR or playerData.actype==AIRBOSS.AircraftCarrier.CORSAIR_CW
+local corsair2=playerData.actype==AIRBOSS.AircraftCarrier.A7E
+local crusader=playerData.actype==AIRBOSS.AircraftCarrier.F8E
 local aoa={}
 if hornet then
 aoa.SLOW=9.8
@@ -72339,6 +72343,22 @@ aoa.OnSpeed=10.0
 aoa.OnSpeedMin=9.5
 aoa.Fast=8.0
 aoa.FAST=7.5
+elseif corsair2 then
+aoa.SLOW=self:_AoAUnit2Deg(playerData,19.9)
+aoa.Slow=self:_AoAUnit2Deg(playerData,18.9)
+aoa.OnSpeedMax=self:_AoAUnit2Deg(playerData,17.8)
+aoa.OnSpeed=self:_AoAUnit2Deg(playerData,17.5)
+aoa.OnSpeedMin=self:_AoAUnit2Deg(playerData,17.2)
+aoa.Fast=self:_AoAUnit2Deg(playerData,16.1)
+aoa.FAST=self:_AoAUnit2Deg(playerData,15.1)
+elseif crusader then
+aoa.SLOW=self:_AoAUnit2Deg(playerData,14.5)
+aoa.Slow=self:_AoAUnit2Deg(playerData,14.0)
+aoa.OnSpeedMax=self:_AoAUnit2Deg(playerData,13.5)
+aoa.OnSpeed=self:_AoAUnit2Deg(playerData,13.25)
+aoa.OnSpeedMin=self:_AoAUnit2Deg(playerData,13.0)
+aoa.Fast=self:_AoAUnit2Deg(playerData,12.5)
+aoa.FAST=self:_AoAUnit2Deg(playerData,12.0)
 else
 self:E(self.lid..string.format("ERROR: No AoA parameters defined for aircraft type %s! Falling back to F/A-18C values.",tostring(playerData.actype)))
 aoa.SLOW=9.8
@@ -72358,6 +72378,10 @@ degrees=-10+50/30*aoaunits
 degrees=0.918*aoaunits-3.411
 elseif playerData.actype==AIRBOSS.AircraftCarrier.A4EC then
 degrees=0.5*aoaunits
+elseif playerData.actype==AIRBOSS.AircraftCarrier.A7E then
+degrees=12.84+1.14*(aoaunits-17.5)
+elseif playerData.actype==AIRBOSS.AircraftCarrier.F8E then
+degrees=6.2+1.5*(aoaunits-13.25)
 end
 return degrees
 end
@@ -72368,6 +72392,10 @@ aoaunits=(degrees+10)*30/50
 aoaunits=1.089*degrees+3.715
 elseif playerData.actype==AIRBOSS.AircraftCarrier.A4EC then
 aoaunits=2*degrees
+elseif playerData.actype==AIRBOSS.AircraftCarrier.A7E then
+aoaunits=17.5+(degrees-12.84)/1.14
+elseif playerData.actype==AIRBOSS.AircraftCarrier.F8E then
+aoaunits=13.25+(degrees-6.2)/1.5
 end
 return aoaunits
 end
@@ -72382,6 +72410,8 @@ local tomcat=self:_IsTomcat(playerData.actype)
 local harrier=playerData.actype==AIRBOSS.AircraftCarrier.AV8B
 local goshawk=playerData.actype==AIRBOSS.AircraftCarrier.T45C
 local corsair=playerData.actype==AIRBOSS.AircraftCarrier.CORSAIR or playerData.actype==AIRBOSS.AircraftCarrier.CORSAIR_CW
+local corsair2=playerData.actype==AIRBOSS.AircraftCarrier.A7E
+local crusader=playerData.actype==AIRBOSS.AircraftCarrier.F8E
 local alt
 local aoa
 local dist
@@ -72409,7 +72439,7 @@ alt=UTILS.FeetToMeters(1200)
 dist=-UTILS.NMToMeters(3)
 aoa=aoaac.OnSpeed
 elseif step==AIRBOSS.PatternStep.INITIAL then
-if hornet or tomcat or harrier then
+if hornet or tomcat or harrier or corsair2 or crusader then
 alt=UTILS.FeetToMeters(800)
 speed=UTILS.KnotsToMps(350)
 elseif skyhawk then
@@ -72423,7 +72453,7 @@ alt=UTILS.FeetToMeters(300)
 speed=UTILS.KnotsToMps(120)
 end
 elseif step==AIRBOSS.PatternStep.BREAKENTRY then
-if hornet or tomcat or harrier then
+if hornet or tomcat or harrier or corsair2 or crusader then
 alt=UTILS.FeetToMeters(800)
 speed=UTILS.KnotsToMps(350)
 elseif skyhawk then
@@ -72437,7 +72467,7 @@ alt=UTILS.FeetToMeters(200)
 speed=UTILS.KnotsToMps(110)
 end
 elseif step==AIRBOSS.PatternStep.EARLYBREAK then
-if hornet or tomcat or harrier or goshawk then
+if hornet or tomcat or harrier or goshawk or corsair2 or crusader then
 alt=UTILS.FeetToMeters(800)
 elseif skyhawk then
 alt=UTILS.FeetToMeters(600)
@@ -72446,7 +72476,7 @@ alt=UTILS.FeetToMeters(200)
 speed=UTILS.KnotsToMps(100)
 end
 elseif step==AIRBOSS.PatternStep.LATEBREAK then
-if hornet or tomcat or harrier or goshawk then
+if hornet or tomcat or harrier or goshawk or corsair2 or crusader then
 alt=UTILS.FeetToMeters(800)
 elseif skyhawk then
 alt=UTILS.FeetToMeters(600)
@@ -72455,7 +72485,7 @@ alt=UTILS.FeetToMeters(150)
 speed=UTILS.KnotsToMps(100)
 end
 elseif step==AIRBOSS.PatternStep.ABEAM then
-if hornet or tomcat or harrier or goshawk then
+if hornet or tomcat or harrier or goshawk or corsair2 or crusader then
 alt=UTILS.FeetToMeters(600)
 elseif skyhawk then
 alt=UTILS.FeetToMeters(500)
@@ -72472,7 +72502,7 @@ else
 dist=UTILS.NMToMeters(1.1)
 end
 elseif step==AIRBOSS.PatternStep.NINETY then
-if hornet or tomcat then
+if hornet or tomcat or corsair2 or crusader then
 alt=UTILS.FeetToMeters(500)
 elseif goshawk then
 alt=UTILS.FeetToMeters(450)
@@ -72486,7 +72516,7 @@ speed=UTILS.KnotsToMps(90)
 end
 aoa=aoaac.OnSpeed
 elseif step==AIRBOSS.PatternStep.WAKE then
-if hornet or goshawk then
+if hornet or goshawk or corsair2 or crusader then
 alt=UTILS.FeetToMeters(370)
 elseif tomcat then
 alt=UTILS.FeetToMeters(430)
@@ -72497,7 +72527,7 @@ alt=UTILS.FeetToMeters(80)
 end
 aoa=aoaac.OnSpeed
 elseif step==AIRBOSS.PatternStep.FINAL then
-if hornet or goshawk then
+if hornet or goshawk or corsair2 or crusader then
 alt=UTILS.FeetToMeters(300)
 elseif tomcat then
 alt=UTILS.FeetToMeters(360)
@@ -72859,7 +72889,9 @@ actype==AIRBOSS.AircraftCarrier.RHINOF or
 actype==AIRBOSS.AircraftCarrier.GROWLER or
 actype==AIRBOSS.AircraftCarrier.FA18C or
 actype==AIRBOSS.AircraftCarrier.S3B or
-actype==AIRBOSS.AircraftCarrier.S3BTANKER then
+actype==AIRBOSS.AircraftCarrier.S3BTANKER or
+actype==AIRBOSS.AircraftCarrier.A7E or
+actype==AIRBOSS.AircraftCarrier.F8E then
 refuelac=true
 end
 local text=""
@@ -77052,6 +77084,10 @@ elseif actype==AIRBOSS.AircraftCarrier.GROWLER then
 nickname="Growler"
 elseif actype==AIRBOSS.AircraftCarrier.S3B or actype==AIRBOSS.AircraftCarrier.S3BTANKER then
 nickname="Viking"
+elseif actype==AIRBOSS.AircraftCarrier.A7E then
+nickname="Corsair II"
+elseif actype==AIRBOSS.AircraftCarrier.F8E then
+nickname="Crusader"
 end
 return nickname
 end
