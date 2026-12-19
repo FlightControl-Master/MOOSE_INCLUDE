@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-18T15:15:41+01:00-7e07e0c4a1691c0eea9b42b48d7fb61ecf9be0a9 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-19T12:53:44+01:00-3cf1cb9875329007e21203a295fe951dea6cdd10 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -23067,7 +23067,13 @@ if not self.SpawnGroups[SpawnIndex]then
 self:_InitializeSpawnGroups(SpawnIndex)
 end
 local SpawnUnits=#self.SpawnGroups[SpawnIndex].SpawnTemplate.units
-if(self.SpawnMaxUnitsAlive~=0)and(self.AliveUnits+SpawnUnits>self.SpawnMaxUnitsAlive)then
+local oversize=(self.SpawnMaxUnitsAlive~=0)and(SpawnUnits>self.SpawnMaxUnitsAlive)
+if oversize and not self.SpawnLimitWarned then
+self.SpawnLimitWarned=true
+self:E(string.format("WARNING: SPAWN %s: unit limit %d is smaller than the group size %d. Spawning one group at a time. Set InitLimit() to the number of units per group (or a multiple).",
+tostring(self.SpawnAliasPrefix or self.SpawnTemplatePrefix),self.SpawnMaxUnitsAlive,SpawnUnits))
+end
+if(self.SpawnMaxUnitsAlive~=0)and(self.AliveUnits+SpawnUnits>self.SpawnMaxUnitsAlive)and not(oversize and self.AliveUnits<=0)then
 return nil
 end
 if SpawnIndex>self.SpawnCount then
