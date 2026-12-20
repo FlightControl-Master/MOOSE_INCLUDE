@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-19T09:37:44+01:00-1f291eba975fb2962409c7845d2c3f3309bc90a6 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-20T15:40:31+01:00-312be6b66962abaf78aa675547876f6aa3bb35d0 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -2507,8 +2507,8 @@ end
 UTILS.KnotsToKmph=function(knots)
 return knots*1.852
 end
-UTILS.KmphToKnots=function(knots)
-return knots/1.852
+UTILS.KmphToKnots=function(kmph)
+return kmph/1.852
 end
 UTILS.KmphToMps=function(kmph)
 return kmph/3.6
@@ -9741,6 +9741,13 @@ function SETTINGS:SetPlayerMenuOff()
 self.ShowPlayerMenu=false
 return self
 end
+function SETTINGS:SetSystemMenu(MenuGroup,RootMenu)
+if not SETTINGS.SystemMenuWarned then
+SETTINGS.SystemMenuWarned=true
+self:E("SETTINGS:SetSystemMenu() is deprecated and has no effect. Configure the default settings on _SETTINGS in the mission script instead, e.g. _SETTINGS:SetMetric().")
+end
+return self
+end
 function SETTINGS:SetPlayerMenu(PlayerUnit)
 if _SETTINGS.ShowPlayerMenu==true then
 local PlayerGroup=PlayerUnit:GetGroup()
@@ -14208,7 +14215,11 @@ function SET_BASE:_SearchPattern(Name,Pattern,NoRegex,ReplaceDash)
 if NoRegex==nil then NoRegex=self.filterNoRegex end
 if ReplaceDash==nil then ReplaceDash=self.filterReplaceDash end
 if ReplaceDash==true and NoRegex~=true then
+if Pattern:find("%",1,true)then
+Pattern=Pattern:gsub("(%%?)(.)",function(Escape,Char)if Char=="-"then return"%-"end end)
+else
 Pattern=Pattern:gsub("-","%%-")
+end
 end
 local contain=string.find(Name,Pattern,1,NoRegex)
 return contain
@@ -31341,13 +31352,17 @@ if self:IsAlive()then
 local OldPos=self:GetVec2()
 local Zone=self.InitRespawnZone
 local Vec3=(self.InitCoord and self.InitCoord:GetVec3())or(Zone and Zone:GetVec3())or self:GetVec3()
+local AtTemplate=Reset==false and not(Zone or self.InitCoord)and Template.x~=nil and Template.y~=nil
+if AtTemplate then
+Vec3={x=Template.x,y=Vec3.y,z=Template.y}
+end
 local function _RandomInBand()
 return COORDINATE:NewFromVec3(Vec3):GetRandomVec3InRadius(self.InitRespawnRandomizePositionOuter,self.InitRespawnRandomizePositionInner)
 end
 local From={x=Template.x,y=Template.y}
 Template.x=Vec3.x
 Template.y=Vec3.z
-local NewPos={x=Vec3.x,y=Vec3.z}
+local NewPos=AtTemplate and OldPos or{x=Vec3.x,y=Vec3.z}
 local function _UnitVec3(TemplateUnitData)
 if Zone and not self.InitCoord then
 if self.InitRespawnRandomizePositionZone then
@@ -50552,7 +50567,7 @@ maxrange=7000,
 reloadtime=nil,
 },
 }
-ARTY.version="1.3.4"
+ARTY.version="1.3.5"
 function ARTY:New(group,alias)
 local self=BASE:Inherit(self,FSM_CONTROLLABLE:New())
 if type(group)=="string"then
@@ -51939,7 +51954,7 @@ function ARTY:onafterStop(Controllable,From,Event,To)
 self:_EventFromTo("onafterStop",Event,From,To)
 self:I(self.lid..string.format("Stopping ARTY FSM for group %s.",tostring(Controllable:GetName())))
 if self.currentTarget then
-self:CeaseFire(self.currentTarget)
+self:onafterCeaseFire(Controllable,From,Event,To,self.currentTarget)
 end
 self:UnHandleEvent(EVENTS.Shot)
 self:UnHandleEvent(EVENTS.Dead)
@@ -128562,7 +128577,7 @@ RADIOS="Frequenzen",
 INTERCEPTCOURSE="Abfangkurs",
 },
 }
-PLAYERTASKCONTROLLER.version="0.1.75"
+PLAYERTASKCONTROLLER.version="0.1.76"
 function PLAYERTASKCONTROLLER:New(Name,Coalition,Type,ClientFilter)
 local self=BASE:Inherit(self,FSM:New())
 self.Name=Name or"CentCom"
@@ -129412,7 +129427,7 @@ self:T("SEAD Check UNIT/GROUP")
 for _,_object in pairs(Target:GetObjects()or{})do
 local object=_object
 local isSead=false
-if object and object.ClassName and object:IsAlive()then
+if object and object.ClassName and object:IsAlive()~=nil then
 if object:IsInstanceOf("UNIT")then
 isSead=object:HasSEAD()
 elseif object:IsInstanceOf("GROUP")then

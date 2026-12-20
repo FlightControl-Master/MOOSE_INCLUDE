@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-19T09:37:44+01:00-1f291eba975fb2962409c7845d2c3f3309bc90a6 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-20T15:40:31+01:00-312be6b66962abaf78aa675547876f6aa3bb35d0 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -2988,8 +2988,8 @@ UTILS.KnotsToKmph = function(knots)
   return knots * 1.852
 end
 
-UTILS.KmphToKnots = function(knots)
-  return knots / 1.852
+UTILS.KmphToKnots = function(kmph)
+  return kmph / 1.852
 end
 
 UTILS.KmphToMps = function( kmph )
@@ -16611,6 +16611,7 @@ end
 -- Settings can be adapted by the Players through **radio menus, which are automatically available in the mission**.
 -- The F10 menu is named `Settings "<player name>"`.
 -- The **Default settings** can only be changed by the mission script, using the \_SETTINGS object.
+-- The "System Settings" menu no longer exists. `SetSystemMenu()` only logs a warning, so that older mission scripts keep running.
 -- To migrate from `SetSystemMenu()`, configure the default settings directly on `_SETTINGS` in the mission script.
 -- Use setters such as @{#SETTINGS.SetMetric}() and @{#SETTINGS.SetMessageTime}().
 --
@@ -17182,6 +17183,21 @@ do -- SETTINGS
   --   _SETTINGS:SetPlayerMenuOff() -- will disable the player menus.
   function SETTINGS:SetPlayerMenuOff()
     self.ShowPlayerMenu = false
+    return self
+  end
+
+  --- **[Deprecated]** Formerly created the "System Settings" menu for a group. This menu no longer exists, the function only logs a warning once.
+  -- Configure the default settings on `_SETTINGS` in the mission script instead, e.g. with @{#SETTINGS.SetMetric}() or @{#SETTINGS.SetA2G_MGRS}().
+  -- @param #SETTINGS self
+  -- @param Wrapper.Group#GROUP MenuGroup (Optional) Not used.
+  -- @param #table RootMenu (Optional) Not used.
+  -- @return #SETTINGS self
+  function SETTINGS:SetSystemMenu( MenuGroup, RootMenu )
+    -- Fix: new. The function was removed together with the system menu, so older mission scripts stopped with a nil error.
+    if not SETTINGS.SystemMenuWarned then
+      SETTINGS.SystemMenuWarned = true
+      self:E( "SETTINGS:SetSystemMenu() is deprecated and has no effect. Configure the default settings on _SETTINGS in the mission script instead, e.g. _SETTINGS:SetMetric()." )
+    end
     return self
   end
 
@@ -26123,6 +26139,23 @@ end
 -- On filter methods that take `Clear`, passing `true` replaces the previous values of that criterion with the supplied values.
 -- `SET_SCENERY:FilterOnce()` filters the entries already collected in the set. Use `SET_SCENERY:New(ZoneSet)` or `SET_SCENERY:NewFromZone(Zone)` to find scenery.
 --
+-- ## Custom filter conditions
+--
+-- `FilterFunction()` adds your own condition to a set. The function receives the object, followed by the optional arguments.
+-- The object is only accepted if the function returns a value other than `false` or `nil`.
+--
+-- **Note:** A function that ends without a `return` returns `nil` and rejects the object. Up to MOOSE 2.9.19, `nil` accepted the object.
+-- If your function only rejects some objects, finish it with `return true`. Otherwise the set stays empty.
+--
+--     local groups = SET_GROUP:New():FilterCoalitions("blue"):FilterFunction(
+--       function(group)
+--         if group:GetName() == "Exclude Me" then
+--           return false
+--         end
+--         return true -- required, without it no group is accepted
+--       end
+--     ):FilterOnce()
+--
 -- Various types of SET_ classes are available:
 --
 --   * @{#SET_GROUP}: Defines a collection of @{Wrapper.Group}s filtered by filter criteria.
@@ -26149,7 +26182,8 @@ end
 -- `FilterPrefixes()` searches for a match anywhere in the name. It uses Lua patterns and escapes hyphens by default.
 -- For example, `FilterPrefixes("UH-1H Al-Assad")` matches names containing that text with the default settings.
 -- Use `FilterSetRegex(true):FilterPrefixes("UH-1H Al-Assad")` to treat every character in the search as literal text.
--- Use `FilterSetRegex(false, false)` to leave patterns as supplied, for example when providing an explicit `%-`.
+-- An already escaped hyphen `%-` is kept, so `FilterPrefixes("UH%-1H")` finds the same names as `FilterPrefixes("UH-1H")`.
+-- Use `FilterSetRegex(false, false)` to leave patterns as supplied, for example when using `-` as a pattern modifier.
 -- Only hyphens are escaped. Other magic characters such as `.`, `%`, `(`, `)`, `[`, `]`, `+`, `*`, `?`, `^` and `$` keep their pattern meaning.
 -- For example, `FilterPrefixes("F.A")` also matches `F-A` and `FXA`. Use `FilterSetRegex(true)` to search for such characters as literal text.
 --
@@ -26274,6 +26308,8 @@ do -- SET_BASE
   end
   
   --- Adds a custom filter condition. An object must pass all registered conditions.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
+  -- Up to MOOSE 2.9.19, `nil` accepted the object.
   -- @param #SET_BASE self
   -- @param #function ConditionFunction Receives the object followed by the optional arguments. Any return value other than `false` or `nil` passes.
   -- @param ... Optional arguments passed after the object.
@@ -26374,7 +26410,12 @@ do -- SET_BASE
     if ReplaceDash == nil then ReplaceDash = self.filterReplaceDash end
     if ReplaceDash==true and NoRegex ~= true then
       -- Treat hyphens in names as literal characters when using Lua patterns.
-      Pattern=Pattern:gsub("-", "%%-")
+      -- Fix: a hyphen already escaped by the caller was escaped twice ("UH%-1H" became "UH%%-1H") and never matched. It is now kept as it is.
+      if Pattern:find("%", 1, true) then
+        Pattern=Pattern:gsub("(%%?)(.)", function(Escape, Char) if Char == "-" then return "%-" end end)
+      else
+        Pattern=Pattern:gsub("-", "%%-")
+      end
     end
     local contain=string.find(Name, Pattern, 1, NoRegex)
     return contain
@@ -27650,6 +27691,7 @@ do
   end
   
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_GROUP] FilterFunction
   -- @param #SET_GROUP self
   -- @param #function ConditionFunction Receives the GROUP followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -29008,6 +29050,7 @@ do -- SET_UNIT
   end
 
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_UNIT] FilterFunction
   -- @param #SET_UNIT self
   -- @param #function ConditionFunction Receives the UNIT followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -29992,6 +30035,7 @@ do -- SET_STATIC
   end
   
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_STATIC] FilterFunction
   -- @param #SET_STATIC self
   -- @param #function ConditionFunction Receives the STATIC followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -31153,6 +31197,7 @@ do -- SET_CLIENT
   end
 
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_CLIENT] FilterFunction
   -- @param #SET_CLIENT self
   -- @param #function ConditionFunction Receives the CLIENT followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -34819,6 +34864,7 @@ do -- SET_DYNAMICCARGO
   end
   
   --- [User] Add a custom condition function.
+  -- A function that ends without a `return` returns `nil` and rejects the object. Finish it with `return true` to accept all other objects.
   -- @function [parent=#SET_DYNAMICCARGO] FilterFunction
   -- @param #SET_DYNAMICCARGO self
   -- @param #function ConditionFunction Receives the DYNAMICCARGO followed by the optional arguments. Any return value other than `false` or `nil` passes.
@@ -62684,7 +62730,7 @@ end
 --
 --   * `true`: Units are placed at their current positions and headings (or translated to the respawn zone/coordinate, keeping the template formation).
 --     Destroyed units are restored at their template formation position relative to the new group position.
---   * `false`: The template formation is translated to the respawn zone/coordinate or, if none is set, to the current group position.
+--   * `false`: The template formation is translated to the respawn zone/coordinate or, if none is set, the units are placed at their template positions.
 --   * `nil`: Units are placed at their current positions and headings.
 --
 -- @return Wrapper.Group#GROUP self
@@ -62735,6 +62781,13 @@ function GROUP:Respawn( Template, Reset )
     -- while group position and route used the zone/current position. Now InitCoord is the new group centre.
     local Vec3 =(self.InitCoord and self.InitCoord:GetVec3()) or (Zone and Zone:GetVec3()) or self:GetVec3()
 
+    -- Fix: Respawn(nil, false) without zone/coordinate placed the group at its current position since the fix of the doubled offsets.
+    -- Up to 2.9.19 it was the template position. Now it is the template position again and the route is not moved.
+    local AtTemplate = Reset==false and not (Zone or self.InitCoord) and Template.x~=nil and Template.y~=nil
+    if AtTemplate then
+      Vec3 = { x = Template.x, y = Vec3.y, z = Template.y }
+    end
+
     -- Randomized position in a circle band around the respawn position.
     -- Fix: Previously the fields InitRespawnRandomizePosition*s*Outer/Inner (typo) were read, which are never set,
     -- so the radii were nil and InitRandomizePositionRadius() never worked. Also the band was centred at the old
@@ -62750,7 +62803,7 @@ function GROUP:Respawn( Template, Reset )
     Template.x = Vec3.x
     Template.y = Vec3.z
     
-    local NewPos = { x = Vec3.x, y = Vec3.z }
+    local NewPos = AtTemplate and OldPos or { x = Vec3.x, y = Vec3.z }
 
     --Template.x = nil
     --Template.y = nil
@@ -62830,7 +62883,8 @@ function GROUP:Respawn( Template, Reset )
 
         -- Fix: Previously the default was the template unit position itself. Combined with the translation
         -- ((x - From.x) + x) this gave 2*x - From.x, i.e. wrong positions for Respawn(nil, false) without zone.
-        -- Now the template formation is translated to the new group position, or the randomized position is used directly (see _UnitVec3).
+        -- Now the template formation is translated to the zone/coordinate, or the randomized position is used directly (see _UnitVec3).
+        -- Without zone/coordinate, the units are placed at their template positions.
         local GroupUnitVec3 = _UnitVec3(TemplateUnitData)
 
         -- Set altitude.
@@ -102434,7 +102488,7 @@ ARTY.db={
 
 --- Arty script version.
 -- @field #string version
-ARTY.version="1.3.4"
+ARTY.version="1.3.5"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -105281,9 +105335,11 @@ function ARTY:onafterStop(Controllable, From, Event, To)
   -- Debug info.
   self:I(self.lid..string.format("Stopping ARTY FSM for group %s.", tostring(Controllable:GetName())))
 
-    -- Cease Fire on current target.
+  -- Cease Fire on current target.
+  -- Fix: the "CeaseFire" event is only allowed in state "Firing" and was denied here, because the state is already "Stopped".
+  -- So the group kept firing. Now the cease fire function is called directly.
   if self.currentTarget then
-    self:CeaseFire(self.currentTarget)
+    self:onafterCeaseFire(Controllable, From, Event, To, self.currentTarget)
   end
 
   -- Remove all targets.
@@ -122124,7 +122180,6 @@ do
   function MANTIS:New(name,samprefix,ewrprefix,hq,Coalition,dynamic,awacs, EmOnOff, Padding, Zones)
     -- Inject NAVYGROUP:SetMANTIS convenience API (safe if NAVYGROUP not loaded/already done)
     MANTIS._InjectNavyGroupAPI()
-    
     
     -- Inherit everything from BASE class.
     local self = BASE:Inherit(self, FSM:New()) -- #MANTIS
@@ -232003,7 +232058,7 @@ function LEGION._CohortCan(Cohort, MissionType, Categories, Attributes, Properti
     local RangeMax = RangeMax or 0    
     local InRange=(RangeMax and math.max(RangeMax, Rmax) or Rmax) >= TargetDistance and TargetDistance > RangeMin
 
-    --env.info(string.format("Range TargetDist=%.1f Rmax=%.1f RangeMax=%.1f InRange=%s", TargetDistance, Rmax, RangeMax, tostring(InRange)))
+    --env.info(string.format("Range TargetDist=%.1f Rmax=%.1f RangeMax=%.1f InRange=%s RangeMin=%s", TargetDistance, Rmax, RangeMax, tostring(InRange),tostring(RangeMin)))
     
     return InRange    
   end
@@ -257998,7 +258053,7 @@ PLAYERTASKCONTROLLER.Messages = {
   
 --- PLAYERTASKCONTROLLER class version.
 -- @field #string version
-PLAYERTASKCONTROLLER.version="0.1.75"
+PLAYERTASKCONTROLLER.version="0.1.76"
 
 --- Create and run a new TASKCONTROLLER instance.
 -- @param #PLAYERTASKCONTROLLER self
@@ -259434,7 +259489,9 @@ function PLAYERTASKCONTROLLER:_AddTask(Target)
       for _,_object in pairs(Target:GetObjects() or {}) do
         local object = _object -- Wrapper.Controllable#CONTROLLABLE
         local isSead = false
-        if object and object.ClassName and object:IsAlive() then
+        -- Fix: IsAlive() is false for a late activated object, nil only if it does not exist (any more). With "IsAlive()" alone,
+        -- a SAM site that is not activated yet was no SEAD task any more.
+        if object and object.ClassName and object:IsAlive() ~= nil then
           if object:IsInstanceOf("UNIT") then
             isSead = object:HasSEAD()
           elseif object:IsInstanceOf("GROUP") then
