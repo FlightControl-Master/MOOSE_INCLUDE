@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-20T15:39:09+01:00-05ff97618b1a10fe71906ef2d409aaa97ed3077c ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-21T10:20:38+01:00-658029c5304c272b30c65062166f48db1723228d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -58592,7 +58592,7 @@ end
 MANTIS={
 ClassName="MANTIS",
 name="mymantis",
-version="0.9.47",
+version="0.9.48",
 SAM_Templates_Prefix="",
 SAM_Group=nil,
 EWR_Templates_Prefix="",
@@ -59340,7 +59340,7 @@ if firsthit==true or alerton==true then
 Group:SetProperty("MANTIS_LASTHIT",timer.getTime())
 end
 if coordinate~=nil and Name~=nil and Group~=nil and alerton==true then
-if self.ShoradLink then
+if self:_ShoradAvailable()then
 self:T("Shorad activated for: "..Name)
 local Shorad=self.Shorad
 local radius=self.checkradius
@@ -60533,6 +60533,13 @@ self:T(self.lid.."RemoveShorad")
 self.ShoradLink=false
 return self
 end
+function MANTIS:_ShoradAvailable()
+if not(self.ShoradLink and self.Shorad and self.Shorad.Groupset)then return false end
+for _,_group in pairs(self.Shorad.Groupset:GetSet())do
+if _group and _group:IsAlive()then return true end
+end
+return false
+end
 function MANTIS:_SmokeUnits(Group)
 self:T("Smoking")
 local LastSmoketime=Group:GetProperty("MANTIS_LASTSMOKE_TIME")or 0
@@ -60926,7 +60933,7 @@ if shortsam==true and(not navalparent)and self.SmokeDecoy==true and Distance<sel
 self:T("Smoking")
 self:_SmokeUnits(samgroup)
 end
-if self.ShoradLink and(not navalparent)and(Distance<self.ShoradActDistance or Distance<blind)then
+if(not navalparent)and(Distance<self.ShoradActDistance or Distance<blind)and self:_ShoradAvailable()then
 local Shorad=self.Shorad
 local radius=self.checkradius
 local ontime=self.ShoradTime
@@ -61253,7 +61260,7 @@ function MANTIS:onafterSeadSuppressionStart(From,Event,To,Group,Name,Attacker)
 self:T({From,Event,To,Name})
 self.SuppressedGroups[Name]=true
 self:_DecoyAlert(Name)
-if self.ShoradLink then
+if self:_ShoradAvailable()then
 local Shorad=self.Shorad
 local radius=self.checkradius
 local ontime=self.ShoradTime
@@ -61776,7 +61783,7 @@ self:_SwitchSAMGroup(samgroup,false,nil,DCSGroup)
 end
 self.SamStateTracker[name]="GREEN"
 self:__JammerSuppression(1,samgroup,name,self._jammedSAMs[name])
-if self.ShoradLink then
+if self:_ShoradAvailable()then
 local Shorad=self.Shorad
 local shoradradius=self.checkradius
 local ontime=self.ShoradTime
