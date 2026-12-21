@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-20T15:40:31+01:00-312be6b66962abaf78aa675547876f6aa3bb35d0 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-21T10:21:08+01:00-7afc2e61a086b84eae3ac17df460296ac99c9fe6 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -121454,7 +121454,7 @@ end
 MANTIS = {
   ClassName             = "MANTIS",
   name                  = "mymantis",
-  version               = "0.9.47",
+  version               = "0.9.48",
   SAM_Templates_Prefix  = "",
   SAM_Group             = nil,
   EWR_Templates_Prefix  = "",
@@ -122699,7 +122699,7 @@ do
    
    
    if coordinate ~= nil and Name ~= nil and Group ~=nil and alerton == true then
-    if self.ShoradLink then
+    if self:_ShoradAvailable() then -- Fix: not with an empty SHORAD set
       self:T("Shorad activated for: "..Name)
       local Shorad = self.Shorad -- Functional.Shorad#SHORAD
       local radius = self.checkradius
@@ -124349,7 +124349,19 @@ do
     self.ShoradLink = false
     return self
   end
-  
+
+  --- [Internal] Is a linked #SHORAD with at least one alive group available?
+  -- @param #MANTIS self
+  -- @return #boolean True if SHORAD groups can be woken up
+  function MANTIS:_ShoradAvailable()
+    -- Fix: new. Before, WakeUpShorad and the ShoradActivated event ran even if the SHORAD set was empty, i.e. without any SHORAD group.
+    if not (self.ShoradLink and self.Shorad and self.Shorad.Groupset) then return false end
+    for _,_group in pairs(self.Shorad.Groupset:GetSet()) do
+      if _group and _group:IsAlive() then return true end
+    end
+    return false
+  end
+
    --- [Internal] Function to smoke a group in decoy.
   -- @param #MANTIS self
   -- @param Wrapper.Group#GROUP Group
@@ -124944,7 +124956,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
           end
           -- link in to SHORAD if available
           -- DONE: Test integration fully
-          if self.ShoradLink and (not navalparent) and (Distance < self.ShoradActDistance or Distance < blind ) then -- don't give SHORAD position away too early; ships never SHORAD-link
+          if (not navalparent) and (Distance < self.ShoradActDistance or Distance < blind ) and self:_ShoradAvailable() then -- don't give SHORAD position away too early; ships never SHORAD-link -- Fix: not with an empty SHORAD set
             local Shorad = self.Shorad  --Functional.Shorad#SHORAD
             local radius = self.checkradius
             local ontime = self.ShoradTime
@@ -125431,7 +125443,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
     self:T({From, Event, To, Name})
     self.SuppressedGroups[Name] = true
     self:_DecoyAlert(Name) -- Fix: new. Decoys around the suppressed site keep radiating while it is dark.
-    if self.ShoradLink then
+    if self:_ShoradAvailable() then -- Fix: not with an empty SHORAD set
       local Shorad = self.Shorad
       local radius = self.checkradius
       local ontime = self.ShoradTime
@@ -126134,7 +126146,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
             end
             self.SamStateTracker[name] = "GREEN"
             self:__JammerSuppression(1, samgroup, name, self._jammedSAMs[name])
-            if self.ShoradLink then
+            if self:_ShoradAvailable() then -- Fix: not with an empty SHORAD set
               local Shorad = self.Shorad
               local shoradradius = self.checkradius
               local ontime = self.ShoradTime
