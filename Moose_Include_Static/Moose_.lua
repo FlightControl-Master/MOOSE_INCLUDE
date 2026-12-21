@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-21T14:50:19+01:00-3cca057b059f5347d9fb9876d24ea83fc42527a5 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-21T15:46:22+01:00-7f49414fa7bd664682d3cb5fc1e40b15854ca258 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -58592,7 +58592,7 @@ end
 MANTIS={
 ClassName="MANTIS",
 name="mymantis",
-version="0.9.49",
+version="0.9.50",
 SAM_Templates_Prefix="",
 SAM_Group=nil,
 EWR_Templates_Prefix="",
@@ -58685,6 +58685,7 @@ MANTIS.SamData={
 ["SA-19"]={Range=8,Blindspot=0,Height=3,Type="Short",Radar="Tunguska"},
 ["SA-15"]={Range=11,Blindspot=0,Height=6,Type="Point",Radar="Tor 9A331",Point="true",ARMCapacity=2},
 ["SA-13"]={Range=5,Blindspot=0,Height=3,Type="Point",Radar="Strela-10M3",Point="true"},
+["SA-18"]={Range=5.2,Blindspot=0.5,Height=3.5,Type="Point",Radar="SA-18 Igla"},
 ["Avenger"]={Range=4,Blindspot=0,Height=3,Type="Short",Radar="Avenger"},
 ["Chaparral"]={Range=8,Blindspot=0,Height=3,Type="Short",Radar="Chaparral"},
 ["Linebacker"]={Range=4,Blindspot=0,Height=3,Type="Point",Radar="Linebacker",Point="true"},
@@ -58733,6 +58734,61 @@ MANTIS.SamDataHDS={
 ["SAMPT Block 1 HDS"]={Range=120,Blindspot=1,Height=20,Type="Long",Radar="SAMPT_MLT_Blk1"},
 ["SAMPT Block 1INT HDS"]={Range=150,Blindspot=1,Height=25,Type="Long",Radar="SAMPT_MLT_Blk1NT"},
 ["SAMPT Block 2 HDS"]={Range=200,Blindspot=10,Height=70,Type="Long",Radar="SAMPT_MLT_Blk2"},
+}
+MANTIS.SamTiming={
+["SA-2"]={EffRange=30,Limit=false,OnToFire=32,Warning=32,MoveGreen=false,MoveRed=false},
+["SA-3"]={EffRange=12.7,Limit=false,OnToFire=13,Warning=13,MoveGreen=false,MoveRed=false,OnToFireNear=44},
+["SA-6"]={EffRange=13.3,Limit=false,OnToFire=52,Warning=42,MoveGreen=17.5,MoveRed=false},
+["SA-11"]={EffRange=28.6,Limit=false,OnToFire=88,Warning=27,MoveGreen=41,MoveRed=false},
+["Hawk"]={EffRange=22,Limit=true,OnToFire=32,Warning=32,MoveGreen=false,MoveRed=false},
+["NASAMS"]={EffRange=7.5,Limit=false,OnToFire=65,Warning=5,MoveGreen=false,MoveRed=false},
+["HQ-7"]={EffRange=10,Limit=false,OnToFire=14.5,Warning=12,MoveGreen=19.5,MoveRed=false},
+["IRIS-T SLM"]={EffRange=27.5,Limit=false,OnToFire=34.5,Warning=4,MoveGreen=66.5,MoveRed=false},
+["SA-10"]={EffRange=60,Limit=true,OnToFire=106,Warning=16,MoveGreen=false,MoveRed=false},
+["Patriot"]={EffRange=78,Limit=false,OnToFire=14.5,Warning=14.5,MoveGreen=false,MoveRed=false},
+["SA-5"]={EffRange=194,Limit=false,OnToFire=80,Warning=80,MoveGreen=false,MoveRed=false},
+["SA-8"]={EffRange=8.2,Limit=false,OnToFire=29,Warning=24,MoveGreen=7,MoveRed=7.5},
+["SA-13"]={EffRange=4,Limit=false,OnToFire=12,Warning=6.5,MoveGreen=6.5,MoveRed=7.5},
+["SA-15"]={EffRange=9.6,Limit=false,OnToFire=21,Warning=10.5,MoveGreen=7,MoveRed=7.5},
+["SA-19"]={EffRange=6.4,Limit=false,OnToFire=10,Warning=7.5,MoveGreen=8,MoveRed=7.5},
+["Roland"]={EffRange=6.4,Limit=false,OnToFire=14.5,Warning=12,MoveGreen=10.5,MoveRed=false,PartialMove=true},
+["Rapier"]={EffRange=5.4,Limit=false,OnToFire=36,Warning=35.5,MoveGreen=false,MoveRed=false},
+["Chaparral"]={EffRange=4.2,Limit=true,OnToFire=11.5,Warning=0,MoveGreen=12.5,MoveRed=12.5},
+["SA-18"]={EffRange=4.2,Limit=false,OnToFire=6,Warning=0,MoveGreen=10.5,MoveRed=false},
+["Avenger"]={EffRange=3.6,Limit=false,OnToFire=6.5,Warning=0,MoveGreen=12.5,MoveRed=12.5},
+["Linebacker"]={EffRange=3.6,Limit=false,OnToFire=10,Warning=0,MoveGreen=13.5,MoveRed=13.5},
+["Gepard"]={EffRange=3.2,Limit=false,OnToFire=10,Warning=4.5,MoveGreen=12.5,MoveRed=13.5},
+["Shilka"]={EffRange=2,Limit=false,OnToFire=12,Warning=7.5,MoveGreen=17.5,MoveRed=16.5},
+["Pantsir S1"]={EffRange=16,Limit=false,OnToFire=12.5,Warning=8,MoveGreen=17.5,MoveRed=16.5},
+["Tor M2"]={EffRange=12.8,Limit=false,OnToFire=12.5,Warning=9,MoveGreen=17.5,MoveRed=17},
+["HQ-2"]={EffRange=36.5,Limit=false,OnToFire=27,Warning=27,MoveGreen=false,MoveRed=false},
+["TAMIR IDFA"]={EffRange=55,Limit=false,OnToFire=6,Warning=6,MoveGreen=false,MoveRed=false},
+["STUNNER IDFA"]={EffRange=230,Limit=true,OnToFire=6,Warning=6,MoveGreen=false,MoveRed=false},
+["S-300VM"]={EffRange=158,Limit=false,OnToFire=15,Warning=15,MoveGreen=false,MoveRed=false},
+["S-300V4"]={EffRange=248,Limit=false,OnToFire=12,Warning=12,MoveGreen=false,MoveRed=false,HoldFire=true},
+["S-400"]={EffRange=258,Limit=true,OnToFire=11,Warning=11,MoveGreen=false,MoveRed=false,PartialMove=true},
+["SA-20A"]={EffRange=100,Limit=true,OnToFire=12.5,Warning=12.5,MoveGreen=false,MoveRed=false,PartialMove=true},
+["SA-20B"]={EffRange=151,Limit=true,OnToFire=11,Warning=11,MoveGreen=false,MoveRed=false,PartialMove=true},
+["SA-2 HDS"]={EffRange=36,Limit=false,OnToFire=29,Warning=29,MoveGreen=false,MoveRed=false},
+["SA-3 HDS"]={EffRange=13,Limit=false,OnToFire=11,Warning=11,MoveGreen=false,MoveRed=false,OnToFireNear=39},
+["HQ-2 HDS"]={EffRange=36.5,Limit=false,OnToFire=27,Warning=27,MoveGreen=false,MoveRed=false},
+["SA-17 HDS"]={EffRange=28,Limit=false,OnToFire=90.5,Warning=30,MoveGreen=41.5,MoveRed=false},
+["SA-7 HDS"]={EffRange=2.6,Limit=false,OnToFire=10,Warning=0,MoveGreen=7.5,MoveRed=false},
+["SA-7b HDS"]={EffRange=3.4,Limit=false,OnToFire=5.5,Warning=0,MoveGreen=9.5,MoveRed=false},
+["SA-14 HDS"]={EffRange=3.6,Limit=false,OnToFire=5.5,Warning=0,MoveGreen=8.5,MoveRed=false},
+["SA-12A HDS"]={EffRange=58,Limit=false,OnToFire=17.5,Warning=17.5,MoveGreen=false,MoveRed=false},
+["SA-12 HDS"]={EffRange=76.5,Limit=true,OnToFire=17.5,Warning=17.5,MoveGreen=false,MoveRed=false},
+["SA-23A HDS"]={EffRange=70,Limit=false,OnToFire=15,Warning=15,MoveGreen=false,MoveRed=false},
+["SA-23 HDS"]={EffRange=158,Limit=false,OnToFire=15,Warning=15,MoveGreen=false,MoveRed=false},
+["SAMPT Block 1 HDS"]={EffRange=81,Limit=true,OnToFire=7,Warning=7,MoveGreen=false,MoveRed=false},
+["SAMPT Block 1INT HDS"]={EffRange=106,Limit=true,OnToFire=7,Warning=7,MoveGreen=false,MoveRed=false},
+["Pantsir SM HDS"]={EffRange=23.6,Limit=false,OnToFire=3.5,Warning=1,MoveGreen=6,MoveRed=6},
+["SA-10A HDS"]={EffRange=33.5,Limit=true,OnToFire=20.5,Warning=20.5,MoveGreen=false,MoveRed=false,PartialMove=true},
+["SA-10C HDS"]={EffRange=48.5,Limit=true,OnToFire=20.5,Warning=20.5,MoveGreen=false,MoveRed=false,PartialMove=true},
+["SA-10B HDS"]={EffRange=62.5,Limit=true,OnToFire=20.5,Warning=20.5,MoveGreen=false,MoveRed=false,PartialMove=true},
+["SA-21 HDS"]={EffRange=198,Limit=false,OnToFire=11,Warning=11,MoveGreen=false,MoveRed=false,PartialMove=true},
+["SA-21 9M96E2 HDS"]={EffRange=94.5,Limit=false,OnToFire=11,Warning=11,MoveGreen=false,MoveRed=false,PartialMove=true},
+["SA-23A V4 HDS"]={EffRange=118,Limit=false,OnToFire=12.5,Warning=12.5,MoveGreen=false,MoveRed=false},
 }
 MANTIS.SamDataSMA={
 ["RBS98M SMA"]={Range=20,Blindspot=0.2,Height=8,Type="Short",Radar="RBS-98"},
@@ -59008,6 +59064,7 @@ p["SA-21 9M96E2 HDS"]=p["S-400"]
 p["SA-23A V4 HDS"]=p["S-300V4"]
 p["SA-23B V4 HDS"]=p["S-300V4"]
 p["Pantsir SM HDS"]=p["Pantsir S1"]
+p["SA-18"]=p["SA-9"]
 p["SA-7 HDS"]=p["SA-9"]
 p["SA-7b HDS"]=p["SA-9"]
 p["SA-14 HDS"]=p["SA-9"]
@@ -59165,6 +59222,9 @@ self.InboundARMs={}
 self.ARMLayered=true
 self.ARMLayerRadius=5000
 self._armDefenseUntil={}
+self.UseSamTiming=false
+self.SamTimingClosure=250
+self._samTimingKey={}
 self.SAMScoot=false
 self.SAMScootDelay=90
 self.SAMScootRadius=1500
@@ -59489,6 +59549,28 @@ self:T(self.lid.."SetSAMRadius")
 local radius=radius or 25000
 self.checkradius=radius
 return self
+end
+function MANTIS:SetUseSamTiming(onoff,closure)
+self:T(self.lid.."SetUseSamTiming")
+self.UseSamTiming=onoff and true or false
+if closure then self.SamTimingClosure=closure end
+return self
+end
+function MANTIS:_GetSamTiming(grpname)
+if not self.UseSamTiming then return nil end
+local key=self._samTimingKey[grpname]
+return key and self.SamTiming[key]or nil
+end
+function MANTIS:_GetSamTimingRange(grpname,range)
+local data=self:_GetSamTiming(grpname)
+if not data then return range end
+local lead=data.OnToFire*self.SamTimingClosure
+if data.Limit or data.HoldFire then
+return data.EffRange*1000+lead
+end
+local key=self._samTimingKey[grpname]
+local entry=self.SamData[key]or self.SamDataHDS[key]
+return math.max(range,entry.Range*1000+lead)
 end
 function MANTIS:SetSAMRange(range)
 self:T(self.lid.."SetSAMRange")
@@ -60021,6 +60103,7 @@ range=_entry.Range*1000*radiusscale
 height=_entry.Height*1000
 blind=_entry.Blindspot*1000
 ARMCapacity=_entry.ARMCapacity
+self._samTimingKey[grpname]=bestidx
 self:T(string.format("Match: %s - %s",string.lower(_entry.Radar),type))
 self._samJammerParams=self._samJammerParams or{}
 if self._samJammerParams[grpname]==nil then
@@ -60278,6 +60361,7 @@ range=_entry.Range*1000*radiusscale
 height=_entry.Height*1000
 blind=_entry.Blindspot*1000
 ARMCapacity=_entry.ARMCapacity or 0
+self._samTimingKey[grpname]=bestidx
 self:T("Matching Groupname = "..grpname.." Range= "..range)
 found=true
 end
@@ -60292,6 +60376,7 @@ found=true
 end
 end
 if(not found)or HDSmod or SMAMod or CHMod then
+self._samTimingKey[grpname]=nil
 range,height,type,blind,ARMCapacity=self:_GetSAMDataFromUnits(grpname,HDSmod,SMAMod,CHMod,group,DCSGroup,Units)
 elseif not found then
 self:E(self.lid..string.format("*****Could not match radar data for %s! Will default to midrange values!",grpname))
@@ -60299,6 +60384,7 @@ end
 if found and string.find(grpname,"SHORAD",1,true)then
 type=MANTIS.SamType.POINT
 end
+range=self:_GetSamTimingRange(grpname,range)
 return range,height,type,blind,ARMCapacity
 end
 function MANTIS:_RefreshSAMTracking(group,grpname,ammo,lostUnitName,Units)
@@ -60679,6 +60765,8 @@ break
 end
 end
 if not(samtype and self.SAMScootTypes[samtype])then return self end
+local timing=self:_GetSamTiming(grpname)
+if timing and not timing.MoveGreen then return self end
 self._scootPending[grpname]=timer.getTime()+self.SAMScootDelay
 self:ScheduleOnce(self.SAMScootDelay+1,MANTIS._SAMScootMove,self,grpname)
 return self
