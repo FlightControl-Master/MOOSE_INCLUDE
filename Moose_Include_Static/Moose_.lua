@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-21T10:20:38+01:00-658029c5304c272b30c65062166f48db1723228d ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-21T14:50:19+01:00-3cca057b059f5347d9fb9876d24ea83fc42527a5 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -58592,7 +58592,7 @@ end
 MANTIS={
 ClassName="MANTIS",
 name="mymantis",
-version="0.9.48",
+version="0.9.49",
 SAM_Templates_Prefix="",
 SAM_Group=nil,
 EWR_Templates_Prefix="",
@@ -58667,7 +58667,7 @@ MANTIS.radiusscale[MANTIS.SamType.SHORT]=1.75
 MANTIS.radiusscale[MANTIS.SamType.POINT]=3
 MANTIS.SamData={
 ["Hawk"]={Range=35,Blindspot=0,Height=12,Type="Medium",Radar="Hawk"},
-["NASAMS"]={Range=14,Blindspot=0,Height=7,Type="Short",Radar="NSAMS",ARMCapacity=1},
+["NASAMS"]={Range=14,Blindspot=0,Height=7,Type="Short",Radar="NASAMS",ARMCapacity=1},
 ["Patriot"]={Range=99,Blindspot=0,Height=25,Type="Long",Radar="Patriot str"},
 ["Rapier"]={Range=10,Blindspot=0,Height=3,Type="Short",Radar="rapier"},
 ["SA-2"]={Range=40,Blindspot=7,Height=25,Type="Medium",Radar="S_75M_Volhov"},
@@ -58678,12 +58678,13 @@ MANTIS.SamData={
 ["SA-11"]={Range=35,Blindspot=0,Height=20,Type="Medium",Radar="SA-11"},
 ["Roland"]={Range=6,Blindspot=0,Height=5,Type="Short",Radar="Roland",ARMCapacity=1},
 ["Gepard"]={Range=5,Blindspot=0,Height=4,Type="Point",Radar="Gepard"},
+["Shilka"]={Range=2.5,Blindspot=0,Height=2,Type="Point",Radar="ZSU-23-4 Shilka"},
 ["HQ-7"]={Range=12,Blindspot=0,Height=3,Type="Short",Radar="HQ-7"},
-["SA-9"]={Range=4,Blindspot=0,Height=3,Type="Point",Radar="Strela",Point="true"},
+["SA-9"]={Range=4,Blindspot=0,Height=3,Type="Point",Radar="Strela-1 9P31",Point="true"},
 ["SA-8"]={Range=10,Blindspot=0,Height=5,Type="Short",Radar="Osa 9A33"},
 ["SA-19"]={Range=8,Blindspot=0,Height=3,Type="Short",Radar="Tunguska"},
 ["SA-15"]={Range=11,Blindspot=0,Height=6,Type="Point",Radar="Tor 9A331",Point="true",ARMCapacity=2},
-["SA-13"]={Range=5,Blindspot=0,Height=3,Type="Point",Radar="Strela",Point="true"},
+["SA-13"]={Range=5,Blindspot=0,Height=3,Type="Point",Radar="Strela-10M3",Point="true"},
 ["Avenger"]={Range=4,Blindspot=0,Height=3,Type="Short",Radar="Avenger"},
 ["Chaparral"]={Range=8,Blindspot=0,Height=3,Type="Short",Radar="Chaparral"},
 ["Linebacker"]={Range=4,Blindspot=0,Height=3,Type="Point",Radar="Linebacker",Point="true"},
@@ -58693,9 +58694,9 @@ MANTIS.SamData={
 ["SA-17"]={Range=50,Blindspot=3,Height=50,Type="Medium",Radar="SA-17",ARMCapacity=4},
 ["SA-20A"]={Range=150,Blindspot=5,Height=27,Type="Long",Radar="S-300PMU1",ARMCapacity=16},
 ["SA-20B"]={Range=200,Blindspot=4,Height=27,Type="Long",Radar="S-300PMU2",ARMCapacity=18},
-["S-300VM"]={Range=200,Blindspot=5,Height=30,Type="Long",Radar="9S32ME",ARMCapacity=4},
-["S-300V4"]={Range=380,Blindspot=5,Height=30,Type="Long",Radar="9S32M-1E",ARMCapacity=4},
-["S-400"]={Range=380,Blindspot=5,Height=30,Type="Long",Radar="92N6E",ARMCapacity=4},
+["S-300VM"]={Range=200,Blindspot=5,Height=30,Type="Long",Radar="S-300VM 9A82ME",ARMCapacity=4},
+["S-300V4"]={Range=380,Blindspot=5,Height=30,Type="Long",Radar="S-300V4 9A82M-2E",ARMCapacity=4},
+["S-400"]={Range=380,Blindspot=5,Height=30,Type="Long",Radar="S-400 51P6A (40N6E)",ARMCapacity=4},
 ["HQ-2"]={Range=50,Blindspot=6,Height=35,Type="Medium",Radar="HQ_2_Guideline_LN"},
 ["TAMIR IDFA"]={Range=20,Blindspot=0.6,Height=12.3,Type="Short",Radar="IRON_DOME_LN"},
 ["STUNNER IDFA"]={Range=250,Blindspot=1,Height=45,Type="Long",Radar="DAVID_SLING_LN"},
@@ -58703,19 +58704,31 @@ MANTIS.SamData={
 ["Dog Ear"]={Range=11,Blindspot=0,Height=9,Type="Point",Radar="Dog Ear",Point="true"},
 ["Pantsir S1"]={Range=20,Blindspot=1.2,Height=15,Type="Point",Radar="PantsirS1",Point="true",ARMCapacity=3},
 ["Tor M2"]={Range=12,Blindspot=1,Height=10,Type="Point",Radar="TorM2",Point="true",ARMCapacity=4},
-["IRIS-T SLM"]={Range=40,Blindspot=0.5,Height=20,Type="Medium",Radar="CH_IRIST_SLM",ARMCapacity=12},
+["IRIS-T SLM"]={Range=40,Blindspot=0.5,Height=20,Type="Medium",Radar="CHAP_IRISTSLM",ARMCapacity=12},
 ["SON-9"]={Range=20,Blindspot=0,Height=14,Type="Point",Radar="SON_9",Point="true"},
 ["HQ-11"]={Range=30,Blindspot=2,Height=15,Type="Medium",Radar="HQ11_USLANTCOM",ARMCapacity=4},
 ["Mistral Unimog"]={Range=5,Blindspot=0.6,Height=3,Type="Point",Radar="USLANTCOM_UNIMOG_MISTRAL_CL",Point="true"},
 }
 MANTIS.SamDataHDS={
-["SA-2 HDS"]={Range=56,Blindspot=7,Height=30,Type="Medium",Radar="V759"},
-["SA-3 HDS"]={Range=20,Blindspot=6,Height=30,Type="Short",Radar="V-601P"},
-["SA-10B HDS"]={Range=90,Blindspot=5,Height=25,Type="Long",Radar="5P85CE ln",ARMCapacity=8},
-["SA-10C HDS"]={Range=75,Blindspot=5,Height=25,Type="Long",Radar="5P85SE ln",ARMCapacity=3},
+["SA-2 HDS"]={Range=50,Blindspot=7,Height=30,Type="Medium",Radar="S_75M_Volhov_V759"},
+["SA-3 HDS"]={Range=18,Blindspot=6,Height=18,Type="Short",Radar="V-601P"},
+["SA-10A HDS"]={Range=47,Blindspot=1,Height=27,Type="Medium",Radar="S-300PS 5P85_1_mod",ARMCapacity=3},
+["SA-10B HDS"]={Range=90,Blindspot=5,Height=25,Type="Long",Radar="S-300PS 5P85DE ln",ARMCapacity=8},
+["SA-10C HDS"]={Range=75,Blindspot=5,Height=25,Type="Long",Radar="S-300PS 5P85S",ARMCapacity=3},
 ["SA-17 HDS"]={Range=50,Blindspot=3,Height=50,Type="Medium",Radar="SA-17",ARMCapacity=4},
 ["SA-12 HDS"]={Range=100,Blindspot=6,Height=30,Type="Long",Radar="S-300V 9A82 l",ARMCapacity=12},
+["SA-12A HDS"]={Range=75,Blindspot=6,Height=25,Type="Long",Radar="S-300V 9A83 l",ARMCapacity=12},
 ["SA-23 HDS"]={Range=200,Blindspot=1,Height=50,Type="Long",Radar="S-300VM 9A82ME",ARMCapacity=14},
+["SA-23A HDS"]={Range=90,Blindspot=5,Height=30,Type="Long",Radar="S-300VM 9A83ME",ARMCapacity=14},
+["SA-7 HDS"]={Range=3.2,Blindspot=0.8,Height=2,Type="Point",Radar="SA-7 Strela-2 manpad"},
+["SA-7b HDS"]={Range=4.2,Blindspot=0.8,Height=2.3,Type="Point",Radar="SA-7b Strela-2M manpad"},
+["SA-14 HDS"]={Range=4.5,Blindspot=0.5,Height=3,Type="Point",Radar="SA-14 Strela-3 manpad"},
+["SA-24 HDS"]={Range=5.5,Blindspot=0.5,Height=3.5,Type="Point",Radar="SA-24 Igla-S manpad"},
+["SA-21 HDS"]={Range=250,Blindspot=4,Height=36,Type="Long",Radar="S-400 51P6A ln",ARMCapacity=4},
+["SA-21 9M96E2 HDS"]={Range=120,Blindspot=1,Height=30,Type="Long",Radar="S-400 51P6A (9M96E2)",ARMCapacity=4},
+["SA-23A V4 HDS"]={Range=150,Blindspot=5,Height=25,Type="Long",Radar="S-300V4 9A83M-2E",ARMCapacity=4},
+["SA-23B V4 HDS"]={Range=380,Blindspot=5,Height=30,Type="Long",Radar="S-300V4 9A84M-2E",ARMCapacity=4},
+["Pantsir SM HDS"]={Range=30,Blindspot=1.5,Height=14,Type="Medium",Radar="Pantsir_SM",ARMCapacity=4},
 ["HQ-2 HDS"]={Range=50,Blindspot=6,Height=35,Type="Medium",Radar="HQ_2_Guideline_LN"},
 ["SAMPT Block 1 HDS"]={Range=120,Blindspot=1,Height=20,Type="Long",Radar="SAMPT_MLT_Blk1"},
 ["SAMPT Block 1INT HDS"]={Range=150,Blindspot=1,Height=25,Type="Long",Radar="SAMPT_MLT_Blk1NT"},
@@ -58967,6 +58980,8 @@ p["SA-3 HDS"]=p["SA-3"]
 p["SA-10B HDS"]=p["SA-10B"]
 p["SA-17 HDS"]=p["SA-17"]
 p["SA-23 HDS"]=p["S-300VM"]
+p["SA-12A HDS"]=p["SA-12 HDS"]
+p["SA-23A HDS"]=p["S-300VM"]
 p["HQ-2 HDS"]=p["HQ-2"]
 p["FlaRakRad CHM"]=p["Roland"]
 p["C-RAM CHM"]=p["C-RAM"]
@@ -58987,6 +59002,16 @@ p["RBS103BM SMA"]=p["RBS103B SMA"]
 p["RBS103BM CHM"]=p["RBS103B SMA"]
 p["Lvkv9040M CHM"]=p["Lvkv9040M SMA"]
 p["LAV-AD CHM"]=p["SA-9"]
+p["SA-10A HDS"]=p["SA-10B"]
+p["SA-21 HDS"]=p["S-400"]
+p["SA-21 9M96E2 HDS"]=p["S-400"]
+p["SA-23A V4 HDS"]=p["S-300V4"]
+p["SA-23B V4 HDS"]=p["S-300V4"]
+p["Pantsir SM HDS"]=p["Pantsir S1"]
+p["SA-7 HDS"]=p["SA-9"]
+p["SA-7b HDS"]=p["SA-9"]
+p["SA-14 HDS"]=p["SA-9"]
+p["SA-24 HDS"]=p["SA-9"]
 end
 MANTIS.JammerSAMParamsNaval={
 ["CH_Ticonderoga"]={peak=17,mu=70,sigma_L=24,tail_dist=115,band="S",floor=2},
