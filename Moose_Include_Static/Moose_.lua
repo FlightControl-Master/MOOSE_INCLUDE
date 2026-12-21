@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-21T15:47:14+01:00-c73ab13abad103856f226fd5e31f4e9b209e5ac0 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-21T19:25:49+01:00-5e563ffeb96c1012749e33274b186598e512a899 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -70517,7 +70517,7 @@ HARD="TOPGUN Graduate",
 }
 AIRBOSS.MenuF10={}
 AIRBOSS.MenuF10Root=nil
-AIRBOSS.version="1.5.16"
+AIRBOSS.version="1.5.18"
 function AIRBOSS:New(carriername,alias)
 local self=BASE:Inherit(self,FSM:New())
 self:F2({carriername=carriername,alias=alias})
@@ -70939,8 +70939,9 @@ self.respawnAI=false
 end
 return self
 end
-function AIRBOSS:SetRefuelAI(LowFuelThreshold)
+function AIRBOSS:SetRefuelAI(LowFuelThreshold,Timeout)
 self.lowfuelAI=LowFuelThreshold or 10
+self.refuelTimeoutAI=(Timeout or 10)*60
 return self
 end
 function AIRBOSS:SetInitialMaxAlt(MaxAltitude)
@@ -71271,6 +71272,86 @@ function AIRBOSS:SetRecoveryTanker(recoverytanker)
 self.tanker=recoverytanker
 return self
 end
+function AIRBOSS:_IsAuftrag(object)
+return type(object)=="table"and object.IsInstanceOf~=nil and object:IsInstanceOf("AUFTRAG")and true or false
+end
+function AIRBOSS:_GetSupportGroups(object)
+local groups={}
+if self:_IsAuftrag(object)then
+for _,_opsgroup in pairs(object:GetOpsGroups())do
+local opsgroup=_opsgroup
+if opsgroup and opsgroup:IsAlive()then
+table.insert(groups,opsgroup:GetGroup())
+end
+end
+elseif object and object.tanker and object.tanker:IsAlive()then
+table.insert(groups,object.tanker)
+end
+return groups
+end
+function AIRBOSS:_GetTankerData()
+local tanker=self.tanker
+if not tanker then
+return nil
+end
+local data={state="off"}
+if self:_IsAuftrag(tanker)then
+local mission=tanker
+data.altitude=mission.orbitAltitude
+data.freq=mission.radio and mission.radio.Freq or nil
+if mission.tacan then
+data.tacanOn=true
+data.tacanChannel=mission.tacan.Channel
+data.tacanMode=mission.tacan.Band or"Y"
+data.tacanMorse=mission.tacan.Morse
+end
+local returning=nil
+for _,_opsgroup in pairs(mission:GetOpsGroups())do
+local opsgroup=_opsgroup
+if opsgroup and opsgroup:IsAlive()then
+if mission:GetGroupStatus(opsgroup)==AUFTRAG.GroupStatus.EXECUTING then
+data.state="running"
+data.group=opsgroup:GetGroup()
+local freq,_,radioOn=opsgroup:GetRadio()
+if radioOn and freq then
+data.freq=freq
+end
+local channel,morse,band,tacanOn=opsgroup:GetTACAN()
+if tacanOn and channel then
+data.tacanOn=true
+data.tacanChannel=channel
+data.tacanMode=band or"Y"
+data.tacanMorse=morse
+end
+break
+elseif(opsgroup.IsInbound and opsgroup:IsInbound())or(opsgroup.IsHolding and opsgroup:IsHolding())or opsgroup:IsReturning()then
+returning=opsgroup
+end
+end
+end
+if data.state=="off"and returning then
+data.state="returning"
+end
+else
+data.altitude=tanker.altitude
+data.freq=tanker.RadioFreq
+data.tacanOn=tanker.TACANon
+data.tacanChannel=tanker.TACANchannel
+data.tacanMode=tanker.TACANmode
+data.tacanMorse=tanker.TACANmorse
+if tanker:IsRefueling()then
+data.state="refueling"
+elseif tanker:IsRunning()then
+data.state="running"
+elseif tanker:IsReturning()then
+data.state="returning"
+end
+if tanker.tanker and tanker.tanker:IsAlive()then
+data.group=tanker.tanker
+end
+end
+return data
+end
 function AIRBOSS:SetRescueHelo(rescuehelo)
 self.rescuehelo=rescuehelo
 if rescuehelo and rescuehelo.airboss~=self and rescuehelo.SetAirboss then
@@ -71474,6 +71555,15 @@ self:T3(self.lid..text)
 if self.lowfuelAI and fuel<self.lowfuelAI and not flight.refueling then
 self:_RefuelAI(flight)
 self:_RemoveFlightFromMarshalQueue(flight,true)
+end
+end
+end
+if self.refuelTimeoutAI then
+for _,_flight in pairs(self.flights)do
+local flight=_flight
+if flight.ai and flight.refueling and flight.Trefuel and timer.getAbsTime()-flight.Trefuel>self.refuelTimeoutAI
+and flight.group and flight.group:IsAlive()then
+self:_RefuelTimeoutAI(flight)
 end
 end
 end
@@ -73016,7 +73106,7 @@ flight.group:WayPointInitialize(wp)
 flight.group:Route(wp,1)
 self:Marshal(flight)
 end
-function AIRBOSS:_RefuelAI(flight)
+function AIRBOSS:_RefuelAI(flight,divert)
 local wp={}
 local CurrentSpeed=flight.group:GetVelocityKMH()
 wp[#wp+1]=flight.group:GetCoordinate():WaypointAirTurningPoint(nil,CurrentSpeed,{},"Current position")
@@ -73036,11 +73126,14 @@ actype==AIRBOSS.AircraftCarrier.F8E then
 refuelac=true
 end
 local text=""
-if self.tanker and self.tanker.tanker and self.tanker.tanker:IsAlive()and refuelac then
-local tankerpos=self.tanker.tanker:GetCoordinate()
+local tankerdata=self:_GetTankerData()
+if tankerdata and tankerdata.group and refuelac and not divert then
+local tankerpos=tankerdata.group:GetCoordinate()
 local TaskRefuel=flight.group:TaskRefueling()
 local TaskMarshal=flight.group:TaskFunction("AIRBOSS._TaskFunctionMarshalAI",self,flight)
 wp[#wp+1]=tankerpos:WaypointAirTurningPoint(nil,CurrentSpeed,{TaskRefuel,TaskMarshal},"Refueling")
+flight.group:SetOption(AI.Option.Air.id.RTB_ON_BINGO,true)
+flight.Trefuel=timer.getAbsTime()
 self:_MarshalCallGasAtTanker(flight.onboard)
 else
 local divertfield=self:GetCoordinate():GetClosestAirbase(Airbase.Category.AIRDROME,self:GetCoalition())
@@ -73063,6 +73156,27 @@ end
 flight.group:WayPointInitialize(wp)
 flight.group:Route(wp,1)
 flight.refueling=true
+end
+function AIRBOSS:_RefuelTimeoutAI(flight)
+local text=string.format("WARNING: AI flight %s did not finish refueling within %d min.",flight.groupname,self.refuelTimeoutAI/60)
+self:E(self.lid..text)
+MESSAGE:New(text,10):ToAllIf(self.Debug)
+flight.Trefuel=nil
+if _DATABASE:FindOpsGroup(flight.groupname)then
+flight.group:SetOption(AI.Option.Air.id.RTB_ON_BINGO,false)
+end
+if self.emergency then
+flight.refueling=false
+self:_RemoveFlightFromQueue(self.Qwaiting,flight)
+if not self:_InQueue(self.Qpattern,flight.group)then
+self:_AddFlightToPatternQueue(flight)
+end
+self:_LandAI(flight)
+flight.case=self.case
+self:_MarshalCallEmergencyAI(flight.onboard,flight.case)
+else
+self:_RefuelAI(flight,true)
+end
 end
 function AIRBOSS:_LandAI(flight)
 self:T(self.lid..string.format("Landing AI flight %s.",flight.groupname))
@@ -74120,8 +74234,16 @@ local recovered=self:_CheckSectionRecovered(flight)
 if recovered then
 self:T(self.lid..string.format("AI group %s completely recovered. Despawning group after engine shutdown event as requested in 5 seconds.",tostring(EventData.IniGroupName)))
 self:_RemoveFlight(flight)
-local istanker=self.tanker and self.tanker.tanker and self.tanker.tanker:GetName()==EventData.IniGroupName
-local isawacs=self.awacs and self.awacs.tanker and self.awacs.tanker:GetName()==EventData.IniGroupName
+local function isSupport(object)
+for _,_group in pairs(self:_GetSupportGroups(object))do
+if _group:GetName()==EventData.IniGroupName then
+return true
+end
+end
+return false
+end
+local istanker=isSupport(self.tanker)
+local isawacs=isSupport(self.awacs)
 local isrescuehelo=self.rescuehelo and self.rescuehelo.helo and self.rescuehelo.helo:GetName()==EventData.IniGroupName
 if self.despawnshutdown and not(istanker or isawacs or isrescuehelo)then
 EventData.IniGroup:Destroy(nil,5)
@@ -77200,8 +77322,12 @@ end
 end
 if flight.refueling==true then
 airboss:I(airboss.lid..string.format("Flight group %s finished refueling task.",flight.groupname))
+if _DATABASE:FindOpsGroup(flight.groupname)and flight.group and flight.group:IsAlive()then
+flight.group:SetOption(AI.Option.Air.id.RTB_ON_BINGO,false)
+end
 end
 flight.refueling=false
+flight.Trefuel=nil
 end
 function AIRBOSS:_GetACNickname(actype)
 local nickname="unknown"
@@ -77600,7 +77726,8 @@ end
 local text=call.subtitle
 self:T(self.lid..text)
 local srstext=self:_GetNiceSRSText(text)
-self.SRSQ:NewTransmission(srstext,call.duration,self.SRS,nil,0.1,nil,call.subtitle,call.subduration,frequency,modulation,gender,culture,voice,volume,alias)
+local duration=math.max(call.duration or 0,MSRS.getSpeechTime(srstext,nil,nil,self.SRS.backend))
+self.SRSQ:NewTransmission(srstext,duration,self.SRS,nil,0.1,nil,call.subtitle,call.subduration,frequency,modulation,gender,culture,voice,volume,alias)
 end
 end
 end
@@ -78000,6 +78127,21 @@ self:T(self.lid..text)
 local call=self:_NewRadioCall(self.PilotCall.BINGOFUEL,modex,text,self.Tmessage,nil,modex)
 self:RadioTransmission(self.MarshalRadio,call,nil,nil,nil,nil,true)
 self:RadioTransmission(self.MarshalRadio,self.PilotCall.GASATDIVERT,nil,nil,nil,true,true)
+end
+function AIRBOSS:_MarshalCallEmergencyAI(modex,case)
+local callsign=self.SRS and string.format("%s, ",tostring(modex))or""
+local text=string.format("%sBingo fuel! Unable to refuel at the recovery tanker. Request emergency landing.",callsign)
+self:T(self.lid..text)
+local call=self:_NewRadioCall(self.PilotCall.BINGOFUEL,modex,text,self.Tmessage,nil,modex)
+self:RadioTransmission(self.MarshalRadio,call,nil,nil,nil,true,true)
+local delay=2
+text=string.format("%sroger, you're cleared for emergency landing. Case %d recovery.",callsign,case or 1)
+self:T(self.lid..text)
+call=self:_NewRadioCall(self.MarshalCall.ROGER,"MARSHAL",text,self.Tmessage,modex)
+self:RadioTransmission(self.MarshalRadio,call,nil,delay)
+self:RadioTransmission(self.MarshalRadio,self.MarshalCall.CLEAREDFORRECOVERY,nil,delay)
+self:_Number2Radio(self.MarshalRadio,tostring(case or 1),delay)
+self:RadioTransmission(self.MarshalRadio,self.MarshalCall.RECOVERY,nil,delay,nil,true)
 end
 function AIRBOSS:_MarshalCallRecoveryStopped(case)
 local text=string.format("Case %d recovery ops are stopped. Deck is closed.",case)
@@ -78551,16 +78693,19 @@ if _unit and _playername then
 local playerData=self.players[_playername]
 if playerData then
 local text
-if self.tanker then
+local tankerdata=self:_GetTankerData()
+if tankerdata then
 if _unit:IsInZone(self.zoneCCA)then
-if self.tanker:IsRunning()or self.tanker:IsRefueling()then
-local angels=self:_GetAngels(self.tanker.altitude)
+if tankerdata.state=="running"or tankerdata.state=="refueling"then
+local angels=self:_GetAngels(tankerdata.altitude)
 text=string.format("affirmative, proceed to tanker at angels %d.",angels)
-if self.tanker.TACANon then
-text=text..string.format("\nTanker TACAN channel %d%s (%s).",self.tanker.TACANchannel,self.tanker.TACANmode,self.tanker.TACANmorse)
-text=text..string.format("\nRadio frequency %.3f MHz AM.",self.tanker.RadioFreq)
+if tankerdata.tacanOn then
+text=text..string.format("\nTanker TACAN channel %d%s (%s).",tankerdata.tacanChannel,tankerdata.tacanMode,tostring(tankerdata.tacanMorse))
 end
-if self.tanker:IsRefueling()then
+if tankerdata.freq then
+text=text..string.format("\nRadio frequency %.3f MHz AM.",tankerdata.freq)
+end
+if tankerdata.state=="refueling"then
 text=text.."\nTanker is currently refueling. You might have to queue up."
 end
 self:_RemoveFlightFromMarshalQueue(playerData,true)
@@ -78570,7 +78715,7 @@ local sectext="follow your section leader to the tanker."
 self:MessageToPlayer(sec,sectext,"MARSHAL")
 self:_SetPlayerStep(sec,AIRBOSS.PatternStep.REFUELING)
 end
-elseif self.tanker:IsReturning()then
+elseif tankerdata.state=="returning"then
 text="negative, tanker is RTB. Request denied!\nWait for the tanker to be back on station if you can."
 else
 text="negative, tanker is not on station. Request denied!"
@@ -78888,10 +79033,15 @@ end
 end
 end
 local tankertext=nil
-if self.tanker then
-tankertext=string.format("Recovery tanker frequency %.3f MHz\n",self.tanker.RadioFreq)
-if self.tanker.TACANon then
-tankertext=tankertext..string.format("Recovery tanker TACAN %d%s (%s)",self.tanker.TACANchannel,self.tanker.TACANmode,self.tanker.TACANmorse)
+local tankerdata=self:_GetTankerData()
+if tankerdata then
+if tankerdata.freq then
+tankertext=string.format("Recovery tanker frequency %.3f MHz\n",tankerdata.freq)
+else
+tankertext="Recovery tanker frequency n/a\n"
+end
+if tankerdata.tacanOn then
+tankertext=tankertext..string.format("Recovery tanker TACAN %d%s (%s)",tankerdata.tacanChannel,tankerdata.tacanMode,tostring(tankerdata.tacanMorse))
 else
 tankertext=tankertext.."Recovery tanker TACAN n/a"
 end
@@ -111472,7 +111622,7 @@ GRADUATE="Graduate",
 INSTRUCTOR="Instructor",
 }
 FLIGHTGROUP.Players={}
-FLIGHTGROUP.version="1.0.8"
+FLIGHTGROUP.version="1.0.10"
 function FLIGHTGROUP:New(group)
 local og=_DATABASE:GetOpsGroup(group)
 if og then
@@ -111901,7 +112051,7 @@ local vec2=mission:GetTargetVec2()
 local hdg=mission:GetTargetHeading()
 local hdgchange=false
 if mission.orbitLeg then
-if UTILS.HdgDiff(hdg,mission.targetHeading)>0 then
+if UTILS.HdgDiff(hdg,mission.targetHeading)>=5 then
 hdgchange=true
 end
 end
@@ -112674,6 +112824,7 @@ local destzone=self.destzone or self.homezone
 if waittime then
 self:T(self.lid..string.format("Passed Final WP and No current and/or future missions/tasks/transports. Waittime given ==> Waiting for %d sec!",waittime))
 self:Wait(waittime)
+self.waitIdle=true
 elseif destbase then
 if self.currbase and self.currbase.AirbaseName==destbase.AirbaseName and self:IsParking()then
 self:T(self.lid.."Passed Final WP and No current and/or future missions/tasks/transports AND parking at destination airbase ==> Arrived!")
@@ -112760,7 +112911,7 @@ self:T(self.lid..string.format("WARNING: Still got %d WAYPOINT tasks in the queu
 Tsuspend=-10
 allowed=false
 end
-if self.Twaiting and self.dTwait then
+if self.Twaiting and self.dTwait and not self.waitIdle then
 self:T(self.lid..string.format("WARNING: Group is Waiting for a specific duration ==> RTB event is canceled",Nwp))
 allowed=false
 end
@@ -112829,6 +112980,8 @@ self.currbase=airbase
 self:_PassedFinalWaypoint(true,"_LandAtAirbase")
 self.Twaiting=nil
 self.dTwait=nil
+self.waitIdle=nil
+self.waitOrdered=nil
 SpeedTo=SpeedTo or UTILS.KmphToKnots(self.speedCruise)
 SpeedHold=SpeedHold or(self.isHelo and 80 or 250)
 SpeedLand=SpeedLand or(self.isHelo and 40 or 170)
@@ -112933,6 +113086,7 @@ else
 Altitude=self.altitudeCruise
 end
 Speed=Speed or(self.isHelo and 20 or 250)
+self.waitIdle=nil
 local text=string.format("Group set to wait/orbit at altitude %d m and speed %.1f knots for %s seconds",Altitude,Speed,tostring(Duration))
 self:T(self.lid..text)
 self.flaghold:Set(0)
@@ -118907,7 +119061,7 @@ ASSIGNED="assigned to carrier",
 BOARDING="boarding",
 LOADED="loaded",
 }
-OPSGROUP.version="1.0.11"
+OPSGROUP.version="1.0.12"
 function OPSGROUP:New(group)
 local self=BASE:Inherit(self,FSM:New())
 if type(group)=="string"then
@@ -125639,6 +125793,8 @@ local unittemplate=unit:GetTemplate()
 if unittemplate==nil then
 if element.DCSunit:getPlayerName()then
 element.skill="Client"
+else
+element.skill="Unknown"
 end
 else
 element.skill=unittemplate~=nil and unittemplate.skill or"Unknown"
