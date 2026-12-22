@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-21T19:25:49+01:00-5e563ffeb96c1012749e33274b186598e512a899 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-22T17:43:32+01:00-f39c57a9ddf207607e7da5c8ab039a66567a3786 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -79229,7 +79229,7 @@ function SEAD:New( SEADGroupPrefixes, Padding )
   self:AddTransition("*",             "ManageEvasion",                "*")
   self:AddTransition("*",             "CalculateHitZone",             "*")
   
-  self:I("*** SEAD - Started Version 0.5.2")
+  self:I("*** SEAD - Started Version 0.5.3")
   return self
 end
 
@@ -79542,8 +79542,9 @@ end
 -- @param #number Tshot (Optional) Mission time of the shot.
 -- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
 -- @param #number Tries (Internal) Number of checks so far.
+-- @param #boolean DrawOnly (Internal) Debug: only draw the corridor, no reaction (the weapon has target data and is handled by the normal path).
 -- @return #SEAD self
-function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries)
+function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries,DrawOnly)
   self:T("**** Calculating hit zone for " .. (SEADWeaponName or "None"))
   if SEADWeapon and SEADWeapon:isExist() and pos0 then
 
@@ -79556,7 +79557,7 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
     if not origin then return self end
     Tries = Tries or 0
     if (not settled) and Tries < 10 then
-      self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1)
+      self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1,DrawOnly)
       return self
     end
 
@@ -79573,6 +79574,8 @@ function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADG
       SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
         string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
     end
+    -- Weapon with target data in debug mode: already evaluated at the shot, do not count it twice (#2728).
+    if DrawOnly then return self end
 
     -- time offset = seconds since the shot (TTI is estimated from the launch position);
     -- was fixed 20, too much for the AGM-45 (calculated after 3s), i.e. its TTI was 17s short
@@ -79922,7 +79925,7 @@ function SEAD:HandleEventShot( EventData )
         self:T("**** Tracking AGM-45/88/154 with no target data.")
         local pos0 = SEADPlane:GetCoordinate()
         local fheight = SEADPlane:GetHeight()
-        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime())
+        self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime(),nil,nil,_target ~= nil)
       end
       -- Before, debug mode returned here for ALL shots, i.e. the normal path never ran in debug mode (fixed in SHORAD 0.3.7 already).
       if not _target then
@@ -121460,7 +121463,7 @@ end
 MANTIS = {
   ClassName             = "MANTIS",
   name                  = "mymantis",
-  version               = "0.9.50",
+  version               = "0.9.51",
   SAM_Templates_Prefix  = "",
   SAM_Group             = nil,
   EWR_Templates_Prefix  = "",
@@ -122299,6 +122302,7 @@ do
     -- DONE: Added reaction on HIT and UNIT LOST events.
     -- DONE: Endless loop with layered ARM defense: waking the SHORAD escorts re-ran the SHORAD alert and called SeadAllowSuppression again (fix by Lekaa, 0.9.47).
     -- DONE: Groups of the same SHORAD alert are no ARM escorts for each other (by Lekaa, 0.9.47).
+    -- DONE: Inbound ARMs are counted per weapon, not per 0.1s time window (0.9.51, #2728).
     
     self.name = name or "mymantis"
     self.SAM_Templates_Prefix = samprefix or "Red SAM"
@@ -124895,7 +124899,10 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   ----------------------------------------------------------------
   -- TRACK SEAD THREATS (PER TARGET)
   ----------------------------------------------------------------
+  -- One entry per ARM, identified by the unique DCS name of the weapon, so an ARM evaluated by both SEAD and SHORAD counts once and ARMs
+  -- fired in the same instant count separately (#2728). The time window is only used for calls without a weapon.
   local THREAT_WINDOW = 0.1  -- seconds 
+  local armkey = weaponWrapper and weaponWrapper.name
   
   self.LastThreatEval = self.LastThreatEval or {}
   self.InboundARMs    = self.InboundARMs or {}
@@ -124904,17 +124911,28 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   local last = self.LastThreatEval[targetName] or 0
   
   -- Fix: InboundARMs[targetName] was a counter that was only reset at SeadSuppressionEnd, so denied ARMs (shot down, missed) added up over
-  -- the whole mission and single ARMs hours apart eventually reached ARMCapacity. Now it holds one expiry time per ARM (now + tti + 30s,
+  -- the whole mission and single ARMs hours apart eventually reached ARMCapacity. Now it holds one entry { expires, key } per ARM (expires = now + tti + 30s,
   -- 300s without tti); only ARMs that can still be in the air count as inbound.
   local arms = self.InboundARMs[targetName] or {}
   self.InboundARMs[targetName] = arms
   for i = #arms, 1, -1 do
-    if arms[i] <= now then table.remove(arms, i) end
+    if arms[i].expires <= now then table.remove(arms, i) end
   end
 
-  if (now - last) >= THREAT_WINDOW then
-    local flighttime = (type(tti) == "number" and tti > 0) and (tti + 30) or 300
-    table.insert(arms, now + flighttime)
+  local known = nil
+  if armkey then
+    for _,arm in ipairs(arms) do
+      if arm.key == armkey then known = arm break end
+    end
+  end
+
+  -- tti can be 0 for a weapon about to hit
+  local flighttime = type(tti) == "number" and (math.max(tti, 0) + 30) or 300
+  if known then
+    if type(tti) == "number" then known.expires = now + flighttime end -- newer estimate
+    self:T(string.format("MANTIS:SeadAllowSuppression ARM %s already counted",tostring(armkey)))
+  elseif armkey or (now - last) >= THREAT_WINDOW then
+    table.insert(arms, { expires = now + flighttime, key = armkey })
     self.LastThreatEval[targetName] = now
     self:_DecoyAlert(targetName) -- Fix: new. ARMs inbound: decoys around the site light up for the follow-up shots.
     self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f | counted for %ds",now - last, flighttime))
@@ -124935,8 +124953,8 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
     local layercap, protectors = self:_GetARMProtectors(targetName, targetGroup, alertTargets)
     if layercap > 0 then
       local untiltime = now
-      for _,t in ipairs(arms) do
-        if t > untiltime then untiltime = t end
+      for _,arm in ipairs(arms) do
+        if arm.expires > untiltime then untiltime = arm.expires end
       end
       self:_WakeARMProtectors(targetName, protectors, untiltime, wakeDurations)
       self:T(string.format("MANTIS:SeadAllowSuppression LAYERED | target=%s | own cap=%s | escort cap=%d | escorts=%d",
@@ -125625,7 +125643,7 @@ function MANTIS:SeadAllowSuppression(targetGroup, targetName, attackerGroup, wea
   function MANTIS:onafterSeadSuppressionEnd(From, Event, To, Group, Name)
     self:T({From, Event, To, Name})
     self.SuppressedGroups[Name] = false
-    self.InboundARMs[Name] = nil -- Fix: was reset to 0; InboundARMs now holds a list of ARM expiry times per target, nil clears it
+    self.InboundARMs[Name] = nil -- Fix: was reset to 0; InboundARMs now holds a list of ARM entries per target, nil clears it
     local ammo = Group:GetProperty("MANTIS_AMMO") -- #table
     if ammo and (ammo.trLost or ammo.canSleep and ammo.empty) and Group:IsAlive() then
       if self.UseEmOnOff then Group:EnableEmission(false) else Group:OptionAlarmStateGreen() end
@@ -126982,6 +127000,7 @@ end
 
 -- DONE: WakeUpShorad with groups selected by MANTIS (ARM escorts) wakes only these, without zone scan and MANTIS callback - ends an endless loop (fix by Lekaa, 0.3.9).
 -- DONE: A group woken twice in one alert keeps the longer wake time and the same random percentage (by Lekaa, 0.3.9).
+-- DONE: Debug mode only draws the hit zone corridor of weapons with target data, before the same ARM was evaluated twice (found by Lekaa, 0.3.10, #2728).
 
 -------------------------------------------------------------------------
 --- **SHORAD** class, extends Core.Base#BASE
@@ -127077,7 +127096,7 @@ end
 -- @field #SHORAD
 SHORAD = {
   ClassName = "SHORAD",
-  version = "0.3.9",
+  version = "0.3.10",
   StaticTargetRadius = 3000, -- a weapon targeting a static object is treated as shot at the nearest SAM/SHORAD group within this radius (m), same as SEAD
   GlideRatio = 10, -- AGM-154 without target data: assumed range = release height x this ratio, same as SEAD
   SeekerHalfAngle = 10, -- weapons without target data: seeker half-angle (degrees) of the target corridor, same as SEAD
@@ -127503,7 +127522,7 @@ do
   -- @return #boolean Returns true for a detection, else false
   function SHORAD:_ShotIsDetected()
     self:T(self.lid .. " _ShotIsDetected")
-    if self.debug then return true end
+    --if self.debug then return true end
     local IsDetected = false
     local DetectionProb = math.random(self.DefenseLowProb, self.DefenseHighProb)  -- reference value
     local ActualDetection = math.random(1,100) -- value for this shot
@@ -127511,6 +127530,29 @@ do
       IsDetected = true
     end
     return IsDetected
+  end
+  
+  --- [Internal] Estimate the time to impact of a weapon on a group, for the callback.
+  -- @param #SHORAD self
+  -- @param Wrapper.Weapon#WEAPON Weapon The weapon.
+  -- @param Wrapper.Group#GROUP Group The target group.
+  -- @return #number Time to impact in seconds, nil if the weapon or the group has no position.
+  function SHORAD:_GetTimeToImpact(Weapon, Group)
+    local wpos = Weapon and Weapon:IsExist() and Weapon:GetVec3()
+    local gpos = Group and Group:GetVec3()
+    if not (wpos and gpos) then return nil end
+    -- Nominal speed, same data as SEAD. At the shot event the weapon still flies at launcher speed, so a measured speed
+    -- is only used when it is plausible.
+    local speed = 666
+    for name,data in pairs(SEAD.HarmData) do
+      if string.find(Weapon.typeName or "",name,1,true) then
+        speed = data[2] * 340.29
+        break
+      end
+    end
+    local vnow = Weapon:GetSpeed() or 0
+    if vnow > 0.5 * speed then speed = vnow end
+    return math.floor(UTILS.VecDist3D(wpos, gpos) / speed)
   end
   
   --- Wake up #SHORADs in a zone with diameter Radius for ActiveTimer seconds
@@ -127523,6 +127565,7 @@ do
   -- @param #boolean TargetedShot (Optional) If true, the detected weapon directly targeted a SHORAD group
   -- @param #table selectedProtectors (Optional) Groups selected by MANTIS for this wake-up.
   -- @param #table wakeDurations (Optional) Wake durations by group for this alert.
+  -- @param Wrapper.Weapon#WEAPON Weapon (Optional) The weapon that caused the alert. Passed to the callback, so MANTIS counts each ARM once.
   -- @return #SHORAD self 
   -- @usage Use this function to integrate with other systems, example   
   -- 
@@ -127532,7 +127575,7 @@ do
   -- mymantis = MANTIS:New("BlueMantis","Blue SAM","Blue EWR",nil,"blue",false,"Blue Awacs")
   -- mymantis:AddShorad(myshorad,720)
   -- mymantis:Start()
-  function SHORAD:onafterWakeUpShorad(From, Event, To, TargetGroup, Radius, ActiveTimer, TargetCat, ShotAt, TargetedShot, selectedProtectors, wakeDurations)
+  function SHORAD:onafterWakeUpShorad(From, Event, To, TargetGroup, Radius, ActiveTimer, TargetCat, ShotAt, TargetedShot, selectedProtectors, wakeDurations, Weapon)
     self:T(self.lid .. " WakeUpShorad")
     --self:T({TargetGroup, Radius, ActiveTimer, TargetCat})
     
@@ -127701,7 +127744,7 @@ do
         else
           local allow = false
           if self.CallBack and self.UseCallBack == true then
-            allow = self.CallBack:SeadAllowSuppression(_group, groupname, nil, nil, nil, nil, nil, targetnames, wakeDurations)
+            allow = self.CallBack:SeadAllowSuppression(_group, groupname, nil, Weapon and Weapon.typeName, Weapon, self:_GetTimeToImpact(Weapon, _group), nil, targetnames, wakeDurations)
           end
           if allow == true then
             if TargetedShot and ammo then
@@ -127737,8 +127780,9 @@ do
   -- @param #string SEADWeaponName (Optional) Weapon type name, defaults to AGM-88 data.
   -- @param #number LastHeading (Internal) Ground track of the previous check, 1 second ago.
   -- @param #number Tries (Internal) Number of checks so far.
+  -- @param #boolean DrawOnly (Internal) Debug: only draw the corridor, no reaction (the weapon has target data and is handled by the normal path).
   -- @return #SHORAD self
-  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries)
+  function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries,DrawOnly)
     self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
     if SEADWeapon and SEADWeapon:isExist() and pos0 and height then
 
@@ -127753,7 +127797,7 @@ do
       if not origin then return self end
       Tries = Tries or 0
       if (not settled) and Tries < 10 then
-        self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1)
+        self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1,DrawOnly)
         return self
       end
 
@@ -127778,6 +127822,8 @@ do
         SEAD.DrawHitZone(origin, wph, remaining, self.SeekerHalfAngle, self.CorridorMinWidth, candidates,
           string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d", tostring(SEADWeaponName), mheight, wph, mveloc, Ropt, Tries+1))
       end
+      -- Weapon with target data in debug mode: already evaluated at the shot, do not count it twice (#2728).
+      if DrawOnly then return self end
       local targets = {}
       for _,_cand in ipairs(candidates) do
         if math.random() <= _cand.prob then
@@ -127788,7 +127834,7 @@ do
       end
       -- one pass for all, see onafterWakeUpShorad()
       if #targets > 0 then
-        self:WakeUpShorad(targets, self.Radius, self.ActiveTimer, Object.Category.UNIT, true)
+        self:WakeUpShorad(targets, self.Radius, self.ActiveTimer, Object.Category.UNIT, true, nil, nil, nil, WEAPON:New(SEADWeapon))
       end
     end
     return self
@@ -127870,7 +127916,7 @@ do
           self:T("**** Tracking "..ShootingWeaponName.." with no target data.")
           local pos0 = EventData.IniUnit:GetCoordinate()
           local fheight = EventData.IniUnit:GetHeight()
-          self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName)
+          self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName,nil,nil,targetdata ~= nil)
         end
         if not targetdata then
           return self
@@ -127924,7 +127970,7 @@ do
           -- if being shot at, find closest SHORADs to activate
           if shotatsams or shotatus then
             self:T({shotatsams=shotatsams,shotatus=shotatus})
-            self:WakeUpShorad(targetgroupname, self.Radius, self.ActiveTimer, targetcat, true, shotatus)
+            self:WakeUpShorad(targetgroupname, self.Radius, self.ActiveTimer, targetcat, true, shotatus, nil, nil, WEAPON:New(ShootingWeapon))
           end
         end  
       end
