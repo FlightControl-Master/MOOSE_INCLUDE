@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-21T19:25:11+01:00-7999ff065ffc52f03b0666393bcd10a7cfbb111f ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-22T17:21:03+01:00-aac404577b4fd86d89432375eb87e8c8c16802b3 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -39516,7 +39516,7 @@ self:HandleEvent(EVENTS.Shot,self.HandleEventShot)
 self:SetStartState("Running")
 self:AddTransition("*","ManageEvasion","*")
 self:AddTransition("*","CalculateHitZone","*")
-self:I("*** SEAD - Started Version 0.5.2")
+self:I("*** SEAD - Started Version 0.5.3")
 return self
 end
 function SEAD:UpdateSet(SEADGroupPrefixes)
@@ -39711,7 +39711,7 @@ settled=dh<2
 end
 return origin,heading,remaining,settled
 end
-function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries)
+function SEAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,LastHeading,Tries,DrawOnly)
 self:T("**** Calculating hit zone for "..(SEADWeaponName or"None"))
 if SEADWeapon and SEADWeapon:isExist()and pos0 then
 local mheight=height or 0
@@ -39720,7 +39720,7 @@ local origin,wph,remaining,settled=SEAD.HitZoneTrack(SEADWeapon,pos0,maxrange,La
 if not origin then return self end
 Tries=Tries or 0
 if(not settled)and Tries<10 then
-self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1)
+self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,Tshot,wph,Tries+1,DrawOnly)
 return self
 end
 local WeaponWrapper=WEAPON:New(SEADWeapon)
@@ -39730,6 +39730,7 @@ if self.debug then
 SEAD.DrawHitZone(origin,wph,remaining,self.SeekerHalfAngle,self.CorridorMinWidth,candidates,
 string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d",tostring(SEADWeaponName),mheight,wph,mveloc,Ropt,Tries+1))
 end
+if DrawOnly then return self end
 local timeoffset=Tshot and(timer.getTime()-Tshot)or SEAD.HitZoneDelay(SEADWeaponName)
 for _,_cand in ipairs(candidates)do
 local tgtgrp=_cand.group
@@ -39983,7 +39984,7 @@ if string.find(SEADWeaponName,"AGM_88",1,true)or string.find(SEADWeaponName,"AGM
 self:T("**** Tracking AGM-45/88/154 with no target data.")
 local pos0=SEADPlane:GetCoordinate()
 local fheight=SEADPlane:GetHeight()
-self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime())
+self:__CalculateHitZone(SEAD.HitZoneDelay(SEADWeaponName),SEADWeapon,pos0,fheight,SEADGroup,SEADWeaponName,timer.getTime(),nil,nil,_target~=nil)
 end
 if not _target then
 return self
@@ -58592,7 +58593,7 @@ end
 MANTIS={
 ClassName="MANTIS",
 name="mymantis",
-version="0.9.50",
+version="0.9.51",
 SAM_Templates_Prefix="",
 SAM_Group=nil,
 EWR_Templates_Prefix="",
@@ -60886,6 +60887,7 @@ end
 end
 self:T(string.format("MANTIS:SeadAllowSuppression SAM DATA | target=%s | ARMCapacity=%s",tostring(targetName),armcap and tostring(armcap)or"nil"))
 local THREAT_WINDOW=0.1
+local armkey=weaponWrapper and weaponWrapper.name
 self.LastThreatEval=self.LastThreatEval or{}
 self.InboundARMs=self.InboundARMs or{}
 local now=timer.getTime()
@@ -60893,11 +60895,20 @@ local last=self.LastThreatEval[targetName]or 0
 local arms=self.InboundARMs[targetName]or{}
 self.InboundARMs[targetName]=arms
 for i=#arms,1,-1 do
-if arms[i]<=now then table.remove(arms,i)end
+if arms[i].expires<=now then table.remove(arms,i)end
 end
-if(now-last)>=THREAT_WINDOW then
-local flighttime=(type(tti)=="number"and tti>0)and(tti+30)or 300
-table.insert(arms,now+flighttime)
+local known=nil
+if armkey then
+for _,arm in ipairs(arms)do
+if arm.key==armkey then known=arm break end
+end
+end
+local flighttime=type(tti)=="number"and(math.max(tti,0)+30)or 300
+if known then
+if type(tti)=="number"then known.expires=now+flighttime end
+self:T(string.format("MANTIS:SeadAllowSuppression ARM %s already counted",tostring(armkey)))
+elseif armkey or(now-last)>=THREAT_WINDOW then
+table.insert(arms,{expires=now+flighttime,key=armkey})
 self.LastThreatEval[targetName]=now
 self:_DecoyAlert(targetName)
 self:T(string.format("MANTIS:SeadAllowSuppression NEW threat accepted | Δt=%.3f | counted for %ds",now-last,flighttime))
@@ -60910,8 +60921,8 @@ if self.ARMLayered then
 local layercap,protectors=self:_GetARMProtectors(targetName,targetGroup,alertTargets)
 if layercap>0 then
 local untiltime=now
-for _,t in ipairs(arms)do
-if t>untiltime then untiltime=t end
+for _,arm in ipairs(arms)do
+if arm.expires>untiltime then untiltime=arm.expires end
 end
 self:_WakeARMProtectors(targetName,protectors,untiltime,wakeDurations)
 self:T(string.format("MANTIS:SeadAllowSuppression LAYERED | target=%s | own cap=%s | escort cap=%d | escorts=%d",
@@ -62296,7 +62307,7 @@ MANTIS._InjectNavyGroupAPI()
 end
 SHORAD={
 ClassName="SHORAD",
-version="0.3.9",
+version="0.3.10",
 StaticTargetRadius=3000,
 GlideRatio=10,
 SeekerHalfAngle=10,
@@ -62580,7 +62591,22 @@ IsDetected=true
 end
 return IsDetected
 end
-function SHORAD:onafterWakeUpShorad(From,Event,To,TargetGroup,Radius,ActiveTimer,TargetCat,ShotAt,TargetedShot,selectedProtectors,wakeDurations)
+function SHORAD:_GetTimeToImpact(Weapon,Group)
+local wpos=Weapon and Weapon:IsExist()and Weapon:GetVec3()
+local gpos=Group and Group:GetVec3()
+if not(wpos and gpos)then return nil end
+local speed=666
+for name,data in pairs(SEAD.HarmData)do
+if string.find(Weapon.typeName or"",name,1,true)then
+speed=data[2]*340.29
+break
+end
+end
+local vnow=Weapon:GetSpeed()or 0
+if vnow>0.5*speed then speed=vnow end
+return math.floor(UTILS.VecDist3D(wpos,gpos)/speed)
+end
+function SHORAD:onafterWakeUpShorad(From,Event,To,TargetGroup,Radius,ActiveTimer,TargetCat,ShotAt,TargetedShot,selectedProtectors,wakeDurations,Weapon)
 self:T(self.lid.." WakeUpShorad")
 local TDiff=4
 local function StopTimer(groupname)
@@ -62710,7 +62736,7 @@ WakeUp(_group,groupname)
 else
 local allow=false
 if self.CallBack and self.UseCallBack==true then
-allow=self.CallBack:SeadAllowSuppression(_group,groupname,nil,nil,nil,nil,nil,targetnames,wakeDurations)
+allow=self.CallBack:SeadAllowSuppression(_group,groupname,nil,Weapon and Weapon.typeName,Weapon,self:_GetTimeToImpact(Weapon,_group),nil,targetnames,wakeDurations)
 end
 if allow==true then
 if TargetedShot and ammo then
@@ -62735,7 +62761,7 @@ end
 end
 return self
 end
-function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries)
+function SHORAD:onafterCalculateHitZone(From,Event,To,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,LastHeading,Tries,DrawOnly)
 self:T("**** Calculating hit zone for "..tostring(SEADWeaponName))
 if SEADWeapon and SEADWeapon:isExist()and pos0 and height then
 local mheight=height
@@ -62744,7 +62770,7 @@ local origin,wph,remaining,settled=SEAD.HitZoneTrack(SEADWeapon,pos0,maxrange,La
 if not origin then return self end
 Tries=Tries or 0
 if(not settled)and Tries<10 then
-self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1)
+self:__CalculateHitZone(1,SEADWeapon,pos0,height,SEADGroup,SEADWeaponName,wph,Tries+1,DrawOnly)
 return self
 end
 local groups,done={},{}
@@ -62762,6 +62788,7 @@ if self.debug then
 SEAD.DrawHitZone(origin,wph,remaining,self.SeekerHalfAngle,self.CorridorMinWidth,candidates,
 string.format("%s | height=%dm | heading=%d | velocity=%dm/s | Ropt=%dm | checks %d",tostring(SEADWeaponName),mheight,wph,mveloc,Ropt,Tries+1))
 end
+if DrawOnly then return self end
 local targets={}
 for _,_cand in ipairs(candidates)do
 if math.random()<=_cand.prob then
@@ -62771,7 +62798,7 @@ self:T(string.format("*** Found Target = %s | cross %dm | p=%.2f",name,_cand.cro
 end
 end
 if#targets>0 then
-self:WakeUpShorad(targets,self.Radius,self.ActiveTimer,Object.Category.UNIT,true)
+self:WakeUpShorad(targets,self.Radius,self.ActiveTimer,Object.Category.UNIT,true,nil,nil,nil,WEAPON:New(SEADWeapon))
 end
 end
 return self
@@ -62830,7 +62857,7 @@ if(not targetdata or self.debug)and ishitzone and EventData.IniUnit then
 self:T("**** Tracking "..ShootingWeaponName.." with no target data.")
 local pos0=EventData.IniUnit:GetCoordinate()
 local fheight=EventData.IniUnit:GetHeight()
-self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName)
+self:__CalculateHitZone(SEAD.HitZoneDelay(ShootingWeaponName),ShootingWeapon,pos0,fheight,EventData.IniGroup,ShootingWeaponName,nil,nil,targetdata~=nil)
 end
 if not targetdata then
 return self
@@ -62878,7 +62905,7 @@ local shotatus=self:_CheckShotAtShorad(targetgroupname)
 local shotatsams=self:_CheckShotAtSams(targetgroupname)
 if shotatsams or shotatus then
 self:T({shotatsams=shotatsams,shotatus=shotatus})
-self:WakeUpShorad(targetgroupname,self.Radius,self.ActiveTimer,targetcat,true,shotatus)
+self:WakeUpShorad(targetgroupname,self.Radius,self.ActiveTimer,targetcat,true,shotatus,nil,nil,WEAPON:New(ShootingWeapon))
 end
 end
 end
