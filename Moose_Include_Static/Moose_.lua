@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-22T17:21:03+01:00-aac404577b4fd86d89432375eb87e8c8c16802b3 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-22T17:42:34+01:00-0825965eecc0e4d42e7137b0dc441f705d0c7954 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -62582,7 +62582,6 @@ return self
 end
 function SHORAD:_ShotIsDetected()
 self:T(self.lid.." _ShotIsDetected")
-if self.debug then return true end
 local IsDetected=false
 local DetectionProb=math.random(self.DefenseLowProb,self.DefenseHighProb)
 local ActualDetection=math.random(1,100)
