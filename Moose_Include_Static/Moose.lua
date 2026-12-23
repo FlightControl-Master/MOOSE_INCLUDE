@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-22T17:43:32+01:00-f39c57a9ddf207607e7da5c8ab039a66567a3786 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-23T08:51:59+01:00-6dda8fe03055175447360b9c2cb1d78d1bbb64c6 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -79054,7 +79054,7 @@ end
 --
 -- ## Features:
 --
---   * When SAM sites are being fired upon, the SAMs will take evasive action will reposition themselves when possible.
+--   * By default, mobile SAM sites relocate when suppression starts.
 --   * When SAM sites are being fired upon, the SAMs will take defensive action by shutting down their radars.
 --   * SEAD calculates the time it takes for a HARM to reach the target - and will attempt to minimize the shut-down time.
 --   * Detection and evasion of shots has a random component based on the skill level of the SAM groups.
@@ -79084,6 +79084,7 @@ end
 -- @field #table SuppressedGroups Table of currently suppressed groups.
 -- @field #number EngagementRange Engagement Range.
 -- @field #number Padding Padding in seconds.
+-- @field #boolean RelocateOnSuppression Order mobile SAM sites to relocate when suppression starts. Defaults to true.
 -- @field #function CallBack Callback function for suppression plans.
 -- @field #boolean UseCallBack Switch for callback function to be used.
 -- @field #boolean debug Debug switch.
@@ -79102,7 +79103,7 @@ end
 --- Make SAM sites execute evasive and defensive behaviour when being fired upon.
 --
 -- This class is very easy to use. Just setup a SEAD object by using @{#SEAD.New}() and SAMs will evade and take defensive action when being fired upon.
--- Once a HARM attack is detected, SEAD will shut down the radars of the attacked SAM site and take evasive action by moving the SAM
+-- By default, once a HARM attack is detected, SEAD will shut down the radars of the attacked SAM site and take evasive action by moving the SAM
 -- vehicles around (*if* they are driveable, that is). There's a component of randomness in detection and evasion, which is based on the
 -- skill set of the SAM set (the higher the skill, the more likely). When a missile is fired from far away, the SAM will stay active for a 
 -- period of time to stay defensive, before it takes evasive actions.
@@ -79139,6 +79140,7 @@ SEAD = {
   StaticTargetRadius = 3000,
   EngagementRange = 75, --  default 75% engagement range Feature Request #1355
   Padding = 15,
+  RelocateOnSuppression = true,
   CallBack = nil,
   UseCallBack = false,
   debug = false,
@@ -79613,13 +79615,15 @@ function SEAD:_SuppressionStart(Rec)
   if Rec.started or Rec.stopped then return end
   Rec.started = true
   local grp = Rec.group -- Wrapper.Group#GROUP
-  self:T(string.format("*** SEAD - %s Radar Off & Relocating", Rec.name))
+  self:T(string.format("*** SEAD - %s Radar Off%s", Rec.name, self.RelocateOnSuppression and " & Relocating" or ""))
   if grp and grp:IsAlive() then
     if self.UseEmissionsOnOff then
       grp:EnableEmission(false)
     end
     grp:OptionAlarmStateGreen() -- needed else we cannot move around
-    grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
+    if self.RelocateOnSuppression then
+      grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
+    end
   end
   if self.UseCallBack then
     self.CallBack:SeadSuppressionStart(grp, Rec.name, Rec.attacker)
@@ -121109,6 +121113,7 @@ end
 -- @field #number detectinterval Interval in seconds for the target detection
 -- @field #number engagerange Firing engage range of the SAMs, see [https://wiki.hoggitworld.com/view/DCS_option_engagementRange]
 -- @field #boolean autorelocate Relocate HQ and EWR groups in random intervals. Note: You need to select units for this which are *actually mobile*
+-- @field #boolean SEADRelocation Move mobile SAM sites when SEAD suppression starts. Enabled by default.
 -- @field #boolean advanced Use advanced mode, will decrease reactivity of MANTIS, if HQ and/or EWR network dies. Set SAMs to RED state if both are dead. Requires usage of an HQ object
 -- @field #number adv_ratio Percentage to use for advanced mode, defaults to 100%
 -- @field #number adv_state Advanced mode state tracker
@@ -121335,6 +121340,7 @@ end
 --  * engagerange = 95 (percent) - SAMs will only fire if flights are inside of a 95% radius of their max firerange - `MANTIS:SetSAMRange(range)`
 --  * dynamic = false - Group filtering is set to once, i.e. newly added groups will not be part of the setup by default - `MANTIS:New(name,samprefix,ewrprefix,hq,coalition,dynamic)`
 --  * autorelocate = false - HQ and (mobile) EWR system will not relocate in random intervals between 30mins and 1 hour - `MANTIS:SetAutoRelocate(hq, ewr)`
+--  * SEADRelocation = true - Mobile SAM sites relocate when suppressed - `MANTIS:SetSEADRelocation(onoff)`
 --  * debug = false - Debugging reports on screen are set to off - `MANTIS:Debug(onoff)`
 --
 -- # 4. Advanced Mode
@@ -121348,11 +121354,15 @@ end
 -- # 5. Integrated SEAD
 --  
 --  MANTIS is using @{Functional.Sead#SEAD} internally to both detect and evade HARM attacks. No extra efforts needed to set this up! 
---  Once a HARM attack is detected, MANTIS (via SEAD) will shut down the radars of the attacked SAM site and take evasive action by moving the SAM
---  vehicles around (*if they are __drivable__*, that is). There's a component of randomness in detection and evasion, which is based on the
+--  By default, MANTIS shuts down the radars of a suppressed SAM site and orders mobile vehicles to relocate.
+--  There's a component of randomness in detection and evasion, which is based on the
 --  skill set of the SAM set (the higher the skill, the more likely). When a missile is fired from far away, the SAM will stay active for a 
 --  period of time to stay defensive, before it takes evasive actions.
 --  
+--  To let SAM sites shut down their radars without ordering them to move, use @{#MANTIS.SetSEADRelocation}:
+--
+--        mymantis:SetSEADRelocation(false)
+--
 --  You can link into the SEAD driven events of MANTIS like so:
 --  
 --        function mymantis:OnAfterSeadSuppressionPlanned(From, Event, To, Group, Name, SuppressionStartTime, SuppressionEndTime)
@@ -122358,6 +122368,7 @@ do
     self.SamStateTracker = {} -- table to hold alert states, so we don't trigger state changes twice in adv mode
     self.DLink = false
     self.Padding = Padding or 10
+    self.SEADRelocation = true
     self.SuppressedGroups = {}
     -- 0.8 additions
     self.automode = true
@@ -124390,6 +124401,7 @@ do
      -- make SAMs evasive
      local mysead = SEAD:New( SEAD_Grps, self.Padding ) -- Functional.Sead#SEAD
      mysead:SetEngagementRange(engagerange)
+     mysead.RelocateOnSuppression = self.SEADRelocation
      mysead:AddCallBack(self)
      if self.UseEmOnOff then
       mysead:SwitchEmissions(true)
@@ -124645,6 +124657,20 @@ function MANTIS:_ARMDefenseActive(name)
   return false
 end
 
+--- Enable or disable relocation when SEAD suppression starts. Enabled by default.
+-- Radar shutdown and reactivation are unchanged. This option is independent of #MANTIS.SetSAMShootAndScoot.
+-- Changes apply to future suppression events and leave existing movement orders in place.
+-- @param #MANTIS self
+-- @param #boolean onoff Enable (true) or disable (false) relocation.
+-- @return #MANTIS self
+function MANTIS:SetSEADRelocation(onoff)
+  self.SEADRelocation = onoff and true or false
+  if self.mysead then
+    self.mysead.RelocateOnSuppression = self.SEADRelocation
+  end
+  return self
+end
+
 --- Configure shoot and scoot for mobile SAM sites. Default: DISABLED.
 -- After a site fires a missile it keeps guiding for SAMScootDelay seconds (every new shot restarts this timer), then goes dark and
 -- drives to a random point within the radius. While moving (hold time) MANTIS does not switch it on. This mirrors the SA-6/SA-11
@@ -124725,7 +124751,7 @@ function MANTIS:_SAMScootMove(name)
   if self:Is("Stopped") then return self end
   local grp = GROUP:FindByName(name)
   if not (grp and grp:IsAlive()) then return self end
-  if self.SuppressedGroups[name] then return self end -- SEAD suppression already darkens and moves it
+  if self.SuppressedGroups[name] then return self end -- Leave suppressed sites under SEAD control.
   self._scootUntil[name] = timer.getTime() + self.SAMScootHold
   self:_SwitchSAMGroup(grp, false)
   if self.SamStateTracker[name] ~= "GREEN" then

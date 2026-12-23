@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-22T17:43:32+01:00-f39c57a9ddf207607e7da5c8ab039a66567a3786 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-23T08:51:59+01:00-6dda8fe03055175447360b9c2cb1d78d1bbb64c6 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -39454,6 +39454,7 @@ CorridorMinWidth=2000,
 StaticTargetRadius=3000,
 EngagementRange=75,
 Padding=15,
+RelocateOnSuppression=true,
 CallBack=nil,
 UseCallBack=false,
 debug=false,
@@ -39753,13 +39754,15 @@ function SEAD:_SuppressionStart(Rec)
 if Rec.started or Rec.stopped then return end
 Rec.started=true
 local grp=Rec.group
-self:T(string.format("*** SEAD - %s Radar Off & Relocating",Rec.name))
+self:T(string.format("*** SEAD - %s Radar Off%s",Rec.name,self.RelocateOnSuppression and" & Relocating"or""))
 if grp and grp:IsAlive()then
 if self.UseEmissionsOnOff then
 grp:EnableEmission(false)
 end
 grp:OptionAlarmStateGreen()
+if self.RelocateOnSuppression then
 grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true)
+end
 end
 if self.UseCallBack then
 self.CallBack:SeadSuppressionStart(grp,Rec.name,Rec.attacker)
@@ -59204,6 +59207,7 @@ self.state2flag=false
 self.SamStateTracker={}
 self.DLink=false
 self.Padding=Padding or 10
+self.SEADRelocation=true
 self.SuppressedGroups={}
 self.automode=true
 self.usezones=false
@@ -60545,6 +60549,7 @@ self.SAM_Table_Short=SAM_Tbl_sh
 self.SAM_Table_PointDef=SAM_Tbl_pt
 local mysead=SEAD:New(SEAD_Grps,self.Padding)
 mysead:SetEngagementRange(engagerange)
+mysead.RelocateOnSuppression=self.SEADRelocation
 mysead:AddCallBack(self)
 if self.UseEmOnOff then
 mysead:SwitchEmissions(true)
@@ -60728,6 +60733,13 @@ if not untiltime then return false end
 if untiltime>timer.getTime()then return true end
 self._armDefenseUntil[name]=nil
 return false
+end
+function MANTIS:SetSEADRelocation(onoff)
+self.SEADRelocation=onoff and true or false
+if self.mysead then
+self.mysead.RelocateOnSuppression=self.SEADRelocation
+end
+return self
 end
 function MANTIS:SetSAMShootAndScoot(onoff,delay,radius,hold,speed,types)
 self.SAMScoot=onoff and true or false
