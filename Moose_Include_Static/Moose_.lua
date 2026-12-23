@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-23T08:51:59+01:00-6dda8fe03055175447360b9c2cb1d78d1bbb64c6 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-23T12:19:15+01:00-76c43eda884e72d42c0734f3c4eea49bf96ba128 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -54277,7 +54277,7 @@ Assets={},
 WarehouseID=0,
 Warehouses={}
 }
-WAREHOUSE.version="2.0.0"
+WAREHOUSE.version="2.0.1"
 function WAREHOUSE:New(warehouse,alias)
 local self=BASE:Inherit(self,FSM:New())
 if type(warehouse)=="string"then
@@ -57039,6 +57039,19 @@ end
 return coords
 end
 local parkingdata=airbase.parking
+if self.parkingNearRunway and airbase:GetAirbaseCategory()==Airbase.Category.AIRDROME then
+local runway=airbase:GetActiveRunwayTakeoff()
+local start=runway and(runway.position or runway.center)
+if start then
+local sorted={}
+for _,spot in ipairs(parkingdata or{})do
+sorted[#sorted+1]={spot=spot,dist=spot.Coordinate:Get2DDistance(start)}
+end
+table.sort(sorted,function(a,b)return a.dist<b.dist end)
+parkingdata={}
+for i,entry in ipairs(sorted)do parkingdata[i]=entry.spot end
+end
+end
 local obstacles={}
 self.clientcoords=self.clientcoords or _clients()
 for clientname,_coord in pairs(self.clientcoords)do
@@ -57079,7 +57092,7 @@ parking[_asset.uid]={}
 for i=1,_asset.nunits do
 local assetname=_asset.spawngroupname.."-"..tostring(i)
 local gotit=false
-for _,_parkingspot in pairs(parkingdata)do
+for _,_parkingspot in ipairs(parkingdata)do
 local parkingspot=_parkingspot
 local valid=true
 if asset.parkingIDs then
@@ -96206,7 +96219,7 @@ capFormation=nil,
 capOptionVaryStartTime=nil,
 capOptionVaryEndTime=nil,
 }
-AIRWING.version="0.9.9"
+AIRWING.version="0.9.10"
 function AIRWING:New(warehousename,airwingname)
 local self=BASE:Inherit(self,LEGION:New(warehousename,airwingname))
 if not self then
@@ -96650,6 +96663,10 @@ self.despawnAfterHolding=Switch
 else
 self.despawnAfterHolding=true
 end
+return self
+end
+function AIRWING:SetParkingNearRunway(Switch)
+self.parkingNearRunway=(Switch~=false)
 return self
 end
 function AIRWING:onafterStart(From,Event,To)
@@ -114171,7 +114188,7 @@ NAVAL="Naval",
 AIRCRAFT="Aircraft",
 STRUCTURE="Structure"
 }
-INTEL.version="0.3.13"
+INTEL.version="0.3.14"
 INTEL.RCS_Table={
 ["A-10C"]=8.0,
 ["A-10C_2"]=8.0,
@@ -114323,6 +114340,10 @@ self:SetRejectZones()
 self:SetCorridorZones()
 self:SetConflictZones()
 self.DopplerRadar=false
+if INTEL._DopplerDefault then
+local d=INTEL._DopplerDefault
+self:SetDopplerRadar(d[1],d[2],d[3],d[4],d[5])
+end
 return self
 end
 function INTEL:SetAcceptZones(AcceptZoneSet)
@@ -115605,6 +115626,12 @@ self.DopplerMinSpeedMps=MinSpeedMps or 50
 self.DopplerRCS=(RCS~=false)
 self.DopplerRadarRangeM=(RadarRangeKm or 200)*1000
 return self
+end
+function INTEL.SetDopplerRadarDefault(MinAltAGL,NotchHalfDeg,MinSpeedMps,RadarRangeKm,RCS)
+INTEL._DopplerDefault={MinAltAGL,NotchHalfDeg,MinSpeedMps,RadarRangeKm,RCS}
+end
+function INTEL.SetDopplerRadarDefaultOff()
+INTEL._DopplerDefault=nil
 end
 function INTEL:SetDopplerRadarOff()
 self:T(self.lid.."SetDopplerRadarOff")

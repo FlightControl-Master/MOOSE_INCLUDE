@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-23T08:51:59+01:00-6dda8fe03055175447360b9c2cb1d78d1bbb64c6 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-23T12:19:15+01:00-76c43eda884e72d42c0734f3c4eea49bf96ba128 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -111845,7 +111845,7 @@ _WAREHOUSEDB  = {
 
 --- Warehouse class version.
 -- @field #string version
-WAREHOUSE.version="2.0.0"
+WAREHOUSE.version="2.0.1"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- TODO: Warehouse todo list.
@@ -117885,7 +117885,23 @@ function WAREHOUSE:_FindParkingForAssets(airbase, assets)
 
   -- Get parking spot data table. This contains all free and "non-free" spots.
   local parkingdata=airbase.parking --airbase:GetParkingSpotsTable()
-  
+
+  -- Fix: new. Option of AIRWING:SetParkingNearRunway(). Take the spots closest to the start of the takeoff runway first.
+  -- Sorted copy, airbase.parking itself is not changed.
+  if self.parkingNearRunway and airbase:GetAirbaseCategory()==Airbase.Category.AIRDROME then
+    local runway=airbase:GetActiveRunwayTakeoff()
+    local start=runway and (runway.position or runway.center)
+    if start then
+      local sorted={}
+      for _,spot in ipairs(parkingdata or {}) do
+        sorted[#sorted+1]={spot=spot, dist=spot.Coordinate:Get2DDistance(start)}
+      end
+      table.sort(sorted, function(a, b) return a.dist<b.dist end)
+      parkingdata={}
+      for i,entry in ipairs(sorted) do parkingdata[i]=entry.spot end
+    end
+  end
+
   ---
   -- Find all obstacles
   ---
@@ -117968,7 +117984,8 @@ function WAREHOUSE:_FindParkingForAssets(airbase, assets)
   
         -- Loop over all parking spots.
         local gotit=false
-        for _,_parkingspot in pairs(parkingdata) do
+        -- Fix: ipairs, the order of the spots matters (see AIRWING:SetParkingNearRunway()). parkingdata is an array.
+        for _,_parkingspot in ipairs(parkingdata) do
           local parkingspot=_parkingspot --Wrapper.Airbase#AIRBASE.ParkingSpot
           
           -- Parking valid?
@@ -188112,7 +188129,7 @@ AIRWING = {
 
 --- AIRWING class version.
 -- @field #string version
-AIRWING.version="0.9.9"
+AIRWING.version="0.9.10"
 
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 -- ToDo list
@@ -189016,6 +189033,20 @@ function AIRWING:SetDespawnAfterHolding(Switch)
   else
     self.despawnAfterHolding=true
   end
+  return self
+end
+
+--- Spawn the aircraft on the free parking spots closest to the start of the takeoff runway (the runway into the wind), so they do not taxi
+-- across the whole airfield. Only for airdromes. Squadron parking IDs, the airwing parking IDs, black/white lists and terminal types still apply,
+-- the closer spots are only taken first. The distance is the straight line to the runway start, not the taxi way.
+-- @param #AIRWING self
+-- @param #boolean Switch (Optional) If `true` (default), use the parking spots near the runway. `false` switches it off.
+-- @return #AIRWING self
+-- @usage
+--      myAirwing:SetParkingNearRunway()
+function AIRWING:SetParkingNearRunway(Switch)
+  -- Fix: new. Used in WAREHOUSE:_FindParkingForAssets().
+  self.parkingNearRunway = (Switch ~= false)
   return self
 end
 
@@ -226583,7 +226614,7 @@ INTEL.Ctype={
 
 --- INTEL class version.
 -- @field #string version
-INTEL.version="0.3.13"
+INTEL.version="0.3.14"
 
 ---
 -- ══════════════════════════════════════════════════════════════════
@@ -226851,6 +226882,11 @@ function INTEL:New(DetectionSet, Coalition, Alias)
   self:SetCorridorZones()
   self:SetConflictZones()
   self.DopplerRadar = false
+  -- Fix: new. Default Doppler settings for all INTELs, also the ones inside CHIEF, EASYGCICAP, MANTIS etc. See INTEL.SetDopplerRadarDefault().
+  if INTEL._DopplerDefault then
+    local d = INTEL._DopplerDefault
+    self:SetDopplerRadar(d[1], d[2], d[3], d[4], d[5])
+  end
 
   ------------------------
   --- Pseudo Functions ---
@@ -229329,6 +229365,30 @@ function INTEL:SetDopplerRadar(MinAltAGL, NotchHalfDeg, MinSpeedMps, RadarRangeK
     self.DopplerRCS          = (RCS ~= false)   -- default true
     self.DopplerRadarRangeM  = (RadarRangeKm or 200) * 1000
     return self
+end
+
+--- Enable the Doppler radar simulation as default for all INTEL objects created after this call, including the ones
+-- created inside other classes (CHIEF, COMMANDER, EASYGCICAP, EASYA2G, MANTIS, AWACS, PLAYERTASK), e.g. for a Cold War mission.
+-- Call it with a dot, before these objects are created: `INTEL.SetDopplerRadarDefault()`.
+-- The parameters are the same as for @{#INTEL.SetDopplerRadar}(). A single INTEL can still switch it off with @{#INTEL.SetDopplerRadarOff}().
+-- @param #number MinAltAGL (Optional) Min AGL altitude in metres for reliable detection. Default 500 m.
+-- @param #number NotchHalfDeg (Optional) Half-width of the velocity notch in degrees. Default 15°.
+-- @param #number MinSpeedMps (Optional) Minimum speed in m/s that the MTI filter can track. Default 50 m/s.
+-- @param #number RadarRangeKm (Optional) Nominal detection range in km for the reference aircraft. Default 200 km.
+-- @param #boolean RCS (Optional) If false, disable RCS range scaling. Default true.
+-- @usage
+--      -- Cold War: all radars of all INTELs with clutter and notch
+--      INTEL.SetDopplerRadarDefault()
+function INTEL.SetDopplerRadarDefault(MinAltAGL, NotchHalfDeg, MinSpeedMps, RadarRangeKm, RCS)
+  -- Fix: new.
+  INTEL._DopplerDefault = { MinAltAGL, NotchHalfDeg, MinSpeedMps, RadarRangeKm, RCS }
+end
+
+--- Remove the default set with @{#INTEL.SetDopplerRadarDefault}(). INTEL objects created afterwards have no Doppler simulation.
+-- Call it with a dot: `INTEL.SetDopplerRadarDefaultOff()`.
+function INTEL.SetDopplerRadarDefaultOff()
+  -- Fix: new.
+  INTEL._DopplerDefault = nil
 end
 
 --- Disable Doppler radar simulation.
