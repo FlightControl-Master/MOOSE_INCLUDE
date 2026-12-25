@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-25T15:01:32+01:00-1c0e16a7b99e99d1cba3c89d3c0168cd3de1f8c0 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-25T15:13:25+01:00-7207a33a9a73513190297088d20da747166fa6ee ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -37181,7 +37181,7 @@ do -- COORDINATE
     RoutePoint.type = "Turning Point"
 
     RoutePoint.action = Formation or "Off Road"
-    RoutePoint.formation_template= CustomFormationTemplate
+    RoutePoint.formation_template = CustomFormationTemplate or "" -- Fix: empty string as before if no template is given, was nil
 
     RoutePoint.ETA=0
     RoutePoint.ETA_locked=false

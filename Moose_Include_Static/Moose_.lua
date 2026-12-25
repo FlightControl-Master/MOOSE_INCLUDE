@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-25T15:01:32+01:00-1c0e16a7b99e99d1cba3c89d3c0168cd3de1f8c0 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-25T15:13:25+01:00-7207a33a9a73513190297088d20da747166fa6ee ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -19372,7 +19372,7 @@ RoutePoint.alt=self:GetLandHeight()+1
 RoutePoint.alt_type=COORDINATE.WaypointAltType.BARO
 RoutePoint.type="Turning Point"
 RoutePoint.action=Formation or"Off Road"
-RoutePoint.formation_template=CustomFormationTemplate
+RoutePoint.formation_template=CustomFormationTemplate or""
 RoutePoint.ETA=0
 RoutePoint.ETA_locked=false
 RoutePoint.speed=(Speed or 20)/3.6
