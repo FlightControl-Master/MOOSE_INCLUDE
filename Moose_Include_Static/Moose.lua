@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-25T15:13:25+01:00-7207a33a9a73513190297088d20da747166fa6ee ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-25T17:30:57+01:00-7d39e23a635ac42b4dd63e055f72ef1c89355f51 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -79333,6 +79333,7 @@ function SEAD:SwitchEmissions(Switch)
 end
 
 --- Set an object to call back when going evasive.
+-- The optional `:OnBeforeRelocate(Group, Name, Attacker)` callback can return false to skip only the default move.
 -- @param #SEAD self
 -- @param #table Object The object to call. Needs to have object functions as follows:
 -- `:SeadSuppressionPlanned(Group, Name, SuppressionStartTime, SuppressionEndTime)` 
@@ -79649,20 +79650,24 @@ function SEAD:SetHitZoneCorridor(HalfAngle, MinHalfWidth)
   return self
 end
 
---- (Internal) Switch a suppressed group off: radar off and relocate.
+--- (Internal) Switch a suppressed group off and relocate it if allowed.
 -- @param #SEAD self
 -- @param #table Rec Suppression record.
 function SEAD:_SuppressionStart(Rec)
   if Rec.started or Rec.stopped then return end
   Rec.started = true
   local grp = Rec.group -- Wrapper.Group#GROUP
-  self:T(string.format("*** SEAD - %s Radar Off%s", Rec.name, self.RelocateOnSuppression and " & Relocating" or ""))
   if grp and grp:IsAlive() then
     if self.UseEmissionsOnOff then
       grp:EnableEmission(false)
     end
     grp:OptionAlarmStateGreen() -- needed else we cannot move around
-    if self.RelocateOnSuppression then
+    local relocate = self.RelocateOnSuppression
+    if relocate and self.UseCallBack and self.CallBack.OnBeforeRelocate then
+      relocate = self.CallBack:OnBeforeRelocate(grp, Rec.name, Rec.attacker) ~= false
+    end
+    self:T(string.format("*** SEAD - %s Radar Off%s", Rec.name, relocate and " & Relocating" or ""))
+    if relocate then
       grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true) -- km/h now (was 20, interpreted as m/s off road)
     end
   end
@@ -121421,6 +121426,12 @@ end
 --
 --        mymantis:SetSEADRelocation(false)
 --
+--  To keep selected groups in place while relocation is enabled, override @{#MANTIS.OnBeforeRelocate}:
+--
+--        function mymantis:OnBeforeRelocate(Group, Name, Attacker)
+--          return Group:GetProperty("FixedSite") ~= true
+--        end
+--
 --  You can link into the SEAD driven events of MANTIS like so:
 --  
 --        function mymantis:OnAfterSeadSuppressionPlanned(From, Event, To, Group, Name, SuppressionStartTime, SuppressionEndTime)
@@ -124727,6 +124738,18 @@ function MANTIS:SetSEADRelocation(onoff)
     self.mysead.RelocateOnSuppression = self.SEADRelocation
   end
   return self
+end
+
+--- Called directly by SEAD before ordering a group to relocate during suppression.
+-- Only an explicit false skips the default move. Suppression and recovery continue normally.
+-- This callback is skipped when relocation is disabled with #MANTIS.SetSEADRelocation.
+-- @param #MANTIS self
+-- @param Wrapper.Group#GROUP Group The suppressed group.
+-- @param #string Name The name of the suppressed group.
+-- @param Wrapper.Group#GROUP Attacker The attacking group, if known.
+-- @return #boolean Return false to skip the move. Defaults to true.
+function MANTIS:OnBeforeRelocate(Group, Name, Attacker)
+  return true
 end
 
 --- Configure shoot and scoot for mobile SAM sites. Default: DISABLED.
