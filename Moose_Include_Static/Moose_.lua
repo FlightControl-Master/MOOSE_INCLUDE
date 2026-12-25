@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-23T12:19:15+01:00-76c43eda884e72d42c0734f3c4eea49bf96ba128 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-25T15:02:01+01:00-2db4cf3bd2d1babc572cbac864de0469e745ad5c ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -382,8 +382,10 @@ Fagot="MiG-15",
 Farmer="MiG-19",
 Felon="Su-57",
 Fencer="Su-24",
+Fresco="MiG-17",
 Fishbed="MiG-21",
 Fitter="Su-17",
+Fitter_K="Su-22",
 Flogger="MiG-23",
 Flogger_D="MiG-27",
 Flagon="Su-15",
@@ -401,8 +403,9 @@ Fullback="Su-34",
 Frogfoot="Su-25",
 Tomcat="F-14",
 Mirage="Mirage",
+Mirage_2000="M-2000",
 Codling="Yak-40",
-Maya="L-39",
+Maya="L-29",
 Warthog="A-10",
 Skyhawk="A-4E",
 Viggen="AJS37",
@@ -423,6 +426,30 @@ Albatros="L-39",
 Goshawk="T-45",
 Starfighter="F-104",
 Tornado="Tornado",
+Crusader="Crusader",
+Corsair="A-7E",
+Super_Sabre="F-100",
+Voodoo="F-101",
+Dragonfly="A-37",
+Bronco="OV-10",
+Skyraider="Skyraider",
+Vigilante="RA-5",
+Canberra="B-57",
+Bird_Dog="vwv_o-1",
+Macchi="MB-339",
+Corsair_F4U="F4U",
+Mustang="51D",
+Thunderbolt="P-47",
+Spitfire="Spitfire",
+Mosquito="Mosquito",
+Boston="A-20",
+Fortress="B-17",
+Skytrain="C-47",
+Messerschmitt="Bf-109",
+Focke_Wulf="FW-190",
+Junkers="Ju-88",
+Ishak="I-16",
+Lavochkin="La-7",
 Atlas="A400",
 Lancer="B-1B",
 Stratofortress="B-52H",
@@ -432,7 +459,9 @@ Super_Hercules="Hercules",
 Globemaster="C-17",
 Greyhound="C-2A",
 Galaxy="C-5",
-Hawkeye="E-2D",
+Hawkeye="E-2",
+Warning_Star="EC-121",
+Constellation="L-1049",
 Sentry="E-3A",
 Stratotanker="KC-135",
 Gasstation="KC-135MPRS",
@@ -441,7 +470,8 @@ Orion="P-3C",
 Viking="S-3B",
 Osprey="V-22",
 Intruder="A6E",
-Badger="H6-J",
+Badger="H-6J",
+Backfire="Tu-22M",
 Bear_J="Tu-142",
 Bear="Tu-95",
 Blinder="Tu-22",
@@ -466,12 +496,18 @@ Apache="AH-64",
 Chinook="CH-47",
 Sea_Stallion="CH-53",
 Kiowa="OH58D",
+Loach="OH-6",
+Killer_Egg="AH-6J",
+Little_Bird="MH-6J",
+Seasprite="H-2",
+Sea_Knight="CH-46",
+Tiger_UHT="TigerUHT",
 Seahawk="SH-60",
 Blackhawk="UH-60",
-Sea_King="S-61",
+Sea_King="SH-3",
 UCAV="WingLoong",
 Reaper="MQ-9",
-Predator="MQ-1A",
+Predator="Q-1A",
 }
 }
 ENUMS.Link16Power={
@@ -3230,19 +3266,18 @@ function UTILS.GetReportingName(Typename)
 if type(Typename)~="string"then
 return"Bogey"
 end
-local typename=string.lower(Typename)
-if string.find(typename,"ka-50",1,true)then
-return"Shark"
-elseif string.find(typename,"a-50",1,true)then
-return"Mainstay"
+local function normalize(text)
+return(string.gsub(string.lower(text),"[%s%-_/%.]",""))
 end
+local typename=normalize(Typename)
+local reportingname,length="Bogey",0
 for name,value in pairs(ENUMS.ReportingName.NATO)do
-local svalue=string.lower(value)
-if string.find(typename,svalue,1,true)then
-return name
+local svalue=normalize(value)
+if string.find(typename,svalue,1,true)and(#svalue>length or(#svalue==length and name<reportingname))then
+reportingname,length=name,#svalue
 end
 end
-return"Bogey"
+return reportingname
 end
 function UTILS.GetCallsignName(Callsign)
 for name,value in pairs(CALLSIGN.Aircraft)do
@@ -19328,7 +19363,7 @@ end
 function COORDINATE:WaypointAirLandingReFu(Speed,airbase,timeReFuAr,DCSTasks,description)
 return self:WaypointAir(nil,COORDINATE.WaypointType.LandingReFuAr,COORDINATE.WaypointAction.LandingReFuAr,Speed,false,airbase,DCSTasks,description,timeReFuAr or 10)
 end
-function COORDINATE:WaypointGround(Speed,Formation,DCSTasks)
+function COORDINATE:WaypointGround(Speed,Formation,DCSTasks,CustomFormationTemplate)
 self:F2({Speed,Formation,DCSTasks})
 local RoutePoint={}
 RoutePoint.x=self.x
@@ -19337,7 +19372,7 @@ RoutePoint.alt=self:GetLandHeight()+1
 RoutePoint.alt_type=COORDINATE.WaypointAltType.BARO
 RoutePoint.type="Turning Point"
 RoutePoint.action=Formation or"Off Road"
-RoutePoint.formation_template=""
+RoutePoint.formation_template=CustomFormationTemplate
 RoutePoint.ETA=0
 RoutePoint.ETA_locked=false
 RoutePoint.speed=(Speed or 20)/3.6
@@ -101263,7 +101298,7 @@ end
 do
 AWACS={
 ClassName="AWACS",
-version="0.2.78",
+version="0.2.80",
 lid="",
 coalition=coalition.side.BLUE,
 coalitiontxt="blue",
@@ -101578,6 +101613,7 @@ return
 end
 self.AOCoordinate=COORDINATE:NewFromVec3(coalition.getMainRefPoint(self.coalition))
 self.AOName=self.OpsZone:GetName()
+self.TacanStations={}
 self.UseBullsAO=true
 self.ControlZoneRadius=100
 self.StationZone=ZONE:New(StationZone)
@@ -101941,6 +101977,20 @@ end
 function AWACS:SetBullsEyeAlias(Name)
 self:T(self.lid.."_SetBullsEyeAlias")
 self.AOName=Name or"Rock"
+return self
+end
+function AWACS:AddTacanStation(Name,Object,Channel)
+self:T(self.lid.."AddTacanStation")
+if not Name or not Object or not Object.GetCoordinate then
+self:E(self.lid.."AddTacanStation: name or object missing for station "..tostring(Name))
+return self
+end
+table.insert(self.TacanStations,{Name=Name,Object=Object,Channel=Channel})
+return self
+end
+function AWACS:SetTacanDeclination(Declination)
+self:T(self.lid.."SetTacanDeclination")
+self.TacanDeclination=Declination
 return self
 end
 function AWACS:SetTOS(AICHours,CapHours)
@@ -102432,14 +102482,38 @@ self.AwacsReady=true
 end
 return self
 end
+function AWACS:_GetPositionReference(Coordinate)
+self:T(self.lid.."_GetPositionReference")
+local station,refcoord,mindist=nil,nil,math.huge
+for _,_station in ipairs(self.TacanStations)do
+local object=_station.Object
+if not object:IsInstanceOf("POSITIONABLE")or object:IsInstanceOf("AIRBASE")or object:IsAlive()then
+local coord=object:GetCoordinate()
+local distance=coord and coord:Get2DDistance(Coordinate)or math.huge
+if distance<mindist then
+station,refcoord,mindist=_station,coord,distance
+end
+end
+end
+if station then
+local declination=self.TacanDeclination or UTILS.GetMagneticDeclination()
+local correction=-math.deg(refcoord:GetNorthCorrectionRadians())-declination
+local screenname=station.Channel and string.format("%s (%s)",station.Name,station.Channel)or station.Name
+return refcoord,station.Name,screenname,correction
+end
+local bullsname=self.AOName or"Rock"
+return self.AOCoordinate,bullsname,bullsname,nil
+end
 function AWACS:_ToStringBULLS(Coordinate,ssml,TTS)
 self:T(self.lid.."_ToStringBULLS")
-local bullseyename=self.AOName or"Rock"
-local BullsCoordinate=self.AOCoordinate
+local BullsCoordinate,bullseyename,screenname,correction=self:_GetPositionReference(Coordinate)
 local DirectionVec3=BullsCoordinate:GetDirectionVec3(Coordinate)
 local AngleRadians=Coordinate:GetAngleRadians(DirectionVec3)
 local Distance=Coordinate:Get2DDistance(BullsCoordinate)
 local AngleDegrees=UTILS.Round(UTILS.ToDegree(AngleRadians),0)
+if correction then
+AngleDegrees=(UTILS.Round(UTILS.ToDegree(AngleRadians)+correction,0)-1)%360+1
+end
 local Bearing=string.format('%03d',AngleDegrees)
 local Distance=UTILS.Round(UTILS.MetersToNM(Distance),0)
 if ssml then
@@ -102451,7 +102525,7 @@ local zero=self.gettext:GetEntry("ZERO",self.locale)
 local BearingTTS=string.gsub(Bearing,"0",zero)
 return string.format("%s %s, %d",bullseyename,BearingTTS,Distance)
 else
-return string.format("%s %s, %d",bullseyename,Bearing,Distance)
+return string.format("%s %s, %d",screenname,Bearing,Distance)
 end
 end
 function AWACS:_ToStringBullsTTS(Text)
@@ -103122,6 +103196,9 @@ self.Contacts:PullByID(CID)
 self.Contacts:Push(cluster,CID)
 local vidpos=self.gettext:GetEntry("VIDPOS",self.locale)
 text=string.format(vidpos,Callsign,self.callsigntxt,Declaration)
+if Declaration==AWACS.IFF.ENEMY and cluster.ReportingName and cluster.ReportingName~="Bogey"then
+text=text.." "..string.gsub(cluster.ReportingName,"_"," ").."."
+end
 self:T(text)
 self:__VIDSuccess(3,GID,group,cluster)
 else
@@ -103827,7 +103904,7 @@ local newsubname=AWACS.AnchorNames[stackscreated+1]or tostring(stackscreated+1)
 newname=self.StationZone:GetName().."-"..newsubname
 local anchorbasecoord=self.OpsZone:GetCoordinate()
 local anchorradius=anchorbasecoord:Get2DDistance(self.StationZone:GetCoordinate())
-local angel=self.StationZone:GetCoordinate():GetAngleDegrees(self.OpsZone:GetVec3())
+local angel=anchorbasecoord:GetAngleDegrees(anchorbasecoord:GetDirectionVec3(self.StationZone:GetCoordinate()))
 self:T("Angel Radians= "..angel)
 local turn=math.fmod(self.AnchorTurn*stackscreated,360)
 if self.AnchorTurn<0 then turn=-turn end
@@ -104032,13 +104109,16 @@ threattext="RED"
 end
 return threattext
 end
-function AWACS:_ToStringBR(FromCoordinate,ToCoordinate)
+function AWACS:_ToStringBR(FromCoordinate,ToCoordinate,Correction)
 self:T(self.lid.."_ToStringBR")
 local BRText=""
 local BRTextTTS=""
 local DirectionVec3=FromCoordinate:GetDirectionVec3(ToCoordinate)
 local AngleRadians=FromCoordinate:GetAngleRadians(DirectionVec3)
 local AngleDegrees=UTILS.Round(UTILS.ToDegree(AngleRadians),0)
+if Correction then
+AngleDegrees=(UTILS.Round(UTILS.ToDegree(AngleRadians)+Correction,0)-1)%360+1
+end
 local AngleDegText=string.format("%03d",AngleDegrees)
 local AngleDegTextTTS=""
 local zero=self.gettext:GetEntry("ZERO",self.locale)
@@ -104092,12 +104172,11 @@ return BRText,BRTextTTS
 end
 function AWACS:_GetBRAfromBullsOrAO(clustercoordinate)
 self:T(self.lid.."_GetBRAfromBullsOrAO")
-local refcoord=self.AOCoordinate
+local refcoord,bullsname,screenname,correction=self:_GetPositionReference(clustercoordinate)
 local BRAText=""
 local BRATextTTS=""
-local bullsname=self.AOName or"Rock"
-local stringbr,stringbrtts=self:_ToStringBR(refcoord,clustercoordinate)
-BRAText=string.format("%s %s",bullsname,stringbr)
+local stringbr,stringbrtts=self:_ToStringBR(refcoord,clustercoordinate,correction)
+BRAText=string.format("%s %s",screenname,stringbr)
 BRATextTTS=string.format("%s %s",bullsname,stringbrtts)
 self:T(BRAText,BRATextTTS)
 return BRAText,BRATextTTS
@@ -105629,6 +105708,11 @@ textTTS=string.format(stationtxt,CallSign,self.callsigntxt,AnchorName,Angels)
 else
 local stationtxt=self.gettext:GetEntry("STATIONATLONG",self.locale)
 textTTS=string.format(stationtxt,CallSign,self.callsigntxt,AnchorName,Angels,AnchorSpeed)
+end
+if isPlayer and#self.TacanStations>0 and Anchor.StationZoneCoordinate then
+local stationpos,stationposTTS=self:_GetBRAfromBullsOrAO(Anchor.StationZoneCoordinate)
+textTTS=string.format("%s %s.",textTTS,stationposTTS)
+AnchorCoordTxt=string.format("%s, %s",stationpos,AnchorCoordTxt)
 end
 local ROEROT=self.AwacsROE..", "..self.AwacsROT
 local stationtxtsc=self.gettext:GetEntry("STATIONSCREEN",self.locale)

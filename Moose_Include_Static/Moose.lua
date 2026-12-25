@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-23T12:19:15+01:00-76c43eda884e72d42c0734f3c4eea49bf96ba128 ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-25T15:02:01+01:00-2db4cf3bd2d1babc572cbac864de0469e745ad5c ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -538,7 +538,8 @@ ENUMS.Phonetic =
 }
 
 --- Reporting Names (NATO). See the [Wikipedia](https://en.wikipedia.org/wiki/List_of_NATO_reporting_names_for_fighter_aircraft).
--- DCS known aircraft types
+-- DCS known aircraft types, and types of some well-known mods. The value is a part of the DCS type name. Upper/lower case, blanks and
+-- the characters "-", "_", "/" and "." do not matter, the longest match wins, see @{Utilities.Utils#UTILS.GetReportingName}.
 -- 
 -- @type ENUMS.ReportingName
 ENUMS.ReportingName =
@@ -550,8 +551,10 @@ ENUMS.ReportingName =
     Farmer = "MiG-19", -- Shenyang J-6 and Mikoyan-Gurevich MiG-19
     Felon = "Su-57",
     Fencer = "Su-24",
+    Fresco = "MiG-17", -- Fix: added
     Fishbed = "MiG-21",
     Fitter = "Su-17", -- Sukhoi Su-7 and Su-17/Su-20/Su-22
+    Fitter_K = "Su-22", -- Fix: added, Su-22M4
     Flogger = "MiG-23",  --and MiG-27
     Flogger_D = "MiG-27",  --and MiG-23
     Flagon = "Su-15",
@@ -569,8 +572,9 @@ ENUMS.ReportingName =
     Frogfoot = "Su-25",
     Tomcat = "F-14", -- Iran
     Mirage = "Mirage", -- various non-NATO
+    Mirage_2000 = "M-2000", -- Fix: added, the type name M-2000C has no "Mirage" in it
     Codling = "Yak-40",
-    Maya = "L-39",
+    Maya = "L-29", -- Fix: was L-39, which is the Albatros below. Maya is the L-29.
     -- Fighters US/NATO
     Warthog = "A-10",
     --Mosquito = "A-20",
@@ -585,7 +589,7 @@ ENUMS.ReportingName =
     Mudhen = "F-15E",
     Viper = "F-16",
     Phantom = "F-4E",
-    Tiger = "F-5", -- was thinkg to name this MiG-25 ;)
+    Tiger = "F-5", -- was thinking to name this MiG-25 ;)
     Sabre = "F-86",
     Hornet = "A-18", -- avoiding the slash
     Hawk = "Hawk",
@@ -593,6 +597,32 @@ ENUMS.ReportingName =
     Goshawk = "T-45",
     Starfighter = "F-104",
     Tornado = "Tornado",
+    -- Fix: added Cold War types, DCS and mods
+    Crusader = "Crusader",
+    Corsair = "A-7E",
+    Super_Sabre = "F-100",
+    Voodoo = "F-101",
+    Dragonfly = "A-37",
+    Bronco = "OV-10",
+    Skyraider = "Skyraider",
+    Vigilante = "RA-5",
+    Canberra = "B-57",
+    Bird_Dog = "vwv_o-1",
+    Macchi = "MB-339",
+    -- Fix: added WW2 types
+    Corsair_F4U = "F4U",
+    Mustang = "51D", -- P-51D and TF-51D
+    Thunderbolt = "P-47",
+    Spitfire = "Spitfire",
+    Mosquito = "Mosquito",
+    Boston = "A-20",
+    Fortress = "B-17",
+    Skytrain = "C-47",
+    Messerschmitt = "Bf-109",
+    Focke_Wulf = "FW-190",
+    Junkers = "Ju-88",
+    Ishak = "I-16",
+    Lavochkin = "La-7",
     -- Transport / Bomber / Others
     Atlas = "A400",
     Lancer = "B-1B",
@@ -603,7 +633,9 @@ ENUMS.ReportingName =
     Globemaster = "C-17",
     Greyhound = "C-2A",
     Galaxy = "C-5",
-    Hawkeye = "E-2D",
+    Hawkeye = "E-2", -- Fix: was E-2D, the DCS type is E-2C
+    Warning_Star = "EC-121", -- Fix: added
+    Constellation = "L-1049", -- Fix: added
     Sentry = "E-3A",
     Stratotanker = "KC-135",
     Gasstation = "KC-135MPRS",
@@ -613,7 +645,8 @@ ENUMS.ReportingName =
     Osprey = "V-22",
     Intruder = "A6E",
     -- Bomber Rus
-    Badger = "H6-J",
+    Badger = "H-6J", -- Fix: was H6-J
+    Backfire = "Tu-22M", -- Fix: added, was reported as Blinder
     Bear_J = "Tu-142", -- also Tu-95
     Bear = "Tu-95", -- also Tu-142
     Blinder = "Tu-22",
@@ -641,13 +674,19 @@ ENUMS.ReportingName =
     Chinook = "CH-47",
     Sea_Stallion = "CH-53",
     Kiowa = "OH58D",
+    Loach = "OH-6", -- Fix: added
+    Killer_Egg = "AH-6J", -- Fix: added
+    Little_Bird = "MH-6J", -- Fix: added
+    Seasprite = "H-2", -- Fix: added, UH-2 and SH-2
+    Sea_Knight = "CH-46", -- Fix: added
+    Tiger_UHT = "TigerUHT", -- Fix: added
     Seahawk = "SH-60",
     Blackhawk = "UH-60",
-    Sea_King = "S-61",
+    Sea_King = "SH-3", -- Fix: was S-61, the DCS type is SH-3W
     -- Drones
     UCAV = "WingLoong",
     Reaper = "MQ-9",
-    Predator = "MQ-1A",
+    Predator = "Q-1A", -- Fix: was MQ-1A, the DCS type is RQ-1A Predator
   }
 }
 
@@ -4263,7 +4302,7 @@ function UTILS.GetModulationName(Modulation)
 
 end
 
---- Get the NATO reporting name of a unit type name
+--- Get the NATO reporting name of a unit type name. The names are defined in @{Utilities.Enums#ENUMS.ReportingName}.
 -- @param #string Typename The type name.
 -- @return #string The Reporting name or "Bogey".
 function UTILS.GetReportingName(Typename)
@@ -4273,23 +4312,24 @@ function UTILS.GetReportingName(Typename)
     return "Bogey"
   end
 
-  local typename = string.lower(Typename)
-  
-  -- special cases - Shark and Manstay have "A-50" in the name
-  if string.find(typename,"ka-50",1,true) then
-    return "Shark"
-  elseif string.find(typename,"a-50",1,true) then
-    return "Mainstay"
+  -- Fix: compare without separators, DCS and mods write the types differently (OH-58D/OH58D, KC-130/KC130, vwv_mig21mf).
+  local function normalize(text)
+    return (string.gsub(string.lower(text),"[%s%-_/%.]",""))
   end
 
+  local typename = normalize(Typename)
+
+  -- Fix: the first match in the random order of pairs() was returned, e.g. "Herc" or "Hercules" for a C-130J-30.
+  -- Now the longest match wins (also Ka-50 over A-50, so no special cases any more), on a tie the first name in the alphabet.
+  local reportingname, length = "Bogey", 0
   for name, value in pairs(ENUMS.ReportingName.NATO) do
-    local svalue = string.lower(value)
-    if string.find(typename,svalue,1,true) then
-      return name
+    local svalue = normalize(value)
+    if string.find(typename,svalue,1,true) and (#svalue>length or (#svalue==length and name<reportingname)) then
+      reportingname, length = name, #svalue
     end
   end
 
-  return "Bogey"
+  return reportingname
 end
 
 --- Get the callsign name from its enumerator value
@@ -37125,8 +37165,9 @@ do -- COORDINATE
   -- @param #number Speed (Optional) Speed in km/h. The default speed is 20 km/h.
   -- @param #string Formation (Optional) The route point Formation, which is a text string that specifies exactly the Text in the Type of the route point, like "Vee", "Echelon Right".
   -- @param #table DCSTasks (Optional) A table of DCS tasks that are executed at the waypoints. Mind the curly brackets {}!
+  -- @param #string CustomFormationTemplate Name of the custom formation template to use at this waypoint. Must exist(!) in the mission-file inside of the miz!
   -- @return #table The route point.
-  function COORDINATE:WaypointGround( Speed, Formation, DCSTasks )
+  function COORDINATE:WaypointGround( Speed, Formation, DCSTasks, CustomFormationTemplate )
     self:F2( { Speed, Formation, DCSTasks } )
 
     local RoutePoint = {}
@@ -37140,7 +37181,7 @@ do -- COORDINATE
     RoutePoint.type = "Turning Point"
 
     RoutePoint.action = Formation or "Off Road"
-    RoutePoint.formation_template=""
+    RoutePoint.formation_template= CustomFormationTemplate
 
     RoutePoint.ETA=0
     RoutePoint.ETA_locked=false
@@ -200076,6 +200117,8 @@ do
 -- @field #number ThreatDistance 25nm (default) - distance to declare untargeted (new) threats
 -- @field #string AOName name of the FEZ, e.g. Rock
 -- @field Core.Point#COORDINATE AOCoordinate Coordinate of bulls eye
+-- @field #table TacanStations TACAN stations used as position reference instead of the bulls eye
+-- @field #number TacanDeclination Magnetic declination in degrees for the TACAN radials
 -- @field Utilities.FiFo#FIFO clientmenus
 -- @field #number RadarBlur Radar blur in %
 -- @field #number ReassignmentPause Wait this many seconds before re-assignment of a player
@@ -200308,6 +200351,8 @@ do
 -- There's a number of functions available, to set various options for the setup.
 -- 
 -- * @{#AWACS.SetBullsEyeAlias}() : Set the alias name of the Bulls Eye.
+-- * @{#AWACS.AddTacanStation}() : Call positions as radial and distance from a TACAN station instead of the Bulls Eye, for planes without a navigation computer.
+-- * @{#AWACS.SetTacanDeclination}() : Set the magnetic declination for the TACAN radials.
 -- * @{#AWACS.SetTOS}() : Set time on station for AWACS and CAP.
 -- * @{#AWACS.SetReassignmentPause}() : Pause this number of seconds before re-assigning a Player to a task.
 -- * @{#AWACS.SuppressScreenMessages}() : Suppress message output on screen.
@@ -200487,7 +200532,7 @@ do
 -- @field #AWACS
 AWACS = {
   ClassName = "AWACS", -- #string
-  version = "0.2.78", -- #string
+  version = "0.2.80", -- #string
   lid = "", -- #string
   coalition = coalition.side.BLUE, -- #number
   coalitiontxt = "blue", -- #string
@@ -201029,6 +201074,7 @@ function AWACS:New(Name,AirWing,Coalition,AirbaseName,AwacsOrbit,OpsZone,Station
   --self.AOCoordinate = self.OpsZone:GetCoordinate()
   self.AOCoordinate = COORDINATE:NewFromVec3( coalition.getMainRefPoint( self.coalition ) ) -- bulls eye from ME
   self.AOName = self.OpsZone:GetName()
+  self.TacanStations = {}
   self.UseBullsAO = true -- as per NATOPS
   self.ControlZoneRadius = 100 -- nm
   self.StationZone = ZONE:New(StationZone) -- Core.Zone#ZONE
@@ -201677,6 +201723,39 @@ end
 function AWACS:SetBullsEyeAlias(Name)
   self:T(self.lid.."_SetBullsEyeAlias")
   self.AOName = Name or "Rock"
+  return self
+end
+
+--- [User] Add a TACAN station as position reference. Planes like the F-8 or A-7 cannot make use of a Bulls Eye, but they can read radial and distance from
+-- a TACAN station. If at least one station is added, all callouts which would be given from the Bulls Eye (general picture, alpha check, new groups, lost flights)
+-- are given from the station nearest to the called position. Players also get the position of their assigned station that way. Calls to a player with
+-- range and bearing from their own plane (BRAA) do not change. Radials are magnetic. The station needs to exist in the mission, this function does not create a beacon.
+-- @param #AWACS self
+-- @param #string Name Spoken name of the station, e.g. "Kutaisi".
+-- @param Wrapper.Positionable#POSITIONABLE Object The AIRBASE, UNIT, GROUP or STATIC with the beacon, or a COORDINATE. Moving objects (carrier) are followed, dead ones are left out.
+-- @param #string Channel (Optional) Channel for the screen text, e.g. "44X".
+-- @return #AWACS self
+-- @usage
+--            -- One call per station
+--            testawacs:AddTacanStation("Kutaisi",AIRBASE:FindByName(AIRBASE.Caucasus.Kutaisi),"44X")
+--            testawacs:AddTacanStation("Stennis",UNIT:FindByName("CVN-74"),"74X")
+function AWACS:AddTacanStation(Name,Object,Channel)
+  self:T(self.lid.."AddTacanStation")
+  if not Name or not Object or not Object.GetCoordinate then
+    self:E(self.lid.."AddTacanStation: name or object missing for station "..tostring(Name))
+    return self
+  end
+  table.insert(self.TacanStations,{Name=Name,Object=Object,Channel=Channel})
+  return self
+end
+
+--- [User] Set the magnetic declination used for TACAN radials. Defaults to the MOOSE value for the map.
+-- @param #AWACS self
+-- @param #number Declination Declination in degrees, east is positive.
+-- @return #AWACS self
+function AWACS:SetTacanDeclination(Declination)
+  self:T(self.lid.."SetTacanDeclination")
+  self.TacanDeclination = Declination
   return self
 end
 
@@ -202484,6 +202563,36 @@ function AWACS:_StartSettings(FlightGroup,Mission)
   return self
 end
 
+--- [Internal] Get the reference for a position callout: nearest TACAN station if there are any, else the Bulls Eye.
+-- @param #AWACS self
+-- @param Core.Point#COORDINATE Coordinate Position to be called
+-- @return Core.Point#COORDINATE Reference coordinate
+-- @return #string Name for TTS
+-- @return #string Name for the screen, with channel
+-- @return #number Correction in degrees from map grid to magnetic, nil for the Bulls Eye
+function AWACS:_GetPositionReference(Coordinate)
+  self:T(self.lid.."_GetPositionReference")
+  local station, refcoord, mindist = nil, nil, math.huge
+  for _,_station in ipairs(self.TacanStations) do
+    local object = _station.Object
+    if not object:IsInstanceOf("POSITIONABLE") or object:IsInstanceOf("AIRBASE") or object:IsAlive() then
+      local coord = object:GetCoordinate() -- Core.Point#COORDINATE
+      local distance = coord and coord:Get2DDistance(Coordinate) or math.huge
+      if distance < mindist then
+        station, refcoord, mindist = _station, coord, distance
+      end
+    end
+  end
+  if station then
+    local declination = self.TacanDeclination or UTILS.GetMagneticDeclination()
+    local correction = -math.deg(refcoord:GetNorthCorrectionRadians()) - declination
+    local screenname = station.Channel and string.format("%s (%s)",station.Name,station.Channel) or station.Name
+    return refcoord, station.Name, screenname, correction
+  end
+  local bullsname = self.AOName or "Rock"
+  return self.AOCoordinate, bullsname, bullsname, nil
+end
+
 --- [Internal] Return Bullseye BR for Alpha Check etc, returns e.g. "Rock 021, 16" ("Rock" being the set BE name)
 -- @param #AWACS self
 -- @param Core.Point#COORDINATE Coordinate
@@ -202492,12 +202601,15 @@ end
 -- @return #string BullseyeBR
 function AWACS:_ToStringBULLS( Coordinate, ssml, TTS )
   self:T(self.lid.."_ToStringBULLS")
-  local bullseyename = self.AOName or "Rock"
-  local BullsCoordinate = self.AOCoordinate
+  -- Fix: use the nearest TACAN station if set
+  local BullsCoordinate, bullseyename, screenname, correction = self:_GetPositionReference(Coordinate)
   local DirectionVec3 = BullsCoordinate:GetDirectionVec3( Coordinate )
   local AngleRadians =  Coordinate:GetAngleRadians( DirectionVec3 )
   local Distance = Coordinate:Get2DDistance( BullsCoordinate )
   local AngleDegrees = UTILS.Round( UTILS.ToDegree( AngleRadians ), 0 )
+  if correction then
+    AngleDegrees = (UTILS.Round( UTILS.ToDegree( AngleRadians ) + correction, 0 ) - 1) % 360 + 1 -- 001 to 360
+  end
   local Bearing = string.format( '%03d', AngleDegrees )
   local Distance = UTILS.Round( UTILS.MetersToNM( Distance ), 0 )
   if ssml then
@@ -202509,7 +202621,7 @@ function AWACS:_ToStringBULLS( Coordinate, ssml, TTS )
     local BearingTTS = string.gsub(Bearing,"0",zero)
     return string.format("%s %s, %d",bullseyename,BearingTTS,Distance)
   else
-    return string.format("%s %s, %d",bullseyename,Bearing,Distance)
+    return string.format("%s %s, %d",screenname,Bearing,Distance)
   end
 end
 
@@ -203439,6 +203551,10 @@ function AWACS:_VID(Group,Declaration)
           self.Contacts:Push(cluster,CID)
           local vidpos = self.gettext:GetEntry("VIDPOS",self.locale)
           text = string.format(vidpos,Callsign,self.callsigntxt, Declaration)
+          -- Fix: added the type (reporting name) after a VID as hostile, e.g. "Fishbed". Otherwise the type is only called out in the modern era.
+          if Declaration == AWACS.IFF.ENEMY and cluster.ReportingName and cluster.ReportingName ~= "Bogey" then
+            text = text .. " " .. string.gsub(cluster.ReportingName,"_"," ") .. "."
+          end
           self:T(text)
           self:__VIDSuccess(3,GID,group,cluster)
         else
@@ -204336,7 +204452,9 @@ function AWACS:_CreateAnchorStack()
     local anchorbasecoord = self.OpsZone:GetCoordinate() -- Core.Point#COORDINATE
     -- OpsZone can be Polygon, so use distance to StationZone as radius
     local anchorradius = anchorbasecoord:Get2DDistance(self.StationZone:GetCoordinate())
-    local angel = self.StationZone:GetCoordinate():GetAngleDegrees(self.OpsZone:GetVec3())
+    -- Fix: the position of the OpsZone was used as direction, so the bearing depended on the place on the map.
+    -- Now it is the bearing from the OpsZone to the StationZone, additional stations are 60 degrees further on the circle around the OpsZone.
+    local angel = anchorbasecoord:GetAngleDegrees(anchorbasecoord:GetDirectionVec3(self.StationZone:GetCoordinate()))
     self:T("Angel Radians= " .. angel)
     local turn = math.fmod(self.AnchorTurn*stackscreated,360) -- #number
     if self.AnchorTurn < 0 then turn = -turn end
@@ -204626,15 +204744,19 @@ end
 -- @param #AWACS self
 -- @param Core.Point#COORDINATE FromCoordinate
 -- @param Core.Point#COORDINATE ToCoordinate
+-- @param #number Correction (Optional) Degrees to add to the bearing, for TACAN radials
 -- @return #string BRText Desired Output (BR) "214, 35 miles"
 -- @return #string BRTextTTS Desired Output (BR) "2 1 4, 35 miles"
-function AWACS:_ToStringBR(FromCoordinate,ToCoordinate)
+function AWACS:_ToStringBR(FromCoordinate,ToCoordinate,Correction)
   self:T(self.lid.."_ToStringBR")
   local BRText = ""
   local BRTextTTS = ""
   local DirectionVec3 = FromCoordinate:GetDirectionVec3( ToCoordinate )
   local AngleRadians =  FromCoordinate:GetAngleRadians( DirectionVec3 )
   local AngleDegrees = UTILS.Round( UTILS.ToDegree( AngleRadians ), 0 ) -- degrees
+  if Correction then
+    AngleDegrees = (UTILS.Round( UTILS.ToDegree( AngleRadians ) + Correction, 0 ) - 1) % 360 + 1 -- 001 to 360
+  end
   
   local AngleDegText = string.format("%03d",AngleDegrees) -- 051
   local AngleDegTextTTS = ""
@@ -204714,13 +204836,13 @@ end
 -- @return #string BRATextTTS
 function AWACS:_GetBRAfromBullsOrAO(clustercoordinate)
   self:T(self.lid.."_GetBRAfromBullsOrAO")
-  local refcoord = self.AOCoordinate -- Core.Point#COORDINATE
+  -- Fix: use the nearest TACAN station if set
+  local refcoord, bullsname, screenname, correction = self:_GetPositionReference(clustercoordinate)
   local BRAText = ""
   local BRATextTTS = ""
   -- get BR from AO
-  local bullsname = self.AOName or "Rock"
-  local stringbr, stringbrtts = self:_ToStringBR(refcoord,clustercoordinate)
-  BRAText = string.format("%s %s",bullsname,stringbr)
+  local stringbr, stringbrtts = self:_ToStringBR(refcoord,clustercoordinate,correction)
+  BRAText = string.format("%s %s",screenname,stringbr)
   BRATextTTS = string.format("%s %s",bullsname,stringbrtts)
   self:T(BRAText,BRATextTTS)
   return BRAText,BRATextTTS
@@ -206831,6 +206953,12 @@ function AWACS:onafterAssignedAnchor(From, Event, To, GID, Anchor, AnchorStackNo
   else
     local stationtxt = self.gettext:GetEntry("STATIONATLONG",self.locale) 
     textTTS = string.format(stationtxt,CallSign,self.callsigntxt,AnchorName,Angels,AnchorSpeed)
+  end
+  -- Fix: with TACAN stations, tell players radial and distance of their station
+  if isPlayer and #self.TacanStations > 0 and Anchor.StationZoneCoordinate then
+    local stationpos, stationposTTS = self:_GetBRAfromBullsOrAO(Anchor.StationZoneCoordinate)
+    textTTS = string.format("%s %s.",textTTS,stationposTTS)
+    AnchorCoordTxt = string.format("%s, %s",stationpos,AnchorCoordTxt)
   end
   local ROEROT = self.AwacsROE..", "..self.AwacsROT
   local stationtxtsc = self.gettext:GetEntry("STATIONSCREEN",self.locale) 
