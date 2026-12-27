@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-25T15:02:01+01:00-2db4cf3bd2d1babc572cbac864de0469e745ad5c ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-27T09:19:09+01:00-ccd3e5bbe45cae9ae353cc8fa46ba2017daecddb ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -58644,7 +58644,7 @@ end
 MANTIS={
 ClassName="MANTIS",
 name="mymantis",
-version="0.9.51",
+version="0.9.52",
 SAM_Templates_Prefix="",
 SAM_Group=nil,
 EWR_Templates_Prefix="",
@@ -59798,7 +59798,7 @@ end
 function MANTIS:_CheckAnyEWRAlive()
 self:T(self.lid.."_CheckAnyEWRAlive")
 for _,group in pairs(self.EWR_Group:GetSet())do
-if group and group:IsAlive()then
+if group and group:IsAlive()and MANTIS._EmitterUp(group)then
 local name=group:GetName()
 local isewr=self._navyRoles and self._navyRoles[name]=="EWR"or false
 if not isewr then
@@ -60188,6 +60188,7 @@ return range,height,type,blind,ARMCapacity
 end
 function MANTIS:_GetNavalSAMData(grpname,group,Units)
 self:T(self.lid.."_GetNavalSAMData for "..tostring(grpname))
+if not self.NavalPerUnit then self:_WarnNavalLegacy(grpname,"SetNavalPerUnit(false)")end
 self._navalSAMs=self._navalSAMs or{}
 self._navalSAMs[grpname]=true
 self._samJammerParams=self._samJammerParams or{}
@@ -60220,7 +60221,15 @@ end
 end
 self._samJammerParams[grpname]=nil
 self:E(self.lid..string.format("*****Could not match naval radar data for %s! Defaulting to POINT.",grpname))
+self:_WarnNavalLegacy(grpname,"no hull type matches MANTIS.SamDataNaval")
 return 2000,2000,MANTIS.SamType.POINT,50,0
+end
+function MANTIS:_WarnNavalLegacy(grpname,reason)
+self._navalLegacyWarned=self._navalLegacyWarned or{}
+if self._navalLegacyWarned[grpname]then return self end
+self._navalLegacyWarned[grpname]=true
+self:E(self.lid..string.format("Ship group %s uses legacy group-level control (%s): naval autonomy (going RED outside EWR coverage) and ROE re-assertion do not apply to it. Add its hull type to MANTIS.SamDataNaval.",grpname,reason))
+return self
 end
 function MANTIS:_BuildNavalUnitEntries(group,grpname,SAM_Tbl,SAM_Tbl_lg,SAM_Tbl_md,SAM_Tbl_sh,SAM_Tbl_pt,SEAD_Grps,Units)
 self:T(self.lid.."_BuildNavalUnitEntries for "..tostring(grpname))
@@ -60286,6 +60295,26 @@ group:OptionAlarmStateGreen()
 end
 return self
 end
+function MANTIS:_NavalManagedEmitters()
+local managed={}
+for _,gname in pairs(self._navalUnitParent or{})do managed[gname]=true end
+for name,_ in pairs(self._navalSAMs or{})do managed[name]=true end
+if self.SAM_Group and self.SAM_Group.Set then
+for gname,_ in pairs(self.SAM_Group.Set)do managed[gname]=true end
+end
+for gname,role in pairs(self._navyRoles or{})do
+if role=="SAM"then managed[gname]=true end
+end
+return managed
+end
+function MANTIS._EmitterUp(grp)
+local dcsgrp=grp and grp:GetDCSObject()
+if not dcsgrp then return false end
+for _,u in pairs(dcsgrp:getUnits()or{})do
+if u and u:isExist()and(u:getLife()or 0)>=1 then return true end
+end
+return false
+end
 function MANTIS:_ApplyNavalAlarmState(Force)
 if not(self.NavalPerUnit and self._navalUnitParent)then return self end
 local wants,seen,unjammed={},{},{}
@@ -60300,17 +60329,22 @@ wants[grpname]=true
 end
 end
 end
-local sources={}
-if self.NavalAutonomy and next(seen)then
-local managed={}
-for _,gname in pairs(self._navalUnitParent)do managed[gname]=true end
+local sources,sourcenames=nil,{}
+local function GetSources()
+if sources then return sources end
+sources={}
+local managed=self:_NavalManagedEmitters()
 self.EWR_Group:ForEachGroupAlive(
 function(grp)
-if not managed[grp:GetName()]then
+if not managed[grp:GetName()]and MANTIS._EmitterUp(grp)then
 local c=grp:GetCoordinate()
-if c then table.insert(sources,c)end
+if c then
+table.insert(sources,c)
+sourcenames[#sources]=grp:GetName()
+end
 end
 end)
+return sources
 end
 self._navalAutonomous=self._navalAutonomous or{}
 self._navalGroupState=self._navalGroupState or{}
@@ -60325,16 +60359,20 @@ end
 local autonomous=false
 if self.NavalAutonomy and unjammed[grpname]and not red then
 local covered=false
+local coveredby=nil
 local gc=grp:GetCoordinate()
+local sources=GetSources()
 if gc then
-for _,c in ipairs(sources)do
+for i,c in ipairs(sources)do
 if c:Get2DDistance(gc)<=self.NavalAutonomyRadius then
 covered=true
+coveredby=sourcenames[i]
 break
 end
 end
 end
-self:T(self.lid..string.format("%s EWR coverage: %s (%d unmanaged source(s), radius %dkm)",grpname,tostring(covered),#sources,self.NavalAutonomyRadius/1000))
+self:T(self.lid..string.format("%s EWR coverage: %s (%d unmanaged source(s), radius %dkm%s)",grpname,tostring(covered),#sources,self.NavalAutonomyRadius/1000,
+coveredby and(", covered by "..coveredby)or""))
 if not covered then
 red=true
 autonomous=true
@@ -62072,13 +62110,13 @@ end
 return true
 end
 function MANTIS:_NavalSensorSources()
-local out,done,managed={},{},{}
-for _,gname in pairs(self._navalUnitParent or{})do managed[gname]=true end
-for name,_ in pairs(self._navalSAMs or{})do managed[name]=true end
+local out,done={},{}
+local managed=self:_NavalManagedEmitters()
 local function add(grp)
 local gname=grp:GetName()
 if managed[gname]or done[gname]then return end
 done[gname]=true
+if not MANTIS._EmitterUp(grp)then return end
 local v=grp:GetVec3()
 if not v then return end
 if grp:IsAir()then
