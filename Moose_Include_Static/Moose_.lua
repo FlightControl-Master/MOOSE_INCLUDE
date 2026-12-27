@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-27T09:19:09+01:00-ccd3e5bbe45cae9ae353cc8fa46ba2017daecddb ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-27T12:26:30+01:00-6adb90963b81612ff0bf944488d0ba522925162d ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -19372,7 +19372,7 @@ RoutePoint.alt=self:GetLandHeight()+1
 RoutePoint.alt_type=COORDINATE.WaypointAltType.BARO
 RoutePoint.type="Turning Point"
 RoutePoint.action=Formation or"Off Road"
-RoutePoint.formation_template=CustomFormationTemplate
+RoutePoint.formation_template=CustomFormationTemplate or""
 RoutePoint.ETA=0
 RoutePoint.ETA_locked=false
 RoutePoint.speed=(Speed or 20)/3.6
@@ -39789,13 +39789,17 @@ function SEAD:_SuppressionStart(Rec)
 if Rec.started or Rec.stopped then return end
 Rec.started=true
 local grp=Rec.group
-self:T(string.format("*** SEAD - %s Radar Off%s",Rec.name,self.RelocateOnSuppression and" & Relocating"or""))
 if grp and grp:IsAlive()then
 if self.UseEmissionsOnOff then
 grp:EnableEmission(false)
 end
 grp:OptionAlarmStateGreen()
-if self.RelocateOnSuppression then
+local relocate=self.RelocateOnSuppression
+if relocate and self.UseCallBack and self.CallBack.OnBeforeRelocate then
+relocate=self.CallBack:OnBeforeRelocate(grp,Rec.name,Rec.attacker)~=false
+end
+self:T(string.format("*** SEAD - %s Radar Off%s",Rec.name,relocate and" & Relocating"or""))
+if relocate then
 grp:RelocateGroundRandomInRadius(72,300,false,false,"Diamond",true)
 end
 end
@@ -60826,6 +60830,9 @@ if self.mysead then
 self.mysead.RelocateOnSuppression=self.SEADRelocation
 end
 return self
+end
+function MANTIS:OnBeforeRelocate(Group,Name,Attacker)
+return true
 end
 function MANTIS:SetSAMShootAndScoot(onoff,delay,radius,hold,speed,types)
 self.SAMScoot=onoff and true or false
