@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-27T12:31:23+01:00-29d2164fdd9cb6c23018c4c47553b40c94a5335d ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-27T19:10:08+01:00-e4d8530cb07f503e599e2903f47b7c36e8b4f7d2 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -109702,6 +109702,7 @@ holdingpatterns={},
 hpcounter=0,
 nosubs=false,
 Nplayers=0,
+stations={},
 }
 FLIGHTCONTROL.FlightStatus={
 UNKNOWN="Unknown",
@@ -109716,7 +109717,13 @@ LANDING="Landing",
 TAXIINB="Taxi To Parking",
 ARRIVED="Arrived",
 }
-FLIGHTCONTROL.version="0.7.7"
+FLIGHTCONTROL.Station={
+TOWER="Tower",
+GROUND="Ground",
+APPROACH="Approach",
+DEPARTURE="Departure",
+}
+FLIGHTCONTROL.version="0.11.1"
 function FLIGHTCONTROL:New(AirbaseName,Frequency,Modulation,PathToSRS,Port,GoogleKey,Provider)
 local self=BASE:Inherit(self,FSM:New())
 self.airbase=AIRBASE:FindByName(AirbaseName)
@@ -109732,12 +109739,21 @@ return nil
 end
 self.airbasetype=self.airbase:GetAirbaseCategory()
 self.theatre=env.mission.theatre
-self.zoneAirbase=ZONE_RADIUS:New("FC",self:GetCoordinate():GetVec2(),UTILS.NMToMeters(5))
+self.zoneAirbase=ZONE_RADIUS:New("FC "..self.airbasename,self:GetCoordinate():GetVec2(),UTILS.NMToMeters(5))
 self:_AddHoldingPatternBackup()
 self.alias=self.airbasename.." Tower"
+self.stations={}
 self:SetLimitLanding(2,0)
 self:SetLimitTaxi(2,false,0)
 self:SetLandingInterval()
+self:SetTakeoffDistance()
+self:SetMagneticDeclination()
+self:SetPressureUnit()
+self.approachTexts={}
+self.taxiRoutes={}
+self.taxiRoutesInbound={}
+self.taxiwayZones={}
+self.runwayZones={}
 self:SetFrequency(Frequency,Modulation)
 self:SetMarkHoldingPattern(true)
 self:SetRunwayRepairtime()
@@ -109748,7 +109764,7 @@ self:SetTransmitOnlyWithPlayers(true)
 local path=PathToSRS or MSRS.path
 local port=Port or MSRS.port or 5002
 self:SetSRSPort(port)
-self.msrsTower=MSRS:New(path,Frequency,Modulation)
+self.msrsTower=MSRS:New(path,self.frequency,self.modulation)
 self.msrsTower:SetPort(port)
 if GoogleKey then
 self.msrsTower:SetProviderOptionsGoogle(GoogleKey,GoogleKey)
@@ -109759,7 +109775,7 @@ self.msrsTower:SetProvider(Provider)
 end
 self.msrsTower:SetCoordinate(self:GetCoordinate())
 self:SetSRSTower()
-self.msrsPilot=MSRS:New(PathToSRS,Frequency,Modulation)
+self.msrsPilot=MSRS:New(path,self.frequency,self.modulation)
 self.msrsPilot:SetPort(self.Port)
 if GoogleKey then
 self.msrsPilot:SetProviderOptionsGoogle(GoogleKey,GoogleKey)
@@ -109768,7 +109784,6 @@ end
 if Provider then
 self.msrsPilot:SetProvider(Provider)
 end
-self.msrsTower:SetCoordinate(self:GetCoordinate())
 self:SetSRSPilot()
 self.dTmessage=10
 self:SetStartState("Stopped")
@@ -109776,6 +109791,8 @@ self:AddTransition("Stopped","Start","Running")
 self:AddTransition("*","StatusUpdate","*")
 self:AddTransition("*","PlayerKilledGuard","*")
 self:AddTransition("*","PlayerSpeeding","*")
+self:AddTransition("*","PlayerOffTaxiway","*")
+self:AddTransition("*","PlayerRunwayIncursion","*")
 self:AddTransition("*","RunwayDestroyed","*")
 self:AddTransition("*","RunwayRepaired","*")
 self:AddTransition("*","Stop","Stopped")
@@ -109807,20 +109824,114 @@ self.nosubs=true
 return self
 end
 function FLIGHTCONTROL:SetFrequency(Frequency,Modulation)
-self.frequency=Frequency or 305
+self.frequency=Frequency or 143
 self.modulation=Modulation or radio.modulation.AM
+if type(self.frequency)=="table"and type(self.modulation)~="table"then
+local modulation=self.modulation
+self.modulation={}
+for i=1,#self.frequency do
+self.modulation[i]=modulation
+end
+end
 if self.msrsPilot then
-self.msrsPilot:SetFrequencies(Frequency)
-self.msrsPilot:SetModulations(Modulation)
+self.msrsPilot:SetFrequencies(self.frequency)
+self.msrsPilot:SetModulations(self.modulation)
 end
 if self.msrsTower then
-self.msrsTower:SetFrequencies(Frequency)
-self.msrsTower:SetModulations(Modulation)
+self.msrsTower:SetFrequencies(self.frequency)
+self.msrsTower:SetModulations(self.modulation)
 end
 return self
 end
+function FLIGHTCONTROL:SetTowerFrequency(Frequency,Modulation)
+return self:SetFrequency(Frequency,Modulation)
+end
+function FLIGHTCONTROL:SetGroundFrequency(Frequency,Modulation)
+return self:_SetStationFrequency(FLIGHTCONTROL.Station.GROUND,Frequency,Modulation)
+end
+function FLIGHTCONTROL:SetApproachFrequency(Frequency,Modulation)
+return self:_SetStationFrequency(FLIGHTCONTROL.Station.APPROACH,Frequency,Modulation)
+end
+function FLIGHTCONTROL:SetDepartureFrequency(Frequency,Modulation)
+return self:_SetStationFrequency(FLIGHTCONTROL.Station.DEPARTURE,Frequency,Modulation)
+end
+function FLIGHTCONTROL:SetAwacsFrequency(Frequency,Modulation,Callsign)
+if Frequency then
+self.awacs={frequency=Frequency,modulation=Modulation or radio.modulation.AM,callsign=Callsign or"AWACS"}
+else
+self.awacs=nil
+end
+return self
+end
+function FLIGHTCONTROL:_SetStationFrequency(Station,Frequency,Modulation)
+if Frequency then
+local modulation=Modulation or radio.modulation.AM
+if type(Frequency)=="table"and type(modulation)~="table"then
+local modulations={}
+for i=1,#Frequency do
+modulations[i]=modulation
+end
+modulation=modulations
+end
+self.stations[Station]={frequency=Frequency,modulation=modulation}
+else
+self.stations[Station]=nil
+end
+return self
+end
+function FLIGHTCONTROL:GetStationFrequency(Station)
+local station=self.stations[Station]
+if station then
+return station.frequency,station.modulation,self.airbasename.." "..Station
+end
+return self.frequency,self.modulation,self.alias
+end
+function FLIGHTCONTROL:_GetStation(Flight)
+if Flight.flightcontrol==self then
+local status=self:GetFlightStatus(Flight)
+if status==FLIGHTCONTROL.FlightStatus.READYTO or status==FLIGHTCONTROL.FlightStatus.TAKEOFF or status==FLIGHTCONTROL.FlightStatus.LANDING then
+return FLIGHTCONTROL.Station.TOWER
+end
+if status==FLIGHTCONTROL.FlightStatus.INBOUND and Flight.visualApproach then
+return FLIGHTCONTROL.Station.TOWER
+end
+end
+if Flight:IsParking()or Flight:IsTaxiing()or Flight:IsLanded()or Flight:IsArrived()then
+return FLIGHTCONTROL.Station.GROUND
+end
+return FLIGHTCONTROL.Station.APPROACH
+end
+function FLIGHTCONTROL:_GetFrequencyString(Frequency)
+local text=string.format("%.3f",Frequency):gsub("0+$",""):gsub("%.$","")
+return text
+end
+function FLIGHTCONTROL:_GetContactText(Flight,From,To,Prefix)
+local f1=self:GetStationFrequency(From)
+local f2,_,name=self:GetStationFrequency(To)
+f1=type(f1)=="table"and f1[1]or f1
+f2=type(f2)=="table"and f2[1]or f2
+if Flight.isAI or f1==f2 then
+return""
+end
+return string.format("%scontact %s on %s",Prefix or", ",name,self:_GetFrequencyString(f2))
+end
+function FLIGHTCONTROL:_GetFrequencyText(Station)
+local frequency,modulation=self:GetStationFrequency(Station)
+local text={}
+for i,freq in ipairs(UTILS.EnsureTable(frequency))do
+local modu=type(modulation)=="table"and modulation[i]or modulation
+table.insert(text,string.format("%s %s",self:_GetFrequencyString(freq),UTILS.GetModulationName(type(modu)=="number"and modu or 0)))
+end
+return table.concat(text,", ")
+end
 function FLIGHTCONTROL:SetSRSPort(Port)
 self.Port=Port or 5002
+if self.msrsTower then
+self.msrsTower:SetPort(self.Port)
+end
+if self.msrsPilot then
+self.msrsPilot:SetPort(self.Port)
+end
 return self
 end
 function FLIGHTCONTROL:_SetSRSOptions(msrs,Gender,Culture,Voice,Volume,Label,PathToGoogleCredentials,Port,Speaker)
@@ -109868,9 +109979,218 @@ self.NtaxiInbound=IncludeInbound
 self.NtaxiLanding=Nlanding or 0
 return self
 end
+function FLIGHTCONTROL:SetTaxiMonitor(Switch,Interval)
+self.taxiMonitor=Switch~=false
+self.taxiInterval=Interval or 5
+self:_StopTaxiMonitor()
+if self:Is("Running")then
+self:_StartTaxiMonitor()
+end
+return self
+end
+function FLIGHTCONTROL:_StartTaxiMonitor()
+if self.taxiMonitor and not self.taxiTimer then
+self.taxiTimer=TIMER:New(self._CheckTaxiing,self)
+self.taxiTimer:Start(self.taxiInterval,self.taxiInterval)
+end
+end
+function FLIGHTCONTROL:_StopTaxiMonitor()
+if self.taxiTimer then
+self.taxiTimer:Stop()
+self.taxiTimer=nil
+end
+end
+function FLIGHTCONTROL:SetTakeoffDistance(Distance)
+self.takeoffDistance=UTILS.NMToMeters(Distance or 5)
+return self
+end
+function FLIGHTCONTROL:SetMagneticDeclination(Declination)
+self.magvar=Declination or UTILS.GetMagneticDeclination()
+return self
+end
+function FLIGHTCONTROL:SetPressureUnit(Unit)
+self.pressureUnit=Unit or"inHg"
+return self
+end
+function FLIGHTCONTROL:SetStartupRequest(Switch)
+self.startupRequest=Switch~=false
+return self
+end
+function FLIGHTCONTROL:SetLandingOverheadBreak(Switch)
+self.overheadBreak=Switch~=false
+return self
+end
+function FLIGHTCONTROL:SetApproachText(Text,Runway)
+self.approachTexts[Runway or"all"]=Text
+return self
+end
+function FLIGHTCONTROL:_GetApproachText(Flight)
+if Flight.isAI or next(self.approachTexts)==nil then
+return""
+end
+local text=self.approachTexts[self.airbase:GetRunwayName(self:GetActiveRunwayLanding())]or self.approachTexts["all"]
+return text and", "..text or""
+end
+function FLIGHTCONTROL:_GetHeadingText(Heading)
+local heading=math.floor(Heading-self.magvar+0.5)%360
+return string.format("%03d",heading==0 and 360 or heading)
+end
+function FLIGHTCONTROL:_GetDownwindText()
+local runway=self:GetActiveRunwayLanding()
+return runway and runway.heading and", heading "..self:_GetHeadingText(runway.heading+180)or""
+end
+function FLIGHTCONTROL:_GetPressureText(QFE)
+local coord=self:GetCoordinate()
+local function _text(height)
+local pressure=coord:GetPressure(height)
+if self.pressureUnit=="hPa"then
+return string.format("%.0f",pressure)
+elseif self.pressureUnit=="mmHg"then
+return string.format("%.0f",UTILS.hPa2mmHg(pressure))
+else
+return string.format("%.2f",UTILS.hPa2inHg(pressure))
+end
+end
+local text="QNH ".._text(0)
+if QFE then
+text=text..", QFE ".._text(coord:GetLandHeight())
+end
+return text
+end
+function FLIGHTCONTROL:SetTaxiOneWay(Switch,Distance)
+self.taxiOneWay=Switch~=false
+self.taxiDistance=UTILS.NMToMeters(Distance or 10)
+self.taxiHoldTime=5*60
+return self
+end
+function FLIGHTCONTROL:SetTaxiRoute(Taxiway,Runway)
+self.taxiRoutes[Runway or"all"]=Taxiway
+return self
+end
+function FLIGHTCONTROL:SetTaxiRouteInbound(Taxiway,Runway)
+self.taxiRoutesInbound[Runway or"all"]=Taxiway
+return self
+end
+function FLIGHTCONTROL:SetTaxiwayAI(Taxiway)
+self.taxiwayAI=Taxiway
+return self
+end
+function FLIGHTCONTROL:AddTaxiway(Taxiway,Zone)
+if type(Zone)=="string"then
+Zone=ZONE:New(Zone)
+end
+if Zone then
+self.taxiwayZones[Taxiway]=Zone
+else
+self:E(self.lid..string.format("ERROR: No zone for taxiway %s!",tostring(Taxiway)))
+end
+return self
+end
+function FLIGHTCONTROL:AddRunwayZone(Zone)
+if type(Zone)=="string"then
+Zone=ZONE:New(Zone)
+end
+if Zone then
+table.insert(self.runwayZones,Zone)
+else
+self:E(self.lid.."ERROR: Zone for runway does not exist!")
+end
+return self
+end
+function FLIGHTCONTROL:_GetTaxiRoute(Flight,Inbound)
+if Flight.isAI then
+return self.taxiwayAI
+end
+local routes=Inbound and self.taxiRoutesInbound or self.taxiRoutes
+if next(routes)==nil then
+return nil
+end
+local runway=Inbound and self:GetActiveRunwayLanding()or self:GetActiveRunwayTakeoff()
+return routes[self.airbase:GetRunwayName(runway)]or routes["all"]
+end
+function FLIGHTCONTROL:_GetTaxiRouteText(Flight,Inbound)
+local route=self:_GetTaxiRoute(Flight,Inbound)
+return route and" via "..route or""
+end
+function FLIGHTCONTROL:_IsTaxiConflict(Flight,Inbound)
+local routeout=self:_GetTaxiRoute(Flight)
+local routein=self:_GetTaxiRoute(Inbound,true)
+if not(routeout and routein)then
+return true
+end
+local taxiways={}
+for name in routeout:gmatch("[%w%-]+")do
+if name:lower()~="and"and name:lower()~="then"then
+taxiways[name:lower()]=true
+end
+end
+for name in routein:gmatch("[%w%-]+")do
+if taxiways[name:lower()]then
+return true
+end
+end
+local coord=Inbound:GetCoordinate()
+for name,zone in pairs(self.taxiwayZones)do
+if coord and taxiways[name:lower()]and self:GetFlightStatus(Inbound)==FLIGHTCONTROL.FlightStatus.TAXIINB and zone:IsCoordinateInZone(coord)then
+return true
+end
+end
+return false
+end
+function FLIGHTCONTROL:_IsTaxiwayBlocked(Flight)
+if not self.taxiOneWay then
+return false
+end
+for _,flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.LANDING))do
+if self:_IsShortFinal(flight,self.taxiDistance)and(flight.isAI or self:_IsTaxiConflict(Flight,flight))then
+return true
+end
+end
+local Tnow=timer.getAbsTime()
+for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.TAXIINB))do
+local flight=_flight
+if flight~=Flight and Tnow-(flight.TtaxiInbound or Tnow)<120 and self:_IsTaxiConflict(Flight,flight)then
+return true
+end
+end
+return false
+end
+function FLIGHTCONTROL:_IsLandingBlocked(Flight)
+if not self.taxiOneWay or not Flight.isAI or Flight.fuelcritical then
+return false
+end
+local Tnow=timer.getAbsTime()
+for _,_flight in pairs(self.flights)do
+local flight=_flight
+local status=self:GetFlightStatus(flight)
+if status==FLIGHTCONTROL.FlightStatus.TAXIOUT or status==FLIGHTCONTROL.FlightStatus.READYTO then
+if Tnow-(flight.Tcontrolstatus or Tnow)<self.taxiHoldTime then
+return true
+end
+end
+end
+return false
+end
+function FLIGHTCONTROL:_IsShortFinal(Flight,Distance)
+local coord=Flight:GetCoordinate()
+return coord==nil or coord:Get2DDistance(self:GetCoordinate())<=Distance
+end
+function FLIGHTCONTROL:_CountFlightsShortFinal()
+local n=0
+for _,flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.LANDING))do
+if self:_IsShortFinal(flight,self.takeoffDistance)then
+n=n+1
+end
+end
+return n
+end
 function FLIGHTCONTROL:AddHoldingPattern(ArrivalZone,Heading,Length,FlightlevelMin,FlightlevelMax,Prio)
 if type(ArrivalZone)=="string"then
 ArrivalZone=ZONE:New(ArrivalZone)
+end
+if not Heading then
+local runway=self:GetActiveRunwayTakeoff()
+Heading=runway and runway.heading or 0
 end
 self.hpcounter=self.hpcounter+1
 local hp={}
@@ -109878,7 +110198,7 @@ hp.uid=self.hpcounter
 hp.arrivalzone=ArrivalZone
 hp.name=string.format("%s-%d",ArrivalZone:GetName(),hp.uid)
 hp.pos0=ArrivalZone:GetCoordinate()
-hp.pos1=hp.pos0:Translate(UTILS.NMToMeters(Length or 15),Heading)
+hp.pos1=hp.pos0:Translate(UTILS.NMToMeters(Length or 10),Heading)
 hp.angelsmin=FlightlevelMin or 5
 hp.angelsmax=FlightlevelMax or 15
 hp.prio=Prio or 50
@@ -109899,7 +110219,7 @@ local function _sort(a,b)
 return a.prio<b.prio
 end
 table.sort(self.holdingpatterns,_sort)
-return self
+return hp
 end
 function FLIGHTCONTROL:RemoveHoldingPattern(HoldingPattern)
 for i,_holdingpattern in pairs(self.holdingpatterns)do
@@ -109930,11 +110250,19 @@ end
 function FLIGHTCONTROL:SetParkingGuard(TemplateGroupName)
 local alias=string.format("Parking Guard %s",self.airbasename)
 self.parkingGuard=SPAWN:NewWithAlias(TemplateGroupName,alias)
+self.parkingGuardDistance=nil
+return self
+end
+function FLIGHTCONTROL:SetParkingGuardVehicle(TemplateGroupName,Distance,DriveDistance)
+self:SetParkingGuard(TemplateGroupName)
+self.parkingGuardDistance=Distance or 8
+self.parkingGuardDrive=DriveDistance or 60
 return self
 end
 function FLIGHTCONTROL:SetParkingGuardStatic(TemplateStaticName)
 local alias=string.format("Parking Guard %s",self.airbasename)
 self.parkingGuard=SPAWNSTATIC:NewFromStatic(TemplateStaticName):InitNamePrefix(alias)
+self.parkingGuardDistance=nil
 return self
 end
 function FLIGHTCONTROL:SetATIS(Atis)
@@ -109992,11 +110320,26 @@ end
 end
 return false
 end
+function FLIGHTCONTROL:_GetRunwayOffset(Runway,Coordinate)
+local dx=Coordinate.x-Runway.center.x
+local dz=Coordinate.z-Runway.center.z
+local heading=math.rad(Runway.heading)
+return dx*math.cos(heading)+dz*math.sin(heading),dz*math.cos(heading)-dx*math.sin(heading)
+end
 function FLIGHTCONTROL:IsCoordinateRunway(Coordinate)
+for _,zone in pairs(self.runwayZones)do
+if zone:IsCoordinateInZone(Coordinate)then
+return true
+end
+end
 local runways=self.airbase:GetRunways()
 for _,_runway in pairs(runways)do
 local runway=_runway
 if runway.zone:IsCoordinateInZone(Coordinate)then
+return true
+end
+local along,right=self:_GetRunwayOffset(runway,Coordinate)
+if math.abs(along)<=runway.length/2+200 and math.abs(right)<=runway.width/2 and land.getSurfaceType({x=Coordinate.x,y=Coordinate.z})==land.SurfaceType.RUNWAY then
 return true
 end
 end
@@ -110004,6 +110347,7 @@ return false
 end
 function FLIGHTCONTROL:onafterStart()
 self:I(self.lid..string.format("Starting FLIGHTCONTROL v%s for airbase %s of type %d on map %s",FLIGHTCONTROL.version,self.airbasename,self.airbasetype,self.theatre))
+_DATABASE:AddFlightControl(self)
 self:_InitParkingSpots()
 self:HandleEvent(EVENTS.Birth)
 self:HandleEvent(EVENTS.EngineStartup)
@@ -110013,12 +110357,16 @@ self:HandleEvent(EVENTS.EngineShutdown)
 self:HandleEvent(EVENTS.Crash,FLIGHTCONTROL.OnEventCrashOrDead)
 self:HandleEvent(EVENTS.Dead,FLIGHTCONTROL.OnEventCrashOrDead)
 self:HandleEvent(EVENTS.Kill)
+self:_StartTaxiMonitor()
 self:__StatusUpdate(-1)
 end
 function FLIGHTCONTROL:onbeforeStatusUpdate()
+if self:Is("Stopped")then
+return false
+end
 local Tqueue=self.msrsqueue:CalcTransmisstionDuration()
 if Tqueue>0 then
-local text=string.format("Still got %d messages in the radio queue. Will call status again in %.1f sec",#self.msrsqueue,Tqueue)
+local text=string.format("Still got %d messages in the radio queue. Will call status again in %.1f sec",#self.msrsqueue.queue,Tqueue)
 self:T(self.lid..text)
 self:__StatusUpdate(-Tqueue)
 return false
@@ -110027,6 +110375,7 @@ return true
 end
 function FLIGHTCONTROL:onafterStatusUpdate()
 self:T2(self.lid.."Status update")
+self:__StatusUpdate(-30)
 self:_CheckMarkHoldingPatterns()
 if self:IsRunwayOperational()==false then
 local Trepair=self:GetRunwayRepairtime()
@@ -110066,7 +110415,7 @@ self:I(self.lid..text)
 end
 if Nflights==Nqueues then
 else
-self:E(string.format("WARNING: Number of total flights %d!=%d number of flights in all queues!",Nflights,Nqueues))
+self:E(self.lid..string.format("WARNING: Number of total flights %d!=%d number of flights in all queues!",Nflights,Nqueues))
 end
 if self.verbose>=2 then
 local text="Holding Patterns:"
@@ -110076,13 +110425,12 @@ text=text..string.format("\n[%d] Pattern %s [Prio=%d, UID=%d]: Stacks=%d, Angels
 if self.verbose>=4 then
 for _,_stack in pairs(pattern.stacks)do
 local stack=_stack
-local text=string.format("",stack.angels,stack)
+text=text..string.format("\n  Angels %d: %s",stack.angels,stack.flightgroup and stack.flightgroup:GetName()or"empty")
 end
 end
 end
 self:I(self.lid..text)
 end
-self:__StatusUpdate(-30)
 end
 function FLIGHTCONTROL:onafterStop()
 self:UnHandleEvent(EVENTS.Birth)
@@ -110091,7 +110439,34 @@ self:UnHandleEvent(EVENTS.Takeoff)
 self:UnHandleEvent(EVENTS.Land)
 self:UnHandleEvent(EVENTS.EngineShutdown)
 self:UnHandleEvent(EVENTS.Crash)
+self:UnHandleEvent(EVENTS.Dead)
 self:UnHandleEvent(EVENTS.Kill)
+self:_StopTaxiMonitor()
+if _DATABASE:GetFlightControl(self.airbasename)==self then
+_DATABASE.FLIGHTCONTROLS[self.airbasename]=nil
+end
+for i=#self.flights,1,-1 do
+local flight=self.flights[i]
+self:_RemoveFlight(flight)
+if flight.isAI and not flight:IsDead()then
+if flight:IsHolding()then
+flight:ClearToLand()
+elseif flight:IsParking()and flight:IsUncontrolled()and flight.isReadyTO then
+flight:StartUncontrolled()
+end
+end
+end
+for _,spot in pairs(self.parking)do
+self:RemoveParkingGuard(spot)
+end
+for _,pattern in pairs(self.holdingpatterns)do
+self:_UnMarkHoldingPattern(pattern)
+end
+self.msrsqueue:Clear()
+self.CallScheduler:Clear()
+if self.Scheduler then
+self.Scheduler:Clear()
+end
 end
 function FLIGHTCONTROL:OnEventBirth(EventData)
 self:F3({EvendData=EventData})
@@ -110153,15 +110528,18 @@ self:T3(self.lid..string.format("KILL: ini group = %s",tostring(EventData.IniGro
 self:T2(self.lid..string.format("KILL: tgt unit  = %s",tostring(EventData.TgtUnitName)))
 self:T3(self.lid..string.format("KILL: tgt group = %s",tostring(EventData.TgtGroupName)))
 local guardPrefix=string.format("Parking Guard %s",self.airbasename)
-local victimName=EventData.IniUnitName
-local killerName=EventData.TgtUnitName
-if victimName and victimName:find(guardPrefix)then
-env.info(string.format("Parking guard %s killed!",victimName))
+local victimName=EventData.TgtUnitName
+local killerName=EventData.IniUnitName
+if victimName and killerName and victimName:find(guardPrefix,1,true)then
+self:T(self.lid..string.format("Parking guard %s killed!",victimName))
 for _,_flight in pairs(self.flights)do
 local flight=_flight
 local element=flight:GetElementByName(killerName)
 if element then
-env.info(string.format("Parking guard %s killed by %s!",victimName,killerName))
+self:T(self.lid..string.format("Parking guard %s killed by %s!",victimName,killerName))
+if not element.ai then
+self:PlayerKilledGuard(flight:_GetPlayerData())
+end
 return
 end
 end
@@ -110170,7 +110548,7 @@ end
 function FLIGHTCONTROL:onafterRunwayDestroyed(From,Event,To)
 self:T(self.lid..string.format("Runway destoyed!"))
 self.runwaydestroyed=timer.getAbsTime()
-self:TransmissionTower("All flights, our runway was destroyed. All operations are suspended for one hour.",Flight,Delay)
+self:TransmissionTower(string.format("All flights, our runway was destroyed. All operations are suspended for %d minutes.",UTILS.Round(self.runwayrepairtime/60)))
 end
 function FLIGHTCONTROL:onafterRunwayRepaired(From,Event,To)
 self:T(self.lid..string.format("Runway repaired!"))
@@ -110192,6 +110570,7 @@ if parking and dTlanding>=self.dTlanding then
 local callsign=self:_GetCallsignName(flight)
 local runway=self:GetActiveRunwayText()
 local text=string.format("%s, %s, you are cleared to land, runway %s",callsign,self.alias,runway)
+text=text..self:_GetApproachText(flight)..self:_GetContactText(flight,FLIGHTCONTROL.Station.APPROACH,FLIGHTCONTROL.Station.TOWER)
 self:TransmissionTower(text,flight)
 if flight.isAI then
 local text=string.format("Runway %s, cleared to land, %s",runway,callsign)
@@ -110209,9 +110588,12 @@ else
 if self:_CheckFlightTakeoff(flight)then
 local callsign=self:_GetCallsignName(flight)
 local runway=self:GetActiveRunwayText(true)
-local text=string.format("%s, %s, taxi to runway %s, hold short",callsign,self.alias,runway)
+local text=string.format("%s, %s, taxi to runway %s%s, hold short",callsign,self.alias,runway,self:_GetTaxiRouteText(flight))
 if self:GetFlightStatus(flight)==FLIGHTCONTROL.FlightStatus.READYTO then
 text=string.format("%s, %s, cleared for take-off, runway %s",callsign,self.alias,runway)
+text=text..self:_GetContactText(flight,FLIGHTCONTROL.Station.TOWER,FLIGHTCONTROL.Station.DEPARTURE,". When airborne, ")
+else
+text=text..self:_GetContactText(flight,FLIGHTCONTROL.Station.GROUND,FLIGHTCONTROL.Station.TOWER," and ")
 end
 self:TransmissionTower(text,flight)
 if flight.isAI then
@@ -110245,6 +110627,7 @@ self:RemoveParkingGuard(spot,10)
 end
 end
 end
+self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.TAXIOUT)
 end
 end
 else
@@ -110259,6 +110642,10 @@ function FLIGHTCONTROL:_CheckFlightTakeoff(flight)
 local nlanding=self:CountFlights(FLIGHTCONTROL.FlightStatus.LANDING)
 local ntakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF,nil,true)
 local status=self:GetFlightStatus(flight)
+if(flight.isAI or status==FLIGHTCONTROL.FlightStatus.READYTX)and self:_IsTaxiwayBlocked(flight)then
+self:T(self.lid..string.format("Flight %s [status=%s] NOT cleared for taxi because of inbound traffic",flight.groupname,status))
+return false
+end
 if flight.isAI then
 if nlanding>self.NtaxiLanding then
 self:T(self.lid..string.format("AI flight %s [status=%s] NOT cleared for taxi/takeoff as %d>%d flight(s) landing",flight.groupname,status,nlanding,self.NtaxiLanding))
@@ -110276,6 +110663,7 @@ self:T(self.lid..string.format("AI flight %s [status=%s] cleared for taxi/takeof
 return true
 else
 if status==FLIGHTCONTROL.FlightStatus.READYTO then
+nlanding=self:_CountFlightsShortFinal()
 if nlanding>self.NtaxiLanding then
 self:T(self.lid..string.format("Player flight %s [status=%s] not cleared for taxi/takeoff as %d>%d flight(s) landing",flight.groupname,status,nlanding,self.NtaxiLanding))
 return false
@@ -110287,19 +110675,8 @@ end
 end
 function FLIGHTCONTROL:_CheckFlightLanding(flight)
 local nlanding=self:CountFlights(FLIGHTCONTROL.FlightStatus.LANDING)
-local ntakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF,nil,true)
-local status=self:GetFlightStatus(flight)
-if flight.isAi then
-if ntakeoff<=self.NlandingTakeoff and nlanding<self.NlandingTot then
-return true
-end
-return false
-else
-if ntakeoff<=self.NlandingTakeoff and nlanding<self.NlandingTot then
-return true
-end
-return false
-end
+local ntakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
+return ntakeoff<=self.NlandingTakeoff and nlanding<self.NlandingTot
 end
 function FLIGHTCONTROL:_GetNextFlight()
 local flightholding=self:_GetNextFightHolding()
@@ -110342,7 +110719,13 @@ local OnlyAI=nil
 if self:IsRunwayDestroyed()then
 OnlyAI=false
 end
-local Qholding=self:GetFlights(FLIGHTCONTROL.FlightStatus.HOLDING,nil,OnlyAI)
+local Qholding={}
+for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.HOLDING,nil,OnlyAI))do
+local flight=_flight
+if flight.Tholding and not self:_IsLandingBlocked(flight)then
+table.insert(Qholding,flight)
+end
+end
 local TholdingMin=30
 if#Qholding==0 then
 return nil
@@ -110389,7 +110772,7 @@ local QreadyTO=self:GetFlights(FLIGHTCONTROL.FlightStatus.READYTO,OPSGROUP.Group
 if#QreadyTO>0 then
 return QreadyTO[1]
 end
-local QreadyTX=self:GetFlights(FLIGHTCONTROL.FlightStatus.READYTX,OPSGROUP.GroupStatus.PARKING,OnlyAI)
+local QreadyTX=self:GetFlights(FLIGHTCONTROL.FlightStatus.READYTX,nil,OnlyAI)
 if#QreadyTX>0 then
 return QreadyTX[1]
 end
@@ -110404,7 +110787,7 @@ end
 local function _sortByTparking(a,b)
 local flightA=a
 local flightB=b
-return flightA.Tparking<flightB.Tparking
+return(flightA.Tparking or math.huge)<(flightB.Tparking or math.huge)
 end
 table.sort(Qparking,_sortByTparking)
 if self.verbose>=2 then
@@ -110472,11 +110855,14 @@ if flight.controlstatus~=status and not flight.isAI then
 self:T(self.lid.."Updating menu in 0.2 sec after flight status change")
 flight:_UpdateMenu(0.2)
 end
+if flight.controlstatus~=status then
+flight.Tcontrolstatus=timer.getAbsTime()
+end
 flight.controlstatus=status
 end
 function FLIGHTCONTROL:GetFlightStatus(flight)
 if flight then
-return flight.controlstatus or"unkonwn"
+return flight.controlstatus or"unknown"
 end
 return"unknown"
 end
@@ -110499,8 +110885,8 @@ if Status~=nil or GroupStatus~=nil or AI~=nil then
 local flights={}
 for _,_flight in pairs(self.flights)do
 local flight=_flight
-local status=self:GetFlightStatus(flight,Status)
-if status==Status then
+local status=self:GetFlightStatus(flight)
+if Status==nil or status==Status then
 if AI==nil or AI==flight.isAI then
 if GroupStatus==nil or GroupStatus==flight:GetState()then
 table.insert(flights,flight)
@@ -110567,7 +110953,8 @@ else
 self:SetParkingFree(spot)
 end
 else
-self:E(self.lid..string.format("ERROR: Parking spot is NOT FREE but no unit could be found there!"))
+self:T(self.lid..string.format("WARNING: Parking spot %d is NOT FREE but no unit could be found there!",spot.TerminalID))
+self:SetParkingFree(spot)
 end
 end
 self.Nparkingspots=self.Nparkingspots+1
@@ -110581,7 +110968,7 @@ self:T2(self.lid..string.format("Updating parking spot %d status: %s --> %s (uni
 spot.Status=status
 end
 function FLIGHTCONTROL:SetParkingFree(spot)
-local spot=self:GetParkingSpotByID(spot.TerminalID)
+local spot=self:GetParkingSpotByID(spot.TerminalID)or spot
 self:_UpdateSpotStatus(spot,AIRBASE.SpotStatus.FREE,spot.OccupiedBy or spot.ReservedBy)
 spot.OccupiedBy=nil
 spot.ReservedBy=nil
@@ -110589,20 +110976,20 @@ self:RemoveParkingGuard(spot)
 self:UpdateParkingMarker(spot)
 end
 function FLIGHTCONTROL:SetParkingReserved(spot,unitname)
-local spot=self:GetParkingSpotByID(spot.TerminalID)
+local spot=self:GetParkingSpotByID(spot.TerminalID)or spot
 self:_UpdateSpotStatus(spot,AIRBASE.SpotStatus.RESERVED,unitname)
 spot.ReservedBy=unitname or"unknown"
 self:UpdateParkingMarker(spot)
 end
 function FLIGHTCONTROL:SetParkingOccupied(spot,unitname)
-local spot=self:GetParkingSpotByID(spot.TerminalID)
+local spot=self:GetParkingSpotByID(spot.TerminalID)or spot
 self:_UpdateSpotStatus(spot,AIRBASE.SpotStatus.OCCUPIED,unitname)
 spot.OccupiedBy=unitname or"unknown"
 self:UpdateParkingMarker(spot)
 end
 function FLIGHTCONTROL:UpdateParkingMarker(spot)
 if self.markerParking then
-local spot=self:GetParkingSpotByID(spot.TerminalID)
+local spot=self:GetParkingSpotByID(spot.TerminalID)or spot
 if spot.Status==AIRBASE.SpotStatus.FREE then
 if spot.Marker then
 spot.Marker:Remove()
@@ -110651,7 +111038,7 @@ local n=0
 for _,_parking in pairs(self.parking)do
 local parking=_parking
 if self:IsParkingFree(parking)then
-if terminal==nil or terminal==parking.terminal then
+if terminal==nil or AIRBASE._CheckTerminalType(parking.TerminalType,terminal)then
 n=n+1
 table.insert(freespots,parking)
 end
@@ -110707,8 +111094,8 @@ local rootmenu=MENU_GROUP:New(group,self.airbasename,mainmenu)
 local helpmenu=MENU_GROUP:New(group,"Help",rootmenu)
 MENU_GROUP_COMMAND:New(group,"Radio Check",helpmenu,self._PlayerRadioCheck,self,groupname)
 MENU_GROUP_COMMAND:New(group,"Confirm Status",helpmenu,self._PlayerConfirmStatus,self,groupname)
-if gotcontrol and flight:IsInbound()and flight.stack then
-MENU_GROUP_COMMAND:New(group,"Vector Holding",helpmenu,self._PlayerVectorInbound,self,groupname)
+if gotcontrol and flight:IsInbound()and(flight.stack or flight.visualApproach)then
+MENU_GROUP_COMMAND:New(group,flight.visualApproach and"Vector Airbase"or"Vector Holding",helpmenu,self._PlayerVectorInbound,self,groupname)
 end
 local infomenu=MENU_GROUP:New(group,"Info",rootmenu)
 MENU_GROUP_COMMAND:New(group,"Airbase",infomenu,self._PlayerInfoAirbase,self,groupname)
@@ -110717,7 +111104,10 @@ MENU_GROUP_COMMAND:New(group,"ATIS",infomenu,self._PlayerInfoATIS,self,groupname
 if gotcontrol then
 local status=self:GetFlightStatus(flight)
 if flight:IsParking(player)or player.status==OPSGROUP.ElementStatus.ENGINEON then
-if status==FLIGHTCONTROL.FlightStatus.READYTX then
+if self.startupRequest and not flight.startupApproved and status==FLIGHTCONTROL.FlightStatus.PARKING and player.status~=OPSGROUP.ElementStatus.ENGINEON then
+MENU_GROUP_COMMAND:New(group,"Request Startup",rootmenu,self._PlayerRequestStartup,self,groupname)
+end
+if status==FLIGHTCONTROL.FlightStatus.READYTX or status==FLIGHTCONTROL.FlightStatus.TAXIOUT then
 MENU_GROUP_COMMAND:New(group,"Cancel Taxi",rootmenu,self._PlayerAbortTaxi,self,groupname)
 else
 MENU_GROUP_COMMAND:New(group,"Request Taxi",rootmenu,self._PlayerRequestTaxi,self,groupname)
@@ -110744,8 +111134,12 @@ if status==FLIGHTCONTROL.FlightStatus.LANDING then
 MENU_GROUP_COMMAND:New(group,"Confirm Landing!",rootmenu,self._PlayerConfirmLanding,self,groupname)
 MENU_GROUP_COMMAND:New(group,"Abort Landing",rootmenu,self._PlayerAbortLanding,self,groupname)
 else
+if flight.visualApproach then
+MENU_GROUP_COMMAND:New(group,"Request Landing",rootmenu,self._PlayerRequestDirectLanding,self,groupname)
+else
 MENU_GROUP_COMMAND:New(group,"Holding!",rootmenu,self._PlayerHolding,self,groupname)
 MENU_GROUP_COMMAND:New(group,"Direct Approach",rootmenu,self._PlayerRequestDirectLanding,self,groupname)
+end
 MENU_GROUP_COMMAND:New(group,"Abort Inbound",rootmenu,self._PlayerAbortInbound,self,groupname)
 end
 if player.parking then
@@ -110776,7 +111170,7 @@ else
 MENU_GROUP_COMMAND:New(group,"Reserve Parking",rootmenu,self._PlayerRequestParking,self,groupname)
 end
 elseif flight:IsArrived(player)then
-if status==FLIGHTCONTROL.FlightStatus.READYTX then
+if status==FLIGHTCONTROL.FlightStatus.READYTX or status==FLIGHTCONTROL.FlightStatus.TAXIOUT then
 MENU_GROUP_COMMAND:New(group,"Abort Taxi",rootmenu,self._PlayerAbortTaxi,self,groupname)
 else
 MENU_GROUP_COMMAND:New(group,"Request Taxi",rootmenu,self._PlayerRequestTaxi,self,groupname)
@@ -110785,7 +111179,8 @@ elseif flight:IsAirborne(player)then
 end
 else
 if flight:IsAirborne()then
-MENU_GROUP_COMMAND:New(group,"Inbound",rootmenu,self._PlayerRequestInbound,self,groupname)
+MENU_GROUP_COMMAND:New(group,"Inbound (Holding)",rootmenu,self._PlayerRequestInbound,self,groupname)
+MENU_GROUP_COMMAND:New(group,"Inbound (Visual)",rootmenu,self._PlayerRequestVisual,self,groupname)
 end
 end
 end
@@ -110801,16 +111196,11 @@ local flight=_DATABASE:GetOpsGroup(groupname)
 if flight then
 local callsign=self:_GetCallsignName(flight)
 local text=""
-if type(self.frequency)=="table"then
-local multifreq=""
-for _,_entry in pairs(self.frequency)do
-multifreq=string.format("%s%.2f, ",multifreq,_entry)
+local frequencies={}
+for _,freq in ipairs(UTILS.EnsureTable((self:GetStationFrequency(self:_GetStation(flight)))))do
+table.insert(frequencies,self:_GetFrequencyString(freq))
 end
-multifreq=string.gsub(multifreq,", $","")
-text=string.format("%s, %s, radio check %s",self.alias,callsign,multifreq)
-else
-text=string.format("%s, %s, radio check %.3f",self.alias,callsign,self.frequency)
-end
+text=string.format("%s, %s, radio check %s",self.alias,callsign,table.concat(frequencies,", "))
 self:TransmissionPilot(text,flight)
 local text=string.format("%s, %s, reading you 5",callsign,self.alias)
 self:TransmissionTower(text,flight,10)
@@ -110846,15 +111236,11 @@ local flight=_DATABASE:GetOpsGroup(groupname)
 if flight then
 local text=string.format("Airbase %s Info:",self.airbasename)
 text=text..string.format("\nATC Status: %s",self:GetState())
-if type(self.frequency)=="table"then
-local multifreq=""
-for i=1,#self.frequency do
-multifreq=string.format("%s%.2f %s, ",multifreq,self.frequency[i],UTILS.GetModulationName(self.modulation[i]or 0))
+text=text..string.format("\nFrequency: %s",self:_GetFrequencyText(FLIGHTCONTROL.Station.TOWER))
+for _,station in ipairs({FLIGHTCONTROL.Station.GROUND,FLIGHTCONTROL.Station.APPROACH,FLIGHTCONTROL.Station.DEPARTURE})do
+if self.stations[station]then
+text=text..string.format("\n%s: %s",station,self:_GetFrequencyText(station))
 end
-text=string.gsub(text,", $","")
-text=text..string.format("\nFrequencies: %s",multifreq)
-else
-text=text..string.format("\nFrequency: %.3f %s",self.frequency,UTILS.GetModulationName(self.modulation))
 end
 text=text..string.format("\nRunway Landing: %s",self:GetActiveRunwayText())
 text=text..string.format("\nRunway Takeoff: %s",self:GetActiveRunwayText(true))
@@ -110869,14 +111255,14 @@ if flight then
 local text=string.format("Airbase %s ATIS:",self.airbasename)
 local srstxt=string.format("Airbase %s ",self.airbasename)
 if self.atis then
-text=text..string.format("\nATIS %.3f MHz %s",self.atis.frequency,UTILS.GetModulationName(self.atis.modulation))
-srstxt=srstxt..string.format("ATIS %.3f Megahertz %s",self.atis.frequency,UTILS.GetModulationName(self.atis.modulation))
+text=text..string.format("\nATIS %s MHz %s",self:_GetFrequencyString(self.atis.frequency),UTILS.GetModulationName(self.atis.modulation))
+srstxt=srstxt..string.format("ATIS %s Megahertz %s",self:_GetFrequencyString(self.atis.frequency),UTILS.GetModulationName(self.atis.modulation))
 if self.atis.towerfrequency then
 local tower=""
 for _,freq in pairs(self.atis.towerfrequency)do
-tower=tower..string.format("%.3f, ",freq)
+tower=tower..string.format("%s, ",self:_GetFrequencyString(freq))
 end
-text=text..string.format("\nTower %.3f MHz",self.atis.towerfrequency[1])
+text=text..string.format("\nTower %s MHz",self:_GetFrequencyString(self.atis.towerfrequency[1]))
 end
 if self.atis.ils then
 end
@@ -110952,27 +111338,43 @@ else
 self:E(self.lid..string.format("Cannot find flight group %s.",tostring(groupname)))
 end
 end
-function FLIGHTCONTROL:_PlayerRequestInbound(groupname)
+function FLIGHTCONTROL:_PlayerRequestInbound(groupname,visual)
 local flight=_DATABASE:GetOpsGroup(groupname)
 if flight then
 if flight:IsAirborne()then
 local callsign=self:_GetCallsignName(flight)
 local player=flight:GetPlayerElement()
-local text=string.format("%s, %s, inbound for landing",self.alias,callsign)
+local text=string.format("%s, %s, inbound for %s",self.alias,callsign,visual and"visual approach"or"landing")
 self:TransmissionPilot(text,flight)
+local coalitionAirbase=self:GetCoalition()
+if coalitionAirbase~=coalition.side.NEUTRAL and coalitionAirbase~=flight.group:GetCoalition()then
+self:TextMessageToFlight("Negative, you are not allowed to land at this airbase!",flight,10)
+return
+end
 local flightcoord=flight:GetCoordinate(nil,player.name)
 local dist=flightcoord:Get2DDistance(self:GetCoordinate())
 if dist<UTILS.NMToMeters(50)then
+local stack=not visual and self:_GetHoldingStack(flight)or nil
+if visual then
 flight:RTB(self.airbase)
-local stack=self:_GetHoldingStack(flight)
-if stack then
+local text=string.format("%s, %s, roger, visual approach runway %s, Navy pattern, fly heading %s for %d nautical miles, %s. ",
+callsign,self.alias,self:GetActiveRunwayText(),self:_GetHeadingText(flightcoord:HeadingTo(self:GetCoordinate())),UTILS.MetersToNM(dist),self:_GetPressureText(true))
+local contact=self:_GetContactText(flight,FLIGHTCONTROL.Station.APPROACH,FLIGHTCONTROL.Station.TOWER,"With the airfield in sight, ")
+text=text..(contact~=""and contact.."."or"Report airfield in sight.")
+self:TransmissionTower(text,flight,10,FLIGHTCONTROL.Station.APPROACH)
+flight:SetFlightControl(self)
+flight.visualApproach=true
+self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.INBOUND)
+elseif stack then
+flight:RTB(self.airbase)
 stack.flightgroup=flight
 flight.stack=stack
+flight.visualApproach=nil
 local heading=flightcoord:HeadingTo(stack.pos0)
 local distance=flightcoord:Get2DDistance(stack.pos0)
 local dist=UTILS.MetersToNM(distance)
-local text=string.format("%s, %s, roger, fly heading %03d for %d nautical miles, hold at angels %d. Report entering the pattern.",
-callsign,self.alias,heading,dist,stack.angels)
+local text=string.format("%s, %s, roger, fly heading %s for %d nautical miles, hold at angels %d on heading %s, left turns. Report entering the pattern.",
+callsign,self.alias,self:_GetHeadingText(heading),dist,stack.angels,self:_GetHeadingText(stack.heading))
 self:TransmissionTower(text,flight,10)
 flight:SetFlightControl(self)
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.INBOUND)
@@ -110982,7 +111384,7 @@ self:TextMessageToFlight(text,flight,10)
 self:E(self.lid..string.format("WARNING: Could not get holding stack for flight %s",flight:GetName()))
 end
 else
-local text=string.format("Negative, you have to be withing 50 nautical miles of the airbase to request inbound!")
+local text=string.format("Negative, you have to be within 50 nautical miles of the airbase to request inbound!")
 self:TextMessageToFlight(text,flight,10)
 end
 else
@@ -110993,19 +111395,44 @@ else
 self:E(self.lid..string.format("Cannot find flight group %s.",tostring(groupname)))
 end
 end
+function FLIGHTCONTROL:_PlayerRequestVisual(groupname)
+self:_PlayerRequestInbound(groupname,true)
+end
+function FLIGHTCONTROL:_PlayerRequestStartup(groupname)
+local flight=_DATABASE:GetOpsGroup(groupname)
+if flight then
+if flight:IsParking()or flight:IsArrived()then
+local callsign=self:_GetCallsignName(flight)
+self:TransmissionPilot(string.format("%s, %s, request startup.",self.alias,callsign),flight)
+local text=string.format("%s, %s, startup approved, runway in use %s, %s. Report ready to taxi.",callsign,self.alias,self:GetActiveRunwayText(true),self:_GetPressureText())
+self:TransmissionTower(text,flight,10)
+flight.startupApproved=true
+flight:_UpdateMenu(0.5)
+else
+self:TextMessageToFlight("Negative, you must be PARKING to request STARTUP!",flight)
+end
+else
+self:E(self.lid..string.format("Cannot find flight group %s.",tostring(groupname)))
+end
+end
 function FLIGHTCONTROL:_PlayerVectorInbound(groupname)
 local flight=_DATABASE:GetOpsGroup(groupname)
 if flight then
-if flight:IsInbound()and self:IsControlling(flight)and flight.stack then
+if flight:IsInbound()and self:IsControlling(flight)and(flight.stack or flight.visualApproach)then
 local callsign=self:_GetCallsignName(flight)
 local player=flight:GetPlayerElement()
 local flightcoord=flight:GetCoordinate(nil,player.name)
 local dist=flightcoord:Get2DDistance(self:GetCoordinate())
 local callsign=self:_GetCallsignName(flight)
-local heading=flightcoord:HeadingTo(flight.stack.pos0)
-local distance=flightcoord:Get2DDistance(flight.stack.pos0)
+local target=flight.stack and flight.stack.pos0 or self:GetCoordinate()
+local heading=self:_GetHeadingText(flightcoord:HeadingTo(target))
+local distance=flightcoord:Get2DDistance(target)
 local dist=UTILS.MetersToNM(distance)
-local text=string.format("%s, fly heading %03d for %d nautical miles, hold at angels %d.",callsign,heading,dist,flight.stack.angels)
+local text=string.format("%s, fly heading %s for %d nautical miles to the airfield. Navy pattern runway %s, all turns left, keep the runway on your left: downwind%s, 180, low upwind, final turn and land.",callsign,heading,dist,self:GetActiveRunwayText(),self:_GetDownwindText())
+if flight.stack then
+text=string.format("%s, fly heading %s for %d nautical miles to the arrival zone. Hold there at angels %d on heading %s, left turns. Report \"Holding!\" when you enter the pattern and wait for landing clearance.",
+callsign,heading,dist,flight.stack.angels,self:_GetHeadingText(flight.stack.heading))
+end
 self:TextMessageToFlight(text,flight)
 else
 local text="Negative, you must be INBOUND, CONTROLLED by us and have an assigned STACK!"
@@ -111027,7 +111454,7 @@ self:TransmissionTower(text,flight,5)
 if flight.stack then
 flight.stack.flightgroup=nil
 flight.stack=nil
-else
+elseif not flight.visualApproach then
 self:E(self.lid.."ERROR: No stack!")
 end
 self:_RemoveFlight(flight)
@@ -111054,13 +111481,13 @@ local text=string.format("%s, %s, arrived at holding pattern",self.alias,callsig
 self:TransmissionPilot(text,flight)
 local Coordinate=flight:GetCoordinate(nil,player.name)
 local dist=stack.pos0:Get2DDistance(Coordinate)
-local dmax=UTILS.NMToMeters(500)
+local dmax=UTILS.NMToMeters(15)
 if dist<dmax then
-local text=string.format("%s, roger, fly heading %d at angels %d and wait for landing clearance",callsign,stack.heading,stack.angels)
+local text=string.format("%s, roger, fly heading %s at angels %d, left turns, and wait for landing clearance",callsign,self:_GetHeadingText(stack.heading),stack.angels)
 self:TransmissionTower(text,flight,10)
 flight:Holding()
 else
-local text=string.format("Negative, you have to be within %d NM of the arrival zone! You still %d NM away.",UTILS.MetersToNM(dmax),UTILS.MetersToNM(dist))
+local text=string.format("Negative, you have to be within %d NM of the arrival zone! You are still %d NM away.",UTILS.MetersToNM(dmax),UTILS.MetersToNM(dist))
 self:TextMessageToFlight(text,flight,10,true)
 end
 else
@@ -111164,13 +111591,22 @@ if flight:IsInbound()and self:IsControlling(flight)then
 local callsign=self:_GetCallsignName(flight)
 local nTakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
 local text=string.format("%s, request direct approach.",callsign)
+if flight.visualApproach then
+text=string.format("%s, %s, airfield in sight, request landing.",self.alias,callsign)
+end
 self:TransmissionPilot(text,flight)
 if nTakeoff>self.NlandingTakeoff then
 local text=string.format("%s, negative! We have currently traffic taking off!",callsign)
+if flight.visualApproach then
+text=text.." Continue approach and request again."
+end
 self:TransmissionTower(text,flight,10)
 else
 local runway=self:GetActiveRunwayText()
-local text=string.format("%s, affirmative, runway %s. Confirm approach!",callsign,runway)
+local text=string.format("%s, affirmative, runway %s%s%s. Confirm approach!",callsign,runway,self:_GetApproachText(flight),self:_GetContactText(flight,FLIGHTCONTROL.Station.APPROACH,FLIGHTCONTROL.Station.TOWER))
+if flight.visualApproach then
+text=string.format("%s, %s, join left downwind runway %s%s, one eighty to low upwind, right of the runway, then left turn to final. You are cleared to land.",callsign,self.alias,runway,self:_GetDownwindText())
+end
 self:TransmissionTower(text,flight,10)
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.LANDING)
 end
@@ -111188,13 +111624,20 @@ if flight then
 local callsign=self:_GetCallsignName(flight)
 local text=string.format("%s, %s, request taxi to runway.",self.alias,callsign)
 self:TransmissionPilot(text,flight)
-if flight:IsParking()then
+if flight:IsParking()or flight:IsArrived()then
 local text=string.format("%s, %s, hold position until further notice.",callsign,self.alias)
+if self:_IsTaxiwayBlocked(flight)then
+text=string.format("%s, %s, hold position, we got inbound traffic. Expect clearance when the taxiway is free.",callsign,self.alias)
+end
+self:TransmissionTower(text,flight,10)
+self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.READYTX)
+elseif flight:IsTaxiing()and self:_IsTaxiwayBlocked(flight)then
+local text=string.format("%s, %s, hold position, we got inbound traffic. Expect clearance when the taxiway is free.",callsign,self.alias)
 self:TransmissionTower(text,flight,10)
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.READYTX)
 elseif flight:IsTaxiing()then
 local runway=self:GetActiveRunwayText(true)
-local text=string.format("%s, %s, taxi to runway %s, hold short.",callsign,self.alias,runway)
+local text=string.format("%s, %s, taxi to runway %s%s, hold short%s.",callsign,self.alias,runway,self:_GetTaxiRouteText(flight),self:_GetContactText(flight,FLIGHTCONTROL.Station.GROUND,FLIGHTCONTROL.Station.TOWER," and "))
 self:TransmissionTower(text,flight,10)
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.TAXIOUT)
 local playerElement=flight:GetPlayerElement()
@@ -111214,7 +111657,7 @@ if flight then
 local callsign=self:_GetCallsignName(flight)
 local text=string.format("%s, %s, cancel my taxi request.",self.alias,callsign)
 self:TransmissionPilot(text,flight)
-if flight:IsParking()then
+if flight:IsParking()or flight:IsArrived()then
 local text=string.format("%s, %s, roger, remain on your parking position.",callsign,self.alias)
 self:TransmissionTower(text,flight,10)
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.PARKING)
@@ -111236,22 +111679,36 @@ end
 function FLIGHTCONTROL:_PlayerRequestTakeoff(groupname)
 local flight=_DATABASE:GetOpsGroup(groupname)
 if flight then
+if flight:IsParking()and self:GetFlightStatus(flight)==FLIGHTCONTROL.FlightStatus.TAXIOUT then
+local player=flight:GetPlayerElement()
+local coord=player and player.parking and player.unit and player.unit:GetCoord()
+if coord and flight:_GetDistToParking(player.parking,coord)>12 then
+flight:ElementTaxiing(player)
+end
+end
 if flight:IsTaxiing()then
 local callsign=self:_GetCallsignName(flight)
 local text=string.format("%s, %s, ready for departure. Request takeoff.",self.alias,callsign)
-self:TransmissionPilot(text,flight)
-local Nlanding=self:CountFlights(FLIGHTCONTROL.FlightStatus.LANDING)
+self:TransmissionPilot(text,flight,nil,FLIGHTCONTROL.Station.TOWER)
+local Nlanding=self:_CountFlightsShortFinal()
+local Ninbound=self:CountFlights(FLIGHTCONTROL.FlightStatus.LANDING)
 local Ntakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
 local text=string.format("%s, %s, ",callsign,self.alias)
-if Nlanding==0 then
-text=text.."no current traffic. You are cleared for takeoff."
-self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.TAKEOFF)
-elseif Nlanding>0 then
-if Nlanding==1 then
-text=text..string.format("negative, we got %d flight inbound before it's your turn. Hold position until futher notice.",Nlanding)
+if Nlanding<=self.NtaxiLanding then
+local contact=self:_GetContactText(flight,FLIGHTCONTROL.Station.TOWER,FLIGHTCONTROL.Station.DEPARTURE,". When airborne, ")
+if Ninbound==0 then
+text=text..string.format("no current traffic. You are cleared for takeoff%s.",contact)
 else
-text=text..string.format("negative, we got %d flights inbound. Hold positon until futher notice.",Nlanding)
+text=text..string.format("you are cleared for takeoff%s. Be advised, we got %d inbound.",contact,Ninbound)
 end
+self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.TAKEOFF)
+else
+if Nlanding==1 then
+text=text..string.format("negative, we got %d flight inbound before it's your turn. Hold position until further notice.",Nlanding)
+else
+text=text..string.format("negative, we got %d flights inbound. Hold position until further notice.",Nlanding)
+end
+self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.READYTO)
 end
 self:TransmissionTower(text,flight,10)
 else
@@ -111280,9 +111737,10 @@ elseif flight:IsTaxiing()then
 text=string.format("%s, %s, roger, report whether you want to taxi back or takeoff later.",callsign,self.alias)
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.TAXIOUT)
 else
-env.info(self.lid.."ERROR")
+self:TextMessageToFlight("Negative, it is too late to abort the takeoff!",flight)
+return
 end
-self:TransmissionTower(text,flight,10)
+self:TransmissionTower(text,flight,10,FLIGHTCONTROL.Station.TOWER)
 else
 self:TextMessageToFlight("Negative, You are NOT in the takeoff queue",flight)
 end
@@ -111347,8 +111805,8 @@ local spot=self:_GetPlayerSpot(player.name)
 if player.parking then
 spot=self:GetParkingSpotByID(player.parking.TerminalID)
 else
-if not spot then
-spot=self:GetClosestParkingSpot(coord)
+if not spot or coord:Get2DDistance(spot.Coordinate)>=12 then
+spot=self:GetClosestParkingSpot(coord)or spot
 end
 end
 if spot then
@@ -111359,9 +111817,9 @@ local text=string.format("%s, %s, arrived at parking position. Terminal ID %d.",
 self:TransmissionPilot(text,flight)
 local text=""
 if spot.ReservedBy and spot.ReservedBy~=player.name then
-text=string.format("%s, this spot is already reserved for %s. Find yourself a different parking position.",callsign,self.alias,spot.ReservedBy)
+text=string.format("%s, %s, this spot is already reserved for %s. Find yourself a different parking position.",callsign,self.alias,spot.ReservedBy)
 else
-text=string.format("%s, %s, roger. Enjoy a cool bevarage in the officers' club.",callsign,self.alias)
+text=string.format("%s, %s, roger. Enjoy a cool beverage in the officers' club.",callsign,self.alias)
 flight:ElementParking(player,spot)
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.PARKING)
 if player then
@@ -111385,6 +111843,7 @@ end
 self:TransmissionTower(text,flight,10)
 end
 else
+self:TextMessageToFlight("Negative, we could not find a parking position near you!",flight)
 end
 else
 self:E(self.lid..string.format("Cannot find flight group %s.",tostring(groupname)))
@@ -111392,7 +111851,7 @@ end
 end
 function FLIGHTCONTROL:_CreateFlightGroup(group)
 if self:_InQueue(self.flights,group)then
-self:E(self.lid..string.format("WARNING: Flight group %s does already exist!",group:GetName()))
+self:T(self.lid..string.format("Flight group %s does already exist!",group:GetName()))
 return
 end
 self:T(self.lid..string.format("Creating new flight for group %s of aircraft type %s.",group:GetName(),group:GetTypeName()))
@@ -111411,12 +111870,29 @@ local flight=_flight
 if flight.groupname==Flight.groupname then
 self:T(self.lid..string.format("Removing flight group %s",flight.groupname))
 table.remove(self.flights,i)
+self:_ReleaseHoldingStack(Flight)
+Flight.visualApproach=nil
+Flight.startupApproved=nil
 Flight.flightcontrol=nil
 self:SetFlightStatus(Flight,FLIGHTCONTROL.FlightStatus.UNKNOWN)
 return true
 end
 end
 self:E(self.lid..string.format("WARNING: Could NOT remove flight group %s",Flight.groupname))
+end
+function FLIGHTCONTROL:_ReleaseHoldingStack(Flight)
+for _,_pattern in pairs(self.holdingpatterns)do
+local pattern=_pattern
+for _,_stack in pairs(pattern.stacks)do
+local stack=_stack
+if stack.flightgroup==Flight then
+stack.flightgroup=nil
+if Flight.stack==stack then
+Flight.stack=nil
+end
+end
+end
+end
 end
 function FLIGHTCONTROL:_GetFlightFromGroup(group)
 if group then
@@ -111454,6 +111930,9 @@ local flight=self.flights[i]
 if flight:IsDead()then
 self:T(self.lid..string.format("Removing DEAD flight %s",tostring(flight.groupname)))
 self:_RemoveFlight(flight)
+elseif flight:IsAirborne()and(flight.isAI or self:GetFlightStatus(flight)~=FLIGHTCONTROL.FlightStatus.INBOUND)then
+self:T(self.lid..string.format("Removing AIRBORNE flight %s [%s]",tostring(flight.groupname),self:GetFlightStatus(flight)))
+self:_RemoveFlight(flight)
 end
 end
 self.Nplayers=0
@@ -111462,29 +111941,66 @@ local flight=_flight
 if not flight.isAI then
 self.Nplayers=self.Nplayers+1
 end
+if self:GetFlightStatus(flight)~=FLIGHTCONTROL.FlightStatus.TAXIINB then
+flight.TtaxiInbound=nil
+elseif flight.TtaxiInbound==nil or(flight:GetVelocity()or 0)>0.5 then
+flight.TtaxiInbound=timer.getAbsTime()
 end
-if self.speedLimitTaxi then
+end
+if self.speedLimitTaxi and not self.taxiTimer then
+self:_CheckTaxiing()
+end
+end
+function FLIGHTCONTROL:_CheckTaxiing()
+local Tnow=timer.getAbsTime()
 for _,_flight in pairs(self.flights)do
 local flight=_flight
-if not flight.isAI then
-local playerElement=flight:GetPlayerElement()
+local playerElement=not flight.isAI and flight:GetPlayerElement()
+local unit=playerElement and playerElement.unit
+local coord=unit and unit:IsAlive()and unit:GetCoord()
 local flightstatus=self:GetFlightStatus(flight)
-if playerElement then
-if(flightstatus==FLIGHTCONTROL.FlightStatus.TAXIINB or flightstatus==FLIGHTCONTROL.FlightStatus.TAXIOUT)and self.speedLimitTaxi then
-local speed=playerElement.unit:GetVelocityMPS()
-local coord=playerElement.unit:GetCoord()
+local taxiing=flightstatus==FLIGHTCONTROL.FlightStatus.TAXIINB or flightstatus==FLIGHTCONTROL.FlightStatus.TAXIOUT
+local waiting=flightstatus==FLIGHTCONTROL.FlightStatus.READYTO
+if coord and(taxiing or waiting)and not unit:InAir()then
+flight.taxiWarnings=flight.taxiWarnings or{}
+local warnings=flight.taxiWarnings
 local onRunway=self:IsCoordinateRunway(coord)
-self:T(self.lid..string.format("Player %s speed %.1f knots (max=%.1f) onRunway=%s",playerElement.playerName,UTILS.MpsToKnots(speed),UTILS.MpsToKnots(self.speedLimitTaxi),tostring(onRunway)))
-if speed and speed>self.speedLimitTaxi and not onRunway then
+local speed=unit:GetVelocityMPS()
 local callsign=self:_GetCallsignName(flight)
-local text=string.format("%s, slow down, you are taxiing too fast!",callsign)
-self:TransmissionTower(text,flight)
-local PlayerData=flight:_GetPlayerData()
-self:PlayerSpeeding(PlayerData)
+if self.verbose>=2 then
+local text=string.format("Taxi monitor: %s [%s]: speed=%.1f knots, onRunway=%s, surface=%s",flight.groupname,flightstatus,UTILS.MpsToKnots(speed),tostring(onRunway),tostring(land.getSurfaceType({x=coord.x,y=coord.z})))
+local runway=self:GetActiveRunwayTakeoff()
+if runway and runway.center then
+local along,right=self:_GetRunwayOffset(runway,coord)
+text=text..string.format(", runway %s: along=%.0f m, right=%.0f m (length=%.0f m, width=%.0f m)",runway.name,along,right,runway.length,runway.width)
 end
+self:I(self.lid..text)
 end
+if taxiing and self.speedLimitTaxi and speed>self.speedLimitTaxi and not onRunway and Tnow-(warnings.speeding or-999)>=15 then
+warnings.speeding=Tnow
+self:TransmissionTower(string.format("%s, slow down, you are taxiing too fast!",callsign),flight)
+self:PlayerSpeeding(flight:_GetPlayerData())
 end
+if self.taxiMonitor then
+local offTaxiway=not flight.isHelo and not flight:IsParking()and speed>1 and land.getSurfaceType({x=coord.x,y=coord.z})~=land.SurfaceType.RUNWAY
+if offTaxiway and Tnow-(warnings.offTaxiway or-999)>=20 then
+warnings.offTaxiway=Tnow
+self:TransmissionTower(string.format("%s, attention, you are off the taxiway. Get back on the taxiway immediately!",callsign),flight)
+self:PlayerOffTaxiway(flight:_GetPlayerData())
 end
+local incursion=onRunway and(waiting or flightstatus==FLIGHTCONTROL.FlightStatus.TAXIOUT)
+if incursion and not warnings.runway then
+local text=string.format("%s, %s, you have entered the runway. You are not cleared for takeoff!",callsign,self.alias)
+self:TransmissionTower(text,flight,nil,FLIGHTCONTROL.Station.TOWER)
+if not waiting and self:_GetContactText(flight,FLIGHTCONTROL.Station.TOWER,FLIGHTCONTROL.Station.GROUND)~=""then
+self:TransmissionTower(text,flight,nil,FLIGHTCONTROL.Station.GROUND)
+end
+self:PlayerRunwayIncursion(flight:_GetPlayerData())
+end
+warnings.runway=incursion
+end
+else
+flight.taxiWarnings=nil
 end
 end
 end
@@ -111532,24 +112048,34 @@ end
 self:TextMessageToFlight(string.format("Respawning group %s",flight.groupname),flight)
 flight:Respawn(Template)
 else
+if self.overheadBreak and not(flight.isHelo or flight.OptionLandingStraightIn or flight.OptionLandingForcePair or flight.OptionLandingRestrictPair)then
+flight:SetOptionLandingOverheadBreak()
+end
 flight:ClearToLand()
 end
 end
 function FLIGHTCONTROL:_GetHoldingStack(flight)
 self:T(self.lid..string.format("Getting holding point for flight %s",flight:GetName()))
+local free=nil
 for i,_hp in pairs(self.holdingpatterns)do
 local holdingpattern=_hp
 self:T(self.lid..string.format("Checking holding point %s",holdingpattern.name))
 for j,_stack in pairs(holdingpattern.stacks)do
 local stack=_stack
+local occupant=stack.flightgroup
+if occupant and(occupant.stack~=stack or occupant:IsDead()or occupant:IsStopped())then
+stack.flightgroup=nil
+end
 local name=stack.flightgroup and stack.flightgroup:GetName()or"empty"
 self:T(self.lid..string.format("Stack %d: %s",j,name))
-if not stack.flightgroup then
+if stack.flightgroup==flight then
 return stack
+elseif not stack.flightgroup and not free then
+free=stack
 end
 end
 end
-return nil
+return free
 end
 function FLIGHTCONTROL:_CountFlightsInPattern(Pattern)
 local N=0
@@ -111567,31 +112093,80 @@ local text=string.format("%s, final",callsign)
 self:TransmissionPilot(text,flight)
 return self
 end
-function FLIGHTCONTROL:TransmissionTower(Text,Flight,Delay)
-if self.radioOnlyIfPlayers==true and self.Nplayers==0 then
+function FLIGHTCONTROL:_GetStationTransmission(Text,Flight,Station)
+if next(self.stations)==nil then
+return Text,self.frequency,self.modulation
+end
+if Station or Flight then
+local frequency,modulation,name=self:GetStationFrequency(Station or self:_GetStation(Flight))
+if name~=self.alias then
+local pattern=self.alias:gsub("%p","%%%0")
+Text=Text:gsub("contact "..pattern,"\1"):gsub(pattern,function()return name end):gsub("\1",function()return"contact "..self.alias end)
+end
+return Text,frequency,modulation
+end
+local frequencies,modulations,done={},{},{}
+for _,station in ipairs({FLIGHTCONTROL.Station.TOWER,FLIGHTCONTROL.Station.GROUND,FLIGHTCONTROL.Station.APPROACH,FLIGHTCONTROL.Station.DEPARTURE})do
+local frequency,modulation=self:GetStationFrequency(station)
+for i,freq in ipairs(UTILS.EnsureTable(frequency))do
+local modu=type(modulation)=="table"and modulation[i]or modulation
+modu=type(modu)=="number"and modu or radio.modulation.AM
+local key=string.format("%.3f-%d",freq,modu)
+if not done[key]then
+done[key]=true
+table.insert(frequencies,freq)
+table.insert(modulations,modu)
+end
+end
+end
+return Text,frequencies,modulations
+end
+function FLIGHTCONTROL:_PlayerLanded(Flight)
+local contact=self:_GetContactText(Flight,FLIGHTCONTROL.Station.TOWER,FLIGHTCONTROL.Station.GROUND)
+local route=self:_GetTaxiRouteText(Flight,true)
+if contact~=""or route~=""then
+local text=string.format("%s, %s, vacate the runway%s%s",self:_GetCallsignName(Flight),self.alias,route,contact)
+self:TransmissionTower(text,Flight,nil,FLIGHTCONTROL.Station.TOWER)
+end
+end
+function FLIGHTCONTROL:_PlayerDeparted(Flight)
+local departure=self.stations[FLIGHTCONTROL.Station.DEPARTURE]
+if(departure or self.awacs)and not Flight.isAI then
+local text=string.format("%s, %s, %sfrequency change approved. Have a good flight!",self:_GetCallsignName(Flight),self.alias,departure and"radar contact, "or"")
+if self.awacs then
+text=text..string.format(" Contact %s on %s",self.awacs.callsign,self:_GetFrequencyString(self.awacs.frequency))
+text=text..(self.awacs.modulation==radio.modulation.FM and" FM."or".")
+end
+self:ScheduleOnce(20,FLIGHTCONTROL.TransmissionTower,self,text,Flight,nil,FLIGHTCONTROL.Station.DEPARTURE)
+end
+end
+function FLIGHTCONTROL:TransmissionTower(Text,Flight,Delay,Station)
+if self.radioOnlyIfPlayers==true and self.Nplayers==0 and not(Flight and not Flight.isAI)then
 self:T(self.lid.."No players ==> skipping TOWER radio transmission")
 return
 end
+local Text,frequency,modulation=self:_GetStationTransmission(Text,Flight,Station)
 local text=self:_GetTextForSpeech(Text)
 local subgroups=nil
 if Flight and not Flight.isAI then
 local playerData=Flight:_GetPlayerData()
-if playerData.subtitles and(not self.nosubs)then
+if playerData and playerData.subtitles and(not self.nosubs)then
 subgroups=subgroups or{}
 table.insert(subgroups,Flight.group)
 end
 end
-local transmission=self.msrsqueue:NewTransmission(text,nil,self.msrsTower,nil,1,subgroups,Text)
+local transmission=self.msrsqueue:NewTransmission(text,nil,self.msrsTower,nil,1,subgroups,Text,nil,frequency,modulation)
 self.Tlastmessage=timer.getAbsTime()+(Delay or 0)
 self:T(self.lid..string.format("Radio Tower: %s",Text))
 end
-function FLIGHTCONTROL:TransmissionPilot(Text,Flight,Delay)
-if self.radioOnlyIfPlayers==true and self.Nplayers==0 then
+function FLIGHTCONTROL:TransmissionPilot(Text,Flight,Delay,Station)
+if self.radioOnlyIfPlayers==true and self.Nplayers==0 and not(Flight and not Flight.isAI)then
 self:T(self.lid.."No players ==> skipping PILOT radio transmission")
 return
 end
 local playerData=Flight:_GetPlayerData()
 if playerData==nil or playerData.myvoice then
+local Text,frequency,modulation=self:_GetStationTransmission(Text,Flight,Station)
 local text=self:_GetTextForSpeech(Text)
 local msrs=self.msrsPilot
 if Flight.useSRS and Flight.msrs then
@@ -111600,14 +112175,13 @@ end
 local subgroups=nil
 if Flight and not Flight.isAI then
 local playerData=Flight:_GetPlayerData()
-if playerData.subtitles and(not self.nosubs)then
+if playerData and playerData.subtitles and(not self.nosubs)then
 subgroups=subgroups or{}
 table.insert(subgroups,Flight.group)
 end
 end
 local coordinate=Flight:GetCoordinate(true)
-msrs:SetCoordinate()
-self.msrsqueue:NewTransmission(text,nil,msrs,nil,1,subgroups,Text,nil,self.frequency,self.modulation)
+self.msrsqueue:NewTransmission(text,nil,msrs,nil,1,subgroups,Text,nil,frequency,modulation,nil,nil,nil,nil,nil,coordinate)
 end
 self.Tlastmessage=timer.getAbsTime()+(Delay or 0)
 self:T(self.lid..string.format("Radio Pilot: %s",Text))
@@ -111628,11 +112202,21 @@ return text
 end
 function FLIGHTCONTROL:_SpawnParkingGuard(unit)
 local coordinate=unit:GetCoordinate()
+if not coordinate then
+return
+end
 local spot=self:GetClosestParkingSpot(coordinate)
+if not spot or coordinate:Get2DDistance(spot.Coordinate)>40 then
+self:T(self.lid..string.format("Unit %s is not on a parking spot ==> no parking guard",unit:GetName()))
+return
+end
+if spot.ParkingGuard and not spot.ParkingGuard:IsAlive()then
+spot.ParkingGuard=nil
+end
 if not spot.ParkingGuard then
 local heading=unit:GetHeading()
 local size,x,y,z=unit:GetObjectSize()
-local xdiff=3
+local xdiff=self.parkingGuardDistance or 3
 if AIRBASE._CheckTerminalType(spot.TerminalType,AIRBASE.TerminalType.Shelter)then
 xdiff=27-(x*0.5)
 end
@@ -111642,6 +112226,18 @@ end
 self:T2(self.lid..string.format("Parking guard for %s: heading=%d, length x=%.1f m, xdiff=%.1f m",unit:GetName(),heading,x,xdiff))
 local Coordinate=coordinate:Translate(x*0.5+xdiff,heading)
 local lookat=heading-180
+spot.ParkingGuardHeadings=nil
+if self.parkingGuardDistance then
+for _,side in ipairs({90,-90})do
+local headings={heading+side,heading+side/3*2,heading+side/2}
+spot.ParkingGuardHeadings=spot.ParkingGuardHeadings or headings
+if self:_GetParkingGuardExit(Coordinate,headings)then
+spot.ParkingGuardHeadings=headings
+break
+end
+end
+lookat=spot.ParkingGuardHeadings[1]
+end
 self.parkingGuard:InitHeading(lookat)
 if self.parkingGuard:IsInstanceOf("SPAWN")then
 end
@@ -111659,11 +112255,72 @@ function FLIGHTCONTROL:RemoveParkingGuard(spot,delay)
 if delay and delay>0 then
 self:ScheduleOnce(delay,FLIGHTCONTROL.RemoveParkingGuard,self,spot)
 else
-if spot.ParkingGuard then
-spot.ParkingGuard:Destroy()
+if spot and spot.ParkingGuard then
+local guard=spot.ParkingGuard
+local coordinate=spot.ParkingGuardHeadings and guard:IsAlive()and guard:GetCoordinate()
+local exit=coordinate and self:_GetParkingGuardExit(coordinate,spot.ParkingGuardHeadings,guard)
+if exit then
+guard:RouteGroundTo(exit,20)
+guard:Destroy(nil,10+self.parkingGuardDrive/(20/3.6))
+else
+guard:Destroy()
+end
 spot.ParkingGuard=nil
+spot.ParkingGuardHeadings=nil
 end
 end
+end
+function FLIGHTCONTROL:_GetParkingGuardExit(Coordinate,Headings,Guard)
+local distance=self.parkingGuardDrive or 0
+if distance<=0 then
+return nil
+end
+local margin=2.5
+local unit=Guard and Guard:GetUnit(1)
+local guardname=unit and unit:GetName()
+local obstacles={}
+local function _addObstacle(object)
+if object and object:isExist()and object:getName()~=guardname then
+local desc=object:getDesc()
+local box=desc and desc.box
+if box and box.max.y>0.3 then
+table.insert(obstacles,{pos=object:getPosition(),min=box.min,max=box.max})
+end
+end
+return true
+end
+local sphere={id=world.VolumeType.SPHERE,params={point=Coordinate:GetVec3(),radius=distance+40}}
+world.searchObjects({Object.Category.UNIT,Object.Category.STATIC,Object.Category.SCENERY},sphere,_addObstacle)
+local function _isBlocked(vec3)
+local surface=land.getSurfaceType({x=vec3.x,y=vec3.z})
+if surface==land.SurfaceType.WATER or surface==land.SurfaceType.SHALLOW_WATER or self:IsCoordinateRunway(vec3)then
+return true
+end
+for _,obstacle in pairs(obstacles)do
+local pos=obstacle.pos
+local dx,dy,dz=vec3.x-pos.p.x,vec3.y+1-pos.p.y,vec3.z-pos.p.z
+local x=dx*pos.x.x+dy*pos.x.y+dz*pos.x.z
+local y=dx*pos.y.x+dy*pos.y.y+dz*pos.y.z
+local z=dx*pos.z.x+dy*pos.z.y+dz*pos.z.z
+if x>obstacle.min.x-margin and x<obstacle.max.x+margin and z>obstacle.min.z-margin and z<obstacle.max.z+margin and y>obstacle.min.y-1 and y<obstacle.max.y+1 then
+return true
+end
+end
+return false
+end
+for _,heading in ipairs(Headings)do
+local free=true
+for d=2,distance,2 do
+if _isBlocked(Coordinate:Translate(d,heading))then
+free=false
+break
+end
+end
+if free then
+return Coordinate:Translate(distance,heading)
+end
+end
+return nil
 end
 function FLIGHTCONTROL:_IsFlightOnRunway(flight)
 for _,_runway in pairs(self.airbase.runways)do
@@ -111675,7 +112332,7 @@ end
 end
 return nil
 end
-function FLIGHTCONTROL:SetCallSignOptions(ShortCallsign,Keepnumber,CallsignTranslations)
+function FLIGHTCONTROL:SetCallSignOptions(ShortCallsign,Keepnumber,CallsignTranslations,CallsignCustomFunc,...)
 if not ShortCallsign or ShortCallsign==false then
 self.ShortCallsign=false
 else
@@ -111683,10 +112340,12 @@ self.ShortCallsign=true
 end
 self.Keepnumber=Keepnumber or false
 self.CallsignTranslations=CallsignTranslations
+self.CallsignCustomFunc=CallsignCustomFunc
+self.CallsignCustomArgs={n=select("#",...),...}
 return self
 end
 function FLIGHTCONTROL:_GetCallsignName(flight)
-local callsign=flight:GetCallsignName(self.ShortCallsign,self.Keepnumber,self.CallsignTranslations)
+local callsign=flight:GetCallsignName(self.ShortCallsign,self.Keepnumber,self.CallsignTranslations,self.CallsignCustomFunc,self.CallsignCustomArgs)
 return callsign
 end
 function FLIGHTCONTROL:_GetTextForSpeech(text)
@@ -111698,7 +112357,20 @@ res=res..char.." "
 end
 return res
 end
-local t=text:gsub("(%d+)",space)
+local function slow(before,frequency)
+local dot=frequency:match("%.$")or""
+local parts={}
+for char in frequency:gsub("%.$",""):gmatch(".")do
+table.insert(parts,char=="."and"decimal"or char)
+end
+return before..table.concat(parts,"; ")..dot
+end
+local t=text
+for _,before in pairs({" on ","radio check ","ATIS "})do
+t=t:gsub("("..before..")(%d[%d%.]*)",slow)
+end
+t=t:gsub("(%d)%.(%d)","%1 decimal %2")
+t=t:gsub("(%d%d+)",space)
 return t
 end
 function FLIGHTCONTROL:_GetPlayerUnitAndName(unitName)
@@ -111718,7 +112390,8 @@ end
 function FLIGHTCONTROL:_CheckMarkHoldingPatterns()
 for _,pattern in pairs(self.holdingpatterns)do
 local Pattern=pattern
-if self.markPatterns then
+local isbackup=Pattern==self.holdingBackup and#self.holdingpatterns>1
+if self.markPatterns and not isbackup then
 self:_MarkHoldingPattern(Pattern)
 else
 self:_UnMarkHoldingPattern(Pattern)
@@ -111739,17 +112412,17 @@ UTILS.RemoveMark(Pattern.markArrow)
 Pattern.markArrow=nil
 end
 if Pattern.markArrival then
-UTILS.RemoveMark(Pattern.markArrival)
+Pattern.arrivalzone:UndrawZone()
 Pattern.markArrival=nil
 end
 end
 function FLIGHTCONTROL:_AddHoldingPatternBackup()
-local runway=self:GetActiveRunway()
-local heading=runway.heading
+local runway=self:GetActiveRunwayTakeoff()
+local heading=runway and runway.heading or 0
 local vec2=self.airbase:GetVec2()
 local Vec2=UTILS.Vec2Translate(vec2,UTILS.NMToMeters(5),heading+90)
-local ArrivalZone=ZONE_RADIUS:New("Arrival Zone",Vec2,5000)
-self.holdingBackup=self:AddHoldingPattern(ArrivalZone,heading,15,5,25,999)
+local ArrivalZone=ZONE_RADIUS:New("Arrival Zone "..self.airbasename,Vec2,5000)
+self.holdingBackup=self:AddHoldingPattern(ArrivalZone,heading,10,5,25,999)
 return self
 end
 FLIGHTGROUP={
@@ -111806,7 +112479,7 @@ GRADUATE="Graduate",
 INSTRUCTOR="Instructor",
 }
 FLIGHTGROUP.Players={}
-FLIGHTGROUP.version="1.0.10"
+FLIGHTGROUP.version="1.0.13"
 function FLIGHTGROUP:New(group)
 local og=_DATABASE:GetOpsGroup(group)
 if og then
@@ -112717,12 +113390,14 @@ if self.isAI then
 self.flightcontrol:SetFlightStatus(self,FLIGHTCONTROL.FlightStatus.TAKEOFF)
 else
 self.flightcontrol:SetFlightStatus(self,FLIGHTCONTROL.FlightStatus.TAXIOUT)
+self:_UpdateMenu(0.3)
 end
 end
 end
 function FLIGHTGROUP:onafterTakeoff(From,Event,To,airbase)
 self:T(self.lid..string.format("Flight takeoff from %s",airbase and airbase:GetName()or"unknown airbase"))
 if self.flightcontrol and airbase and self.flightcontrol.airbasename==airbase:GetName()then
+self.flightcontrol:_PlayerDeparted(self)
 self.flightcontrol:_RemoveFlight(self)
 self.flightcontrol=nil
 end
@@ -112758,6 +113433,9 @@ function FLIGHTGROUP:onafterLanded(From,Event,To,airbase)
 self:T(self.lid..string.format("Flight landed at %s",airbase and airbase:GetName()or"unknown place"))
 if self.flightcontrol and self.flightcontrol:IsControlling(self)then
 self.flightcontrol:SetFlightStatus(self,FLIGHTCONTROL.FlightStatus.TAXIINB)
+if not self.isAI then
+self.flightcontrol:_PlayerLanded(self)
+end
 end
 end
 function FLIGHTGROUP:onafterLandedAt(From,Event,To)
@@ -113329,7 +114007,7 @@ end
 self.flightcontrol:TransmissionPilot(text,self)
 local text=nil
 if self.stack then
-text=string.format("%s, roger, fly heading %d and wait for landing clearance",callsign,self.stack.heading)
+text=string.format("%s, roger, fly heading %s and wait for landing clearance",callsign,self.flightcontrol:_GetHeadingText(self.stack.heading))
 else
 text=string.format("%s, roger, wait for landing clearance",callsign)
 end
@@ -113350,6 +114028,8 @@ local TaskKlar=self.group:TaskFunction("FLIGHTGROUP._ClearedToLand",self)
 local DCSTask=self.group:TaskCombo({TaskHold,TaskKlar})
 self:PushTask(DCSTask)
 end
+elseif self.isAI and self.holdtime then
+self:ClearToLand(self.holdtime)
 end
 end
 function FLIGHTGROUP:onafterEngageTarget(From,Event,To,Target)
@@ -114079,9 +114759,12 @@ end
 local fc={}
 for airbasename,_flightcontrol in pairs(_DATABASE.FLIGHTCONTROLS)do
 local flightcontrol=_flightcontrol
+local side=flightcontrol:GetCoalition()
+if side==coalition.side.NEUTRAL or side==self.group:GetCoalition()then
 local coord=flightcontrol:GetCoordinate()
 local dist=coord:Get2DDistance(position)
 table.insert(fc,{airbasename=airbasename,dist=dist})
+end
 end
 local function _sort(a,b)
 return a.dist<b.dist
@@ -119255,7 +119938,7 @@ ASSIGNED="assigned to carrier",
 BOARDING="boarding",
 LOADED="loaded",
 }
-OPSGROUP.version="1.0.12"
+OPSGROUP.version="1.0.13"
 function OPSGROUP:New(group)
 local self=BASE:Inherit(self,FSM:New())
 if type(group)=="string"then
@@ -125420,14 +126103,14 @@ self:T(self.lid.."ERROR: Group is not alive and not in utero! Cannot switch call
 end
 return self
 end
-function OPSGROUP:GetCallsignName(ShortCallsign,Keepnumber,CallsignTranslations)
+function OPSGROUP:GetCallsignName(ShortCallsign,Keepnumber,CallsignTranslations,CustomFunction,...)
 local element=self:GetElementAlive()
 if element then
 self:T2(self.lid..string.format("Callsign %s",tostring(element.callsign)))
 local name=element.callsign or"Ghostrider11"
 name=name:gsub("-","")
 if self.group:IsPlayer()or CallsignTranslations then
-name=self.group:GetCustomCallSign(ShortCallsign,Keepnumber,CallsignTranslations)
+name=self.group:GetCustomCallSign(ShortCallsign,Keepnumber,CallsignTranslations,CustomFunction,...)or name
 end
 return name
 end
