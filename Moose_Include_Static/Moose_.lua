@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-28T12:01:37+01:00-71a1303a8ab76ea1dc21bb8c48d30351f638723e ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-28T12:45:26+01:00-3ab4e97bc1aa9a2c9f2ec5f15bedb26653d781bf ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -109723,7 +109723,7 @@ GROUND="Ground",
 APPROACH="Approach",
 DEPARTURE="Departure",
 }
-FLIGHTCONTROL.version="0.11.3"
+FLIGHTCONTROL.version="0.11.4"
 function FLIGHTCONTROL:New(AirbaseName,Frequency,Modulation,PathToSRS,Port,GoogleKey,Provider)
 local self=BASE:Inherit(self,FSM:New())
 self.airbase=AIRBASE:FindByName(AirbaseName)
@@ -109748,6 +109748,7 @@ self:SetLimitTaxi(2,false,0)
 self:SetLandingInterval()
 self:SetTakeoffDistance()
 self:SetTakeoffTimeout()
+self:SetStuckTimeout()
 self:SetMagneticDeclination()
 self:SetPressureUnit()
 self.approachTexts={}
@@ -110008,6 +110009,14 @@ end
 function FLIGHTCONTROL:SetTakeoffTimeout(Timeout)
 self.takeoffTimeout=Timeout or 180
 self.takeoffHoldTime=5*60
+return self
+end
+function FLIGHTCONTROL:SetStuckTimeout(Timeout)
+if Timeout==false then
+self.stuckTimeout=nil
+else
+self.stuckTimeout=Timeout or 300
+end
 return self
 end
 function FLIGHTCONTROL:SetMagneticDeclination(Declination)
@@ -110431,6 +110440,7 @@ end
 end
 self:_CheckFlights()
 self:_CheckTakeoffTimeout()
+self:_CheckStuckAI()
 self:_CheckQueues()
 local rwyLanding=self:GetActiveRunwayText()
 local rwyTakeoff=self:GetActiveRunwayText(true)
@@ -112041,6 +112051,42 @@ flight.Ttakeoffcancelled=Tnow
 flight.taxiWarnings={runway=onRunway}
 end
 end
+end
+end
+function FLIGHTCONTROL:_CheckStuckAI()
+if not self.stuckTimeout then
+return
+end
+local Tnow=timer.getAbsTime()
+for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF,nil,true))do
+local flight=_flight
+local speed=flight:GetVelocity()
+if speed then
+if speed>=1 then
+flight.TtakeoffMoved=Tnow
+end
+local Tstanding=Tnow-math.max(flight.Tcontrolstatus or Tnow,flight.TtakeoffMoved or 0)
+local timeout=flight:IsTaxiing()and self.stuckTimeout or flight:IsParking()and 3*self.stuckTimeout
+if timeout and Tstanding>=timeout then
+self:_RemoveStuckFlight(flight,Tstanding)
+end
+end
+end
+end
+function FLIGHTCONTROL:_RemoveStuckFlight(Flight,Time)
+self:I(self.lid..string.format("Removing flight %s as it did not move for %d sec after its takeoff clearance",Flight.groupname,Time))
+for _,_element in pairs(Flight.elements)do
+Flight:_SetElementParkingFree(_element)
+end
+self:_RemoveFlight(Flight)
+local mission=Flight:GetMissionCurrent()
+if mission then
+Flight:MissionCancel(mission)
+end
+if Flight.legion then
+Flight:ReturnToLegion()
+else
+Flight:Despawn()
 end
 end
 function FLIGHTCONTROL:_CheckTaxiing()
@@ -141172,6 +141218,375 @@ end
 self:_CheckRadioQueue(dt)
 end
 MSRS.LoadConfigFile()
+VOICECONTROL={
+ClassName="VOICECONTROL",
+version="0.3.0",
+verbose=true,
+}
+VOICECONTROL.Commands={
+AWACS={
+CHECK_IN={"_CheckIn"},
+CHECK_OUT={"_CheckOut"},
+PICTURE={"_Picture"},
+BOGEY_DOPE={"_BogeyDope"},
+DECLARE={"_Declare"},
+SHOW_TASK={"_Showtask"},
+INFO={"_ShowAwacsInfo"},
+COMMIT={"_Commit",nil,"cap"},
+UNABLE={"_Unable",nil,"cap"},
+ABORT={"_TaskAbort",nil,"cap"},
+VID_HOSTILE={"_VID","ENEMY","vid"},
+VID_NEUTRAL={"_VID","NEUTRAL","vid"},
+VID_FRIENDLY={"_VID","FRIENDLY","vid"},
+},
+ATC={
+RADIO_CHECK={"_PlayerRadioCheck"},
+AIRBASE_INFO={"_PlayerInfoAirbase"},
+ATIS={"_PlayerInfoATIS"},
+TRAFFIC={"_PlayerInfoTraffic"},
+STARTUP={"_PlayerRequestStartup"},
+TAXI={"_PlayerRequestTaxi"},
+ABORT_TAXI={"_PlayerAbortTaxi"},
+TAKEOFF={"_PlayerRequestTakeoff"},
+ABORT_TAKEOFF={"_PlayerAbortTakeoff"},
+INBOUND={"_PlayerRequestInbound"},
+INBOUND_VISUAL={"_PlayerRequestVisual"},
+ABORT_INBOUND={"_PlayerAbortInbound"},
+VECTOR={"_PlayerVectorInbound"},
+HOLDING={"_PlayerHolding"},
+ABORT_HOLDING={"_PlayerAbortHolding"},
+DIRECT_APPROACH={"_PlayerRequestDirectLanding"},
+CONFIRM_LANDING={"_PlayerConfirmLanding"},
+ABORT_LANDING={"_PlayerAbortLanding"},
+PARKING={"_PlayerRequestParking"},
+CANCEL_PARKING={"_PlayerCancelParking"},
+ARRIVED={"_PlayerArrived"},
+},
+CARRIER={
+MARSHAL={"_RequestMarshal"},
+COMMENCE={"_RequestCommence"},
+REFUELING={"_RequestRefueling"},
+SPINNING={"_RequestSpinning"},
+EMERGENCY={"_RequestEmergency"},
+LSO_RADIO_CHECK={"_LSORadioCheck"},
+MARSHAL_RADIO_CHECK={"_MarshalRadioCheck"},
+CARRIER_INFO={"_DisplayCarrierInfo"},
+WEATHER={"_DisplayCarrierWeather"},
+STATUS={"_DisplayPlayerStatus"},
+GRADES={"_DisplayPlayerGrades"},
+},
+}
+VOICECONTROL.Stations={
+STARTUP="Ground",
+TAXI="Ground",
+TAKEOFF="Tower",
+INBOUND="Approach",
+INBOUND_VISUAL="Approach",
+}
+VOICECONTROL.AnyStation={
+AIRBASE_INFO=true,ATIS=true,TRAFFIC=true,CONFIRM_LANDING=true,CANCEL_PARKING=true,ABORT_TAXI=true,
+ABORT_TAKEOFF=true,ABORT_INBOUND=true,ABORT_HOLDING=true,ABORT_LANDING=true,
+}
+function VOICECONTROL:New(Port,Host)
+local self=BASE:Inherit(self,BASE:New())
+self.port=Port or 10310
+self.host=Host or"127.0.0.1"
+self.lid=string.format("VOICECONTROL %d | ",self.port)
+self.infoport=10311
+self.facilities={AWACS={},ATC={},CARRIER={}}
+return self
+end
+function VOICECONTROL:AddAwacs(Awacs)
+table.insert(self.facilities.AWACS,Awacs)
+return self
+end
+function VOICECONTROL:AddFlightControl(FlightControl)
+table.insert(self.facilities.ATC,FlightControl)
+return self
+end
+function VOICECONTROL:AddAirboss(Airboss)
+table.insert(self.facilities.CARRIER,Airboss)
+return self
+end
+function VOICECONTROL:Start()
+if self.udp then return self end
+if not(require and package)then
+self:E(self.lid.."require/package are sanitized, see MissionScripting.lua")
+return self
+end
+if not string.find(package.path,".\\LuaSocket\\?.lua",1,true)then
+package.path=package.path..";.\\LuaSocket\\?.lua;"
+end
+if not string.find(package.cpath,".\\LuaSocket\\?.dll",1,true)then
+package.cpath=package.cpath..";.\\LuaSocket\\?.dll;"
+end
+local udp=require("socket").udp()
+udp:settimeout(0)
+local ok,err=udp:setsockname(self.host,self.port)
+if not ok then
+self:E(self.lid.."cannot bind port: "..tostring(err))
+udp:close()
+return self
+end
+self.udp=udp
+self.info=require("socket").udp()
+self.info:settimeout(0)
+self.timer=TIMER:New(self._Poll,self)
+self.timer:Start(1,0.2)
+self.infotimer=TIMER:New(self._SendInfo,self)
+self.infotimer:Start(2,5)
+self:HandleEvent(EVENTS.MissionEnd,self._OnMissionEnd)
+self:I(self.lid.."listening on "..self.host..", version "..self.version)
+return self
+end
+function VOICECONTROL:Stop()
+if self.timer then self.timer:Stop()self.timer=nil end
+if self.infotimer then self.infotimer:Stop()self.infotimer=nil end
+if self.udp then self.udp:close()self.udp=nil end
+if self.info then self.info:close()self.info=nil end
+return self
+end
+function VOICECONTROL:_OnMissionEnd(EventData)
+self:Stop()
+end
+function VOICECONTROL:_Poll()
+for _=1,10 do
+local data=self.udp and self.udp:receive()
+if not data then return end
+local ok,err=pcall(self._OnPacket,self,data)
+if not ok then self:E(self.lid.."error: "..tostring(err))end
+end
+end
+function VOICECONTROL:_GetChannels()
+local channels={}
+local function add(id,kind,facility,side,freqs,mods,station)
+if type(freqs)~="table"then freqs={freqs}end
+for i,freq in ipairs(freqs)do
+local mod=type(mods)=="table"and(mods[i]or mods[1])or mods
+local known=false
+for _,c in ipairs(channels)do
+known=known or(station and c.facility==facility and math.abs(c.freq-freq)<0.001 and c.mod==(mod or radio.modulation.AM))
+end
+if not known then channels[#channels+1]={id=i==1 and id or id.."/"..i,kind=kind,side=side,
+freq=freq,mod=mod or radio.modulation.AM,facility=facility,station=station}end
+end
+end
+for i,awacs in ipairs(self.facilities.AWACS)do
+add("AWACS"..i,"AWACS",awacs,awacs.coalition,awacs.MultiFrequency or awacs.Frequency,awacs.MultiModulation or awacs.Modulation)
+end
+for _,atc in ipairs(self.facilities.ATC)do
+add(atc.airbasename,"ATC",atc,atc:GetCoalition(),atc.frequency,atc.modulation,"Tower")
+for _,name in ipairs({"Ground","Approach","Departure"})do
+local station=atc.stations and atc.stations[name]
+if station then
+add(atc.airbasename.." "..name,"ATC",atc,atc:GetCoalition(),station.frequency,station.modulation,name)
+end
+end
+end
+for i,airboss in ipairs(self.facilities.CARRIER)do
+add("MARSHAL"..i,"MARSHAL",airboss,airboss:GetCoalition(),airboss.MarshalFreq,airboss.MarshalModu)
+add("LSO"..i,"LSO",airboss,airboss:GetCoalition(),airboss.LSOFreq,airboss.LSOModu)
+end
+return channels
+end
+function VOICECONTROL:_CheckChannels(Channels)
+self.warned=self.warned or{}
+for i=1,#Channels do
+for j=i+1,#Channels do
+local a,b=Channels[i],Channels[j]
+local sameside=a.side==b.side or a.side==0 or b.side==0
+local pair=a.id.." and "..b.id
+local samefacility=a.facility==b.facility and a.kind==b.kind
+if sameside and not samefacility and a.mod==b.mod and math.abs(a.freq-b.freq)<0.001 and not self.warned[pair]then
+self.warned[pair]=true
+self:E(self.lid..string.format("WARNING: %s share %.3f MHz, calls go to %s",pair,a.freq,a.id))
+end
+end
+end
+end
+function VOICECONTROL:_SendInfo()
+if not self.info then return end
+local ok,err=pcall(function()
+local channels=self:_GetChannels()
+self:_CheckChannels(channels)
+self.channels={}
+local message={type="channels",channels={},players={}}
+for _,c in ipairs(channels)do
+self.channels[c.id]=c
+table.insert(message.channels,{id=c.id,kind=c.kind,side=c.side,freq=c.freq,mod=c.mod})
+end
+for _,side in ipairs({coalition.side.BLUE,coalition.side.RED,coalition.side.NEUTRAL})do
+for _,dcsunit in pairs(coalition.getPlayers(side)or{})do
+table.insert(message.players,dcsunit:getPlayerName())
+table.insert(message.players,self:_ObjectID(dcsunit))
+end
+end
+self.info:sendto(net.lua2json(message),"127.0.0.1",self.infoport)
+end)
+if not ok then self:E(self.lid.."error: "..tostring(err))end
+end
+function VOICECONTROL:_ObjectID(DcsUnit)
+local ok,id=pcall(DcsUnit.getObjectID,DcsUnit)
+return ok and tonumber(id)or nil
+end
+function VOICECONTROL:_FindPlayerUnit(PlayerName,ObjectID)
+if ObjectID and ObjectID~=0 then
+for _,side in ipairs({coalition.side.BLUE,coalition.side.RED,coalition.side.NEUTRAL})do
+for _,dcsunit in pairs(coalition.getPlayers(side)or{})do
+if self:_ObjectID(dcsunit)==ObjectID then
+return UNIT:FindByName(dcsunit:getName())
+end
+end
+end
+end
+for _,side in ipairs({coalition.side.BLUE,coalition.side.RED,coalition.side.NEUTRAL})do
+for _,dcsunit in pairs(coalition.getPlayers(side)or{})do
+if dcsunit:getPlayerName()==PlayerName then
+return UNIT:FindByName(dcsunit:getName())
+end
+end
+end
+end
+function VOICECONTROL:_FindFacility(Kind,Unit,Group)
+local side=Unit:GetCoalition()
+if Kind=="AWACS"then
+for _,awacs in ipairs(self.facilities.AWACS)do
+if awacs.coalition==side then return awacs end
+end
+return nil
+end
+local flight=Kind=="ATC"and _DATABASE:GetOpsGroup(Group:GetName())or nil
+local best,bestdist
+for _,facility in ipairs(self.facilities[Kind])do
+local fside=facility:GetCoalition()
+if fside==side or(Kind=="ATC"and fside==coalition.side.NEUTRAL)then
+if flight and facility:IsControlling(flight)then return facility end
+local dist=Unit:GetCoordinate():Get2DDistance(facility:GetCoordinate())
+if not bestdist or dist<bestdist then best,bestdist=facility,dist end
+end
+end
+return best
+end
+function VOICECONTROL:_IsAllowed(Check,Awacs)
+if Check=="cap"then return Awacs.PlayerCapAssignment and true or false end
+if Check=="vid"then
+return Awacs.AwacsROE==AWACS.ROE.POLICE or Awacs.AwacsROE==AWACS.ROE.VID
+end
+return true
+end
+function VOICECONTROL:_IsOnChannel(Facility,Station,Channel)
+local freqs,mods=Facility:GetStationFrequency(Station)
+if type(freqs)~="table"then freqs={freqs}end
+for i,freq in ipairs(freqs)do
+local mod=type(mods)=="table"and(mods[i]or mods[1])or mods or radio.modulation.AM
+if math.abs(freq-Channel.freq)<0.001 and mod==Channel.mod then return true end
+end
+return false
+end
+function VOICECONTROL:_IsWrongStation(Command,Channel,Facility,GroupName)
+if VOICECONTROL.AnyStation[Command]or type(Facility.stations)~="table"or not next(Facility.stations)then return false end
+local flight=_DATABASE:GetOpsGroup(GroupName)
+if not flight then return false end
+local station=VOICECONTROL.Stations[Command]or Facility:_GetStation(flight)
+if self:_IsOnChannel(Facility,station,Channel)then return false end
+local contact=Facility:_GetContactText(flight,Channel.station,station)
+if contact==""then return false end
+Facility:TransmissionTower(string.format("%s, %s%s.",Facility:_GetCallsignName(flight),Facility.alias,contact),flight,nil,Channel.station)
+return true
+end
+function VOICECONTROL:_CallWithoutPilotVoice(Method,Facility,GroupName)
+local flight=_DATABASE:GetOpsGroup(GroupName)
+local playerdata=flight and flight._GetPlayerData and flight:_GetPlayerData()
+local myvoice=playerdata and playerdata.myvoice
+if playerdata then playerdata.myvoice=false end
+local ok,err=pcall(Method,Facility,GroupName)
+if playerdata then playerdata.myvoice=myvoice end
+if not ok then error(err,0)end
+end
+function VOICECONTROL:_CallOnStation(Channel,Method,Facility,GroupName)
+local flight=_DATABASE:GetOpsGroup(GroupName)
+local transmit=Facility.TransmissionTower
+local own=rawget(Facility,"TransmissionTower")
+Facility.TransmissionTower=function(fc,text,toflight,delay,station)
+if toflight and toflight==flight and not self:_IsOnChannel(fc,station or fc:_GetStation(flight),Channel)then
+station=Channel.station
+end
+return transmit(fc,text,toflight,delay,station)
+end
+local ok,err=pcall(self._CallWithoutPilotVoice,self,Method,Facility,GroupName)
+Facility.TransmissionTower=own
+if not ok then error(err,0)end
+end
+function VOICECONTROL:_OnPacket(Data)
+local ok,msg=pcall(net.json2lua,Data)
+if not ok or type(msg)~="table"or type(msg.player)~="string"then
+self:E(self.lid.."bad packet")
+return
+end
+local unit=self:_FindPlayerUnit(msg.player,tonumber(msg.unitid))
+if not unit then
+self:E(self.lid.."player not in a unit: "..msg.player)
+return
+end
+local group=unit:GetGroup()
+if msg.cmd=="SAY_AGAIN"then
+MESSAGE:New("Say again?",5,"Voice"):ToGroup(group)
+return
+end
+local channel=msg.channel and self.channels and self.channels[msg.channel]
+if msg.channel then
+if not channel then
+self:E(self.lid.."unknown channel")
+return
+end
+msg.facility=(channel.kind=="MARSHAL"or channel.kind=="LSO")and"CARRIER"or channel.kind
+end
+local commands=VOICECONTROL.Commands[msg.facility]
+local command=commands and commands[msg.cmd]
+if not command then
+self:E(self.lid.."unknown command")
+return
+end
+local facility
+if channel then
+local side=channel.side
+facility=(side==unit:GetCoalition()or side==coalition.side.NEUTRAL)and channel.facility or nil
+else
+facility=self:_FindFacility(msg.facility,unit,group)
+end
+if not facility then
+MESSAGE:New("No "..msg.facility.." available.",5,"Voice"):ToGroup(group)
+return
+end
+if not self:_IsAllowed(command[3],facility)then
+MESSAGE:New(msg.cmd.." is not available.",5,"Voice"):ToGroup(group)
+return
+end
+if self.verbose then
+MESSAGE:New((channel and channel.id or msg.facility)..": "..msg.cmd,5,"Voice"):ToGroup(group)
+end
+self:I(self.lid..msg.player.." -> "..msg.facility.." "..msg.cmd)
+local method=facility[command[1]]
+if not method then
+MESSAGE:New(msg.cmd.." is not available.",5,"Voice"):ToGroup(group)
+return
+end
+if msg.facility=="AWACS"then
+method(facility,group,command[2]and AWACS.IFF[command[2]]or nil)
+elseif msg.facility=="ATC"then
+if channel and self:_IsWrongStation(msg.cmd,channel,facility,group:GetName())then
+self:I(self.lid.."wrong frequency: "..channel.id)
+return
+end
+if channel and type(facility.stations)=="table"and next(facility.stations)then
+self:_CallOnStation(channel,method,facility,group:GetName())
+else
+self:_CallWithoutPilotVoice(method,facility,group:GetName())
+end
+else
+method(facility,unit:GetName())
+end
+end
 NAVFIX={
 ClassName="NAVFIX",
 verbose=0,
