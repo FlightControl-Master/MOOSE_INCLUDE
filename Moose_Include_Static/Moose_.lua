@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-28T09:37:10+01:00-c9cf9a17a5e4b5af39ca9f4fcb62ed98d698f4c3 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-28T12:01:37+01:00-71a1303a8ab76ea1dc21bb8c48d30351f638723e ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -109723,7 +109723,7 @@ GROUND="Ground",
 APPROACH="Approach",
 DEPARTURE="Departure",
 }
-FLIGHTCONTROL.version="0.11.2"
+FLIGHTCONTROL.version="0.11.3"
 function FLIGHTCONTROL:New(AirbaseName,Frequency,Modulation,PathToSRS,Port,GoogleKey,Provider)
 local self=BASE:Inherit(self,FSM:New())
 self.airbase=AIRBASE:FindByName(AirbaseName)
@@ -110007,6 +110007,7 @@ return self
 end
 function FLIGHTCONTROL:SetTakeoffTimeout(Timeout)
 self.takeoffTimeout=Timeout or 180
+self.takeoffHoldTime=5*60
 return self
 end
 function FLIGHTCONTROL:SetMagneticDeclination(Declination)
@@ -110168,7 +110169,7 @@ local Tnow=timer.getAbsTime()
 for _,_flight in pairs(self.flights)do
 local flight=_flight
 local status=self:GetFlightStatus(flight)
-if status==FLIGHTCONTROL.FlightStatus.TAXIOUT or status==FLIGHTCONTROL.FlightStatus.READYTO then
+if(status==FLIGHTCONTROL.FlightStatus.TAXIOUT or status==FLIGHTCONTROL.FlightStatus.READYTO)and self:_CountFlightsFirst(flight)==0 then
 if Tnow-(flight.Tcontrolstatus or Tnow)<self.taxiHoldTime then
 return true
 end
@@ -110180,8 +110181,46 @@ function FLIGHTCONTROL:_IsShortFinal(Flight,Distance)
 local coord=Flight:GetCoordinate()
 return coord==nil or coord:Get2DDistance(self:GetCoordinate())<=Distance
 end
-function FLIGHTCONTROL:_CountFlightsShortFinal()
+function FLIGHTCONTROL:_CountFlightsFirst(Flight)
+if not Flight.takeoffFirst or timer.getAbsTime()-Flight.Ttakeoffcancelled>=self.takeoffHoldTime then
+return 0
+end
 local n=0
+for _,_flight in pairs(self.flights)do
+local flight=_flight
+local status=self:GetFlightStatus(flight)
+if Flight.takeoffFirst[flight.groupname]and
+(status==FLIGHTCONTROL.FlightStatus.INBOUND or status==FLIGHTCONTROL.FlightStatus.HOLDING or status==FLIGHTCONTROL.FlightStatus.LANDING)then
+n=n+1
+end
+end
+return n
+end
+function FLIGHTCONTROL:_IsRunwayOccupied()
+local Tnow=timer.getAbsTime()
+for _,_flight in pairs(self.flights)do
+local flight=_flight
+if flight.Ttakeoffcancelled and Tnow-flight.Ttakeoffcancelled<120 then
+local coord=flight:GetCoordinate()
+if coord and self:IsCoordinateRunway(coord)then
+return true
+end
+end
+end
+return false
+end
+function FLIGHTCONTROL:_CountFlightsShortFinal(Flight)
+local n=0
+local Tnow=timer.getAbsTime()
+for _,_flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.TAXIINB))do
+local flight=_flight
+if flight~=Flight and Tnow-(flight.TtaxiInbound or Tnow)<120 then
+local coord=flight:GetCoordinate()
+if coord and self:IsCoordinateRunway(coord)then
+n=n+1
+end
+end
+end
 for _,flight in pairs(self:GetFlights(FLIGHTCONTROL.FlightStatus.LANDING))do
 if self:_IsShortFinal(flight,self.takeoffDistance)then
 n=n+1
@@ -110669,7 +110708,7 @@ self:T(self.lid..string.format("AI flight %s [status=%s] cleared for taxi/takeof
 return true
 else
 if status==FLIGHTCONTROL.FlightStatus.READYTO then
-nlanding=self:_CountFlightsShortFinal()
+nlanding=self:_CountFlightsShortFinal(flight)
 if nlanding>self.NtaxiLanding then
 self:T(self.lid..string.format("Player flight %s [status=%s] not cleared for taxi/takeoff as %d>%d flight(s) landing",flight.groupname,status,nlanding,self.NtaxiLanding))
 return false
@@ -110682,7 +110721,7 @@ end
 function FLIGHTCONTROL:_CheckFlightLanding(flight)
 local nlanding=self:CountFlights(FLIGHTCONTROL.FlightStatus.LANDING)
 local ntakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
-return ntakeoff<=self.NlandingTakeoff and nlanding<self.NlandingTot
+return not self:_IsRunwayOccupied()and ntakeoff<=self.NlandingTakeoff and nlanding<self.NlandingTot
 end
 function FLIGHTCONTROL:_GetNextFlight()
 local flightholding=self:_GetNextFightHolding()
@@ -110775,8 +110814,10 @@ if self:IsRunwayDestroyed()then
 OnlyAI=false
 end
 local QreadyTO=self:GetFlights(FLIGHTCONTROL.FlightStatus.READYTO,OPSGROUP.GroupStatus.TAXIING,OnlyAI)
-if#QreadyTO>0 then
-return QreadyTO[1]
+for _,flight in ipairs(QreadyTO)do
+if self:_CountFlightsFirst(flight)==0 then
+return flight
+end
 end
 local QreadyTX=self:GetFlights(FLIGHTCONTROL.FlightStatus.READYTX,nil,OnlyAI)
 if#QreadyTX>0 then
@@ -110863,6 +110904,10 @@ flight:_UpdateMenu(0.2)
 end
 if flight.controlstatus~=status then
 flight.Tcontrolstatus=timer.getAbsTime()
+end
+if status==FLIGHTCONTROL.FlightStatus.TAKEOFF then
+flight.takeoffFirst=nil
+flight.Ttakeoffcancelled=nil
 end
 flight.controlstatus=status
 end
@@ -111696,11 +111741,12 @@ if flight:IsTaxiing()then
 local callsign=self:_GetCallsignName(flight)
 local text=string.format("%s, %s, ready for departure. Request takeoff.",self.alias,callsign)
 self:TransmissionPilot(text,flight,nil,FLIGHTCONTROL.Station.TOWER)
-local Nlanding=self:_CountFlightsShortFinal()
+local Nlanding=self:_CountFlightsShortFinal(flight)
 local Ninbound=self:CountFlights(FLIGHTCONTROL.FlightStatus.LANDING)
 local Ntakeoff=self:CountFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
 local text=string.format("%s, %s, ",callsign,self.alias)
-if Nlanding<=self.NtaxiLanding then
+local Nfirst=self:_CountFlightsFirst(flight)
+if Nfirst==0 and Nlanding<=self.NtaxiLanding then
 local contact=self:_GetContactText(flight,FLIGHTCONTROL.Station.TOWER,FLIGHTCONTROL.Station.DEPARTURE,". When airborne, ")
 if Ninbound==0 then
 text=text..string.format("no current traffic. You are cleared for takeoff%s.",contact)
@@ -111709,10 +111755,13 @@ text=text..string.format("you are cleared for takeoff%s. Be advised, we got %d i
 end
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.TAKEOFF)
 else
+Nlanding=math.max(Nlanding,Nfirst)
+local coord=Nfirst>0 and flight:GetCoordinate()
+local instruction=coord and self:IsCoordinateRunway(coord)and"Vacate the runway and hold short"or"Hold position"
 if Nlanding==1 then
-text=text..string.format("negative, we got %d flight inbound before it's your turn. Hold position until further notice.",Nlanding)
+text=text..string.format("negative, we got %d flight inbound before it's your turn. %s until further notice.",Nlanding,instruction)
 else
-text=text..string.format("negative, we got %d flights inbound. Hold position until further notice.",Nlanding)
+text=text..string.format("negative, we got %d flights inbound. %s until further notice.",Nlanding,instruction)
 end
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.READYTO)
 end
@@ -111959,8 +112008,16 @@ end
 end
 function FLIGHTCONTROL:_CheckTakeoffTimeout()
 local flights=self:GetFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
-if#flights<=self.NlandingTakeoff or self:CountFlights(FLIGHTCONTROL.FlightStatus.HOLDING)+self:CountFlights(FLIGHTCONTROL.FlightStatus.INBOUND)==0 then
-return
+local waiting={}
+local Nwaiting=0
+for _,_flight in pairs(self.flights)do
+local flight=_flight
+local status=self:GetFlightStatus(flight)
+if status==FLIGHTCONTROL.FlightStatus.HOLDING or status==FLIGHTCONTROL.FlightStatus.LANDING or
+(status==FLIGHTCONTROL.FlightStatus.INBOUND and self:_IsShortFinal(flight,UTILS.NMToMeters(15)))then
+waiting[flight.groupname]=true
+Nwaiting=Nwaiting+1
+end
 end
 local Tnow=timer.getAbsTime()
 for _,_flight in pairs(flights)do
@@ -111968,11 +112025,21 @@ local flight=_flight
 local playerElement=not flight.isAI and flight:GetPlayerElement()
 local unit=playerElement and playerElement.unit
 local coord=unit and unit:IsAlive()and unit:GetCoord()
-if coord and Tnow-(flight.Tcontrolstatus or Tnow)>=self.takeoffTimeout and not unit:InAir()and unit:GetVelocityMPS()<10 then
-local instruction=self:IsCoordinateRunway(coord)and"Vacate the runway"or"Hold position"
+if coord then
+if unit:InAir()or unit:GetVelocityMPS()>=1 then
+flight.TtakeoffMoved=Tnow
+end
+local Tstanding=Tnow-math.max(flight.Tcontrolstatus or Tnow,flight.TtakeoffMoved or 0)
+if Tstanding>=self.takeoffTimeout and Nwaiting>0 and#flights>self.NlandingTakeoff then
+local onRunway=self:IsCoordinateRunway(coord)
+local instruction=onRunway and"Vacate the runway"or"Hold position"
 local text=string.format("%s, %s, takeoff clearance cancelled, we got inbound traffic. %s and request takeoff again when ready.",self:_GetCallsignName(flight),self.alias,instruction)
 self:TransmissionTower(text,flight,nil,FLIGHTCONTROL.Station.TOWER)
 self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.TAXIOUT)
+flight.takeoffFirst=waiting
+flight.Ttakeoffcancelled=Tnow
+flight.taxiWarnings={runway=onRunway}
+end
 end
 end
 end
