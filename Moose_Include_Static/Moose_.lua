@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-27T19:10:08+01:00-e4d8530cb07f503e599e2903f47b7c36e8b4f7d2 ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-28T09:37:10+01:00-c9cf9a17a5e4b5af39ca9f4fcb62ed98d698f4c3 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -109723,7 +109723,7 @@ GROUND="Ground",
 APPROACH="Approach",
 DEPARTURE="Departure",
 }
-FLIGHTCONTROL.version="0.11.1"
+FLIGHTCONTROL.version="0.11.2"
 function FLIGHTCONTROL:New(AirbaseName,Frequency,Modulation,PathToSRS,Port,GoogleKey,Provider)
 local self=BASE:Inherit(self,FSM:New())
 self.airbase=AIRBASE:FindByName(AirbaseName)
@@ -109747,6 +109747,7 @@ self:SetLimitLanding(2,0)
 self:SetLimitTaxi(2,false,0)
 self:SetLandingInterval()
 self:SetTakeoffDistance()
+self:SetTakeoffTimeout()
 self:SetMagneticDeclination()
 self:SetPressureUnit()
 self.approachTexts={}
@@ -110002,6 +110003,10 @@ end
 end
 function FLIGHTCONTROL:SetTakeoffDistance(Distance)
 self.takeoffDistance=UTILS.NMToMeters(Distance or 5)
+return self
+end
+function FLIGHTCONTROL:SetTakeoffTimeout(Timeout)
+self.takeoffTimeout=Timeout or 180
 return self
 end
 function FLIGHTCONTROL:SetMagneticDeclination(Declination)
@@ -110386,6 +110391,7 @@ self:I(self.lid..string.format("Runway still destroyed! Will be repaired in %d s
 end
 end
 self:_CheckFlights()
+self:_CheckTakeoffTimeout()
 self:_CheckQueues()
 local rwyLanding=self:GetActiveRunwayText()
 local rwyTakeoff=self:GetActiveRunwayText(true)
@@ -111949,6 +111955,25 @@ end
 end
 if self.speedLimitTaxi and not self.taxiTimer then
 self:_CheckTaxiing()
+end
+end
+function FLIGHTCONTROL:_CheckTakeoffTimeout()
+local flights=self:GetFlights(FLIGHTCONTROL.FlightStatus.TAKEOFF)
+if#flights<=self.NlandingTakeoff or self:CountFlights(FLIGHTCONTROL.FlightStatus.HOLDING)+self:CountFlights(FLIGHTCONTROL.FlightStatus.INBOUND)==0 then
+return
+end
+local Tnow=timer.getAbsTime()
+for _,_flight in pairs(flights)do
+local flight=_flight
+local playerElement=not flight.isAI and flight:GetPlayerElement()
+local unit=playerElement and playerElement.unit
+local coord=unit and unit:IsAlive()and unit:GetCoord()
+if coord and Tnow-(flight.Tcontrolstatus or Tnow)>=self.takeoffTimeout and not unit:InAir()and unit:GetVelocityMPS()<10 then
+local instruction=self:IsCoordinateRunway(coord)and"Vacate the runway"or"Hold position"
+local text=string.format("%s, %s, takeoff clearance cancelled, we got inbound traffic. %s and request takeoff again when ready.",self:_GetCallsignName(flight),self.alias,instruction)
+self:TransmissionTower(text,flight,nil,FLIGHTCONTROL.Station.TOWER)
+self:SetFlightStatus(flight,FLIGHTCONTROL.FlightStatus.TAXIOUT)
+end
 end
 end
 function FLIGHTCONTROL:_CheckTaxiing()
