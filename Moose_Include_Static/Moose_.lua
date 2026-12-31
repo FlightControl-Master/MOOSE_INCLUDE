@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-29T20:27:44+01:00-064ad4486de7e771bf0f52b5776eafeb97ce4b9b ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-31T15:24:58+01:00-3856073b4375a9d41e70fc10c6537072405d34fa ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -141182,7 +141182,7 @@ end
 MSRS.LoadConfigFile()
 VOICECONTROL={
 ClassName="VOICECONTROL",
-version="0.3.0",
+version="0.4.0",
 verbose=true,
 }
 VOICECONTROL.Commands={
@@ -141237,7 +141237,26 @@ WEATHER={"_DisplayCarrierWeather"},
 STATUS={"_DisplayPlayerStatus"},
 GRADES={"_DisplayPlayerGrades"},
 },
+CTLD={
+LOAD_CRATES={"_LoadCratesNearby",nil,"load"},
+DROP_CRATES={"_UnloadCrates",nil,"crates"},
+DROP_TROOPS={"_UnloadTroops",nil,"troops"},
+EXTRACT_TROOPS={"_ExtractTroops",nil,"troops"},
+BUILD_CRATES={"_BuildCrates",nil,"build"},
+REPAIR={"_RepairCrates",nil,"build"},
+CARGO={"_ListCargo"},
+OWN_SMOKE={"SmokePositionNow","UNIT"},
+BEACON={"DropBeaconNow","UNIT"},
+},
+CSAR={
+SURVIVORS={"_DisplayActiveSAR"},
+ON_BOARD={"_CheckOnboard"},
+SIGNAL_FLARE={"_SignalFlare"},
+SIGNAL_SMOKE={"_Reqsmoke"},
+STROBE={"_ReqIRStrobe",nil,"strobe"},
+},
 }
+VOICECONTROL.Intercom=2
 VOICECONTROL.Stations={
 STARTUP="Ground",
 TAXI="Ground",
@@ -141255,7 +141274,7 @@ self.port=Port or 10310
 self.host=Host or"127.0.0.1"
 self.lid=string.format("VOICECONTROL %d | ",self.port)
 self.infoport=10311
-self.facilities={AWACS={},ATC={},CARRIER={}}
+self.facilities={AWACS={},ATC={},CARRIER={},CTLD={},CSAR={}}
 return self
 end
 function VOICECONTROL:AddAwacs(Awacs)
@@ -141268,6 +141287,14 @@ return self
 end
 function VOICECONTROL:AddAirboss(Airboss)
 table.insert(self.facilities.CARRIER,Airboss)
+return self
+end
+function VOICECONTROL:AddCtld(Ctld)
+table.insert(self.facilities.CTLD,Ctld)
+return self
+end
+function VOICECONTROL:AddCsar(Csar)
+table.insert(self.facilities.CSAR,Csar)
 return self
 end
 function VOICECONTROL:Start()
@@ -141373,15 +141400,20 @@ local channels=self:_GetChannels()
 self:_CheckChannels(channels)
 self.channels={}
 local message={type="channels",channels={},players={}}
-for _,c in ipairs(channels)do
-self.channels[c.id]=c
-table.insert(message.channels,{id=c.id,kind=c.kind,side=c.side,freq=c.freq,mod=c.mod})
-end
 for _,side in ipairs({coalition.side.BLUE,coalition.side.RED,coalition.side.NEUTRAL})do
 for _,dcsunit in pairs(coalition.getPlayers(side)or{})do
+local id=self:_ObjectID(dcsunit)
 table.insert(message.players,dcsunit:getPlayerName())
-table.insert(message.players,self:_ObjectID(dcsunit))
+table.insert(message.players,id)
+local name=dcsunit:getName()
+if id and(self:_FindCrewFacility("CTLD",name)or self:_FindCrewFacility("CSAR",name))then
+table.insert(channels,{id="CREW "..id,kind="CREW",side=side,freq=0,mod=VOICECONTROL.Intercom,unit=id})
 end
+end
+end
+for _,c in ipairs(channels)do
+self.channels[c.id]=c
+table.insert(message.channels,{id=c.id,kind=c.kind,side=c.side,freq=c.freq,mod=c.mod,unit=c.unit})
 end
 self.info:sendto(net.lua2json(message),"127.0.0.1",self.infoport)
 end)
@@ -141409,7 +141441,15 @@ end
 end
 end
 end
+function VOICECONTROL:_FindCrewFacility(Kind,UnitName)
+for _,facility in ipairs(self.facilities[Kind])do
+local units=Kind=="CTLD"and facility.CtldUnits or facility.csarUnits
+if units and units[UnitName]then return facility end
+end
+return nil
+end
 function VOICECONTROL:_FindFacility(Kind,Unit,Group)
+if Kind=="CTLD"or Kind=="CSAR"then return self:_FindCrewFacility(Kind,Unit:GetName())end
 local side=Unit:GetCoalition()
 if Kind=="AWACS"then
 for _,awacs in ipairs(self.facilities.AWACS)do
@@ -141429,12 +141469,26 @@ end
 end
 return best
 end
-function VOICECONTROL:_IsAllowed(Check,Awacs)
-if Check=="cap"then return Awacs.PlayerCapAssignment and true or false end
+function VOICECONTROL:_IsAllowed(Check,Facility,Unit)
+if not Check then return true end
+if Check=="cap"then return Facility.PlayerCapAssignment and true or false end
 if Check=="vid"then
-return Awacs.AwacsROE==AWACS.ROE.POLICE or Awacs.AwacsROE==AWACS.ROE.VID
+return Facility.AwacsROE==AWACS.ROE.POLICE or Facility.AwacsROE==AWACS.ROE.VID
 end
+if Check=="strobe"then return Facility.AllowIRStrobe and true or false end
+local capabilities=Facility:_GetUnitCapabilities(Unit)
+if Check=="troops"then return capabilities.troops and true or false end
+if not capabilities.crates then return false end
+if Check=="build"then return not Facility.nobuildmenu end
+if Check=="load"then return not Facility:IsC130J(Unit)end
 return true
+end
+function VOICECONTROL:_CallCtld(Method,Ctld,Group,Unit)
+local autoload=Ctld.hoverautoloading
+Ctld.hoverautoloading=false
+local ok,err=pcall(Method,Ctld,Group,Unit)
+Ctld.hoverautoloading=autoload
+if not ok then error(err,0)end
 end
 function VOICECONTROL:_IsOnChannel(Facility,Station,Channel)
 local freqs,mods=Facility:GetStationFrequency(Station)
@@ -141502,6 +141556,7 @@ self:E(self.lid.."unknown channel")
 return
 end
 msg.facility=(channel.kind=="MARSHAL"or channel.kind=="LSO")and"CARRIER"or channel.kind
+if channel.kind=="CREW"then msg.facility=VOICECONTROL.Commands.CSAR[msg.cmd]and"CSAR"or"CTLD"end
 end
 local commands=VOICECONTROL.Commands[msg.facility]
 local command=commands and commands[msg.cmd]
@@ -141510,7 +141565,7 @@ self:E(self.lid.."unknown command")
 return
 end
 local facility
-if channel then
+if channel and channel.kind~="CREW"then
 local side=channel.side
 facility=(side==unit:GetCoalition()or side==coalition.side.NEUTRAL)and channel.facility or nil
 else
@@ -141520,12 +141575,12 @@ if not facility then
 MESSAGE:New("No "..msg.facility.." available.",5,"Voice"):ToGroup(group)
 return
 end
-if not self:_IsAllowed(command[3],facility)then
+if not self:_IsAllowed(command[3],facility,unit)then
 MESSAGE:New(msg.cmd.." is not available.",5,"Voice"):ToGroup(group)
 return
 end
 if self.verbose then
-MESSAGE:New((channel and channel.id or msg.facility)..": "..msg.cmd,5,"Voice"):ToGroup(group)
+MESSAGE:New((channel and channel.kind~="CREW"and channel.id or msg.facility)..": "..msg.cmd,5,"Voice"):ToGroup(group)
 end
 self:I(self.lid..msg.player.." -> "..msg.facility.." "..msg.cmd)
 local method=facility[command[1]]
@@ -141544,6 +141599,12 @@ if channel and type(facility.stations)=="table"and next(facility.stations)then
 self:_CallOnStation(channel,method,facility,group:GetName())
 else
 self:_CallWithoutPilotVoice(method,facility,group:GetName())
+end
+elseif msg.facility=="CTLD"then
+if command[2]=="UNIT"then
+method(facility,unit)
+else
+self:_CallCtld(method,facility,group,unit)
 end
 else
 method(facility,unit:GetName())
