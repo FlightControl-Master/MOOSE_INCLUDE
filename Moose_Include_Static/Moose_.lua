@@ -1,4 +1,4 @@
-env.info('*** MOOSE GITHUB Commit Hash ID: 2026-12-31T15:24:58+01:00-3856073b4375a9d41e70fc10c6537072405d34fa ***')
+env.info('*** MOOSE GITHUB Commit Hash ID: 2027-01-01T16:12:59+01:00-b20f898b6959002440195ce2401ca9bb4422fab9 ***')
 if not MOOSE_DEVELOPMENT_FOLDER then
 MOOSE_DEVELOPMENT_FOLDER='Scripts'
 end
@@ -141182,7 +141182,7 @@ end
 MSRS.LoadConfigFile()
 VOICECONTROL={
 ClassName="VOICECONTROL",
-version="0.4.0",
+version="0.4.1",
 verbose=true,
 }
 VOICECONTROL.Commands={
@@ -141273,7 +141273,7 @@ local self=BASE:Inherit(self,BASE:New())
 self.port=Port or 10310
 self.host=Host or"127.0.0.1"
 self.lid=string.format("VOICECONTROL %d | ",self.port)
-self.infoport=10311
+self.infoport=self.port+1
 self.facilities={AWACS={},ATC={},CARRIER={},CTLD={},CSAR={}}
 return self
 end
