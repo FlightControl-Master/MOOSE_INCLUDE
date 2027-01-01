@@ -1,4 +1,4 @@
-env.info( '*** MOOSE GITHUB Commit Hash ID: 2026-12-31T15:25:34+01:00-d265e25e4842210ba4e6fc80917335329376ef0c ***' )
+env.info( '*** MOOSE GITHUB Commit Hash ID: 2027-01-01T16:14:53+01:00-ceaca8809e950e86a888829dc64a3d26a9b65484 ***' )
 
 -- Automatic dynamic loading of development files, if they exists.
 -- Try to load Moose as individual script files from <DcsInstallDir\Script\Moose
@@ -281108,7 +281108,7 @@ MSRS.LoadConfigFile()
 -- @field #string lid Class id string for output to DCS log file.
 -- @field #number port UDP port on which commands are received.
 -- @field #string host Address on which commands are received.
--- @field #number infoport UDP port to which channels and players are sent.
+-- @field #number infoport UDP port to which channels and players are sent. Default is `port` plus one.
 -- @field #table facilities AWACS, FLIGHTCONTROL, AIRBOSS, CTLD and CSAR objects that can be called.
 -- @field #table channels Radio channels. Key is the channel ID.
 -- @field #table warned Pairs of channels for which a warning was already given.
@@ -281252,7 +281252,7 @@ MSRS.LoadConfigFile()
 -- Without `channel`, the type of the facility can be given as `"facility": "AWACS"`, `"ATC"`, `"CARRIER"`, `"CTLD"` or `"CSAR"`. Then the facility in charge or the closest one is called. The command `SAY_AGAIN` shows "Say again?" to
 -- the player.
 --
--- Channels and players are sent to port 10311 every five seconds. `kind` is `AWACS`, `ATC`, `MARSHAL` or `LSO`, `freq` is in MHz. `players` has the names and the unit IDs:
+-- Channels and players are sent to the next port (10311) every five seconds. `kind` is `AWACS`, `ATC`, `MARSHAL` or `LSO`, `freq` is in MHz. `players` has the names and the unit IDs:
 --
 --      {"type": "channels", "channels": [{"id": "Batumi Ground", "kind": "ATC", "side": 0, "freq": 262, "mod": 0}], "players": ["Ghost", 16777472]}
 --
@@ -281271,7 +281271,7 @@ MSRS.LoadConfigFile()
 -- @field #VOICECONTROL
 VOICECONTROL = {
   ClassName = "VOICECONTROL",
-  version   = "0.4.0",
+  version   = "0.4.1",
   verbose   = true,
 }
 
@@ -281372,7 +281372,7 @@ VOICECONTROL.AnyStation = {
 
 --- Create a new VOICECONTROL object.
 -- @param #VOICECONTROL self
--- @param #number Port (Optional) UDP port on which commands are received. Default 10310.
+-- @param #number Port (Optional) UDP port on which commands are received. Default 10310. Channels and players are sent to the next port, i.e. 10311.
 -- @param #string Host (Optional) Address to listen on. Default "127.0.0.1", so only this PC can send.
 -- @return #VOICECONTROL self
 function VOICECONTROL:New(Port, Host)
@@ -281380,7 +281380,8 @@ function VOICECONTROL:New(Port, Host)
   self.port = Port or 10310
   self.host = Host or "127.0.0.1"
   self.lid  = string.format("VOICECONTROL %d | ", self.port)
-  self.infoport = 10311
+  -- Fix: was always 10311, so a second object with its own port still sent to the script of the first one.
+  self.infoport = self.port+1
   self.facilities = { AWACS = {}, ATC = {}, CARRIER = {}, CTLD = {}, CSAR = {} }
   return self
 end
